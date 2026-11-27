@@ -6,9 +6,11 @@ Branch: `feat/remediation-plan` · Worktree: `~/Projects/Rust/webfang-worktrees/
 ## Current state / handoff (authoritative)
 
 - Status: prepared only. No source, CI, issue or PR was touched in this session (2026-11-27).
-- Owner decisions (L19): T2a/T2b split accepted; T2a split into T2a-1/T2a-2 accepted; D1, D2, D5, D7 and D8 closed with their defaults; `session` confirmed as the target, with the default flip in T2b. D3, D4 and D6 remain open until their own slice.
+- Plan-owner decisions (L19): T2a/T2b split accepted; T2a split into T2a-1/T2a-2 accepted; D1, D2, D5, D7 and D8 closed as working defaults; `session` confirmed as the target, with the default flip in T2b. D3, D4 and D6 remain open until their own slice.
+- Governance: these are plan-owner decisions, NOT maintainer approval. Every slice still needs a linked issue with maintainer-set `status:approved`; if the maintainer disagrees, only the affected slice is rewritten. T2b is presented in the issue as a proposal with its revert cost: own PR, revertible alone.
 - Task count: 27 (`T0`…`T20`, `T1A`, `T1B`, `T2a-1`, `T2a-2`, `T2b`, `T3B`, `T4B`, `T7A`, `T7B`). Detailed now: nine.
 - Authoritative order: `T4B ∥ T1A` first; then `T2a-1 ∥ T3B`; then `T2a-2`; then `T2b` (blocked until T2a-2 is merged and proven).
+- Execution worktree: each slice starts in a NEW worktree cut from updated `main`. This preparation worktree is behind `origin/main` and pins `wreq 6.0.0-rc.29`, so it is ONLY the record — do not implement slices here.
 - Login reality: NOT verified by the owner. WebFang tools are GET-only, so `session` covers `Set-Cookie` on GET; a POST login is not covered and remains `--cookie`. Do not invent the owner's flow.
 - Superseded for status/count/order: L10, L11, L13, L15, L16, L17; L18's "Accepted" is confirmed by L19. Log entries themselves are not edited.
 
@@ -44,7 +46,7 @@ Revision 2 adds: the deleted `zz_probe_*` probes become each PR's RED commit (PR
 
 > 3. **Cambios aditivos antes que rupturas.** Campos nuevos opcionales (`serde(default)`, `skip_serializing_if`) y flags nuevos con el default actual. Los cambios de default van en su propia PR o commit, para poder revertirlos solos.
 
-Default changes (T2 cookie jar, T5 query policy, T7B exit code, T10 browser opt-in, T11 robots policy) get their own PR, not merely a separate commit: the queue squash-merges, so only the whole PR is revertable. A commit inside a multi-commit PR is not an independently revertible unit.
+Default changes (T2b cookie jar, T5 query policy, T7B exit code, T10 browser opt-in, T11 robots policy) get their own PR, not merely a separate commit: the queue squash-merges, so only the whole PR is revertable. A commit inside a multi-commit PR is not an independently revertible unit.
 
 **S5.** Permanent probes, verbatim:
 
@@ -82,7 +84,7 @@ Source of truth remains `scripts/breaking_surface_lib.sh`: the `!` must land on 
 
 **S16.** Pinned surfaces and explicit non-goals. Keep: MCP tool count pinned by `crates/webfang_mcp/tests/stdio_handshake.rs` (T14 also pins the 36 tool names next to schemas — #1817 flags a weak assert in `server.rs`); `RecordStore` backward compatibility via `serde(default)`; `canonical_key` bit-for-bit for the `drop` query policy; `Exported → Committed` crash transition and crash matrix; `EmbeddingPort`; JSON/SQLite separation; SPA detection; MCP stdio/stderr discipline; crate layout; `webfang_test_utils` dev-only. Explicitly NOT done: no `Origin`/`Host` validation in HTTP MCP, no CDP `Fetch.enable` interception in Chromiumoxide while undistributed, no removal of the SSRF entry hatch, no keep-alive IP revalidation. T10 must respect #2722: no cookie injection in L2, no duplicate robots, no stealth build required in the gate. T7B must update `cancelled_maps_to_success_exit_0_before_classification` (#840). `docs/` stays untouched except the explicitly authorized `docs/test-inventory.json`.
 
-**S17.** CLOSED now (owner's last-message decision): D1 warn with endpoint host (T6); D2 truthful message + tests now, `--refresh` later (T4); D5 no MCP resume; D7 macOS Intel only with real users (#1821 covers signing); D8 keep `drop` with counter and optional policy. OPEN until their own slice, decided at the last responsible moment: D3 exit 130/143 (contract change, T7B); D4 robots-unreachable default (RFC 9309 treats 5xx as full disallow; fail-closed would break many users, T11); D6 browsers (depends on the unmeasured PR-10 deny-set result, T10). **D9 = yes, conditioned**: jar scope is configurable (`operation`, `session`, `shared`); `session` is the target, but the default stays `shared` in additive T2a-1/T2a-2 and flips to `session` in T2b, its own PR with `!`. The real value is consent, WAF and load-balancing cookies reused between calls to the same site, plus GET-based logins; a POST login is not covered by `session` and remains `--cookie`. The owner's real flow is NOT verified; the code is GET-only. `docs/test-inventory.json` authorization is confirmed. "Solo preparado" is in force for this session (2026-11-27): it ends with the record up to date and slices ready; no implementation here. See L19.
+**S17.** CLOSED as working defaults by the plan owner (L19), NOT as maintainer approval: D1 warn with endpoint host (T6); D2 truthful message + tests now, `--refresh` later (T4); D5 no MCP resume; D7 macOS Intel only with real users (#1821 covers signing); D8 keep `drop` with counter and optional policy. Every slice still needs a linked issue with maintainer-set `status:approved`; a disagreement rewrites only the affected slice. T2b is presented as a proposal with its revert cost: own PR, revertible alone. OPEN until their own slice, decided at the last responsible moment: D3 exit 130/143 (contract change, T7B); D4 robots-unreachable default (RFC 9309 treats 5xx as full disallow; fail-closed would break many users, T11); D6 browsers (depends on the unmeasured PR-10 deny-set result, T10). **D9 = yes, conditioned**: jar scope is configurable (`operation`, `session`, `shared`); `session` is the target, but the default stays `shared` in additive T2a-1/T2a-2 and flips to `session` in T2b, its own PR with `!`. The real value is consent, WAF and load-balancing cookies reused between calls to the same site, plus GET-based logins; a POST login is not covered by `session` and remains `--cookie`. The owner's real flow is NOT verified; the code is GET-only. `docs/test-inventory.json` authorization is confirmed. "Solo preparado" is in force for this session (2026-11-27): it ends with the record up to date and slices ready; no implementation here. See L19.
 
 **S18.** Observability: structured `tracing`, `#[instrument(skip(...), fields(...))]` on hot paths, `log_scrape_error` on error paths, correlation IDs propagated per unit of work, final structured summary; no bare `warn!`/`eprintln!` on error paths, no `span.enter()` across `.await`.
 
@@ -117,7 +119,7 @@ Default route is inline, re-evaluated per slice. Nine slices are detailed (`T1A`
 - `T14` · PR-14 · BACKLOG · stub: MCP contract, E14, 36 pinned tool names; issue stub required
 - `T15` · PR-15 · BACKLOG · stub: MCP cancellation/deadlines, D5, needs T7A; issue stub required
 - `T16` · PR-16 · BACKLOG · stub: token from file/env, pin P40 cases, no Host/Origin work; issue stub required
-- `T17` · PR-17 · BACKLOG · stub: config/CLI honesty with #3074, needs T2; issue stub required
+- `T17` · PR-17 · BACKLOG · stub: config/CLI honesty with #3074, needs T2a-1 (the new option/config key); issue stub required
 - `T18` · PR-18 · BACKLOG · stub: writes, secrets, proxy; issue stub required
 - `T19` · PR-19 · BACKLOG · stub: charset detection; issue stub required
 - `T20` · PR-20 · BACKLOG · stub: hygiene, process tests, #3010; needs all prior slices
