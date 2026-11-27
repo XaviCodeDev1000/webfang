@@ -1,103 +1,114 @@
-# WebFang remediation plan — prepared ODD mission record
+# WebFang remediation plan — prepared ODD mission record (revision 2)
 
-Objective: adapt the 21-PR remediation plan at `/home/xavi/Projects/Rust/plan-de-remidiacion-de-webfang.md` to repository policy and leave ONE prepared mission worktree; this phase changes no source code and opens no PR.
-Branch: `feat/remediation-plan` · Worktree: `~/Projects/Rust/webfang-worktrees/feat-remediation-plan` (base `origin/main` @ `ca9bbeeb`) · Delivery: sequential slices from `main`, one phase per PR, no stacked PRs; a fresh worktree per slice · Runner: `env -u RUSTC_WRAPPER CARGO_TARGET_DIR=<tree-target> CARGO_INCREMENTAL=0 cargo nextest run -p <crate> --retries 0`.
+Objective: keep ONE prepared mission worktree whose ODD record reflects the revised plan after cross-checking PRs, issues and `main @ 34166917`; this phase changes no source code and opens no PR or issue.
+Branch: `feat/remediation-plan` · Worktree: `~/Projects/Rust/webfang-worktrees/feat-remediation-plan` (creation base `ca9bbeeb`, currently behind `origin/main` by 2) · Delivery: sequential slices from `main`, one phase per PR, no stacked PRs; a fresh worktree per slice · Runner: `env -u RUSTC_WRAPPER RUSTUP_TOOLCHAIN=1.100.0 CARGO_TARGET_DIR=<tree-target> CARGO_INCREMENTAL=0 cargo nextest run -p <crate> --locked --retries 0`.
 
 ## Specs
 
-**S1.** Scope and verbatim authorization. The owner asked:
+**S1.** Scope and verbatim authorization. The original request was:
 
 > creame un worktree con odd para implementar el siguiente Plan de remediación de WebFang debemos adaptar el plan a las pliticas de nuestro repositorio
 
-and then bounded it explicitly:
+bounded by:
 
 > pero no lo implementamos lo dejamos preparado solamente
 
-Therefore this phase produces the worktree, the indexes, the identity manifest and this ODD document. No Rust source, no `.github/`, no `Cargo.toml`, no PR, no push. The source plan itself is the input artifact and stays outside the repo.
+The revision request opens:
 
-**S2.** Plan shape is preserved. The source is titled "# Plan de remediación de WebFang: una fase = una PR" and defines PR-0 … PR-20 with a size (S/M/L), findings (E1–E12), dependencies and decision IDs (D1–D8). All 21 phases are carried into `## Tasks` as `T0` … `T20` with their finding IDs and decisions intact. Findings marked **(hipótesis)** in the plan stay hypotheses here.
+> # Ya lo tengo claro: plan revisado tras cruzar PRs, issues y `main @ 34166917`
 
-**S3.** Test-first is kept verbatim:
+and closes with the conditional offer:
+
+> Si confirmas D9 y me dices cuáles de D1–D8 quieres cerrar ya, convierto PR-4B, PR-1, PR-2 y PR-3B en tareas ejecutables para el agente de código, cada una con su test rojo.
+
+No decision was confirmed in that message, so no slice is opened here. The revision source is the inline chat message of 2026-11-27; the earlier plan stays at `/home/xavi/Projects/Rust/plan-de-remidiacion-de-webfang.md`.
+
+**S2.** Plan shape after revision: the 20-PR plan is still the backbone, plus three new slices (PR-3B, PR-4B, PR-7b) and one split (PR-7a/7b) = 24 tasks `T0`…`T20`, `T3B`, `T4B`, `T7A`, `T7B`. Findings E1–E14 and decisions D1–D9 are preserved. Items marked inference or not verified in the revision keep that status.
+
+**S3.** Test-first, verbatim from the original plan:
 
 > 1. **Rojo primero.** El commit 1 añade el test que reproduce el hallazgo y falla. El commit 2 lo arregla. Así el revisor ve que el test detecta el problema y que el arreglo lo resuelve. El gate se evalúa sobre el último commit.
 
-ODD form: observe RED precisely (fails for the defect's reason), then GREEN, then refactor. Each test asserts every observable effect of the rule (output, exit code, persisted data) through the public interface, using the six-node diagnostic (observable behavior, ephemeral adapters, semantic assertions, effort distribution, simple arrange, absolute determinism). Snapshots via `insta` with `redact_nondeterministic()`; never `.snap.new` in a commit.
+Revision 2 adds: the deleted `zz_probe_*` probes become each PR's RED commit (PR-0 is reduced accordingly), and before opening each PR its RED test must be re-confirmed against that day's HEAD, because HEAD moved twice during the audit (`4158450c` → `34166917`). RED must fail for the defect's reason; six-node diagnostic and `insta` snapshots with `redact_nondeterministic()` remain mandatory.
 
-**S4.** Additive-first is kept verbatim:
+**S4.** Additive-first, verbatim:
 
 > 3. **Cambios aditivos antes que rupturas.** Campos nuevos opcionales (`serde(default)`, `skip_serializing_if`) y flags nuevos con el default actual. Los cambios de default van en su propia PR o commit, para poder revertirlos solos.
 
-A default change (cookie store PR-2, resume exit codes PR-7, query policy PR-5, robots policy PR-11, browser opt-in PR-10) is its own commit/PR so it can be reverted alone.
+Default changes (T2 cookie jar, T5 query policy, T7B exit code, T10 browser opt-in, T11 robots policy) get their own commit/PR so each can be reverted alone.
 
-**S5.** Permanent probes are kept verbatim:
+**S5.** Permanent probes, verbatim:
 
 > 4. **Reproducir los hallazgos como tests permanentes.** Los `zz_probe_*` se borraron. Cada PR reconstruye su probe como test de la suite.
 
-No throwaway probe scripts. A finding without a named permanent test is not closed.
+Revision 2 extends this to every executed probe from P25–P40: E13 checkpoint loss, E14 masked backend error, the `wreq 0.16.0` invariants, the SSRF hatch scope, and the five HTTP MCP cases from P40. A finding without a named permanent test is not closed.
 
-**S6.** Process tests are kept verbatim:
+**S6.** Process tests, verbatim:
 
 > 5. **Tests de proceso real** cuando el hallazgo es de CLI (`--resume`, señales, exit codes). Hoy `webfang_cli` tiene 6 tests y ninguno ejecuta el binario; los de binario viven en `webfang_core/tests`. Se siguen escribiendo allí y PR-20 decide si se migran.
 
-Until T20 decides otherwise, real-binary tests stay in `crates/webfang_core/tests/` and resolve the binary with `Command::new(webfang_path())`, never `cargo_bin("webfang")`.
+Real-binary tests stay in `crates/webfang_core/tests/` until T20 decides otherwise; resolve the binary with `Command::new(webfang_path())`, never `cargo_bin("webfang")`. T4B adds the first binary test for checkpoint + crash; T7A adds signal lifecycle tests.
 
-**S7.** CHANGELOG adaptation. The plan says:
+**S7.** Breaking-surface rule. The original plan's per-PR CHANGELOG requirement is adapted: `CHANGELOG.md` has a single writer (the Release PR) and stays untouched in work PRs; observable changes are stated in the PR title/description. Revision 2 adds, verbatim:
 
-> 2. **Una PR, un contrato.** Si una PR cambia una conducta observable (exit code, formato JSONL, flags), lo dice en el título y en el CHANGELOG, según la política del repo.
+> - Un cambio de contrato lleva `!` en el título. #3073 falló una vez `Breaking-change invariant`. Afecta a PR-2, PR-4, PR-5 y PR-7b.
 
-and its DoD repeats:
+ADAPTED to the repo's decision matrix: the `!` must land on the surface the chosen merge strategy keeps. The queue squash-merges, so for a one-commit PR it goes on the commit subject (`type!:` / `type(scope)!:`); for a multi-commit PR it goes on the PR title. A bare `BREAKING CHANGE:` footer is not enough. Maintainer decides the merge strategy; the agent never self-approves.
 
-> - [ ] CHANGELOG actualizado si hay cambio observable.
+**S8.** Dependency map: `Depende de` is an ordering constraint, never a branch target (no stacked PRs; `scripts/check-topology.sh`). Revised delivery order, recorded in `## Log` L10. Parallel marks mean independent slices but still merged one by one through the queue, each cut from an updated `main`. A slice blocked by an unmerged predecessor stays `BLOQUEADO`, not retargeted.
 
-ADAPTED: `CHANGELOG.md` has a single writer (the Release PR) and must stay untouched in work PRs. Observable changes go in the PR title/description; the Release PR writes the changelog line. For a breaking surface, the maintainer decides the merge strategy first and the `!` marker goes on the surface that strategy keeps (`type!:` / `type(scope)!:` on a one-commit subject, on the PR title for a multi-commit squash); a bare `BREAKING CHANGE:` footer is not enough.
+**S9.** Authorization gates (ask first). Still blocked: release builds and benchmarks (T0, T8), `.github/` edits (T3), feature flag `crash-injection` (T1), new dependency for keyed rate limiting (T12), deletions, merge/publish, new files outside `crates/`, `crates/*/tests/`, `benches/`, `examples/` (`odd/` mission docs are the ODD-authorized exception). Revision 2 adds: opening the umbrella issue "runtime hardening, ronda 2" is a proposal only, not executed; D9 confirmation and any D1–D8 change are owner decisions. `docs/test-inventory.json` is explicitly authorized for new tests by the revision, overriding the general "do not touch `docs/`" rule for that single file. `odd/tasks/runtime-hardening.md` belongs to another mission/worktree (#3050 program) — cross-reference only, never edit from this branch without coordination.
 
-**S8.** Dependency map adaptation. The plan's `Depende de` column and recommended order are ordering constraints only, never branch targets: this repo has no stacked PRs and `scripts/check-topology.sh` forbids a working branch targeting another working branch. Each slice is cut from an updated `main`, delivered as a normal PR, merged through the queue, and the next slice starts from the new `main`. The order in `## Log` is the delivery order; a slice blocked by an unmerged predecessor stays `BLOQUEADO`, not retargeted.
+**S10.** English-only new artifacts per `AGENTS.md`; Spanish strings in both plans are quoted source material, not new text. No new Spanish in code, messages, docs or commits.
 
-**S9.** Authorization gates (repo policy: ask first). These actions are recorded as blockers in their tasks and must not be executed without explicit owner authorization: editing `.github/workflows/release.yml` and `.github/workflows/mutants.yml` (T3); `cargo build --release` and benchmark runs in release (T0, T1, T8); adding or removing dependencies, e.g. keyed `governor` for per-host limiting (T12); changing feature flags or profiles, e.g. `crash-injection` gating (T1); new files outside `crates/`, `crates/*/tests/`, `benches/`, `examples/` (the `odd/` mission document is the sole exception, authorized by the ODD workflow itself); deleting files; merging or publishing anything. No dependency unification: dashmap 5/6 and selectors 0.35/0.37/0.38 are deliberate.
+**S11.** Gate commands (authoritative): `cargo check`; `cargo clippy --all-targets --all-features -- -D warnings -W clippy::cognitive_complexity -W clippy::too_many_lines`; `cargo fmt --all -- --check`; `env "RUSTDOCFLAGS=-D warnings" cargo doc --workspace --all-features --no-deps`; `bash scripts/ci_fast_gate.sh` with its coverage report read; `cargo nextest run ... --locked --retries 0`; `cargo insta review`. Revision 2 requires `RUSTUP_TOOLCHAIN=1.100.0` explicitly (observed environment: `1.91.1` via env override) and `docs/test-inventory.json` updated for every new test. Static guards unchanged: no new `#[allow(dead_code)]`, no production `.unwrap()`, no `domain → infra` imports, `unsafe_code = deny` + SAFETY comments, 500-line descending file-size ratchet (#2584: keep new modules small), `cargo-deny`/`cargo-audit` clean, mutation-gate assertions on new logic (surviving mutant = exit 2).
 
-**S10.** English-only artifacts. Repo rule: "English only — every repository-facing artifact (code, comments, docs, commits, errors, logs, tracing)". All new warnings, summaries, flags, docs, tests and commits are authored in English. Spanish strings in the source plan (`"SSRF entry guard DESACTIVADO..."`, `"INTERRUMPIDO: N URLs sin procesar"`, `"nada pendiente — N URL(s)"`, etc.) are quoted source material, not new text. T17 item 6 ("decidir un idioma") is resolved by this policy: English.
+**S12.** Fetch guard chain binding on T1, T3B, T10, T12, T13, T18, T19: `ValidUrl` → pacing before dial → timeout → redirect policy → SSRF at every dial/hop → retry classification → capped body read (50 MiB). `wreq` only. Revision 2 adds T3B invariants for `wreq 0.16.0`: keep-alive reuse means one `Resolve` call for three requests, a new client means one, connections go to the returned `SocketAddr`, the cookie jar is shared by `Client`, and `RetryLayer` works against real `wreq`. Known 0.16.0 change: TCP timeout now shared across attempts (Happy Eyeballs). Decompression, `.no_proxy()` and `redirect_policy` are already covered by real tests. The keep-alive IP question is closed as informative: a reused connection goes to an already-validated dial IP; only a test is missing.
 
-**S11.** Gate commands (authoritative, not the plan's abbreviated DoD): `cargo check`; `cargo clippy --all-targets --all-features -- -D warnings -W clippy::cognitive_complexity -W clippy::too_many_lines`; `cargo fmt --all -- --check` (bare `fmt` is a fixer, not evidence); `env "RUSTDOCFLAGS=-D warnings" cargo doc --workspace --all-features --no-deps`; `bash scripts/ci_fast_gate.sh` with its coverage report read before push; `cargo nextest run ... --retries 0` on touched crates; `cargo insta review` for every snapshot diff. Static guards: no new `#[allow(dead_code)]`, no production `.unwrap()`, no `domain → infrastructure/application/adapters` imports, no new `std::env` in `domain`, `unsafe_code = deny` with SAFETY comments on any local allow, 500-line descending file-size ratchet, `cargo-deny`/`cargo-audit` clean, and mutation-gate assertions on every new logic path (a surviving mutant in the diff is exit 2).
+**S13.** PR gates: linked issue with `Closes part of #N` for umbrella slices, maintainer-set `status:approved` (never self-approved), exactly one `type:*` label, conventional branch name, no AI attribution. Proposed umbrella issue "runtime hardening, ronda 2" linking these PRs is an owner decision; no issue is created here. Slices in program #3050 leave an entry in `odd/tasks/runtime-hardening.md`, coordinated with its owner worktree. No PR, push, issue or merge in this phase.
 
-**S12.** Fetch guard chain is binding on T10, T12, T13, T18 and T19: `ValidUrl` → rate limit (pacing before dial) → timeout → redirect policy → SSRF at every dial/hop → retry classification → capped body read (`DEFAULT_MAX_PAGE_BYTES` = 50 MiB). Browser backends, robots fetching, charset detection and asset downloads are fetch paths and do not get an exception. Obtain explicit owner authorization before using a new HTTP stack; `wreq` only, never `reqwest`.
+**S14.** Measurement before behavior, revised. PR-0 is almost done; only the permanent `RecordStore::update` benchmark in `webfang_benchmark` remains, and the probes become each PR's RED commit. E12 figures measured in release at HEAD: 17,7 ms/update at 1k records, 163,8 ms at 10k; `strace` shows 2 full reads per update = 4 per commit. The ~27 min at 10k pages and hours at 50k are extrapolations, not measurements, and must be labelled as such. The original debug figures are not comparable. T8's acceptance is a measurable drop from those release numbers with the crash matrix still green. Corrections from the revision (S19) are treated as verified by execution; remaining "no verificable" items stay open in S20.
 
-**S13.** PR gates and ownership. Before any PR is opened: a linked issue carrying `Closes part of #N` (for a slice of an umbrella, so it does not auto-close it mid-plan) with `status:approved` set by the maintainer (never self-approved), exactly one `type:*` label, a conventional branch name, and no AI attribution in commits. No PR, push or merge in this phase; the maintainer owns all delivery decisions.
+**S15.** Risk and review. Every code task closes with `Risk: item N (reason)` or `Risk: none`; high-risk items get their own commit and an independent verifier after the change's own checks. Native review is an outside view under the user-owned RDD switch and per-candidate consent; candidate = one work-unit commit, never the accumulated branch.
 
-**S14.** Measurement before behavior. T0 confirms E2, E3, E12, the release feature matrix and Obscura inclusion in distributed artifacts before any behavior change; T8/T10 re-confirm their read-only findings at slice start. A finding is not "confirmed" until reproduced against HEAD. T0 and the benchmark it adds are the only repository changes allowed for measurement.
+**S16.** Pinned surfaces and explicit non-goals. Keep: MCP tool count pinned by `crates/webfang_mcp/tests/stdio_handshake.rs` (T14 also pins the 36 tool names next to schemas — #1817 flags a weak assert in `server.rs`); `RecordStore` backward compatibility via `serde(default)`; `canonical_key` bit-for-bit for the `drop` query policy; `Exported → Committed` crash transition and crash matrix; `EmbeddingPort`; JSON/SQLite separation; SPA detection; MCP stdio/stderr discipline; crate layout; `webfang_test_utils` dev-only. Explicitly NOT done: no `Origin`/`Host` validation in HTTP MCP, no CDP `Fetch.enable` interception in Chromiumoxide while undistributed, no removal of the SSRF entry hatch, no keep-alive IP revalidation. T10 must respect #2722: no cookie injection in L2, no duplicate robots, no stealth build required in the gate. T7B must update `cancelled_maps_to_success_exit_0_before_classification` (#840). `docs/` stays untouched except the explicitly authorized `docs/test-inventory.json`.
 
-**S15.** Risk and review. Every code task closes with a `Risk: item N (reason)` or `Risk: none` line per the ODD high-risk list (data/irreversible effects, security, consumed contracts, concurrency, delivery/environment, no test catches it). High-risk items get their own commit and an independent verifier after the change's own checks. Native review is an outside view only, driven by the user-owned RDD switch and per-candidate consent; candidate = one work-unit commit, never the accumulated branch.
+**S17.** Decision defaults, none confirmed: D1 warn with endpoint host; D2 truthful message + tests now, `--refresh` later; D3 exit 130/143 in own commit T7B; D4 RFC 9309 with `--robots-unreachable`; D5 no MCP resume; D6 browsers depend on the PR-10 step-2 deny-set result; D7 macOS Intel only with real users (#1821 covers signing); D8 keep `drop` with counter and optional policy; D9 no login → jar disabled, with login → jar per session. A different choice needs an explicit owner decision appended to `## Log` and rewrites only the affected slice.
 
-**S16.** Pinned surfaces. Do not change them without a dedicated decision: MCP tool count pinned by `crates/webfang_mcp/tests/stdio_handshake.rs` (T14 adds `outputSchema`, not tools); `RecordStore` backward compatibility under `serde(default)` (T5, T6, T8, T9) — a `drop` query policy must keep `canonical_key` bit-for-bit identical, and a changed policy must abort resume with a clear message; crash-recovery transition `Exported → Committed` and the crash matrix (T8); `EmbeddingPort`, JSON/SQLite separation, SPA detection, MCP stdio/stderr discipline, crate layout, and `webfang_test_utils` as dev-only (explicitly out of scope by the source plan). `docs/` stays untouched unless explicitly asked; `evidence/<mission>/` is annotated, never rewritten.
+**S18.** Observability: structured `tracing`, `#[instrument(skip(...), fields(...))]` on hot paths, `log_scrape_error` on error paths, correlation IDs propagated per unit of work, final structured summary; no bare `warn!`/`eprintln!` on error paths, no `span.enter()` across `.await`.
 
-**S17.** Decision defaults. D1 warning-with-endpoint-host, D2-a truthful message plus tests with `--refresh` deferred, D3 exit 130/143 in a separate commit with changelog noted in the PR description, D4 RFC 9309 with `--robots-unreachable`, D5 no MCP resume, D6 browsers blocked by default with operator opt-in, D7 macOS Intel only with real users, D8 keep `drop` with visibility and optional policy. A different choice requires an explicit owner decision appended to `## Log` and rewrites only the affected slice.
+**S19.** Corrections to earlier findings (verbatim substance from the revision, all executed unless marked): the SSRF entry hatch "desarma **solo** el rechazo de IP literal en la entrada. `ValidatingResolver` y `redirect_policy` siguen armados"; the other two hatches are confined to `cfg(test)` per S9 (#3051) and inert in release; DNS rebinding in HTTP MCP is downgraded (foreign `Host` → 403, preflight → 401 without CORS headers, no token → 401, startup without token → exit 1); browser SSRF downgraded to medium (Chromiumoxide in no artifact, `obscura` operator-installed with its own guard, CI needs `OBSCURA_ALLOW_PRIVATE_NETWORK=1`, RFC1918/metadata unverified); the discarded query is a deliberate decision (#517) fixed since `90481b91` by `normalize_url_strips_query_for_dedup`, and the earlier exit 69 was insufficient seed content or `localhost` without the resolver hatch; `--resume` repeats discovery also in default `Full` mode because the checkpoint is deleted on completion.
 
-**S18.** Observability. Every behavior change ships structured `tracing` fields, `#[instrument(skip(...), fields(...))]` on hot paths, `log_scrape_error` on error paths, correlation IDs propagated to each unit of work, and a final structured summary. No bare `warn!`/`eprintln!` for error paths, no `span.enter()` across `.await`.
+**S20.** Severity re-evaluation: E13 high (new, executed, silent loss with exit 0); E9, E5/E6, E1 (conditional on D9), E11 high; E12 and E8 medium-high; E10, E14, browser SSRF medium; E2 low-medium; E3 low; Origin/Host informative. New E14: `js_strategy: full`/`hybrid` without backend returns `isError:false` with `error_breakdown:{network:1}`; the real reason (`FeatureGated` or missing binary) only appears on stderr. New E13: with interval 2, run 1 SIGKILL left `visited` with 11 URLs, `queued: []`, `pages_crawled: 6`; resume asked only `/robots.txt` and `/`, exported 1 of 11 lines with exit 0, because `visited` is marked at dispatch while content lives in memory until export. The default-interval case (>100 pages) is inference, not executed. Still not verifiable: real `obscura` vs RFC1918/metadata, E13 at default interval, Windows/macOS, SIGHUP, real embeddings in `--clean-ai`, batch with sidecar and spool.
 
 ## Tasks
 
-Route is the default inline route; it is re-evaluated per slice against the delegation triggers. Status `PREPARED` means planned only — no implementation in this phase.
+Default route is inline, re-evaluated per slice. `PREPARED` = planned only, no implementation. `BLOQUEADO` = awaiting authorization or decision.
 
-- `T0` · PR-0 · S14,S9,S11 · inline · PREPARED · commit `-` · baseline measurement, release benchmark, feature matrix; no behavior change; gates release build
-- `T1` · PR-1 · S4,S9,S15 · inline · PREPARED · commit `-` · SSRF hatch warning + crash points behind feature gate; E2/E3; needs T0; gates feature flag
-- `T2` · PR-2 · S4,S7,S18 · inline · PREPARED · commit `-` · cookie isolation via `enable_cookies`, default false for shared client; E1
-- `T3` · PR-3 · S9,S13 · inline · PREPARED · commit `-` · release CI `needs:` gate, SSRF mutation globs, coverage floor; gates `.github/`
-- `T4` · PR-4 · S3,S5,S6,S7,S16 · inline · PREPARED · commit `-` · honest `--resume` in crawl DOM, E4–E7, decision D2; result struct instead of breaking `filter_committed` signature
-- `T5` · PR-5 · S4,S7,S16,S18 · inline · PREPARED · commit `-` · URL identity and query policy, E8, D8; needs T4 keys; `drop` key bit-for-bit identical
-- `T6` · PR-6 · S4,S11,S16,S18 · inline · PREPARED · commit `-` · visible semantic degradation, E9, D1; additive JSONL marker + `serde(default)` store field
-- `T7` · PR-7 · S3,S7,S12,S15,S18 · inline · PREPARED · commit `-` · cancelable backoff, second signal, exit 130/143 (D3) in its own commit; E10/E11
-- `T8` · PR-8 · S14,S15,S16 · inline · PREPARED · commit `-` · surgical persistence fix, E12 part 1; needs T0; crash matrix must stay green
-- `T9` · PR-9 · S9,S15,S16 · inline · PREPARED · commit `-` · structural persistence + single corruption policy, E12 part 2; needs T8 and T0 go/no-go; may split A/B/C
-- `T10` · PR-10 · S9,S12,S17,S18 · inline · PREPARED · commit `-` · browser SSRF, D6; needs T0; commits: MCP opt-in → scheme filter → byte cap → CDP interception → Obscura status
-- `T11` · PR-11 · S4,S7,S12,S17,S18 · inline · PREPARED · commit `-` · robots.txt typed result, TTL/cap, real UA, D4; `--ignore-robots` in MCP
-- `T12` · PR-12 · S9,S12,S17 · inline · PREPARED · commit `-` · crawl-delay + per-host limiter; needs T11; gates new dependency
-- `T13` · PR-13 · S12,S15,S18 · inline · PREPARED · commit `-` · crawler robustness: global deadline, link/URL caps, `HashSet` links, binary pre-filter, decompression bomb test
-- `T14` · PR-14 · S5,S11,S16,S18 · inline · PREPARED · commit `-` · MCP contract: 36 inputSchema snapshots, additive outputSchema, contract version, error slugs; tool count pinned
-- `T15` · PR-15 · S3,S17,S18 · inline · PREPARED · commit `-` · MCP cancellation/deadlines/semaphores, D5; needs T7 pattern; `ct` propagation
-- `T16` · PR-16 · S4,S15,S18 · inline · PREPARED · commit `-` · MCP HTTP hardening: Host/Origin validation, token from file/env, connection cap
-- `T17` · PR-17 · S7,S10,S11,S18 · inline · PREPARED · commit `-` · honest config/CLI: typo warning, proxy notice, inert flags, options test, stdout/stderr split; needs T2; language = English
-- `T18` · PR-18 · S9,S12,S15,S18 · inline · PREPARED · commit `-` · canonical-path writes, Obsidian/asset root gate, proxy+host normalization, secret-leak tests
-- `T19` · PR-19 · S12,S18 · inline · PREPARED · commit `-` · charset detection order BOM → Content-Type → meta charset → UTF-8; decode-substitution warning
-- `T20` · PR-20 · S6,S11,S13,S16 · inline · PREPARED · commit `-` · hygiene and process tests; dead-code guard; decide `webfang_cli` test migration; needs all prior slices
+- `T0` · PR-0 (reduced) · S14,S9,S3 · inline · PREPARED · commit `-` · only permanent `RecordStore::update` benchmark in `webfang_benchmark`; probes move to each PR's RED commit; release build needs authorization
+- `T1` · PR-1 (reduced) · S4,S9,S12,S15 · inline · BLOQUEADO · commit `-` · one-time stderr `warn!` for SSRF entry hatch stating literal-IP-only scope; keep hatch in release; crash points behind `crash-injection` feature + test that fails if crash matrix runs without it; test localhost and 302→metadata still exit 69 with hatch on; gates feature flag
+- `T2` · PR-2 (reoriented) · S4,S7,S17,S18 · inline · BLOQUEADO · commit `-` · step 1 `cookie_store(config.enable_cookies)` with false in shared `Container`; step 2 jar per session only if D9=yes; permanent two-`McpState` test for `scrape_url` and `scrape_batch` plus log assertion for `discover_urls`; `!` surface if observable change
+- `T3` · PR-3 (unchanged) · S9,S13 · inline · BLOQUEADO · commit `-` · release `needs:` gate, SSRF mutation globs, coverage floor; gates `.github/`
+- `T3B` · PR-3B (new) · S5,S12 · inline · PREPARED · commit `-` · permanent `wreq 0.16.0` invariants: `Resolve` counts (3 keep-alive → 1, new client → 1), connect to returned `SocketAddr`, shared cookie jar, `RetryLayer` on real `wreq`; note Happy Eyeballs timeout change
+- `T4B` · PR-4B (new, top priority) · S20,S5,S16 · inline · PREPARED · commit `-` · E13: on resume `pendientes = (visited − committed) ∪ queued` with `committed` from `RecordStore` by `canonical_key`; new crash point in `crawl_loop` after periodic checkpoint; truthful resume count; binary tests: interval 2 + SIGKILL → 11 pages no duplicates, default interval >100 pages to confirm inference; duplicate risk if `canonical_key` collides with T5
+- `T4` · PR-4 (expanded) · S3,S5,S6,S7,S16,S17 · inline · PREPARED · commit `-` · E5/E6: binary tests with default checkpoint, honest discovery message, D2; `--output` mismatch exit 64
+- `T5` · PR-5 (unchanged) · S4,S7,S16,S17 · inline · PREPARED · commit `-` · visibility first, query policy after; E8/D8; `drop` key bit-for-bit identical; needs T4 keys
+- `T6` · PR-6 (unchanged) · S4,S11,S16,S17,S18 · inline · PREPARED · commit `-` · degradation marker in JSONL and `RecordStore`, correct WARN per variant, D1
+- `T7A` · PR-7a (new, no break) · S3,S12,S18 · inline · PREPARED · commit `-` · `sleep_before_retry` via `select!` on cancellation token (HEAD: 29,1 s after SIGINT), second signal forces exit, stderr interruption summary; coordinate #2948 and #2823 in `fetch_inner`
+- `T7B` · PR-7b (new, depends on D3) · S7,S16,S17 · inline · BLOQUEADO · commit `-` · `CliExit::Interrupted` 130/143 in own commit, update `cancelled_maps_to_success_exit_0_before_classification` (#840), `!` surface
+- `T8` · PR-8 (corrected figures) · S14,S15,S16 · inline · BLOQUEADO · commit `-` · pass `created_at` from `load_under_lock` → 2 reads/update → 1, 4/commit → 2; optional compact JSON in separate commit; benchmark release 17,7 / 163,8 ms must drop, crash matrix green; code in `record_store_file.rs` after `b80247e1`
+- `T9` · PR-9 (reduced) · S9,S15,S16 · inline · PREPARED · commit `-` · first re-verify four corruption policies in HEAD (inventory predates #3051); remove items S12 already did (sidecar fsync, unique tmp, `.v1.bak`, `filter_committed` fail-closed); keep batch vs append-only decision
+- `T10` · PR-10 (redesigned) · S5,S12,S16,S17,S18,S20 · inline · PREPARED · commit `-` · E14 honest `feature_unavailable`/`backend_missing` with `isError:true`; Obscura deny-set contract test in `obscura-hybrid` job without `OBSCURA_ALLOW_PRIVATE_NETWORK` for loopback, `10.0.0.1`, `169.254.169.254`; `VersionVerdict::Unknown` fail-closed in MCP; `starts_with("http")` → `matches!(http|https)`; CDP interception postponed; #2722 limits; D6 depends on step 2
+- `T11` · PR-11 (unchanged, D4 open) · S4,S7,S12,S17 · inline · PREPARED · commit `-` · robots typed result, TTL/cap, real UA; fail-open on 5xx/429 not discussed in #794
+- `T12` · PR-12 (unchanged) · S9,S12,S17 · inline · PREPARED · commit `-` · crawl-delay + per-host limiter; needs T11; gates new dependency
+- `T13` · PR-13 (unchanged) · S12,S15,S18 · inline · PREPARED · commit `-` · global deadline, link/URL caps, `HashSet` links, binary pre-filter, decompression bomb test
+- `T14` · PR-14 (expanded) · S5,S11,S16,S18,S20 · inline · PREPARED · commit `-` · MCP contract with E14 and 36 pinned tool names beside schemas (#1817 weak assert in `server.rs`); additive `outputSchema`; tool count pinned
+- `T15` · PR-15 (unchanged) · S3,S17,S18 · inline · PREPARED · commit `-` · MCP cancellation/deadlines/semaphores, D5; needs T7A pattern
+- `T16` · PR-16 (reduced) · S4,S15,S18,S20 · inline · PREPARED · commit `-` · no Host/Origin validation; pin five P40 cases; token from file/env with argv warning; rmcp allowed-hosts config hypothesis; measure TCP connection limit before implementing
+- `T17` · PR-17 (coordinated) · S7,S10,S11,S18 · inline · PREPARED · commit `-` · config/CLI honesty with #3074 vendor fields in `[[providers]]`; respect its `extra` table; typo warning, proxy notice, inert flags, options test, stdout/stderr split; needs T2
+- `T18` · PR-18 (unchanged) · S9,S12,S15,S18 · inline · PREPARED · commit `-` · canonical-path writes, Obsidian/asset root gate, proxy+host normalization, secret-leak tests
+- `T19` · PR-19 (unchanged) · S12,S18 · inline · PREPARED · commit `-` · charset BOM → Content-Type → meta charset → UTF-8; decode-substitution warning
+- `T20` · PR-20 (unchanged + #3010) · S6,S11,S13,S16 · inline · PREPARED · commit `-` · hygiene, dead-code guard, process-test migration decision, `EmbeddingPort::as_any` default-that-panics (#3010); needs all prior slices
 
 ## Log
 
@@ -109,14 +120,32 @@ Route is the default inline route; it is re-evaluated per slice against the dele
 
 > pero no lo implementamos lo dejamos preparado solamente
 
-**L3** — Adaptation decisions (source plan → repo policy). The plan has five direct conflicts with `AGENTS.md`, resolved in Specs S7–S11: (a) per-PR CHANGELOG edits → Release PR only; (b) PR dependency graph as branch targets → sequential slices from `main`, no stacked PRs; (c) abbreviated DoD (`cargo clippy`, `cargo fmt`) → the exact `--all-targets --all-features` / `--check` forms plus rustdoc and the local gate with its coverage report; (d) Spanish user-facing strings → English-only new artifacts, source strings quoted only; (e) release builds, `.github/`, feature flags, dependencies and new files outside allowed dirs → explicit owner authorization recorded as blockers. Kept unchanged: red-first, additive-first, permanent probes, real-binary tests, mutation-gate assertions, hypothesis discipline, D1–D8 defaults.
+**L3** — Adaptation decisions (original plan → repo policy): per-PR CHANGELOG → Release PR only; PR dependency graph → sequential slices from `main`; abbreviated DoD → exact `--all-targets --all-features` / `--check` forms plus rustdoc and local gate coverage; Spanish user-facing strings → English-only new artifacts; release builds, `.github/`, feature flags, dependencies and new files outside allowed dirs → explicit owner authorization. Kept: red-first, additive-first, permanent probes, real-binary tests, mutation assertions, hypothesis discipline, D1–D8 defaults.
 
-**L4** — Delivery order from the source plan, now a merge sequence on `main`: T0 → (T1, T2, T3) → T4 → T6 → T5 → T7 → T8 → T10 → T11 → T12 → T13 → T14 → T15 → T16 → T17 → T18 → T19 → T9 → T20. Parentheses mark slices that are mutually independent but still merged one by one. T9 is last unless T0/T8 release benchmarks justify promoting it.
+**L4** — Original delivery order, superseded by L10: T0 → (T1,T2,T3) → T4 → T6 → T5 → T7 → T8 → T10 → T11 → T12 → T13 → T14 → T15 → T16 → T17 → T18 → T19 → T9 → T20.
 
-**L5** — Bootstrap evidence (observed, not assumed): worktree created with `git worktree add …/feat-remediation-plan -b feat/remediation-plan origin/main` at `ca9bbeeb`; identity proxy `feat-remediation-plan` ↔ `feat/remediation-plan` OK; `.envrc` is exactly 5 lines with `$TREE` substituted; `direnv allow` active, `CARGO_TARGET_DIR=$HOME/.cache/cargo-target/feat-remediation-plan`; `.env` copied; `.worktree-identity` written by `scripts/worktree_identity.sh`; `codegraph init` indexed 982 files; `codedb reindex` indexed 1740 files, root and head matched `ca9bbeeb`. Three isolation checks passed: activation target pointed at this tree, both indexes named this tree with matching HEAD, identity gate exit 0. No source file was modified.
+**L5** — Bootstrap evidence (observed): worktree created from `origin/main` @ `ca9bbeeb`; identity proxy OK; `.envrc` exactly 5 lines with `$TREE` substituted; direnv active with own `CARGO_TARGET_DIR`; `.env` copied; `.worktree-identity` written; CodeGraph 982 files; CodeDB reindexed after the doc commit to 1741 files with matching root/head `bda3c835`; three isolation checks passed (activation, indexes, identity gate exit 0). Main worktree untouched.
 
-**L6** — Blockers awaiting an explicit owner decision before the corresponding slice starts: release builds and benchmarks (T0, T1, T8), `.github/` edits (T3), feature-flag change (T1), new dependency for keyed rate limiting (T12), and the eight D1–D8 defaults if any is to change. No PR is opened, nothing is pushed, and the maintainer owns merge.
+**L6** — Original blockers: release builds/benchmarks, `.github/` edits, `crash-injection` feature flag, keyed dependency, D1–D8 changes. No PR, push or merge was performed.
 
-**L7** — Next step (not executed in this phase): when authorized, start T0 from an updated `main` in a fresh worktree, observe a named RED test first, and record the baseline table outside the repo with only the benchmark committed.
+**L7** — Original next step (superseded): start T0 from updated `main` with a named RED test.
 
-**L8** — Base drift observed at close: `origin/main` advanced from `ca9bbeeb` to `4158450c` (`chore(toolchain)!: bump workspace to Rust 1.100.0 and finish F1 (#3072)`) while this mission record was being prepared. The worktree intentionally stays at its creation base; no ff-only update or branch switch is performed here. Every implementation slice starts from a freshly updated `main`, so T0 must re-confirm the release feature matrix on the toolchain current at its start.
+**L8** — Base drift during the first preparation: `origin/main` advanced `ca9bbeeb` → `4158450c` (`chore(toolchain)!: bump workspace to Rust 1.100.0 and finish F1 (#3072)`). The worktree intentionally stayed at its creation base; no ff-only update or branch switch was performed.
+
+**L9** — Revision 2 request, verbatim opener and closer:
+
+> # Ya lo tengo claro: plan revisado tras cruzar PRs, issues y `main @ 34166917`
+
+> Con P31–P40 no necesito más preguntas. El cruce con las PRs y las issues **redujo la gravedad de cuatro hallazgos, confirmó otros y añadió dos nuevos**. El plan de 20 PRs sigue en pie, pero cambia el orden y el contenido de varias.
+
+> Si confirmas D9 y me dices cuáles de D1–D8 quieres cerrar ya, convierto PR-4B, PR-1, PR-2 y PR-3B en tareas ejecutables para el agente de código, cada una con su test rojo.
+
+The substantive revision (corrections, E13/E14, severity table, changed PR details, new rules, D1–D9, limits) is carried into S19, S20, the Tasks list and L10–L12.
+
+**L10** — Revised delivery order, now a merge sequence on `main`: T1 ∥ T2 ∥ T3/T3B → T4B → T4 → T6 → T7A → T5 → T8 → T14 → T10 → T11 → T12 → T13 → T15 → T16 → T17 → T18 → T19 → T7B (when D3 is decided) → T9 → T20. Parallel marks are independent slices, still merged one by one. T4B has top priority because E13 was executed and loses pages silently with exit 0. T9 stays late but is justified by the release benchmark.
+
+**L11** — Revision 2 adaptation: three new slices and one split raise the count from 20 to 24; the `!` rule is reconciled with the repo decision matrix (squash keeps PR title for multi-commit, commit subject for one-commit); `RUSTUP_TOOLCHAIN=1.100.0` and `--locked --retries 0` added to the runner; `docs/test-inventory.json` update is explicitly authorized for new tests despite the general docs rule; the umbrella issue "runtime hardening, ronda 2" and edits to `odd/tasks/runtime-hardening.md` stay proposals/cross-references because both have other owners; every RED test must be re-confirmed against the day's HEAD.
+
+**L12** — Verification of this revision: `origin/main` confirmed at `34166917` (`chore(http)!: move wreq to supported release line (#3073)`), two commits ahead of the creation base; active toolchain observed as `1.91.1` via `RUSTUP_TOOLCHAIN` override, matching the revision's warning; `docs/test-inventory.json` and `odd/tasks/runtime-hardening.md` both exist in this tree. No source, CI, manifest, issue or PR was touched in this update.
+
+**L13** — Open decisions and next step (not executed): D9 is unresolved and none of D1–D8 was closed, so T2 step 2 and T7B stay blocked and no slice was converted to executable work. When the owner confirms D9 and the desired D1–D8 closures, T4B, T1, T2 and T3B become executable, each with its named RED test re-confirmed against the HEAD of that day.
