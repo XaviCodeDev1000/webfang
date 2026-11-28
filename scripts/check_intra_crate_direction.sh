@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # check_intra_crate_direction.sh — CI gate for the intra-crate Clean Architecture
-# layering (issue #990, ADR-0010; issue #995, ADR-0010-A). See
-# docs/adr/0010-intra-crate-direction-allowlist.md and its addendum.
+# layering (issue #990; issue #995). Policy: AGENTS.md §Intra-crate layers;
+# the allowlist is scripts/check_intra_crate_direction_allowlist.txt.
 #
 # === Architecture: the POLICY lives here, the EXTRACTION lives in the tool ===
 #
