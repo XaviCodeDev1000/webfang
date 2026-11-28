@@ -185,13 +185,19 @@ fn build_http_client_config_rejects_unknown_profile() {
 
 #[cfg_attr(miri, ignore)] // btls/wreq FFI (BoringSSL TLS_method) not supported by Miri
 #[tokio::test]
-async fn robots_cache_allows_public_urls() {
+async fn robots_unreachable_for_a_dead_origin_fails_closed() {
     let fetcher = RobotsFetcher::new(wreq_util::Profile::Chrome145, 30).unwrap();
-    // No robots.txt for localhost → fail-open → allowed
-    assert!(fetcher
+    // Nothing listens on localhost:18080 → the probe fails on the transport →
+    // D4 (#3137) fail-closed: the URL is deferred (Unreachable), never
+    // silently allowed. This test inverted its assertion when the fail-open
+    // default died — a dead origin allowing a crawl was the D4 defect.
+    let verdict = fetcher
         .is_allowed("http://localhost:18080/page", "localhost")
-        .await
-        .allows());
+        .await;
+    assert!(
+        !verdict.allows(),
+        "an unreachable origin must fail closed (D4), got: {verdict:?}"
+    );
 }
 
 #[test]
