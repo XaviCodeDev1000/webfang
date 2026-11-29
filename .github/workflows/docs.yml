@@ -61,8 +61,17 @@ jobs:
       - name: Install mdbook-linkcheck (prebuilt binary)
         run: |
           set -euo pipefail
-          curl -fsSL -o /tmp/mdbook-linkcheck.zip \
-            https://github.com/Michael-F-Bryan/mdbook-linkcheck/releases/download/v0.7.7/mdbook-linkcheck.x86_64-unknown-linux-gnu.zip
+          # The download retries the network (#3119 S5) and, once the retries
+          # are spent, fails this step with a message that names the tool and
+          # the network (#3119 S6/S8): a release outage must never read like a
+          # broken link or a bad docs build — mdbook-linkcheck never ran.
+          url=https://github.com/Michael-F-Bryan/mdbook-linkcheck/releases/download/v0.7.7/mdbook-linkcheck.x86_64-unknown-linux-gnu.zip
+          if ! curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 \
+              --connect-timeout 20 -o /tmp/mdbook-linkcheck.zip "$url"; then
+            printf '::error title=Download failed::mdbook-linkcheck v0.7.7 could not be fetched from %s after 5 retries.\n' "$url" >&2
+            printf '::error::NETWORK/DEPENDENCY FAILURE — NOT a docs or broken-link finding: mdbook-linkcheck never ran, so no link was checked.\n' >&2
+            exit 1
+          fi
           unzip -o /tmp/mdbook-linkcheck.zip -d "$HOME/.cargo/bin"
           chmod +x "$HOME/.cargo/bin/mdbook-linkcheck"
           mdbook-linkcheck --version
@@ -147,8 +156,17 @@ jobs:
       - name: Install mdbook-linkcheck (prebuilt binary)
         run: |
           set -euo pipefail
-          curl -fsSL -o /tmp/mdbook-linkcheck.zip \
-            https://github.com/Michael-F-Bryan/mdbook-linkcheck/releases/download/v0.7.7/mdbook-linkcheck.x86_64-unknown-linux-gnu.zip
+          # The download retries the network (#3119 S5) and, once the retries
+          # are spent, fails this step with a message that names the tool and
+          # the network (#3119 S6/S8): a release outage must never read like a
+          # broken link or a bad docs build — mdbook-linkcheck never ran.
+          url=https://github.com/Michael-F-Bryan/mdbook-linkcheck/releases/download/v0.7.7/mdbook-linkcheck.x86_64-unknown-linux-gnu.zip
+          if ! curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 \
+              --connect-timeout 20 -o /tmp/mdbook-linkcheck.zip "$url"; then
+            printf '::error title=Download failed::mdbook-linkcheck v0.7.7 could not be fetched from %s after 5 retries.\n' "$url" >&2
+            printf '::error::NETWORK/DEPENDENCY FAILURE — NOT a docs or broken-link finding: mdbook-linkcheck never ran, so no link was checked.\n' >&2
+            exit 1
+          fi
           unzip -o /tmp/mdbook-linkcheck.zip -d "$HOME/.cargo/bin"
           chmod +x "$HOME/.cargo/bin/mdbook-linkcheck"
           mdbook-linkcheck --version
