@@ -155,7 +155,11 @@ fn session_id(extensions: &Extensions) -> Option<String> {
 /// when the session worker ends.
 #[derive(Default)]
 pub(crate) struct SessionCookieScope {
-    binding: OnceCell<SessionCookieBinding>,
+    /// The resolution, once: `Some` for a `session`-scoped container, `None` when
+    /// the container keeps no per-session jars. Caching the `None` is the point
+    /// (#3132, S4): a failed initialisation that is retried per request makes a
+    /// non-`session` scope do async work it can never use.
+    binding: OnceCell<Option<SessionCookieBinding>>,
 }
 
 impl Clone for SessionCookieScope {
@@ -182,11 +186,22 @@ impl SessionCookieScope {
         let Some(session_id) = session_id(extensions) else {
             return;
         };
-        let bound = self
-            .binding
-            .get_or_try_init(|| async { container.bind_session_cookies(&session_id).ok_or(()) })
+        self.bind_once(|| container.bind_session_cookies(&session_id))
             .await;
-        if let (Ok(_), Some(session)) = (bound, self.bound_session()) {
+    }
+
+    /// Resolve this session's binding ONCE, including the decision that the
+    /// scope keeps no jars at all.
+    ///
+    /// The attempt is a parameter so the "how many times" question is answerable
+    /// without a container: an attempt retried on every request is exactly the
+    /// per-request async work a non-`session` scope must not do (#3132, S4).
+    async fn bind_once<F>(&self, attempt: F)
+    where
+        F: FnOnce() -> Option<SessionCookieBinding>,
+    {
+        let binding = self.binding.get_or_init(|| async { attempt() }).await;
+        if let (Some(_), Some(session)) = (binding.as_ref(), self.bound_session()) {
             // Once per session, at the first call that names it: the operator
             // can tell a real per-session jar from the documented fallback.
             tracing::debug!(
@@ -199,12 +214,15 @@ impl SessionCookieScope {
 
     /// The port this session's fetches must use, or `None` for the container's.
     pub(crate) fn port(&self) -> Option<Arc<dyn HttpClientPort>> {
-        self.binding.get().map(SessionCookieBinding::port)
+        self.binding.get()?.as_ref().map(SessionCookieBinding::port)
     }
 
     /// The session this handler is bound to, when it is bound.
     pub(crate) fn bound_session(&self) -> Option<&str> {
-        self.binding.get().map(SessionCookieBinding::session)
+        self.binding
+            .get()?
+            .as_ref()
+            .map(SessionCookieBinding::session)
     }
 }
 
@@ -379,6 +397,39 @@ mod tests {
         let mut extensions = Extensions::default();
         extensions.insert(parts);
         assert_eq!(session_id(&extensions), None);
+    }
+
+    /// A scope whose container keeps no jars must decide that ONCE (#3132, S4).
+    ///
+    /// `OnceCell::get_or_try_init` retries a failed initialisation on every
+    /// call, so a non-`session` scope re-ran the whole async attempt once per
+    /// request. The attempt is counted here through the seam, which is the only
+    /// place the question "how many times" can be answered without a container.
+    #[tokio::test]
+    async fn a_scope_that_keeps_no_jars_attempts_the_binding_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let scope = SessionCookieScope::default();
+        let attempts = AtomicUsize::new(0);
+        for _ in 0..3 {
+            scope
+                .bind_once(|| {
+                    attempts.fetch_add(1, Ordering::Relaxed);
+                    None
+                })
+                .await;
+        }
+
+        assert_eq!(
+            attempts.load(Ordering::Relaxed),
+            1,
+            "the decision that this scope keeps no jars is cached, not re-attempted per request"
+        );
+        assert!(
+            scope.port().is_none(),
+            "a scope without jars still offers no port"
+        );
+        assert!(scope.bound_session().is_none());
     }
 
     #[test]
