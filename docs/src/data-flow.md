@@ -63,7 +63,7 @@ reaches the target with zero requests observable at the proxy (both through
 the downloader and the `webfang` binary). `webfang doctor` states the posture
 on every run.
 
-**Opt-in explicit proxy (ADR-0021).** AI providers may declare `proxy`: a
+**Opt-in explicit proxy.** AI providers may declare `proxy`: a
 string `id` referencing a top-level `[[proxies]]` catalog entry, or an inline
 table with `url`, optional `allow_loopback` / `network_policy` and `auth`.
 Ambient variables stay ignored — the only declaration surface is `config.toml`:
