@@ -67,9 +67,28 @@ case "${1:-}" in
     exit 1
     ;;
   api)
-    path="${2:-}"
+    # Parse flags generically instead of assuming `<path> --jq <expr>` order.
+    # The sweep now pages the asset list (`--paginate`, `?per_page=100`, #3149
+    # H-03), and an exact-argv fake hid that behind a fabricated 404 — the test
+    # was pinning the call shape, not the behaviour it exists to protect.
+    shift # drop 'api'
+    path=""
     jq_expr=""
-    [[ "${3:-}" == "--jq" ]] && jq_expr="${4:-}"
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+      --jq)
+        jq_expr="${2:-}"
+        shift 2 || shift
+        ;;
+      --* | -X)
+        shift
+        ;;
+      *)
+        path="${1%%\?*}" # drop the query string: the fixture is keyed by path
+        shift
+        ;;
+      esac
+    done
     not_found() {
       # Faithful to real gh (measured): body on stdout, error on stderr, rc=1.
       printf '{"message":"Not Found","status":"404"}\n'
