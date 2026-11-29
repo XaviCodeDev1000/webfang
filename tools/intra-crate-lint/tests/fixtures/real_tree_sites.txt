@@ -1325,9 +1325,11 @@ cli/elastic.rs	229	inline	crate::application::container::Container::new
 cli/error.rs	11	use	crate::error::ErrorClass
 cli/error.rs	11	use	crate::error::ScraperError
 cli/error.rs	119	inline	crate::domain::console::ansi_enabled
-cli/error.rs	339	inline	crate::domain::ssrf_guard::seed_guard_refusal
-cli/error.rs	345	inline	crate::domain::ssrf_guard::DISABLE_ENTRY_GUARD_ENV
-cli/error.rs	346	inline	crate::domain::ssrf_guard::DISABLE_VALIDATING_RESOLVER_ENV
+cli/error.rs	176	inline	crate::cli::shutdown::TerminationEvent
+cli/error.rs	340	inline	crate::domain::ssrf_guard::seed_guard_refusal
+cli/error.rs	346	inline	crate::domain::ssrf_guard::DISABLE_ENTRY_GUARD_ENV
+cli/error.rs	347	inline	crate::domain::ssrf_guard::DISABLE_VALIDATING_RESOLVER_ENV
+cli/error.rs	433	inline	crate::cli::shutdown::take_interrupted_exit
 cli/exit_codes.rs	16	use	crate::cli::error::CliExit
 cli/exit_codes.rs	17	use	crate::domain
 cli/exit_codes.rs	27	inline	crate::error::ScraperError
@@ -1595,8 +1597,10 @@ cli/scrape_resume.rs	182	inline	crate::cli::crash_points::hit
 cli/shutdown.rs	16	use	crate::application::crawler::engine::TERMINATION_REGISTRATION_REJECTED
 cli/shutdown.rs	16	use	crate::application::crawler::engine::TerminationOutcome
 cli/shutdown.rs	17	use	crate::application::crawler::ports::TerminationWait
-cli/shutdown.rs	125	inline	crate::infrastructure::platform::first_termination_event
-cli/shutdown.rs	202	inline	crate::cli::batch_flush::FLUSH_SHUTDOWN_TIMEOUT::saturating_add
+cli/shutdown.rs	18	use	crate::cli::error::CliExit
+cli/shutdown.rs	128	inline	crate::infrastructure::platform::first_termination_event
+cli/shutdown.rs	231	inline	crate::application::crawler::ports::CTRL_C_EVENT_NAME
+cli/shutdown.rs	311	inline	crate::cli::batch_flush::FLUSH_SHUTDOWN_TIMEOUT::saturating_add
 cli/spec_command.rs	29	use	crate::domain::options_spec
 cli/spec_command.rs	29	use	crate::domain::options_spec::OptionSpec
 cli/spec_command.rs	29	use	crate::domain::options_spec::ValueKind
