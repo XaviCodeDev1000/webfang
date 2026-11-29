@@ -1238,7 +1238,7 @@
       "path": "crates/webfang_core/tests/robots_cache_integration.rs",
       "crate": "webfang_core",
       "area": "core",
-      "test_count": 6,
+      "test_count": 10,
       "ignored_count": 0,
       "snapshot_usage": true,
       "tier": "integration_mock"
