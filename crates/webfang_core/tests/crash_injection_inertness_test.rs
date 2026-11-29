@@ -20,7 +20,8 @@ mod common;
 // fatal under `-D warnings` in the cfg(windows) cross-lint job).
 #[cfg(unix)]
 use common::cli_harness::{
-    mount_single_page_site, spawn_webfang_with, wait_exit, wait_for_page_fetches, BehavioralTest,
+    mount_single_page_site, single_page_scrape_args, spawn_webfang_with, wait_exit,
+    wait_for_page_fetches, BehavioralTest,
 };
 #[cfg(unix)]
 use tempfile::TempDir;
@@ -52,15 +53,8 @@ fn arming_and_hitting_are_no_ops_without_the_feature() {
 async fn a_valid_spec_cannot_kill_a_feature_off_build() {
     let t = BehavioralTest::new().await;
     mount_single_page_site(&t).await;
-    let args = vec![
-        "--url".to_string(),
-        format!("{}/", t.server.uri()),
-        "--single-page".to_string(),
-        "--ignore-robots".to_string(),
-        "--output".to_string(),
-        t.out.path().display().to_string(),
-        "--quiet".to_string(),
-    ];
+    let mut args = single_page_scrape_args(&t);
+    args.push("--quiet".to_string());
     let cache = TempDir::new().unwrap();
     let child = spawn_webfang_with(&args, cache.path(), "inertness run", |c| {
         c.env(ENV_VAR, MID_FETCH);

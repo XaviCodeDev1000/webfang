@@ -1010,6 +1010,22 @@ pub(crate) fn spawn_webfang(args: &[String], cache_dir: &Path, what: &str) -> Ki
 /// the child falls back to the developer's `~/.config/webfang/config.toml`,
 /// and a real file enabling `clean-ai` would route the export through the AI
 /// drain, a path these tests must not depend on.
+/// Args for a single-page scrape of the mounted fixture: the url, one page, no
+/// robots, and the test's own output directory. Callers append what their case
+/// needs (`--quiet`, `--max-retries`, ...) instead of repeating the prefix: the
+/// prefix is shared by the signal and crash-injection suites, and an inline
+/// copy is an exact jscpd clone that fails the duplication ratchet.
+pub(crate) fn single_page_scrape_args(t: &BehavioralTest) -> Vec<String> {
+    vec![
+        "--url".to_string(),
+        format!("{}/", t.server.uri()),
+        "--single-page".to_string(),
+        "--ignore-robots".to_string(),
+        "--output".to_string(),
+        t.out.path().display().to_string(),
+    ]
+}
+
 pub(crate) fn spawn_webfang_with(
     args: &[String],
     cache_dir: &Path,
