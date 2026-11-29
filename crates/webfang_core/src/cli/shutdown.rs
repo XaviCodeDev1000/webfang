@@ -22,13 +22,17 @@ use tracing::{info, warn};
 
 /// Owns the run's signal listener and its [`CancellationToken`].
 ///
-/// Dropping the guard fires the token and aborts the listener task: in-flight
+/// Dropping the guard fires the token and aborts both listener tasks: in-flight
 /// work sees the cancellation cooperatively, and a completed run never leaves
-/// a stray signal handler behind.
+/// a stray signal handler behind. The second task (T7A, #3140) forces the exit
+/// when the operator presses a SECOND signal during the drain.
 #[derive(Debug)]
 pub struct ShutdownGuard {
     token: CancellationToken,
     handle: JoinHandle<()>,
+    /// Second-signal listener (T7A, #3140): armed only once the token fired;
+    /// a second termination signal then forces the exit. Aborted on Drop.
+    forced_exit: JoinHandle<()>,
 }
 
 impl ShutdownGuard {
@@ -36,11 +40,24 @@ impl ShutdownGuard {
     #[must_use]
     pub fn install() -> Self {
         let token = CancellationToken::new();
-        // Supervised: ShutdownGuard owns the handle and aborts the listener
-        // task on Drop (see the struct doc above).
+        // Supervised: ShutdownGuard owns the handles and aborts the listener
+        // tasks on Drop (see the struct doc above).
         #[allow(clippy::disallowed_methods)]
         let handle = tokio::spawn(wait_for_signal(token.clone()).in_current_span());
-        Self { token, handle }
+        // T7A (#3140): a SECOND termination signal during the drain forces
+        // the exit. The second listener registers only after the token fires
+        // (see `armed_second_termination`), so it can never observe a replay
+        // of the first signal.
+        #[allow(clippy::disallowed_methods)]
+        let forced_exit = tokio::spawn(
+            wait_for_second_termination_then_force_exit(token.clone(), || next_termination_event())
+                .in_current_span(),
+        );
+        Self {
+            token,
+            handle,
+            forced_exit,
+        }
     }
 
     /// Clone of the run's cancellation token.
@@ -60,10 +77,11 @@ impl Drop for ShutdownGuard {
     fn drop(&mut self) {
         // Dropping the guard means the run is over or unwinding. Fire the
         // token FIRST so every cooperative stage stops starting work, then
-        // stop the listener: aborting the listener alone left the pipeline
+        // stop the listeners: aborting the listener alone left the pipeline
         // running after the guard (and its owner) were gone (#S13).
         self.token.cancel();
         self.handle.abort();
+        self.forced_exit.abort();
     }
 }
 
@@ -102,6 +120,76 @@ async fn wait_for_signal_from(token: CancellationToken, mut event: TerminationWa
     };
     if signalled {
         token.cancel();
+    }
+}
+
+/// Body of the forced-exit listener task (T7A, #3140): armed once the run's
+/// cancellation fired, a SECOND termination signal — the operator's repeated
+/// Ctrl+C — forces the exit. Today a second signal was observed by nobody: the
+/// drain ran at its natural pace with no acknowledgement, and the only escape
+/// was SIGKILL.
+///
+/// `second` creates the termination wait lazily: the stream must be
+/// registered only AFTER the first signal was consumed, or the fresh instance
+/// would receive a copy of that first signal and force an instant exit on the
+/// first press (see `armed_second_termination`).
+async fn wait_for_second_termination_then_force_exit(
+    token: CancellationToken,
+    second: impl FnOnce() -> TerminationWait,
+) {
+    if let Some(name) = armed_second_termination(token, second).await {
+        warn!(
+            signal = name,
+            "second termination signal — forcing exit, in-flight drain abandoned"
+        );
+        force_exit(name);
+    }
+}
+
+/// Wait for the run's cancellation, then for the next termination event.
+///
+/// Returns the delivered signal name for the caller to log and force with;
+/// `None` (OS rejected the second registration) degrades to a plain drain —
+/// the run keeps going, the same answer the other shutdown paths give
+/// (#509, #1835). Split from [`wait_for_second_termination_then_force_exit`]
+/// so tests can observe the arming order without killing the test process.
+async fn armed_second_termination(
+    token: CancellationToken,
+    second: impl FnOnce() -> TerminationWait,
+) -> Option<&'static str> {
+    token.cancelled().await;
+    second().await
+}
+
+/// Die by the signal the operator actually sent: restore its default
+/// disposition and re-raise. That is the OS's own termination semantics, not a
+/// webfang exit code — the interruption exit-code contract (130/143) belongs
+/// to T7B (owner decision D3) and is deliberately untouched here.
+#[allow(unsafe_code)] // SIG_DFL + raise: the process dies by the operator's own signal
+fn force_exit(name: &str) -> ! {
+    #[cfg(unix)]
+    {
+        let sig = match name {
+            "SIGTERM" => libc::SIGTERM,
+            "SIGHUP" => libc::SIGHUP,
+            _ => libc::SIGINT,
+        };
+        // SAFETY: `signal` only swaps one signal's disposition inside this
+        // process and `raise` delivers it to ourselves; neither takes or
+        // retains pointers. With SIG_DFL restored, the kernel terminates the
+        // process on delivery, so nothing runs past the raise.
+        unsafe {
+            libc::signal(sig, libc::SIG_DFL);
+            libc::raise(sig);
+        }
+        // Unreachable in practice — the re-raised signal terminates the
+        // process — but the function must stay total.
+        std::process::exit(1);
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = name;
+        std::process::exit(1);
     }
 }
 
@@ -299,6 +387,41 @@ mod tests {
         assert!(
             token.is_cancelled(),
             "a delivered termination event must stop the run"
+        );
+    }
+
+    /// T7A (#3140): the second listener is armed ONLY after the token fired.
+    /// The injected wait must not be created (and thus not registered with
+    /// the OS) while the run is alive; after the cancel it resolves and
+    /// delivers the signal name for the caller to force the exit with.
+    #[tokio::test]
+    async fn second_listener_is_armed_only_after_the_token_fires() {
+        use std::sync::atomic::Ordering;
+        use std::sync::Arc;
+
+        let token = CancellationToken::new();
+        let armed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = Arc::clone(&armed);
+        let second = move || {
+            flag.store(true, Ordering::Relaxed);
+            Box::pin(async { Some("TEST_SECOND_EVENT") }) as TerminationWait
+        };
+        let waiter = tokio::spawn(armed_second_termination(token.clone(), second));
+        tokio::task::yield_now().await;
+        assert!(
+            !armed.load(Ordering::Relaxed),
+            "the second listener must not be registered before the token fires \
+             (a pre-armed stream would replay the FIRST signal)"
+        );
+        token.cancel();
+        let name = tokio::time::timeout(std::time::Duration::from_secs(5), waiter)
+            .await
+            .expect("the armed wait must resolve once the token fired")
+            .expect("the arming task must not panic");
+        assert_eq!(name, Some("TEST_SECOND_EVENT"));
+        assert!(
+            armed.load(Ordering::Relaxed),
+            "the second listener must be registered after the token fired"
         );
     }
 }

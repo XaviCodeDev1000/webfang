@@ -584,7 +584,12 @@ async fn single_sigint_drains_instead_of_dying_instantly() {
     let sitemap_url = mount_sitemap(&t.server, &pages).await;
     let state_dir = TempDir::new().unwrap();
     let cache = TempDir::new().unwrap();
-    let args = sitemap_args(state_dir.path(), t.out.path(), &t.server.uri(), &sitemap_url);
+    let args = sitemap_args(
+        state_dir.path(),
+        t.out.path(),
+        &t.server.uri(),
+        &sitemap_url,
+    );
     let mut child = spawn_webfang(&args, cache.path(), "single-signal drain run");
     // The request for page 0 has JUST arrived — well inside its 200 ms delay —
     // so the drain still owns real work: finishing that page.
@@ -609,11 +614,30 @@ async fn second_sigint_forces_exit_with_the_interruption_line() {
     use std::io::Read as _;
 
     let t = BehavioralTest::new().await;
-    let pages = mount_delayed_pages(&t.server, 8).await;
+    // Pages slow enough that the second signal lands DEEP inside the drain:
+    // with the default 200 ms the drain could conclude before the second
+    // signal arrived and the guard's drop would disarm the listener.
+    let pages: Vec<String> = (0..8).map(|i| format!("/page-{i}")).collect();
+    for p in &pages {
+        Mock::given(method("GET"))
+            .and(path(p))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_string(article_body("Second-signal page"))
+                    .set_delay(std::time::Duration::from_secs(1)),
+            )
+            .mount(&t.server)
+            .await;
+    }
     let sitemap_url = mount_sitemap(&t.server, &pages).await;
     let state_dir = TempDir::new().unwrap();
     let cache = TempDir::new().unwrap();
-    let args = sitemap_args(state_dir.path(), t.out.path(), &t.server.uri(), &sitemap_url);
+    let args = sitemap_args(
+        state_dir.path(),
+        t.out.path(),
+        &t.server.uri(),
+        &sitemap_url,
+    );
     let mut child = spawn_webfang(&args, cache.path(), "two-signal run");
     wait_for_page_fetches(&t.server, 1).await;
     send_signal(&child, "INT", "first SIGINT");
