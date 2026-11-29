@@ -154,6 +154,15 @@ fn resolve_webfang_path() -> std::path::PathBuf {
     if cfg!(feature = "chromium") {
         active_features.push("chromium");
     }
+    // T1B (#3148): the crash-injection harness compiles only behind its
+    // feature, so the child must match the test's own state exactly: the
+    // crash matrix needs a mechanism-carrying child, the inertness contract
+    // an inert one. Mirrors the `chromium` arm above — the runner pre-build
+    // specs that mirror this derivation must carry `crash-injection` exactly
+    // when the matrix can run.
+    if cfg!(feature = "crash-injection") {
+        active_features.push("crash-injection");
+    }
     let features_arg;
     if !active_features.is_empty() {
         features_arg = active_features.join(",");

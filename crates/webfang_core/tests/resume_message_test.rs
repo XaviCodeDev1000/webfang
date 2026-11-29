@@ -43,6 +43,9 @@ use common::cli_harness::{
 };
 use common::hub_site::{mount_hub_site, LEAVES};
 use tempfile::TempDir;
+// Only the crash-resume row drives the gated harness (T1B, #3148); the other
+// rows in this file are plain resume flows and stay compiled feature-off.
+#[cfg(feature = "crash-injection")]
 use webfang_core::cli::crash_points::{AFTER_PERIODIC_CHECKPOINT, ENV_VAR};
 use webfang_core::cli::error::EXIT_USAGE_ERROR;
 
@@ -294,7 +297,9 @@ async fn clean_resume_states_what_it_resumed_from_and_the_breakdown() {
 }
 
 /// A crash resume reports the checkpoint decision the engine took, naming a
-/// non-zero re-driving count.
+/// non-zero re-driving count. Compiled only with the `crash-injection`
+/// feature: it drives the gated harness (T1B, #3148).
+#[cfg(feature = "crash-injection")]
 #[tokio::test]
 async fn crash_resume_reports_the_checkpoint_settled_counts() {
     let t = BehavioralTest::new().await;
