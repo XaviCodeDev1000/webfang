@@ -776,6 +776,15 @@
       "tier": "integration_mock"
     },
     {
+      "path": "crates/webfang_core/tests/crash_injection_inertness_test.rs",
+      "crate": "webfang_core",
+      "area": "core",
+      "test_count": 2,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "integration_mock"
+    },
+    {
       "path": "crates/webfang_core/tests/crash_matrix_test.rs",
       "crate": "webfang_core",
       "area": "core",

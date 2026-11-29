@@ -30,6 +30,14 @@ dev-tracing = ["dep:tracing-tree"]
 adaptive-selectors = []
 mcp = []
 chromium = ["dep:chromiumoxide"]
+# T1B (#3148): the crash-injection harness (`cli/crash_points.rs`,
+# `WEBFANG_CRASH_AT`) is test-only by contract, and the gate makes that
+# contract a compile-time fact instead of prose. OFF by default: a release
+# build carries no self-kill mechanism and the env var is never read. The
+# crash matrix (CI and the local fast gate's `--all-features` lanes) enables
+# it; the inertness contract test compiles only when it is OFF and fails if
+# the mechanism ever comes back ungated.
+crash-injection = []
 
 # cargo-machete only sees Rust API use. `arapuca` is here for its BINARY:
 # the sandbox launches the `arapuca` artifact this path dependency builds
