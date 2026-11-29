@@ -63,7 +63,7 @@ binaries and shipped in its own archives.
 | `dev-tracing` | **Never in a release** — a development aid, not a capability. | Never. | `--features dev-tracing` |
 
 Historical note: the former `ai` feature (local ONNX semantic cleaning) was
-**removed** in ADR-0004 paso 6, not feature-gated — semantic cleaning is
+**removed** in `v3.0.0`, not feature-gated — semantic cleaning is <!-- version-stale:allow -->
 runtime-configured through `--embedding-provider` in every build, and
 `--offline` rejects every provider. See the
 [migration guide](ai-onnx-migration.md).
