@@ -110,8 +110,8 @@ pub const COOKIE_JAR_SCOPE: OptionSpec = OptionSpec {
     short: None,
     aliases: &[],
     env: Some("WEBFANG_COOKIE_JAR_SCOPE"),
-    default: Some(DefaultValue::Str("shared")),
-    help: "Cookie jar scope: shared (one jar for the process, current behavior), operation (one fresh jar per operation) or session (one jar per MCP session)",
+    default: Some(DefaultValue::Str("session")),
+    help: "Cookie jar scope: session (one jar per MCP session, the default), shared (one jar for the whole process) or operation (one fresh jar per operation)",
     heading: Some("Cookies"),
     kind: ValueKind::Enum {
         variants: &["shared", "operation", "session"],
