@@ -224,6 +224,7 @@ jobs:
           SHARD_COUNT: ${{ needs.mutants-pr-prepare.outputs.shard_count }}
         run: |
           cargo mutants -p webfang_core \
+            --features crash-injection \
             --in-diff git.diff \
             --no-shuffle \
             --shard ${{ matrix.shard }}/${SHARD_COUNT} \
@@ -360,6 +361,7 @@ jobs:
         continue-on-error: true
         run: |
           cargo mutants -p webfang_core \
+            --features crash-injection \
             --no-shuffle \
             --shard ${{ matrix.shard }}/96 \
             --baseline=skip \
