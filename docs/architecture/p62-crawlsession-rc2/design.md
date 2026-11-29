@@ -27,7 +27,7 @@ additive and revertible.
 | D1 | `CrawlSession` = validated run description consumed by `Engine`; `Engine::run` stays the executor | (B) session replaces `Engine::run` as public entry; (C) `domain::CrawlSessionPort` | B is the destination but touches MCP/TUI/benchmark/behavioral tests at once; C inverts a port with one implementation and zero second-impl demand — the same shape ADR-0014 rejected for SQLite. Note `Engine::new` is already `pub(crate)` (engine.rs:164): outside the crate a crawl is reachable *only* through the three free functions, so adding one validated sibling is the cheap seam and removing two of them is the later consolidation | [P1 **FIRMADO** = A] B is the declared destination, C rejected |
 | D2 | Name is `CrawlSession`, never `Session` | `Session`, `RunSession`, `CrawlRun` | `SessionPort`/`SessionId` (`domain/session_port.rs`) already mean HTTP cookie + session-health pool; a bare `Session` would be a semantic collision inside the same module tree | [DECIDED] |
 | D3 | Three sub-policies split out of `EngineOptions`: `PersistencePolicy`, `TransportPolicy`, `CrawlPorts` | keep one 14-field struct | the 14 fields mix run policy / transport policy / injected seams; that mix is why `--js-strategy` (#1279) and `ignore_robots` (#1229) were each droppable at one call site | [DECIDED] |
-| D4 | `PersistenceMode` (domain, ADR-0014) is the only persistence input to a session | keep `checkpoint_path` + `checkpoint_interval` settable independently | two independent setters for one decision is the F-01/#1214 bug class; the resolver is already pure and total | [DECIDED] |
+| D4 | `PersistenceMode` (domain) is the only persistence input to a session | keep `checkpoint_path` + `checkpoint_interval` settable independently | two independent setters for one decision is the F-01/#1214 bug class; the resolver is already pure and total | [DECIDED] |
 | D5 | Session holds `CorrelationId` + a read-only `run_label` for logs; nothing new is persisted | add `run_id` to `CrawlCheckpoint` (schema v3) | AGENTS.md forbids persisting/ joining `trace_id` across runs; v3 breaks `accept_version`, discards every existing checkpoint, and expands a matrix contract for no named consumer | [P3 **FIRMADO** = no schema change; `run_label` logs/traces only] |
 | D6 | `CrawlTaskCtx` is *derived* by the session (`task_ctx()`), constructed once per run | keep building it inside `Engine::build_task_ctx` | `build_task_ctx` today rebuilds the four `Production*` wrappers and re-calls `build_static_fetcher()` / `build_link_extractor()` per run; the wrapper set is a run fact, not an execution fact | [DECIDED] |
 | D7 | `finish(self)` (consuming) owns the delete-vs-save checkpoint decision; `Drop` does no IO | keep it in `Engine::run` + `Engine::shutdown`; or do it in `Drop` | `Drop` IO is unfalsifiable and untraceable; consuming `finish` makes "run ended without a verdict" a compile-level smell (`#[must_use]` on the session) | [DECIDED] |
@@ -181,7 +181,7 @@ change (closed contract, `261bdb66-…`).
 | `application/crawler/crawl_task_ctx.rs` | Modify | add constructor from session; field set unchanged |
 | `domain/error/crawl_error.rs` + `cli/error.rs` + matrix doc | Modify | new variant wiring |
 | `application/container.rs` | Modify (minor) | expose port bundle builder if a helper is cleaner than per-caller assembly |
-| `docs/architecture/p62-crawlsession-rc2/*`, `docs/adr/0017-*.md` | Create | this artifact set (`openspec/` is scratch — see README) |
+| `docs/architecture/p62-crawlsession-rc2/*` | Create | this artifact set (`openspec/` is scratch — see README) |
 
 ## Migration / Rollout
 
@@ -224,7 +224,7 @@ harden or reinterpret it. Any hardening is a separate change with its own matrix
 
 - [x] **P1 = (a)** `CrawlSession` is the seam consumed by `Engine`; `Engine::run`
       stays the entry point. **(b)** — session as the public owner — is the declared
-      destination in ADR-0017. **(c)** domain port rejected.
+      destination in §Decisions. **(c)** domain port rejected.
 - [x] **P2 =** seam now, MCP run-parity in slice 3, with its own delta spec and
       snapshots, tracked as a mandatory follow-up (it does not fall out of the plan).
 - [x] **P3 =** no persisted format changes. `CrawlCheckpoint` stays v2,
@@ -232,7 +232,7 @@ harden or reinterpret it. Any hardening is a separate change with its own matrix
       exists in logs and traces only.
 - [x] **P4 = (a)** everything `pub(crate)` in slice 1 → PR labeled `refactor`, no
       `type:breaking-change`.
-- [x] **P5 =** `docs/architecture/p62-crawlsession-rc2/` + `docs/adr/0017-*.md` is the
+- [x] **P5 =** `docs/architecture/p62-crawlsession-rc2/` is the
       single canonical home; `openspec/` stays ignored scratch.
 
 The four signatures unblock slices 2–4 scope-wise; they authorize no delivery. Nothing

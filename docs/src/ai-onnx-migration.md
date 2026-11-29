@@ -1,9 +1,7 @@
 # Migration from local ONNX
 
-Local ONNX **no longer exists** in the product (ADR-0004, step 6). This page says **what
-changed, who it affected and what to do now**, in step order. The decision and its sequence
-are in
-[ADR 0004](https://github.com/XaviCodeDev1000/webfang/blob/main/docs/adr/0004-onnx-local-removal.md).
+Local ONNX **no longer exists** in the product: it was removed in `v3.0.0`. This page says <!-- version-stale:allow -->
+**what changed, who it affected and what to do now**, in step order.
 
 ## What changed and when
 
@@ -11,7 +9,7 @@ are in
 | :--- | :--- |
 | Notice (2 minors before the cut) | It was **announced**. Nothing was deleted: the shims kept working and `--clean-ai` kept using local ONNX |
 | Migration window | `--embedding-provider` resolved the vault search slot while ONNX was still alive |
-| Cut (step 6 of ADR-0004) | Local ONNX, the `webfang_ai` crate and the `ai` feature **were removed**. This is the current state |
+| Cut (`v3.0.0`) | Local ONNX, the `webfang_ai` crate and the `ai` feature **were removed**. This is the current state | <!-- version-stale:allow -->
 | Shim removal | The migration shims **were removed**: they no longer parse. A retired flag answers with the standard clap error (`unexpected argument`, exit 64) |
 
 `cargo build --features ai` now fails at feature resolution: the feature is gone and leaves
@@ -96,5 +94,4 @@ tag `onnx-tree/pre-step5` (commit `38ab6a31`). Recovering that tree is the only 
 to the original ONNX; from there, a revival requires a new ADR — it is not a rollback and is
 not implemented on the current line.
 
-References: [CLI reference](cli-reference.md) ·
-[ADR 0004](https://github.com/XaviCodeDev1000/webfang/blob/main/docs/adr/0004-onnx-local-removal.md)
+References: [CLI reference](cli-reference.md)
