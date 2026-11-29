@@ -358,6 +358,50 @@ async fn issue_3137_different_ports_do_not_share_the_robots_cache() {
     );
 }
 
+/// SHAPE (b), D4 (#3137): a 200 with an EMPTY body is a DEFINITIVE answer —
+/// "no rules" means allow — and must never be swept into the fail-closed
+/// `Unreachable` verdict. The body read now splits three ways: truncation
+/// parses the prefix, a read ERROR is transient, and an empty read is neither
+/// — it is a successfully fetched, empty ruleset. Pinned so the failure split
+/// cannot swallow the empty case into fail-closed and break every origin that
+/// serves a zero-byte robots.txt.
+#[cfg_attr(miri, ignore)] // real network stack via wreq — unsupported by Miri
+#[tokio::test]
+async fn issue_3137_empty_robots_body_is_permissive_not_unreachable() {
+    let server = MockServer::start().await;
+    mount_robots(&server, 200, "").await;
+
+    let (_guard, fetcher) = fetcher_for_server();
+    let base = server.uri();
+    let domain = format!("127.0.0.1:{}", server.address().port());
+
+    let decision = fetcher.is_allowed(&format!("{base}/page"), &domain).await;
+    assert!(
+        decision.allows(),
+        "an empty 200 robots.txt carries no rules, so it must ALLOW — a denial \
+         here means the empty body was classified as transient and failed closed, \
+         got: {decision:?}"
+    );
+
+    // Empty rules are a successful fetch, so they are cached like real rules.
+    for page in 0..5 {
+        assert!(
+            fetcher
+                .is_allowed(&format!("{base}/page/{page}"), &domain)
+                .await
+                .allows(),
+            "every URL stays allowed under an empty ruleset"
+        );
+    }
+
+    assert_eq!(
+        count_robots_requests(&server).await,
+        1,
+        "an empty 200 is a SUCCESSFUL fetch cached as empty rules — a count above \
+         1 means the empty body was retried as a transient failure"
+    );
+}
+
 /// RED (D4): on the scrape path, an unreachable robots.txt must surface as an
 /// ERROR (its own cause, transient class), never as a silent allow. Today
 /// `enforce_robots_policy` sees `Allowed` and returns `Ok(())`.
