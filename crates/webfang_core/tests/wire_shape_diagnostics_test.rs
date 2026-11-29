@@ -23,135 +23,178 @@
 //! No test performs a network hop: every fixture points at the SSRF-blocked
 //! literal `10.0.0.1`, which `doctor` refuses locally with exit 70, so its
 //! whole output is deterministic.
+//!
+//! The two pre-slice captures live in `fixtures/pre_slice_output/` and are
+//! compiled in with `include_str!`: they are captured OUTPUT (data), not code,
+//! so keeping them next to the other fixtures is what they are — and it keeps
+//! two printouts of the same provider block out of the duplication metric.
 
 #[path = "common/mod.rs"]
 mod common;
 
-use std::path::{Path, PathBuf};
-use std::process::Output;
+use std::{
+    path::{Path, PathBuf},
+    process::Output,
+};
 use tempfile::TempDir;
 
 use common::cli_harness::{cmd, redact_nondeterministic};
 use insta::assert_snapshot;
 
-/// The first differential fixture: one embedding provider, no `completion`
-/// slot, no wire selector (S4 proof A).
-///
-/// `show` had nothing to add to this config before the slice and must still add
-/// nothing: full byte equality against the pre-slice capture.
-const NO_COMPLETION_PROVIDER_TOML: &str = r#"[[providers]]
-id = "known"
-display_name = "Known"
-kind = "open_ai_compatible"
-base_url = "https://10.0.0.1/v1"
-auth = { source = "none" }
-capabilities = ["embedding"]
-model = "nomic-embed-text"
-"#;
+// ============================================================================
+// Fixtures — built, never pasted: one provider record, five configs
+// ============================================================================
 
-/// The second differential fixture: the same provider plus a `completion`
-/// provider that declares none of the five selectors (S4 proof B).
-///
-/// Here the slice legitimately adds ONE block (S1). The proof is structural:
-/// remove that block and the remainder must equal the pre-slice bytes, and no
-/// wire-shape line may appear for a provider that declares nothing.
-const NO_WIRE_FIELDS_TOML: &str = r#"[[providers]]
-id = "known"
-display_name = "Known"
-kind = "open_ai_compatible"
-base_url = "https://10.0.0.1/v1"
-auth = { source = "none" }
-capabilities = ["embedding"]
-model = "nomic-embed-text"
+/// The one base URL every fixture uses. `10.0.0.1` is a private literal, so the
+/// SSRF guard refuses it locally: `doctor` answers without a socket and its
+/// whole output stays deterministic.
+const UNREACHABLE_BASE_URL: &str = "https://10.0.0.1/v1";
 
-[[providers]]
-id = "chat"
-display_name = "Chat"
-kind = "open_ai_compatible"
-base_url = "https://10.0.0.1/v1"
-auth = { source = "none" }
-capabilities = ["completion"]
-model = "gpt-test"
-"#;
+/// One `[[providers]]` record, with `extra` appended as further keys.
+fn provider_toml(
+    id: &str,
+    display_name: &str,
+    capabilities: &[&str],
+    model: &str,
+    extra: &str,
+) -> String {
+    let caps = capabilities
+        .iter()
+        .map(|capability| format!("\"{capability}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "[[providers]]\nid = \"{id}\"\ndisplay_name = \"{display_name}\"\n\
+         kind = \"open_ai_compatible\"\nbase_url = \"{UNREACHABLE_BASE_URL}\"\n\
+         auth = {{ source = \"none\" }}\ncapabilities = [{caps}]\nmodel = \"{model}\"\n\
+         {extra}\n"
+    )
+}
+
+/// The differential fixtures' embedding provider: no selector declared.
+fn known_embeddings() -> String {
+    provider_toml("known", "Known", &["embedding"], "nomic-embed-text", "")
+}
+
+/// The completion provider the differential fixtures add.
+fn chat_completions(extra: &str) -> String {
+    provider_toml("chat", "Chat", &["completion"], "gpt-test", extra)
+}
+
+/// S4 proof A fixture: one embedding provider, no `completion` slot, no
+/// selector. `show` had nothing to add to this config before the slice and
+/// must still add nothing — full byte equality against the pre-slice capture.
+fn config_without_completion() -> String {
+    known_embeddings()
+}
+
+/// S4 proof B fixture: the same provider plus a `completion` provider that
+/// declares none of the five selectors.
+fn config_without_selectors() -> String {
+    format!("{}\n{}", known_embeddings(), chat_completions(""))
+}
 
 /// Every selector at a non-default value, split across the two slots the run
 /// uses: the embedding provider owns the embedding-side selectors, the
 /// completion provider owns the completion-side ones.
-const WIRE_CONFIGURED_TOML: &str = r#"[[providers]]
-id = "embed"
-display_name = "Embed"
-kind = "open_ai_compatible"
-base_url = "https://10.0.0.1/v1"
-auth = { source = "none" }
-capabilities = ["embedding"]
-model = "nomic-embed-text"
-extra_body = { dimensions = 512, input_type = "passage", truncate = "END" }
-query_extra_body = { input_type = "query" }
-send_encoding_format = true
-
-[[providers]]
-id = "chat"
-display_name = "Chat"
-kind = "open_ai_compatible"
-base_url = "https://10.0.0.1/v1"
-auth = { source = "none" }
-capabilities = ["completion"]
-model = "gpt-test"
-response_format_mode = "none"
-max_tokens_parameter = "max_completion_tokens"
-"#;
+fn config_with_every_selector() -> String {
+    let embed = provider_toml(
+        "embed",
+        "Embed",
+        &["embedding"],
+        "nomic-embed-text",
+        "extra_body = { dimensions = 512, input_type = \"passage\", truncate = \"END\" }\n\
+         query_extra_body = { input_type = \"query\" }\nsend_encoding_format = true",
+    );
+    let chat = chat_completions(
+        "response_format_mode = \"none\"\n\
+         max_tokens_parameter = \"max_completion_tokens\"",
+    );
+    format!("{embed}\n{chat}")
+}
 
 /// Exactly ONE selector written; the other four must still be named with the
 /// value the run will apply, never with the file text (S1).
-const ONE_SELECTOR_TOML: &str = r#"[[providers]]
-id = "chat"
-display_name = "Chat"
-kind = "open_ai_compatible"
-base_url = "https://10.0.0.1/v1"
-auth = { source = "none" }
-capabilities = ["completion"]
-model = "gpt-test"
-response_format_mode = "none"
-"#;
+fn config_with_one_selector() -> String {
+    chat_completions("response_format_mode = \"none\"")
+}
 
 /// An `extra_body` whose credential-shaped key must report presence only (S3).
 /// `sk-t17b-do-not-print` is the leak marker.
-const CREDENTIAL_EXTRA_BODY_TOML: &str = r#"[[providers]]
-id = "embed"
-display_name = "Embed"
-kind = "open_ai_compatible"
-base_url = "https://10.0.0.1/v1"
-auth = { source = "none" }
-capabilities = ["embedding"]
-model = "nomic-embed-text"
-extra_body = { api_key = "sk-t17b-do-not-print", dimensions = 512 }
-"#;
-
-/// Temp dir + `config.toml` seeded with `contents`. Returned so the dir
-/// outlives the assertions.
-fn seeded_config(contents: &str) -> (TempDir, PathBuf) {
-    let dir = TempDir::new().expect("temp dir");
-    let config = dir.path().join("config.toml");
-    std::fs::write(&config, contents).expect("write config");
-    (dir, config)
+fn config_with_a_credential_in_the_body() -> String {
+    provider_toml(
+        "embed",
+        "Embed",
+        &["embedding"],
+        "nomic-embed-text",
+        "extra_body = { api_key = \"sk-t17b-do-not-print\", dimensions = 512 }",
+    )
 }
 
-/// Run the real `webfang` binary with `args` under `WEBFANG_CONFIG=config`.
-fn run(args: &[&str], config: &Path) -> Output {
-    cmd()
-        .args(args)
-        .env("WEBFANG_CONFIG", config)
-        .output()
-        .expect("run binary")
+// ============================================================================
+// Harness — a seeded config and the two diagnostics that read it
+// ============================================================================
+
+/// One finished diagnostic run: the bytes it printed, and how it exited.
+struct Rendered(Output);
+
+impl Rendered {
+    fn stdout(&self) -> String {
+        String::from_utf8_lossy(&self.0.stdout).into_owned()
+    }
+
+    fn stderr(&self) -> String {
+        String::from_utf8_lossy(&self.0.stderr).into_owned()
+    }
+
+    fn code(&self) -> Option<i32> {
+        self.0.status.code()
+    }
 }
 
-fn stdout_of(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).into_owned()
+/// A config file on disk plus the two commands under test.
+struct Fixture {
+    dir: TempDir,
+    config: PathBuf,
 }
 
-fn stderr_of(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
+impl Fixture {
+    /// Write `config_toml` into a fresh temp dir (`WEBFANG_CONFIG` target).
+    fn seeded(config_toml: &str) -> Self {
+        let dir = TempDir::new().expect("temp dir");
+        let config = dir.path().join("config.toml");
+        std::fs::write(&config, config_toml).expect("write config");
+        Self { dir, config }
+    }
+
+    /// `webfang show` against this fixture.
+    fn show(&self) -> Rendered {
+        self.subcommand("show")
+    }
+
+    /// `webfang doctor` against this fixture.
+    fn doctor(&self) -> Rendered {
+        self.subcommand("doctor")
+    }
+
+    fn subcommand(&self, name: &str) -> Rendered {
+        let output = cmd()
+            .arg(name)
+            .env("WEBFANG_CONFIG", &self.config)
+            .output()
+            .expect("run binary");
+        Rendered(output)
+    }
+
+    /// The fixture directory, for snapshot redaction.
+    fn dir(&self) -> &Path {
+        self.dir.path()
+    }
 }
+
+// ============================================================================
+// Section slicing — one assertion shape per question
+// ============================================================================
 
 /// The wire-shape block: the shared heading plus every following
 /// two-space-indented line.
@@ -169,126 +212,6 @@ fn wire_shape_block(stdout: &str) -> &str {
     }
     &rest[..end]
 }
-
-// ============================================================================
-// S4 — the pre-slice bytes, captured from the binary at a68700c4
-//
-// Captured TWICE: once with the embedding provider alone and once with a
-// completion provider alongside it. The two captures were byte-identical,
-// which is itself the fact the amendment is built on — the pre-slice `show`
-// did not look at the completion slot at all, so the block it now prints is
-// the only line this slice can add.
-// ============================================================================
-
-const PRE_SLICE_SHOW_STDOUT: &str = r#"
-=== show: effective embeddings provider ===
-
-Proxy: not used — the HTTP_PROXY/HTTPS_PROXY/ALL_PROXY environment is ignored by design;
-  egress is direct and the SSRF guard always resolves the real destination (#2500).
-(origin: config default — first provider with the 'embedding' capability)
-Configured provider:
-  id: known
-  display_name: Known
-  kind: OpenAiCompatible
-  base_url: https://10.0.0.1/v1
-  capabilities: ["Embedding"]
-  model: nomic-embed-text (declared in the config)
-  allow_loopback: false (provider network policy: loopback blocked by default)
-  network_policy: restricted (public endpoints only, with SSRF guard)
-  auth: none
-  declared dim: not declared in the config — the endpoint fixes it on each request
-
-=== show: effective budget ===
-
-max_chars: 98304
-  origin: profile (default granite-97m, derived from context x chars_per_token)
-threshold: 0.3
-  origin: spec default
-
-=== show: historical model-profile metadata (ADR-0004 step 4) ===
-
-These profiles are not the identity of the run: no endpoint is dialed from them.
-The default profile's character budget now governs the cleaner and the completion guard.
-profile: granite-97m (repo-verified)
-  citation: docs/adr/README.md § "Granite embedding profile dimensions"; tag `onnx-tree/pre-step5` (commit 38ab6a31): AiModel::embedding_dim (384/768), AiModel::output_dim (384); crates/webfang_core/src/domain/options_spec/ai.rs:158 (DEFAULT_MAX_CHARS = 32_768 * 3); crates/webfang_core/src/domain/options_spec/ai.rs:148 (DEFAULT_CHARS_PER_TOKEN)
-  schema_version: 1
-  dim (native): 384
-  output_dim (effective in vault): 384
-  context: 32768 tokens
-  chars_per_token: 3
-  derived budget (context × chars_per_token): 98304 characters
-profile: granite-311m (repo-verified)
-  citation: docs/adr/README.md § "Granite embedding profile dimensions"; tag `onnx-tree/pre-step5` (commit 38ab6a31): AiModel::embedding_dim (384/768), AiModel::output_dim (384); crates/webfang_core/src/domain/options_spec/ai.rs:158 (DEFAULT_MAX_CHARS = 32_768 * 3); crates/webfang_core/src/domain/options_spec/ai.rs:148 (DEFAULT_CHARS_PER_TOKEN)
-  schema_version: 1
-  dim (native): 768
-  output_dim (effective in vault): 384
-  context: 32768 tokens
-  chars_per_token: 3
-  derived budget (context × chars_per_token): 98304 characters
-Note: the character budget above is the one the cleaner enforces when no
---max-chars was chosen; the vault dimension is a separate concern.
-
-Notes:
-  - The historical metadata section is all that remains of the model
-    profiles: no run consumes them (ADR-0004 step 6 retired the local runtime).
-  - No value comes from models.dev: the numbers come from the repo (profile.citation).
-"#;
-
-const PRE_SLICE_DOCTOR_STDOUT: &str = r#"
-=== doctor: embeddings path ===
-
-Proxy: not used — the HTTP_PROXY/HTTPS_PROXY/ALL_PROXY environment is ignored by design;
-  egress is direct and the SSRF guard always resolves the real destination (#2500).
-
-(origin: config default — first provider with the 'embedding' capability)
-Configured provider:
-  id: known
-  display_name: Known
-  kind: OpenAiCompatible
-  base_url: https://10.0.0.1/v1
-  capabilities: ["Embedding"]
-  model: nomic-embed-text (declared in the config)
-  allow_loopback: false (provider network policy: loopback blocked by default)
-  network_policy: restricted (public endpoints only, with SSRF guard)
-  auth: none
-  declared dim: not declared in the config — the endpoint fixes it on each request
-
-Cleaner budget:
-  --max-chars (or WEBFANG_MAX_CHARS): 98304 (profile (default granite-97m))
-  relevance threshold: 0.3 (spec default)
-
-
-Historical model-profile metadata (ADR-0004 step 4):
-
-These profiles are not the identity of the run: no endpoint is dialed from them.
-The default profile's character budget now governs the cleaner and the completion guard.
-profile: granite-97m (repo-verified)
-  citation: docs/adr/README.md § "Granite embedding profile dimensions"; tag `onnx-tree/pre-step5` (commit 38ab6a31): AiModel::embedding_dim (384/768), AiModel::output_dim (384); crates/webfang_core/src/domain/options_spec/ai.rs:158 (DEFAULT_MAX_CHARS = 32_768 * 3); crates/webfang_core/src/domain/options_spec/ai.rs:148 (DEFAULT_CHARS_PER_TOKEN)
-  schema_version: 1
-  dim (native): 384
-  output_dim (effective in vault): 384
-  context: 32768 tokens
-  chars_per_token: 3
-  derived budget (context × chars_per_token): 98304 characters
-profile: granite-311m (repo-verified)
-  citation: docs/adr/README.md § "Granite embedding profile dimensions"; tag `onnx-tree/pre-step5` (commit 38ab6a31): AiModel::embedding_dim (384/768), AiModel::output_dim (384); crates/webfang_core/src/domain/options_spec/ai.rs:158 (DEFAULT_MAX_CHARS = 32_768 * 3); crates/webfang_core/src/domain/options_spec/ai.rs:148 (DEFAULT_CHARS_PER_TOKEN)
-  schema_version: 1
-  dim (native): 768
-  output_dim (effective in vault): 384
-  context: 32768 tokens
-  chars_per_token: 3
-  derived budget (context × chars_per_token): 98304 characters
-Note: the character budget above is the one the cleaner enforces when no
---max-chars was chosen; the vault dimension is a separate concern.
-Credential: none (anonymous endpoint by design)
-Connection: refused by the SSRF guard — forbidden internal host '10.0.0.1'
-"#;
-
-const PRE_SLICE_DOCTOR_STDERR: &str = r#"Error: the embeddings provider 'known' was refused by the SSRF guard: host '10.0.0.1' is a forbidden internal address
-"#;
-// ============================================================================
-// S1 — `show` names the completion provider and its wire shape
-// ============================================================================
 
 /// The wire-shape block that follows `heading` in `stdout`.
 ///
@@ -344,14 +267,65 @@ fn doctor_added_section(stdout: &str) -> String {
     stdout[start..end].to_string()
 }
 
+/// Remove the ONE block this slice adds to `show`, leaving every pre-slice line
+/// in place and in order.
+///
+/// The block runs from its own heading to the (pre-slice) budget heading, so
+/// removing that span is the exact statement "the block is the only addition".
+fn without_completion_block(stdout: &str) -> String {
+    let block_start = stdout
+        .find("\n=== show: completion provider ===\n")
+        .unwrap_or_else(|| panic!("show rendered no completion block:\n{stdout}"));
+    let budget = stdout
+        .find("\n=== show: effective budget ===\n")
+        .unwrap_or_else(|| panic!("show rendered no budget section:\n{stdout}"));
+    assert!(
+        block_start < budget,
+        "the completion block must precede the budget section:\n{stdout}"
+    );
+    format!("{}{}", &stdout[..block_start], &stdout[budget..])
+}
+
+/// The completion block alone: from its heading to the budget section.
+fn completion_block(stdout: &str) -> String {
+    let start = stdout
+        .find("=== show: completion provider ===")
+        .unwrap_or_else(|| panic!("show rendered no completion block:\n{stdout}"));
+    let end = stdout
+        .find("=== show: effective budget ===")
+        .unwrap_or_else(|| panic!("show rendered no budget section:\n{stdout}"));
+    stdout[start..end].to_string()
+}
+
+// ============================================================================
+// S4 — the pre-slice bytes, captured from the binary at a68700c4
+//
+// Captured TWICE: once with the embedding provider alone and once with a
+// completion provider alongside it. The two captures were byte-identical,
+// which is itself the fact the amendment is built on — the pre-slice `show`
+// did not look at the completion slot at all, so the block it now prints is
+// the only line this slice can add.
+// ============================================================================
+
+const PRE_SLICE_SHOW_STDOUT: &str = include_str!("fixtures/pre_slice_output/show_stdout.txt");
+
+const PRE_SLICE_DOCTOR_STDOUT: &str = include_str!("fixtures/pre_slice_output/doctor_stdout.txt");
+
+const PRE_SLICE_DOCTOR_STDERR: &str = r#"Error: the embeddings provider 'known' was refused by the SSRF guard: host '10.0.0.1' is a forbidden internal address
+"#;
+
+// ============================================================================
+// S1 — `show` names the completion provider and its wire shape
+// ============================================================================
+
 #[test]
 fn show_names_the_completion_provider_and_both_wire_shapes() {
-    let (dir, config) = seeded_config(WIRE_CONFIGURED_TOML);
+    let fixture = Fixture::seeded(&config_with_every_selector());
 
-    let output = run(&["show"], &config);
-    let stdout = stdout_of(&output);
+    let output = fixture.show();
+    let stdout = output.stdout();
 
-    assert_eq!(output.status.code(), Some(0), "show stdout:\n{stdout}");
+    assert_eq!(output.code(), Some(0), "show stdout:\n{stdout}");
     assert!(
         stdout.contains("=== show: completion provider ==="),
         "show must title the completion-provider section, got:\n{stdout}"
@@ -368,7 +342,7 @@ fn show_names_the_completion_provider_and_both_wire_shapes() {
 
     assert_snapshot!(
         "show_wire_shape",
-        redact_nondeterministic(dir.path(), &show_added_sections(&stdout))
+        redact_nondeterministic(fixture.dir(), &show_added_sections(&stdout))
     );
 }
 
@@ -376,9 +350,9 @@ fn show_names_the_completion_provider_and_both_wire_shapes() {
 /// the block is reached through the same renderer as the embedding one.
 #[test]
 fn the_completion_block_reports_the_completion_side_values() {
-    let (_dir, config) = seeded_config(WIRE_CONFIGURED_TOML);
+    let fixture = Fixture::seeded(&config_with_every_selector());
 
-    let stdout = stdout_of(&run(&["show"], &config));
+    let stdout = fixture.show().stdout();
     let completion = stdout
         .split("=== show: completion provider ===")
         .nth(1)
@@ -408,14 +382,14 @@ fn the_completion_block_reports_the_completion_side_values() {
 
 #[test]
 fn show_and_doctor_render_the_same_wire_values() {
-    let (dir, config) = seeded_config(WIRE_CONFIGURED_TOML);
+    let fixture = Fixture::seeded(&config_with_every_selector());
 
-    let show = stdout_of(&run(&["show"], &config));
-    let doctor_output = run(&["doctor"], &config);
-    let doctor = stdout_of(&doctor_output);
+    let show = fixture.show().stdout();
+    let doctor_output = fixture.doctor();
+    let doctor = doctor_output.stdout();
 
     assert_eq!(
-        doctor_output.status.code(),
+        doctor_output.code(),
         Some(70),
         "the SSRF-blocked fixture must be refused locally, stdout:\n{doctor}"
     );
@@ -441,7 +415,7 @@ fn show_and_doctor_render_the_same_wire_values() {
 
     assert_snapshot!(
         "doctor_wire_shape",
-        redact_nondeterministic(dir.path(), &doctor_added_section(&doctor))
+        redact_nondeterministic(fixture.dir(), &doctor_added_section(&doctor))
     );
 }
 
@@ -449,9 +423,9 @@ fn show_and_doctor_render_the_same_wire_values() {
 /// run will apply: the section shows the EFFECTIVE value, never the file text.
 #[test]
 fn every_selector_is_named_even_when_only_one_was_written() {
-    let (_dir, config) = seeded_config(ONE_SELECTOR_TOML);
+    let fixture = Fixture::seeded(&config_with_one_selector());
 
-    let stdout = stdout_of(&run(&["show"], &config));
+    let stdout = fixture.show().stdout();
     let block = wire_shape_block(&stdout);
 
     assert!(
@@ -485,9 +459,9 @@ fn every_selector_is_named_even_when_only_one_was_written() {
 /// that is the whole point of reporting the effective body.
 #[test]
 fn a_credential_shaped_extra_body_value_is_reported_as_presence_only() {
-    let (_dir, config) = seeded_config(CREDENTIAL_EXTRA_BODY_TOML);
+    let fixture = Fixture::seeded(&config_with_a_credential_in_the_body());
 
-    let stdout = stdout_of(&run(&["show"], &config));
+    let stdout = fixture.show().stdout();
 
     assert!(
         !stdout.contains("sk-t17b-do-not-print"),
@@ -507,51 +481,17 @@ fn a_credential_shaped_extra_body_value_is_reported_as_presence_only() {
 // S4 (amended) — two proofs: every pre-slice line survives, one block is added
 // ============================================================================
 
-/// Remove the ONE block this slice adds to `show`, leaving every pre-slice line
-/// in place and in order.
-///
-/// The block runs from its own heading to the (pre-slice) budget heading, so
-/// removing that span is the exact statement "the block is the only addition".
-fn without_completion_block(stdout: &str) -> String {
-    let block_start = stdout
-        .find("\n=== show: completion provider ===\n")
-        .unwrap_or_else(|| panic!("show rendered no completion block:\n{stdout}"));
-    let budget = stdout
-        .find("\n=== show: effective budget ===\n")
-        .unwrap_or_else(|| panic!("show rendered no budget section:\n{stdout}"));
-    assert!(
-        block_start < budget,
-        "the completion block must precede the budget section:\n{stdout}"
-    );
-    format!("{}{}", &stdout[..block_start], &stdout[budget..])
-}
-
-/// The completion block alone: from its heading to the budget section.
-fn completion_block(stdout: &str) -> String {
-    let start = stdout
-        .find("=== show: completion provider ===")
-        .unwrap_or_else(|| panic!("show rendered no completion block:\n{stdout}"));
-    let end = stdout
-        .find("=== show: effective budget ===")
-        .unwrap_or_else(|| panic!("show rendered no budget section:\n{stdout}"));
-    stdout[start..end].to_string()
-}
-
-// ============================================================================
-// S4 — a provider with no wire fields is byte-identical to the pre-slice run
-// ============================================================================
-
 /// S4 proof A — no `completion` slot: byte-for-byte, nothing changed.
 #[test]
 fn no_completion_provider_keeps_the_pre_slice_show_bytes() {
-    let (_dir, config) = seeded_config(NO_COMPLETION_PROVIDER_TOML);
+    let fixture = Fixture::seeded(&config_without_completion());
 
-    let output = run(&["show"], &config);
-    let stdout = stdout_of(&output);
+    let output = fixture.show();
+    let stdout = output.stdout();
 
-    assert_eq!(output.status.code(), Some(0), "show must succeed");
+    assert_eq!(output.code(), Some(0), "show must succeed");
     assert_eq!(
-        stderr_of(&output),
+        output.stderr(),
         "",
         "the differential fixture must not warn on stderr"
     );
@@ -569,12 +509,12 @@ fn no_completion_provider_keeps_the_pre_slice_show_bytes() {
 /// only addition, and every pre-slice line survives in place.
 #[test]
 fn a_completion_provider_without_selectors_adds_only_its_block() {
-    let (_dir, config) = seeded_config(NO_WIRE_FIELDS_TOML);
+    let fixture = Fixture::seeded(&config_without_selectors());
 
-    let output = run(&["show"], &config);
-    let stdout = stdout_of(&output);
+    let output = fixture.show();
+    let stdout = output.stdout();
 
-    assert_eq!(output.status.code(), Some(0), "show must succeed");
+    assert_eq!(output.code(), Some(0), "show must succeed");
     assert_eq!(
         stdout.matches("Wire shape — ").count(),
         0,
@@ -598,9 +538,9 @@ fn a_completion_provider_without_selectors_adds_only_its_block() {
 /// own snapshot — the reviewable record of what an archetypal config gains.
 #[test]
 fn show_prints_the_completion_block_even_without_selectors() {
-    let (dir, config) = seeded_config(NO_WIRE_FIELDS_TOML);
+    let fixture = Fixture::seeded(&config_without_selectors());
 
-    let stdout = stdout_of(&run(&["show"], &config));
+    let stdout = fixture.show().stdout();
 
     assert!(
         stdout.contains("=== show: completion provider ==="),
@@ -609,30 +549,30 @@ fn show_prints_the_completion_block_even_without_selectors() {
     );
     assert_snapshot!(
         "show_completion_block_without_selectors",
-        redact_nondeterministic(dir.path(), &completion_block(&stdout))
+        redact_nondeterministic(fixture.dir(), &completion_block(&stdout))
     );
 }
 
 /// S4 proof A for `doctor` — no `completion` slot: byte-for-byte unchanged.
 #[test]
 fn a_provider_with_no_wire_fields_keeps_the_pre_slice_doctor_bytes() {
-    let (_dir, config) = seeded_config(NO_COMPLETION_PROVIDER_TOML);
+    let fixture = Fixture::seeded(&config_without_completion());
 
-    let output = run(&["doctor"], &config);
+    let output = fixture.doctor();
 
     assert_eq!(
-        output.status.code(),
+        output.code(),
         Some(70),
         "the SSRF-blocked fixture is refused locally, stderr:\n{}",
-        stderr_of(&output)
+        output.stderr()
     );
     assert_eq!(
-        stderr_of(&output),
+        output.stderr(),
         PRE_SLICE_DOCTOR_STDERR,
         "doctor's error text must not change for a provider with no wire fields"
     );
     assert_eq!(
-        stdout_of(&output),
+        output.stdout(),
         PRE_SLICE_DOCTOR_STDOUT,
         "a provider that declares none of the five selectors must render the \
          pre-slice bytes exactly (S4): the diagnostics are additive"
@@ -643,13 +583,13 @@ fn a_provider_with_no_wire_fields_keeps_the_pre_slice_doctor_bytes() {
 /// section is the only addition, and it gains no wire-shape line.
 #[test]
 fn a_completion_provider_adds_only_its_section_to_doctor() {
-    let (_dir, config) = seeded_config(NO_WIRE_FIELDS_TOML);
+    let fixture = Fixture::seeded(&config_without_selectors());
 
-    let output = run(&["doctor"], &config);
-    let stdout = stdout_of(&output);
+    let output = fixture.doctor();
+    let stdout = output.stdout();
 
     assert_eq!(
-        output.status.code(),
+        output.code(),
         Some(70),
         "the SSRF-blocked fixture is refused locally, stdout:\n{stdout}"
     );
@@ -677,9 +617,9 @@ fn a_completion_provider_adds_only_its_section_to_doctor() {
 /// declares one no longer gets silence about it.
 #[test]
 fn doctor_names_the_completion_provider_in_its_own_idiom() {
-    let (dir, config) = seeded_config(NO_WIRE_FIELDS_TOML);
+    let fixture = Fixture::seeded(&config_without_selectors());
 
-    let stdout = stdout_of(&run(&["doctor"], &config));
+    let stdout = fixture.doctor().stdout();
 
     assert!(
         stdout.contains("=== doctor: completion provider ==="),
@@ -695,7 +635,7 @@ fn doctor_names_the_completion_provider_in_its_own_idiom() {
     );
     assert_snapshot!(
         "doctor_completion_block",
-        redact_nondeterministic(dir.path(), doctor_completion_section(&stdout))
+        redact_nondeterministic(fixture.dir(), doctor_completion_section(&stdout))
     );
 }
 
@@ -703,10 +643,10 @@ fn doctor_names_the_completion_provider_in_its_own_idiom() {
 /// selectors, the same values, rendered by the same code.
 #[test]
 fn doctor_and_show_agree_on_the_completion_wire_shape() {
-    let (_dir, config) = seeded_config(WIRE_CONFIGURED_TOML);
+    let fixture = Fixture::seeded(&config_with_every_selector());
 
-    let show = stdout_of(&run(&["show"], &config));
-    let doctor = stdout_of(&run(&["doctor"], &config));
+    let show = fixture.show().stdout();
+    let doctor = fixture.doctor().stdout();
 
     let from_show = wire_shape_block_after(&show, "=== show: completion provider ===");
     let from_doctor = wire_shape_block_after(&doctor, "=== doctor: completion provider ===");
