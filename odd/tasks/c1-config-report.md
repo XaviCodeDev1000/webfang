@@ -105,3 +105,15 @@ Quotes from the approved issue (verbatim fragments):
   `btls-sys` BoringSSL objects while linking the `webfang` binary. Cache artefact, not this
   slice; the same target compiled the binary green at `3ab24a31` (L4). Remedy: drop the
   `btls-sys` build output for this tree and relink before recording the gate.
+- L9 (native review, lineage `review-331c5b67288ec424`): assess → **high** (item 3 escalation
+  accepted), 4 lenses + refuter ran, and the review **stopped terminally** with
+  `native_stop_required` (`escalation.cause=unknown_causality`) on R3-1, R3-4, R3-5, R3-6,
+  R3-7, R3-8, R3-11, R3-14, R4-1; refuter outcome R3-10 `corroborated`. The envelope delivers
+  the ids but no claim text for those nine, so they are unresolved and unreportable from here.
+  Nothing approved, nothing burned, no delivery. 19 non-blocking findings were delivered with
+  claims and are recorded in the lane report.
+- L10 (build gate, blocked): the worktree's target links `webfang` against non-PIC BoringSSL
+  objects from the compiler cache — `rust-lld: relocation R_X86_64_32 … recompile with -fPIC`
+  in `btls-sys`. Reproduced with the wrapper disabled and after `cargo clean -p btls-sys`
+  served nothing (0 hits, 1 miss). Rebuild in progress with the real `cargo` (mbx removed from
+  `PATH`) so no cached object reaches the link; the behavioural gate stands on that result.
