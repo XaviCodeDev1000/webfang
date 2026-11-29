@@ -201,14 +201,35 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 7. An allowlist entry without an ADR reason is rejected
+# 7. Every allowlist entry must justify itself with a STRUCTURED reason: an
+#    `ADR-NNNN` reference, or an anchor into the decision index that survived the
+#    corpus retirement. A bare "adr" substring is not a reason (#3147).
 # ---------------------------------------------------------------------------
 printf '%s\n' 'infrastructure::export::StateStore' > "$T/unreasoned.txt"
 out="$(run_gate "$T/unreasoned.txt")"
-if printf '%s\n' "$out" | grep -qi "must contain ADR reason"; then
-  ok "allowlist entry without an ADR reason is rejected (#1032 prose rot)"
+if printf '%s\n' "$out" | grep -qi "must cite its reason"; then
+  ok "allowlist entry without a reason is rejected (#1032 prose rot)"
 else
   bad "unreasoned allowlist entry was accepted"
+fi
+
+# 7b. The index that outlived the numbered records is an accepted justification.
+printf '%s\n' 'infrastructure::export::StateStore # docs/adr/README.md, routing table: export seam' > "$T/index_reasoned.txt"
+out="$(run_gate "$T/index_reasoned.txt")"
+if printf '%s\n' "$out" | grep -qi "must cite its reason"; then
+  bad "an entry anchored in docs/adr/README.md was rejected as unreasoned"
+else
+  ok "docs/adr/README.md is accepted as an entry's reason"
+fi
+
+# 7c. A word that merely contains "adr" is not a reason: the old check was a
+#     case-insensitive substring match, so "quadrant" satisfied it.
+printf '%s\n' 'infrastructure::export::StateStore # quadrant cleanup' > "$T/substring_adr.txt"
+out="$(run_gate "$T/substring_adr.txt")"
+if printf '%s\n' "$out" | grep -qi "must cite its reason"; then
+  ok "a bare 'adr' substring is not a reason (#3147 closed the substring hole)"
+else
+  bad "an entry whose only 'adr' is a substring was accepted as reasoned"
 fi
 
 # ---------------------------------------------------------------------------
