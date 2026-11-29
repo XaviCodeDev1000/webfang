@@ -39,6 +39,17 @@ SUFFIX="$$-$RANDOM"
 BRANCH="chore/t20c-boot-$SUFFIX"
 WT="$SCRATCH/chore-t20c-boot-$SUFFIX"
 
+# check_target_isolation.sh refuses a worktree when the MAIN checkout has no
+# .envrc (reason=main-unbootstrapped). A CI checkout has no gitignored .envrc,
+# so without a fixture main both artifact cases below fail for a reason that
+# has nothing to do with what this harness judges. Supply a main declaration
+# and restore the host's exact bytes — or its absence — when the harness exits.
+MAIN_COMMON_GIT="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)"
+MAIN_ROOT="$(cd "$(dirname "$MAIN_COMMON_GIT")" && pwd)"
+MAIN_ENVRC="$MAIN_ROOT/.envrc"
+MAIN_ENVRC_BACKUP="$SCRATCH/main-envrc.backup"
+MAIN_ENVRC_EXISTED=0
+
 # The literal form a printed recipe produced, kept in one place: it is both the
 # pattern the artifact is searched for and the text of the negative case.
 literal_tree_form="\$TREE"
@@ -58,6 +69,11 @@ cleanup() {
   if [ -n "${SIB:-}" ]; then
     git -C "$ROOT" worktree remove --force "$SIB" >/dev/null 2>&1 || true
     git -C "$ROOT" branch -D "$SIB_BRANCH" >/dev/null 2>&1 || true
+  fi
+  if [ "$MAIN_ENVRC_EXISTED" -eq 1 ]; then
+    cp "$MAIN_ENVRC_BACKUP" "$MAIN_ENVRC" >/dev/null 2>&1 || true
+  else
+    rm -f "$MAIN_ENVRC"
   fi
   rm -rf "$SCRATCH"
 }
@@ -120,6 +136,14 @@ else
 fi
 
 # --- case 5: both real guards accept the produced artifact ------------------
+if [ -f "$MAIN_ENVRC" ]; then
+  MAIN_ENVRC_EXISTED=1
+  cp "$MAIN_ENVRC" "$MAIN_ENVRC_BACKUP"
+else
+  printf 'export CARGO_TARGET_DIR=%s\n' \
+    "$HOME/.cache/cargo-target/webfang-main-fixture-$SUFFIX" > "$MAIN_ENVRC"
+fi
+
 # shellcheck disable=SC1090
 set -a; . "$WT/.envrc" 2>/dev/null; set +a
 out="$(bash "$ISOLATION" --root "$WT" 2>&1)"; iso_rc=$?
