@@ -1041,13 +1041,45 @@ jobs:
       # workflow YAML, so `scripts/*.sh` had zero static shell coverage anywhere.
       - name: Lint GitHub Actions workflows and shell scripts (actionlint + shellcheck)
         run: |
+          set -euo pipefail
           AL_VERSION=1.7.12
           SC_VERSION=0.11.0
           DIR=$(mktemp -d)
-          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${AL_VERSION}/actionlint_${AL_VERSION}_linux_amd64.tar.gz" -o "${DIR}/actionlint.tar.gz"
-          EXPECTED=$(grep "actionlint_${AL_VERSION}_linux_amd64.tar.gz\$" <(curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${AL_VERSION}/actionlint_${AL_VERSION}_checksums.txt") | awk '{print $1}')
+
+          # Every download in this step goes through `fetch`: it retries the
+          # network (#3119 S5) and, once the retries are spent, fails the step
+          # with a message that names the tool and the network (#3119 S6/S8).
+          # A download failure must never read like a lint finding, or the next
+          # operator debugs the wrong artefact. Flag shape copied from the
+          # obscura install step (`curl -fsSL --retry 3 ...`), widened to
+          # `--retry 5 --retry-all-errors` because a release download is the
+          # single point of failure for this whole gate: `--retry 5` alone does
+          # not retry a connection that dies mid-transfer.
+          fetch() { # <label> <url> <dest>
+            local label="$1" url="$2" dest="$3"
+            if ! curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 \
+                --connect-timeout 20 -o "$dest" "$url"; then
+              printf '::error title=Download failed::%s could not be fetched from %s after 5 retries.\n' "$label" "$url" >&2
+              printf '::error::NETWORK/DEPENDENCY FAILURE at %s — NOT a lint finding: actionlint and shellcheck never ran, so no workflow or script was checked.\n' "$label" >&2
+              return 1
+            fi
+          }
+
+          fetch "actionlint v${AL_VERSION}" "https://github.com/rhysd/actionlint/releases/download/v${AL_VERSION}/actionlint_${AL_VERSION}_linux_amd64.tar.gz" "${DIR}/actionlint.tar.gz"
+          # The checksums asset used to be fetched inside a process substitution,
+          # where a failed download was swallowed and the emptiness surfaced one
+          # command later as a bare `grep` exit. Fetch it like any other download,
+          # then keep "the download failed" and "the asset was renamed" separate
+          # from "a lint finding" — three verdicts, three messages.
+          fetch "the actionlint v${AL_VERSION} checksums asset" "https://github.com/rhysd/actionlint/releases/download/v${AL_VERSION}/actionlint_${AL_VERSION}_checksums.txt" "${DIR}/actionlint_checksums.txt"
+          EXPECTED=$(grep "actionlint_${AL_VERSION}_linux_amd64.tar.gz\$" "${DIR}/actionlint_checksums.txt" | awk '{print $1}' || true)
+          if [ -z "${EXPECTED}" ]; then
+            printf '::error title=Release asset changed::actionlint_%s_linux_amd64.tar.gz is absent from the checksums asset of v%s.\n' "$AL_VERSION" "$AL_VERSION" >&2
+            printf '::error::The checksums DOWNLOAD succeeded, so this is a RELEASE ASSET rename, not a network failure and NOT a lint finding. Update the asset name in this step.\n' >&2
+            exit 1
+          fi
           echo "${EXPECTED}  ${DIR}/actionlint.tar.gz" | sha256sum -c -
-          curl -fsSL "https://github.com/koalaman/shellcheck/releases/download/v${SC_VERSION}/shellcheck-v${SC_VERSION}.linux.x86_64.tar.xz" -o "${DIR}/shellcheck.tar.xz"
+          fetch "shellcheck v${SC_VERSION}" "https://github.com/koalaman/shellcheck/releases/download/v${SC_VERSION}/shellcheck-v${SC_VERSION}.linux.x86_64.tar.xz" "${DIR}/shellcheck.tar.xz"
           SC_SHA256=8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
           echo "${SC_SHA256}  ${DIR}/shellcheck.tar.xz" | sha256sum -c -
           tar -xzf "${DIR}/actionlint.tar.gz" -C "$DIR" actionlint
@@ -1069,16 +1101,29 @@ jobs:
           # finding (file:line:col: severity: message [SCnnnn]) in the job log.
           SC_EXCLUDE="$(IFS=,; echo "${SHELLCHECK_IGNORE[*]}")"
           "$DIR/shellcheck" -x --exclude="$SC_EXCLUDE" --format=gcc scripts/*.sh
-
       # Static analysis security testing for GitHub Actions workflows (zizmor).
       # Catches template injection, credential persistence (artipacked),
       # excessive permissions, and dangerous workflow triggers.
       - name: Security audit GitHub Actions workflows (zizmor)
         run: |
+          set -euo pipefail
           ZM_VERSION=1.30.1
           ZM_SHA256=e65324f4430c2717591937edcec90ccbefaf14c174f8ec9415e03ca875b46e1a
           DIR=$(mktemp -d)
-          curl -fsSL "https://github.com/zizmorcore/zizmor/releases/download/v${ZM_VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz" -o "${DIR}/zizmor.tar.gz"
+          # Same retry + legibility contract as the actionlint step above
+          # (#3119 S5/S6/S8): a network failure here says so and says the
+          # security audit never ran, so it is never mistaken for a finding
+          # zizmor printed.
+          fetch() { # <label> <url> <dest>
+            local label="$1" url="$2" dest="$3"
+            if ! curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 \
+                --connect-timeout 20 -o "$dest" "$url"; then
+              printf '::error title=Download failed::%s could not be fetched from %s after 5 retries.\n' "$label" "$url" >&2
+              printf '::error::NETWORK/DEPENDENCY FAILURE at %s — NOT a security finding: zizmor never ran, so no workflow was audited.\n' "$label" >&2
+              return 1
+            fi
+          }
+          fetch "zizmor v${ZM_VERSION}" "https://github.com/zizmorcore/zizmor/releases/download/v${ZM_VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz" "${DIR}/zizmor.tar.gz"
           echo "${ZM_SHA256}  ${DIR}/zizmor.tar.gz" | sha256sum -c -
           tar -xzf "${DIR}/zizmor.tar.gz" -C "$DIR" zizmor
           "$DIR/zizmor" --version
@@ -1239,6 +1284,18 @@ jobs:
         run: bash scripts/test_topology.sh
       - name: Intra-crate allowlist semantics harness
         run: bash scripts/test_intra_crate_allowlist.sh
+
+      # Semantics harness for the #3133 S3 pre-commit guard, which fails when an
+      # untracked derived artefact of a known class (`*.profraw`, `lcov.info`)
+      # sits in the tree. A guard that cannot go red is the defect this slice
+      # exists to close, so the harness proves BOTH directions against the REAL
+      # guard: a clean fixture tree (with a legitimately untracked new source
+      # file) passes, an untracked `*.profraw` fails and is named, and an
+      # untracked `lcov.info` fails even where no ignore rule exists. Hermetic:
+      # mktemp git repositories, bash + git only, no cargo, no network, and it
+      # never touches this tree.
+      - name: Untracked-artefact guard semantics harness
+        run: bash scripts/tests/test_artifact_ignore_guard.sh
 
   # ============================================================================
   # TIER 1: FORMAT GATE (30-60 seconds)
@@ -2724,8 +2781,70 @@ jobs:
       # test` test set (default-filter = "all()") and treats a retry-passed
       # test as pass; the ci profile would otherwise exclude ai_integration and
       # fail on flaky.
+      # WHERE THE PROFILE FILES GO (#3133 S1/S4). `cargo llvm-cov` OWNS the
+      # profile variable: it sets `LLVM_PROFILE_FILE` itself on the child
+      # command to `<coverage target dir>/<workspace>-%p-%<N>m.profraw`
+      # (cargo-llvm-cov 0.9.1, `set_env`), so a hand-set LLVM_PROFILE_FILE in
+      # this workflow would be silently overwritten — dead config pretending to
+      # be a fix. The supported lever is the coverage TARGET dir, and the
+      # profile file follows it (measured: `CARGO_LLVM_COV_TARGET_DIR=/tmp/x
+      # cargo llvm-cov show-env` prints `LLVM_PROFILE_FILE=/tmp/x/<name>-%p-
+      # %<N>m.profraw`). It is absolute and outside $GITHUB_WORKSPACE on
+      # purpose: the value reaches the instrumented binaries that nextest
+      # launches from their PACKAGE ROOT (crates/webfang_core/, ...), and an
+      # absolute path makes the landing zone CWD-independent. The 427
+      # `default_<pid>_<n>.profraw` files that appeared under
+      # crates/webfang_core/ during T3 came from an instrumented run with NO
+      # LLVM_PROFILE_FILE at all: exactly the shape this step removes.
+      # Fail-closed (S4): if the directory cannot be placed outside the tree,
+      # the job stops and says so instead of writing profiles next to sources.
+      - name: Point coverage profile output outside the tree
+        run: |
+          set -euo pipefail
+          target="${RUNNER_TEMP:?RUNNER_TEMP must be set by the runner}/llvm-cov-target"
+          case "$target" in
+            /*) ;;
+            *)
+              printf '::error title=Profile output not placed::CARGO_LLVM_COV_TARGET_DIR would be relative (%s), so profile output could resolve next to the sources. Refusing to run.\n' "$target" >&2
+              exit 1
+              ;;
+          esac
+          case "$target/" in
+            "${GITHUB_WORKSPACE:?GITHUB_WORKSPACE must be set by the runner}"/*)
+              printf '::error title=Profile output not placed::%s is inside the checkout. Refusing to write profile output into the tree.\n' "$target" >&2
+              exit 1
+              ;;
+          esac
+          if ! mkdir -p "$target" || [ ! -w "$target" ]; then
+            printf '::error title=Profile output not placed::cannot create a writable profile directory at %s. Refusing to run: the alternative is profile files next to the sources.\n' "$target" >&2
+            exit 1
+          fi
+          printf 'CARGO_LLVM_COV_TARGET_DIR=%s\n' "$target" >> "$GITHUB_ENV"
+          printf 'coverage profile output: %s\n' "$target"
+
+      # Coverage is informational: nextest parallelizes the test binaries. The
+      # `coverage` profile in .config/nextest.toml preserves the old `cargo
+      # test` test set (default-filter = "all()") and treats a retry-passed
+      # test as pass; the ci profile would otherwise exclude ai_integration and
+      # fail on flaky.
       - name: Generate coverage
         run: cargo llvm-cov nextest --all-features --workspace --lcov --output-path lcov.info --profile coverage -E 'not test(test_mcp)'
+      # PROOF, not promise (#3133 S1/S4): the profile files must NOT be in the
+      # tree. This is the assertion that would have caught the 427-file
+      # accident, and it reds the job loudly instead of leaving an ignored
+      # artefact behind for a later `git add` (which .gitignore would have
+      # hidden, not prevented). `--others` and not `--exclude-standard`: the
+      # ignore rule makes a stray profile file INVISIBLE, and an invisible
+      # defect is the one nobody fixes.
+      - name: Assert no profile output landed in the tree
+        run: |
+          set -euo pipefail
+          stray="$(git ls-files --others -- '*.profraw')"
+          if [ -n "$stray" ]; then
+            printf '::error title=Profile output in the tree::instrumented binaries wrote profile output INSIDE the checkout (intended location: %s):\n%s\n' "${CARGO_LLVM_COV_TARGET_DIR:-unset}" "$stray" >&2
+            exit 1
+          fi
+          printf 'OK: no *.profraw under the checkout; profile output is in %s\n' "${CARGO_LLVM_COV_TARGET_DIR:-unset}"
       # The floor is a NUMBER, not a comparison to the previous upload (#3105,
       # Guard 3). Codecov keeps reporting; this step makes a drop a RED job by
       # re-deriving the figure from the lcov just produced and printing the
