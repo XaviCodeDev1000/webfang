@@ -1,0 +1,70 @@
+# C1 — #3129: report the configuration the system did not apply (axis 1 first)
+
+Objective: one parse contract (exit 78 however the file was found), then warn-and-name
+reporting of every key the run did not apply, then the `cookie_jar_scope` config route.
+Branch: `fix/config-report-3129` @ origin/main `3ab24a31` · Delivery: 3 work-unit commits
+on this branch, one PR → `main` · Test runner: `cargo nextest run` (+ `scripts/ci_fast_gate.sh`).
+The owner-approved issue body is the full spec: #3129 (re-scoped 2026-11-28).
+
+## Specs
+
+Quotes from the approved issue (verbatim fragments):
+
+- S1 (axis 1 / decision 1): "exit 78 for any config file that exists but cannot be parsed,
+  however it was found" — discovered or `WEBFANG_CONFIG`, startup or reload
+  (`load_proxy_registry` included). "A **missing** discovered file still degrades
+  silently"; "an **empty** file stays valid".
+- S2 (decision 2): "the PR carries the `!` breaking marker and the policy change gets
+  **its own commit**".
+- S3 (axis 2 / decision 3): H1 is "a report, not a rejection"; "warn-and-name"; technique
+  without new dependencies ("`serde_ignored` included"); drift fixture; differential
+  "byte-identical output to today" for a clean config; surfaces = root keys +
+  `[[proxies]]` + `[[model_profiles.profiles]]` (owner confirmed in scope).
+- S4 (axis 3 / decision 4): `cookie_jar_scope` deserialized "through `JarScope::FromStr`
+  (never the derived serde impl, never a literal list)"; invalid value = exit 78;
+  precedence below the CLI flag; plus the test pinning
+  `mcp_cookie_jar_scope_value_rejected` in `crates/webfang_mcp/tests/` (decision 5).
+- S5 (verification): "Every gate pastes the command and its literal output with `rc=`";
+  behavioral pins: discovered malformed → 78; `WEBFANG_CONFIG` malformed → 78; unknown root
+  key → 0 + named; unknown `[[proxies]]` key → 0 + named; valid `cookie_jar_scope` →
+  applied; invalid → 78; drift fixture fails on a missing allowlist entry; clean-config
+  differential byte-identical.
+
+## Tasks
+
+- T1 (S1, S2): axis 1 — fail-closed run path, reload sites converge, degrading
+  `ConfigDefaults::load` deleted, tests re-homed, doc comments corrected. Route: inline.
+  Commit: `fix(cli)!: exit 78 when a config file exists but cannot be used`.
+- T2 (S3): axis 2 — unknown-key reporting + drift fixture + differential. Route: inline.
+  Commit: `feat(cli): name every config key the run did not apply`.
+- T3 (S4): axis 3 — `cookie_jar_scope` route + MCP event pin. Route: inline.
+  Commit: `feat(cli): route cookie_jar_scope from the config file`.
+
+## Log
+
+- L1 (2026-11-28, verbatim): "Leé /home/xavi/Projects/Rust/webfang-worktrees/feat-remediation-plan/odd/tasks/lane-C.md
+  y su README-4-lanes.md antes de tocar nada. Sos la Lane C. Empezá por C1 re-scopeando
+  #3129 con los tres ejes medidos del dossier, y pedime aprobación antes de escribir código.
+  Una misión a la vez."
+- L1b: owner approved the re-scope (edit issue + proceed to code) and confirmed
+  `[[model_profiles.profiles]]` IN for axis 2.
+- L2 (route note): the three reload sites live in `crates/webfang_cli/src/{main.rs, main/ai.rs,
+  proxy_wire.rs}` — outside Lane C's listed row but claimed by no lane, and the owner-approved
+  issue scopes them explicitly ("All production call sites of the degrading
+  `ConfigDefaults::load` converge"). Recorded here; owner can override.
+- L3 (bootstrap): the `.envrc` needs `export` on its assignments — obs #2307's 5-line sketch
+  omits `export` and a plain assignment is NOT exported by direnv (measured:
+  `reason=target-unset` until fixed). Seed: cold (none published). codedb 2320 files @
+  `3ab24a31`; codegraph indexed; warm build `cargo check --workspace --all-targets
+  --all-features` rc=0.
+- L4 (T1 progress): RED observed first — `malformed_platform_default_config_exits_78`
+  failed with `left: Some(0), right: Some(78)` and the degrade line still on stderr; after
+  the fix the same run exits 78 and the reviewed snapshot pins
+  `Error: the configuration file <OUT_DIR>/webfang/config.toml could not be loaded: …`.
+  Target green: nextest `config_default_contract_test` → `25 tests run: 25 passed, 0 skipped`
+  (the per-test "24 filtered out" lines are the libtest child-process noise, not a filter).
+  Orphan snapshot `…_malformed_warns.snap` removed; `…_exits_78.snap` reviewed then accepted.
+  Degrading `ConfigDefaults::load` deleted (zero production callers remained after the
+  repoints — the "MCP stays on load" doc comment named no live call site, as measured).
+  `config.rs` 855 → 779 lines; ratchet descent recorded in `scripts/quality-baselines.json`.
+  Gates so far: check rc=0, clippy -D warnings rc=0, fmt --check rc=0 (fixer applied once).

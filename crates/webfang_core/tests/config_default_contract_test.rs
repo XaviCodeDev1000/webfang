@@ -134,6 +134,24 @@ fn run_expecting_config_error(config_path: &Path) -> String {
 // The benign case: a missing PLATFORM DEFAULT still degrades silently
 // ---------------------------------------------------------------------------
 
+/// Spawn the binary WITHOUT the harness's `WEBFANG_CONFIG` override and with
+/// `XDG_CONFIG_HOME` at `base`, so the PLATFORM path is what gets read;
+/// return the full output for the caller to assert.
+///
+/// One spawn shape for both platform-default tests: they must disagree ONLY
+/// in the file they mount, and the jscpd ratchet counts the repetition if
+/// they do not share it (the same discipline `run_expecting_config_error`
+/// applies to the explicit-override tests).
+async fn run_on_platform_default(t: &BehavioralTest, base: &Path) -> std::process::Output {
+    t.scraper_cmd()
+        .arg("--dry-run")
+        // Drop the harness override so the PLATFORM path is what gets read.
+        .env_remove("WEBFANG_CONFIG")
+        .env("XDG_CONFIG_HOME", base)
+        .output()
+        .expect("spawn webfang")
+}
+
 /// The one degradation that must stay silent: no override, no config file at
 /// the platform path. This is the "fresh install" state, and it must NOT start
 /// failing — only an explicit override may.
@@ -145,15 +163,7 @@ async fn missing_platform_default_config_degrades_silently() {
     // A config base with nothing in it: <base>/webfang/config.toml is absent.
     let empty_base = tempfile::TempDir::new().expect("create empty config base");
 
-    let out = t
-        .scraper_cmd()
-        .arg("--dry-run")
-        // Drop the harness override so the PLATFORM path is what gets read.
-        .env_remove("WEBFANG_CONFIG")
-        .env("XDG_CONFIG_HOME", empty_base.path())
-        .output()
-        .expect("spawn webfang");
-
+    let out = run_on_platform_default(&t, empty_base.path()).await;
     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
     assert_eq!(
         out.status.code(),
@@ -166,13 +176,14 @@ async fn missing_platform_default_config_degrades_silently() {
     );
 }
 
-/// The degraded path #2242: a MALFORMED PLATFORM DEFAULT (no override) keeps
-/// running with defaults — exit 0, the #1659 policy — but the reason must
-/// reach the operator on stderr, naming the file. The structured
-/// `tracing::error!` alone is not enough: the platform default is loaded
-/// before the tracing subscriber exists, so the event is discarded.
+/// The inverted contract #3129: a MALFORMED PLATFORM DEFAULT (no override)
+/// stops the run — exit 78, the same verdict an explicit override already gets.
+/// #1659 hardened the named file; #3129 closes the remaining gap: a file the
+/// DISCOVERY found and the run silently swapped for defaults is the same
+/// dishonesty, whichever way the file was found. Only the MISSING file stays
+/// silent (the fresh-install state above).
 #[tokio::test]
-async fn malformed_platform_default_config_warns_and_degrades() {
+async fn malformed_platform_default_config_exits_78() {
     let t = BehavioralTest::new().await;
     mount_discovery(&t).await;
 
@@ -182,26 +193,18 @@ async fn malformed_platform_default_config_warns_and_degrades() {
         .expect("create config dir");
     std::fs::write(&config_path, "this is [[[ not valid toml").expect("write malformed TOML");
 
-    let out = t
-        .scraper_cmd()
-        .arg("--dry-run")
-        // Drop the harness override so the PLATFORM path is what gets read.
-        .env_remove("WEBFANG_CONFIG")
-        .env("XDG_CONFIG_HOME", tmp.path())
-        .output()
-        .expect("spawn webfang");
-
+    let out = run_on_platform_default(&t, tmp.path()).await;
     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
     assert_eq!(
         out.status.code(),
-        Some(0),
-        "a malformed platform default must keep degrading, not fail the run.\nstderr:\n{stderr}"
+        Some(i32::from(EXIT_CONFIG)),
+        "a malformed platform default must stop the run with {EXIT_CONFIG}, not degrade.\nstderr:\n{stderr}"
     );
     assert!(
         stderr.contains("configuration file"),
-        "the degraded default must warn on stderr naming the file, got:\n{stderr}"
+        "the error must name the offending file, got:\n{stderr}"
     );
-    assert_stderr_snapshot("default_config_is_malformed_warns", tmp.path(), &stderr);
+    assert_stderr_snapshot("default_config_is_malformed_exits_78", tmp.path(), &stderr);
 }
 
 // ---------------------------------------------------------------------------

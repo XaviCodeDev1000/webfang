@@ -199,7 +199,9 @@ mod tests {
         let exit = run_show(&dir, None);
         assert!(matches!(exit, CliExit::Success));
 
-        let defaults = crate::cli::config::ConfigDefaults::load(&dir.path().join("config.toml"));
+        let defaults =
+            crate::cli::config::ConfigDefaults::load_explicit(&dir.path().join("config.toml"))
+                .expect("the written config must load");
         let resolved = resolve_effective_provider(&subcmd(None, None, false, None), &defaults);
         assert!(
             matches!(resolved, Ok(None)),
@@ -251,7 +253,9 @@ id = "granite-97m"
 dim = 512
 "#,
         );
-        let defaults = crate::cli::config::ConfigDefaults::load(&dir.path().join("config.toml"));
+        let defaults =
+            crate::cli::config::ConfigDefaults::load_explicit(&dir.path().join("config.toml"))
+                .expect("the written config must load");
         let registry = ModelProfileRegistry::new(defaults.model_profiles);
         let profile = registry
             .resolve(crate::domain::model_profile::GRANITE_97M_PROFILE_ID)

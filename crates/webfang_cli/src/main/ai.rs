@@ -127,12 +127,20 @@ pub(super) fn build_ai_cleaner(
 ///
 /// Shared by the vault and Tier 2 embedding resolvers, which otherwise repeat
 /// this prologue verbatim — the duplication ratchet (`scripts/check_duplication.sh`)
-/// counts it against a DESCENDING baseline, so it lives here once.
-pub(super) fn load_providers() -> webfang_core::domain::providers::ProvidersConfig {
-    let providers_cfg = ConfigDefaults::load(&resolve_config_path());
-    webfang_core::domain::providers::ProvidersConfig {
+/// counts it against a DESCENDING baseline, so it lives here once. An
+/// unusable config file stops the run (#3129): silent defaults here would
+/// resolve to NO providers and the `--clean-ai` error would blame the flag
+/// instead of the file.
+///
+/// # Errors
+///
+/// [`CliExit::ConfigError`] when the config file cannot be loaded.
+pub(super) fn load_providers() -> Result<webfang_core::domain::providers::ProvidersConfig, CliExit>
+{
+    let providers_cfg = load_run_defaults_or_exit()?;
+    Ok(webfang_core::domain::providers::ProvidersConfig {
         providers: providers_cfg.providers,
-    }
+    })
 }
 
 /// Resolve the embedding port for the whole run (ADR-0004 step 6).
@@ -154,7 +162,7 @@ pub(super) async fn resolve_remote_embedding(
     if opts.embedding_provider.is_none() && !opts.ai {
         return Ok(None);
     }
-    let providers = load_providers();
+    let providers = load_providers()?;
     let proxy_registry = proxy_wire::load_proxy_registry()?;
     webfang_core::cli::llm_wire::build_embedding_provider_with_registry(
         opts,
@@ -201,7 +209,7 @@ pub(super) async fn resolve_tier2_remote_embedding(
     if opts.tier2_embedding_provider.is_none() {
         return Ok(None);
     }
-    let providers = load_providers();
+    let providers = load_providers()?;
     // By the time this returns an adapter, the remote endpoint was authorized
     // first and probed second, in that order.
     let adapter = webfang_core::cli::llm_wire::build_tier2_embedding_provider(
