@@ -60,7 +60,7 @@ exactly one binary.
 
 **There is no Intel macOS artifact.** `x86_64-apple-darwin` is deliberately
 not built. The original reason was ONNX-local (no x64 macOS prebuilt for
-ONNX Runtime); the ONNX removal (ADR-0004 paso 6) makes that reason moot, but
+ONNX Runtime); the ONNX removal makes that reason moot, but
 the target list was never extended — each release re-trains on the artifact
 list as-is, so the entry stays. If you are on an Intel Mac, there is nothing
 to mis-download — see [Intel macOS](#intel-macos-unsupported).
@@ -80,6 +80,8 @@ Set the version once and reuse it. Copy the tag from
 ```
 
 Observed output for `v2.11.0`: <!-- version-stale:allow -->
+
+(The trailing `version-stale:allow` marker tells `scripts/check_docs_version_pins.sh` that the version on that line records a past release instead of a pin a reader should copy.)
 
 ```text
 SHA256SUMS.txt
@@ -199,7 +201,7 @@ decision, not a release gap, so do not go looking for an Intel macOS archive amo
 
 Building from source works on the normal developer path (Rust 1.100 toolchain,
 cmake for BoringSSL — see [from source](#from-source-developers)). The old
-ONNX excuse no longer applies (ADR-0004 paso 6 removed the `ai` feature and
+ONNX excuse no longer applies (that removal dropped the `ai` feature and
 the local engine), so a source build has **no semantic holes**: `--clean-ai`
 resolves its endpoint through `--embedding-provider`, Obsidian vault search
 included. What you lose on one machine is only runtime network policy —
@@ -211,7 +213,7 @@ gates the SEMANTIC-CLEANING providers, not the crawler's network: it means
 "no semantic cleaning", not "no network" — it only works offline when no
 embeddings provider is selected at all (no `--embedding-provider`, and no
 provider with the `embedding` capability in the config), otherwise the run
-fails with exit 78 (ADR-0004 §46, corrected 2026-10-21).
+fails with exit 78 (corrected 2026-10-21).
 
 ### Behind a corporate proxy?
 
@@ -348,7 +350,7 @@ cargo build --release --locked --features "webfang_cli/mcp" \
 The `mcp` feature of that command is inert (an explicit-empty marker): the
 `webfang` CLI carries **zero MCP code** — the servers are the separate
 `webfang-mcp` / `webfang-mcp-stdio` binaries in their own archives. (The
-former `ai` feature no longer exists at all, ADR-0004 paso 6: remote-embedding
+former `ai` feature no longer exists at all: remote-embedding
 semantic cleaning ships in the default build —
 [migration guide](ai-onnx-migration.md).)
 
@@ -385,7 +387,7 @@ that says nothing about the real cause.
   member.
 - The first build compiles BoringSSL from source and takes minutes, not
   seconds. This is normal.
-- **Build-time egress:** since the ONNX removal (ADR-0004 paso 6) the only
+- **Build-time egress:** since the ONNX removal the only
   third-party endpoint a build touches is crates.io. (Pre-paso-6 builds also
   pulled ONNX Runtime from `cdn.pyke.io`.)
 
@@ -414,7 +416,7 @@ the caches below are the only other thing a run leaves behind.
 
 **Check where things actually live first.** The biggest artifacts live under
 the webfang cache base; the expected output tree lives next to your runs.
-(The historical ~372 MB ONNX model cache is a pre-ADR-0004-paso-6 item: the
+(The historical ~372 MB ONNX model cache is a predates the removal: the
 current binary never creates it — see the legacy note
 [below](#the-model-cache-is-the-exception).) Start at the webfang cache base:
 
@@ -431,8 +433,8 @@ The config base is the sibling you will also want when cleaning up:
 `~/.config` (Linux), `~/Library/Application Support` (macOS), `%APPDATA%`
 (Windows).
 
-> ⚠️ **The model cache was NOT under any of those bases** — legacy, pre-paso-6
-> (ADR-0004). It was the only entry in this table that did not live under the
+> ⚠️ **The model cache was NOT under any of those bases** — legacy, pre-removal.
+> It was the only entry in this table that did not live under the
 > webfang cache base, and [§ below](#the-model-cache-is-the-exception) keeps
 > its exact location on each platform for cleanup after an upgrade from an
 > old release. `XDG_CACHE_HOME` moves the webfang roots; it never moved the
@@ -449,7 +451,7 @@ The config base is the sibling you will also want when cleaning up:
 | `webfang/state/<domain>.json.lock` | every `RecordStore` write | 0 B | **No — permanent by design.** See the note below. |
 | `webfang/state/<domain>.json.bak` | migrating a stale state version | same as state | No — an existing backup is kept as-is |
 | `~/.webfang/crawl.db` — **absolute**, under `$HOME`, not the cache base | crawl/scrape runs that persist to SQLite (only with the `persistence` feature — **absent from the release binary**): extraction fingerprints, resources, chunks, notes | grows with fingerprinted pages | Rows older than N days are pruned (plus `VACUUM`) when a run passes `--retention-days N`; otherwise delete the file while no run is active. Relocatable via `--db-path` / `WEBFANG_DB_PATH` |
-| `huggingface/hub/` — legacy only, see [below](#the-model-cache-is-the-exception) | **pre-paso-6 releases only** (ADR-0004) — current builds never write it | 0 for current builds; up to **372 MB** / ~1.2 GB for old ones | No — relocatable via **`HF_HOME`**, a HuggingFace variable, *not* `WEBFANG_*` |
+| `huggingface/hub/` — legacy only, see [below](#the-model-cache-is-the-exception) | **pre-removal releases only** — current builds never write it | 0 for current builds; up to **372 MB** / ~1.2 GB for old ones | No — relocatable via **`HF_HOME`**, a HuggingFace variable, *not* `WEBFANG_*` |
 | `<output_dir>/` — Markdown, `export.jsonl`, `rag_dataset/`, `_inbox/` | every run | unbounded — **your data** | Opt-in: files older than N days are pruned when a run passes `--retention-days N`. Relocatable via `-o` / `WEBFANG_OUTPUT`; defaults to `output/` in the current directory |
 | `webfang/config.toml` (under the **config** base: `~/.config`, `~/Library/Application Support`, `%APPDATA%`) | you, by editing it | KBs | No — relocatable via `WEBFANG_CONFIG` or `XDG_CONFIG_HOME` |
 
@@ -473,7 +475,7 @@ Remove-Item -Recurse -Force "$env:LOCALAPPDATA\webfang"
 
 #### The model cache is the exception (legacy)
 
-Since the ONNX removal (ADR-0004 paso 6) the current binary never creates
+Since the ONNX removal the current binary never creates
 this cache: there is no local model to fetch, and no hf-hub dependency
 remains. **If you are upgrading from a pre-paso-6 release**, the directory a
 previous binary filled still exists, is inert, and is entirely yours to

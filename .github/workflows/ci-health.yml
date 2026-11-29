@@ -1,4 +1,4 @@
-# CI Health Observer (webfang audit W-01..W-08) — SHIPS DORMANT.
+# CI Health Observer (webfang audit W-01..W-08).
 #
 # SEPARATE and observer-only workflow: it does NOT touch ci.yml, bug-discovery.yml
 # or benches.yml. It does not compile, it does not test, it only reads the state

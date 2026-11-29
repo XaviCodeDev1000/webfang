@@ -2126,7 +2126,7 @@ jobs:
     name: Notify (scheduled CI result)
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [gate, code-quality, tokio-console-smoke, feature-matrix, mcp, miri, miri-infra-slow]
+    needs: [gate, code-quality, tokio-console-smoke, feature-matrix, mcp, miri, miri-infra-fast, miri-infra-slow]
     # #2836: the report must read COMPLETED conclusions, never a mid-run null.
     # Miri stays advisory via continue-on-error; `always()` keeps failure
     # reporting alive when a needed job fails or is cancelled.
@@ -2149,7 +2149,14 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      TITLE: "Scheduled CI failed on main"
+      # The tracker title is a KEY, not a message: ci-health closes by
+      # `"CI failed on main" in:title` (scripts/ci-health-close.sh), and that
+      # search ANDs its terms. A title carrying every one of those terms is
+      # swept by the next green run — which is exactly what happened while this
+      # job opened the retired "Scheduled CI failed on main" (#3149, H-02).
+      # This title shares no decisive term with the close key; the invariant is
+      # pinned behaviorally in scripts/test_ci_health_close.sh.
+      TITLE: "[miri-advisory] Miri red on main"
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - name: Report advisory Miri jobs into the tracking issue
@@ -2185,7 +2192,7 @@ jobs:
         run: |
           COUNT="$(gh issue list --state open --search "${TITLE} in:title" --json number --jq 'length')"
           if [ "${COUNT}" -eq 0 ]; then
-            gh issue create --title "${TITLE}" --body "$(printf 'Scheduled ci.yml run failed.\n\nRun: %s\n\nThis issue is opened automatically by the notify job when a scheduled run fails. It closes itself as soon as a scheduled run is green again; each failing run appends a comment below.' "${RUN_URL}")"
+            gh issue create --title "${TITLE}" --label "ci-health" --label "automated" --body "$(printf 'Scheduled ci.yml run failed.\n\nRun: %s\n\nThis issue is opened automatically by the notify job when a scheduled run fails. It closes itself as soon as a scheduled run is green again; each failing run appends a comment below.' "${RUN_URL}")"
           else
             NUMBER="$(gh issue list --state open --search "${TITLE} in:title" --json number --jq '.[0].number')"
             gh issue comment "${NUMBER}" --body "Still failing: ${RUN_URL}"
