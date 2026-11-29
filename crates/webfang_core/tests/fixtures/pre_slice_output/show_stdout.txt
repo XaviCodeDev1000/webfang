@@ -1,0 +1,52 @@
+
+=== show: effective embeddings provider ===
+
+Proxy: not used — the HTTP_PROXY/HTTPS_PROXY/ALL_PROXY environment is ignored by design;
+  egress is direct and the SSRF guard always resolves the real destination (#2500).
+(origin: config default — first provider with the 'embedding' capability)
+Configured provider:
+  id: known
+  display_name: Known
+  kind: OpenAiCompatible
+  base_url: https://10.0.0.1/v1
+  capabilities: ["Embedding"]
+  model: nomic-embed-text (declared in the config)
+  allow_loopback: false (provider network policy: loopback blocked by default)
+  network_policy: restricted (public endpoints only, with SSRF guard)
+  auth: none
+  declared dim: not declared in the config — the endpoint fixes it on each request
+
+=== show: effective budget ===
+
+max_chars: 98304
+  origin: profile (default granite-97m, derived from context x chars_per_token)
+threshold: 0.3
+  origin: spec default
+
+=== show: historical model-profile metadata (ADR-0004 step 4) ===
+
+These profiles are not the identity of the run: no endpoint is dialed from them.
+The default profile's character budget now governs the cleaner and the completion guard.
+profile: granite-97m (repo-verified)
+  citation: docs/adr/README.md § "Granite embedding profile dimensions"; tag `onnx-tree/pre-step5` (commit 38ab6a31): AiModel::embedding_dim (384/768), AiModel::output_dim (384); crates/webfang_core/src/domain/options_spec/ai.rs:158 (DEFAULT_MAX_CHARS = 32_768 * 3); crates/webfang_core/src/domain/options_spec/ai.rs:148 (DEFAULT_CHARS_PER_TOKEN)
+  schema_version: 1
+  dim (native): 384
+  output_dim (effective in vault): 384
+  context: 32768 tokens
+  chars_per_token: 3
+  derived budget (context × chars_per_token): 98304 characters
+profile: granite-311m (repo-verified)
+  citation: docs/adr/README.md § "Granite embedding profile dimensions"; tag `onnx-tree/pre-step5` (commit 38ab6a31): AiModel::embedding_dim (384/768), AiModel::output_dim (384); crates/webfang_core/src/domain/options_spec/ai.rs:158 (DEFAULT_MAX_CHARS = 32_768 * 3); crates/webfang_core/src/domain/options_spec/ai.rs:148 (DEFAULT_CHARS_PER_TOKEN)
+  schema_version: 1
+  dim (native): 768
+  output_dim (effective in vault): 384
+  context: 32768 tokens
+  chars_per_token: 3
+  derived budget (context × chars_per_token): 98304 characters
+Note: the character budget above is the one the cleaner enforces when no
+--max-chars was chosen; the vault dimension is a separate concern.
+
+Notes:
+  - The historical metadata section is all that remains of the model
+    profiles: no run consumes them (ADR-0004 step 6 retired the local runtime).
+  - No value comes from models.dev: the numbers come from the repo (profile.citation).
