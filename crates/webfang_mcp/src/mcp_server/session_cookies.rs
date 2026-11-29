@@ -35,9 +35,10 @@
 //!   open. `operation` is the deterministic escape: it bounds the jar to a
 //!   single call regardless of transport.
 //!
-//! The fallback is the historical jar, not a fresh one, because this slice is
-//! additive: a transport that never had per-session jars must not gain an
-//! unannounced behavior change from a scope that is otherwise opt-in.
+//! The fallback is the historical jar, not a fresh one: a transport that never
+//! had per-session jars must not gain one that resets behind the operator's
+//! back. `session` is the default scope, so this is what an unconfigured server
+//! ships with — not an opt-in edge reached only by configuration.
 
 use std::sync::Arc;
 
