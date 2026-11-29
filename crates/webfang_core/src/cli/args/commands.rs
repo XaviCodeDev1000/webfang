@@ -28,11 +28,13 @@ pub enum Commands {
     },
     /// Diagnose the embedding path — config, credential, network, budget
     Doctor,
-    /// Dump the effective embeddings provider, the configured budget, and the
-    /// historical model-profile metadata
+    /// Dump the effective embeddings provider, the completion provider, the
+    /// configured budget, and the historical model-profile metadata
     ///
-    /// The provider is what a run actually uses; the profile metadata is
-    /// historical (ADR-0004 step 4) and no run consumes it.
+    /// The providers are what a run actually uses — the embeddings one for
+    /// `--clean-ai`, the completion one for `--extract-with-llm` — and each
+    /// wire shape is reported with its effective values; the profile metadata
+    /// is historical (ADR-0004 step 4) and no run consumes it.
     Show,
     /// Recover pages from a stranded batch capture spool into markdown files
     ///

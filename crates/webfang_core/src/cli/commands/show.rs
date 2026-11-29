@@ -1,11 +1,14 @@
-//! `webfang show` — dump the effective embeddings provider, the configured
-//! budget, and the historical model-profile metadata (issue #2106, ADR-0004
-//! step 4).
+//! `webfang show` — dump the effective embeddings AND completion providers,
+//! the configured budget, and the historical model-profile metadata (issues
+//! #2106 and #3173, ADR-0004 step 4).
 //!
-//! The **provider** is the identity of the run: it is the endpoint a scrape
-//! would dial, resolved through the very same path the run uses
-//! ([`crate::cli::llm_wire::resolve_embedding_config`]). The budget knobs
-//! report whether they came from the operator or from the spec default.
+//! The **providers** are the identity of the run: the embeddings endpoint a
+//! `--clean-ai` run would dial, resolved through the very same path the run
+//! uses ([`crate::cli::llm_wire::resolve_embedding_config`]), and the
+//! completion endpoint an `--extract-with-llm` run would dial. Each one's wire
+//! shape is reported with the values a request will actually carry (#3173).
+//! The budget knobs report whether they came from the operator or from the
+//! spec default.
 //!
 //! The `[[model_profiles]]` layer is **historical metadata** and is printed
 //! as such: it describes the LOCAL ONNX models that ADR-0004 step 6 retired,
@@ -30,7 +33,7 @@ use std::path::Path;
 use crate::cli::args::SubcommandArgs;
 use crate::cli::error::CliExit;
 use crate::domain::model_profile::ModelProfileRegistry;
-use crate::domain::providers::{ProviderConfig, ProvidersConfig};
+use crate::domain::providers::{ProviderConfig, ProviderRegistry, ProvidersConfig};
 
 /// Print the effective provider, the budget and the historical profile
 /// metadata.
@@ -64,11 +67,27 @@ pub fn run(args: &SubcommandArgs, config_path: &Path) -> CliExit {
                 &provider,
                 args.provider_id.is_some(),
             );
+            // The five selectors the run applies, with their EFFECTIVE values
+            // (#3173). A provider that declares none of them renders nothing:
+            // the section is additive, which the differential test pins.
+            if super::wire_shape::declares_wire_shape(&provider) {
+                println!();
+                super::wire_shape::print_wire_shape(&provider);
+            }
         },
         Ok(None) => print_no_provider(),
         // The `ConfigError` payload is rendered by the binary boundary
         // (`Error: {msg}` on stderr, exit 78) — never duplicated here.
         Err(exit) => return exit,
+    }
+
+    // #3173: the completion provider was absent from every diagnostic
+    // surface. It is resolved exactly as the run resolves it — the
+    // config-order default, because `SubcommandArgs` carries only the
+    // embedding slot.
+    if let Some(completion) = resolve_completion_provider(&defaults) {
+        println!("\n=== show: completion provider ===\n");
+        super::blocks::print_completion_provider_block(&completion);
     }
 
     match super::blocks::governing_budget(args, &defaults.model_profiles) {
@@ -104,6 +123,28 @@ fn resolve_effective_provider(
         ..crate::application::crawl_options::CrawlOptions::default()
     };
     crate::cli::llm_wire::resolve_embedding_config(&opts, &providers)
+}
+
+/// The completion provider a run would dial (#3173).
+///
+/// `None` only when no provider declares the `completion` capability: an
+/// absent slot is the fact, and inventing one would be false provenance.
+///
+/// The block prints WHATEVER the provider declares (owner decision L4: S1
+/// wins over S4's original wording — gating it left the reported gap open for
+/// the archetypal config). Only the wire-shape lines UNDER it are gated on
+/// [`super::wire_shape::declares_wire_shape`], so a provider that declares
+/// none of the five selectors still gains no wire-shape line.
+///
+/// `pub(super)` because `doctor` reports the SAME slot through the same
+/// resolution: two surfaces, one source of truth.
+pub(super) fn resolve_completion_provider(
+    defaults: &crate::cli::config::ConfigDefaults,
+) -> Option<ProviderConfig> {
+    let registry = ProviderRegistry::new(ProvidersConfig {
+        providers: defaults.providers.clone(),
+    });
+    registry.resolve_default_completion().ok().cloned()
 }
 
 /// No embedding provider is configured: say so, and say what a run would do.

@@ -149,7 +149,7 @@ Commands:
   completions  Generate shell completion scripts
   connect      Detect and validate a remote embedding endpoint, then write its config
   doctor       Diagnose the embedding path — config, credential, network, budget
-  show         Dump the effective embeddings provider, the configured budget, and the historical model-profile metadata
+  show         Dump the effective embeddings provider, the completion provider, the configured budget, and the historical model-profile metadata
   recover      Recover pages from a stranded batch capture spool into markdown files
   help         Print this message or the help of the given subcommand(s)
 

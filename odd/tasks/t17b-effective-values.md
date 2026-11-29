@@ -16,8 +16,12 @@ Verbatim from #3173 (owner-approved body):
 - S2: "**`doctor`: the same set** in its own severity style, so the two surfaces cannot disagree."
 - S3: "Report **effective values by name**, never secret values. … no API key, no bearer token, no
   credential-bearing URL, and the base-URL redaction stays exactly as it is."
-- S4: "**A differential test is part of the slice**: a provider with no extra fields must produce
-  **byte-identical** output to today. Without that test \"additive\" is an assertion, not a fact."
+- S4 (AMENDED by owner decision, 2026-11-29 — the original text demanded byte-identical output for
+  a config that now legitimately gains the completion block, which contradicted S1):
+  "**A differential test is part of the slice**: every line the pre-slice binary printed must still
+  appear, byte for byte, and a provider that declares none of the five selectors gains no
+  wire-shape line. The new completion-provider block is the one intended addition and is pinned by
+  its own snapshot."
 - S5 (non-goals, verbatim): "Changing what is sent on the wire. This slice only reports." ·
   "Printing any secret, or un-redacting a base URL." · "#3074 AC7 (live NVIDIA acceptance — needs
   the owner's credential)." · "New `ProviderKind`s, presets, dependencies."
@@ -51,3 +55,9 @@ Verbatim from #3173 (owner-approved body):
 - L3 (measured for the issue, `codedb` on `a68700c4`): the five selectors have 49/18/11/16/14 hits
   in `crates/` and **zero** in `cli/commands/{show,doctor,blocks}.rs`; the only CLI surface that
   touches them is `cli/commands/connect.rs:82-88`.
+- L4 (owner decision, 2026-11-29): S1 wins over S4's literal wording. `show` and `doctor` print the
+  completion-provider block **whenever a completion provider exists**, not only when it declares one
+  of the five selectors; gating it left the reported gap open for the archetypal config. S4 is
+  amended to what it was defending: every pre-slice line survives byte for byte, and a provider
+  declaring no selector gains **no wire-shape line**. The new completion block is the single
+  intended addition and carries its own snapshot. A comment on #3173 records the same amendment.
