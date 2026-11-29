@@ -39,6 +39,8 @@ Quotes from the approved issue (verbatim fragments):
   Commit: `feat(cli): name every config key the run did not apply`.
 - T3 (S4): axis 3 — `cookie_jar_scope` route + MCP event pin. Route: inline.
   Commit: `feat(cli): route cookie_jar_scope from the config file`.
+  **Re-scoped by the owner (L7): the file route is deferred to #3161, together with the
+  consumption it needs; this slice ships the MCP event pin only.**
 
 ## Log
 
@@ -91,3 +93,15 @@ Quotes from the approved issue (verbatim fragments):
   pinned through the real composition root (`build_container`). The consumption
   (flag AND config route together) is the owner's split-or-cross call; C1 stops here
   per the lane blocking protocol.
+- L7 (2026-11-29, owner decision): **SPLIT**. C1 delivers axes 1 + 2 plus the MCP event pin
+  (`b084a365`); the consumption and the `cookie_jar_scope` file route go to their own issue,
+  opened as **#3161** (`fix(cli)!: --cookie-jar-scope is inert`), with `Risk: item 2` + `item 3`
+  declared there. The decision is recorded on #3129 as a comment, so the approved body cannot be
+  misread as still promising the file route. Lane B's assembly point is NOT crossed.
+- L8 (gates on merged main, `d0bfdaac`): fmt rc=0, check `--workspace --all-targets
+  --all-features` rc=0, clippy `-D warnings` rc=0, `mcp_cookie_jar_scope_event_test` 2/2 rc=0.
+  `config_default_contract_test` rc=100 at the LINK step, not at a test: `rust-lld: relocation
+  R_X86_64_32 cannot be used against local symbol; recompile with -fPIC` in the cached
+  `btls-sys` BoringSSL objects while linking the `webfang` binary. Cache artefact, not this
+  slice; the same target compiled the binary green at `3ab24a31` (L4). Remedy: drop the
+  `btls-sys` build output for this tree and relink before recording the gate.

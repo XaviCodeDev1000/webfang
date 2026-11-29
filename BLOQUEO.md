@@ -49,3 +49,11 @@ silence the mission exists to close. What shipped from axis 3: the MCP event pin
 rejection event is pinned at WARN with the offending value and the fallback named,
 plus the negative control. Axis 1 and axis 2 are committed (`e6dbc58b`, `dd044252`)
 with all gates green.
+
+## Resolution (owner, 2026-11-29)
+
+Option 2, **split**. Axis 3 ships only the MCP event pin (`b084a365`); the consumption — and the
+`cookie_jar_scope` file route with it — becomes **#3161** (`fix(cli)!: --cookie-jar-scope is
+inert`), where `application/crawler/` is in scope from the start and the file route lands beside
+its reader. Recorded on #3129 as a comment. This blockage is closed; nothing else in C1 depends on
+it.
