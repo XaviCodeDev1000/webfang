@@ -27,8 +27,8 @@
 //! (#1608), not with a cfg here.
 
 use crate::common::{
-    count_page_fetches, send_signal, spawn_webfang, wait_exit, wait_for_page_fetches, PAGE_DELAY,
-    POLL,
+    count_page_fetches, send_signal, spawn_webfang, wait_exit, wait_for_page_fetches, KillOnDrop,
+    PAGE_DELAY, POLL,
 };
 use crate::BehavioralTest;
 use std::collections::BTreeMap;
@@ -576,21 +576,30 @@ async fn sigint_during_429_backoff_concludes_promptly() {
     );
 }
 
+/// Shared arrange for the T7A signal tests: a sitemap run over a state dir
+/// with a spawned child. The dirs must outlive the assertions, so they come
+/// back alongside the child.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn spawn_signalled_sitemap_run(
+    t: &BehavioralTest,
+    sitemap_url: &str,
+    what: &'static str,
+) -> (KillOnDrop, TempDir, TempDir) {
+    let state_dir = TempDir::new().unwrap();
+    let cache = TempDir::new().unwrap();
+    let args = sitemap_args(state_dir.path(), t.out.path(), &t.server.uri(), sitemap_url);
+    let child = spawn_webfang(&args, cache.path(), what);
+    (child, state_dir, cache)
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn single_sigint_drains_instead_of_dying_instantly() {
     let t = BehavioralTest::new().await;
     let pages = mount_delayed_pages(&t.server, 2).await;
     let sitemap_url = mount_sitemap(&t.server, &pages).await;
-    let state_dir = TempDir::new().unwrap();
-    let cache = TempDir::new().unwrap();
-    let args = sitemap_args(
-        state_dir.path(),
-        t.out.path(),
-        &t.server.uri(),
-        &sitemap_url,
-    );
-    let mut child = spawn_webfang(&args, cache.path(), "single-signal drain run");
+    let (mut child, _state_dir, _cache) =
+        spawn_signalled_sitemap_run(&t, &sitemap_url, "single-signal drain run");
     // The request for page 0 has JUST arrived — well inside its 200 ms delay —
     // so the drain still owns real work: finishing that page.
     wait_for_page_fetches(&t.server, 1).await;
@@ -630,15 +639,8 @@ async fn second_sigint_forces_exit_with_the_interruption_line() {
             .await;
     }
     let sitemap_url = mount_sitemap(&t.server, &pages).await;
-    let state_dir = TempDir::new().unwrap();
-    let cache = TempDir::new().unwrap();
-    let args = sitemap_args(
-        state_dir.path(),
-        t.out.path(),
-        &t.server.uri(),
-        &sitemap_url,
-    );
-    let mut child = spawn_webfang(&args, cache.path(), "two-signal run");
+    let (mut child, _state_dir, _cache) =
+        spawn_signalled_sitemap_run(&t, &sitemap_url, "two-signal run");
     wait_for_page_fetches(&t.server, 1).await;
     send_signal(&child, "INT", "first SIGINT");
     // Land the second signal while the drain is still running.
