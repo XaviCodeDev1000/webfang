@@ -211,7 +211,7 @@ pub struct Engine {
     checkpoint_interval: u64,
     /// Shared robots.txt port for the crawl session (TLS-fingerprinted, #337).
     /// The concrete `RobotsFetcher` is built by the composition-root helper
-    /// `application::container::build_robots_fetcher` (ADR-0012-B post-narrow).
+    /// `application::container::build_robots_fetcher`.
     robots_fetcher: Arc<dyn RobotsPort>,
     /// Atomic counter for total pages crawled (used by checkpoint and signal handler).
     pages_crawled: Arc<AtomicU64>,
@@ -265,7 +265,8 @@ pub struct Engine {
     /// System RAM-usage probe — domain port read by the autoscale loop
     /// (`with_autoscale`) to throttle crawl permits under memory pressure.
     /// Defaults to the sysinfo-backed production impl; tests inject a fake.
-    /// ADR-0012 sub-slice 3.B-1c.
+    /// Read through this port, never through a hardcoded `ResourceGovernor`
+    /// static (pinned by `tests_autoscale.rs`).
     ram_probe: Arc<dyn RamProbePort>,
     /// Process-level termination source this run drains on (#1808).
     ///

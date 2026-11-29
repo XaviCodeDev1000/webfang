@@ -110,7 +110,7 @@ pub(crate) struct ProductionPageFetcher {
     /// Optional fetch downloader for hybrid/full JS rendering.
     pub(crate) router: Option<Arc<dyn Downloader>>,
     /// Static-fetch fallback (no JS rendering); built at the composition
-    /// root (ADR-0012-B unit 7).
+    /// root (`container::build_static_fetcher`).
     pub(crate) fallback: Arc<dyn StaticFetchPort>,
 }
 
@@ -164,7 +164,7 @@ impl RobotsChecker for ProductionRobotsChecker {
 }
 
 /// Production [`LinkExtractorPort`] delegating to the composition-root
-/// [`LinkExtractor`] seam (ADR-0012-B unit 6): the scraper-backed concrete
+/// [`LinkExtractor`] seam: the scraper-backed concrete
 /// stays in infrastructure; this wrapper erases it behind the domain
 /// trait object built by `application::container::build_link_extractor`.
 pub(crate) struct ProductionLinkExtractor {
@@ -248,7 +248,7 @@ pub type TerminationWait = BoxFuture<'static, Option<&'static str>>;
 ///
 /// Two properties the design depends on:
 ///
-/// - **Never a second shutdown authority (ADR-0016).** The source *reports* an
+/// - **Never a second shutdown authority.** The source *reports* an
 ///   event name; firing the run's `CancellationToken`/atomic stays with the
 ///   awaiting site, so there is still exactly one decision per run.
 /// - **Shared, not per-engine.** The value is a cheap handle over an `Arc`;

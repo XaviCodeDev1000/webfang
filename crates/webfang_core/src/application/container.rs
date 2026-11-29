@@ -142,7 +142,7 @@ pub struct Container {
     /// search is not configured.
     note_repository: OnceCell<Arc<dyn NoteRepository>>,
 
-    /// Vault note reader port (ADR-0012-B sub-slice 3.I, #1071). Unset until
+    /// Vault note reader port (#1071). Unset until
     /// injected — callers fall back to a default-constructed fs adapter.
     /// Always compiled: the trait is a domain port.
     vault_note_reader: OnceCell<Arc<dyn VaultNoteReader>>,
@@ -178,13 +178,13 @@ pub struct VaultAiPorts {
     pub cleaner: Option<Arc<dyn SemanticCleaner>>,
 }
 
-/// Composition-root factory for the crawl session pool (ADR-0012-B 3.F, #1075).
+/// Composition-root factory for the crawl session pool (#1075).
 ///
 /// `application::crawler::engine` must not construct the infrastructure
 /// concrete `DomainSessionPool` — the layering rule is trait-in-domain,
-/// concrete-in-infra, DI-via-Container (ADR-0012-B §2.1), and this file is
-/// the permanent allowlist entry that owns the `application → infrastructure`
-/// edge. The engine's options flow (`crawl_site_with_options` with
+/// concrete-in-infra, DI-via-Container (`AGENTS.md` § *Intra-crate layers*),
+/// and this file is the permanent allowlist entry that owns the
+/// `application → infrastructure` edge. The engine's options flow (`crawl_site_with_options` with
 /// `session_pool_enabled`) calls this helper with the domain
 /// [`SessionPoolConfig`] DTO and receives the pool erased to the domain
 /// [`SessionPort`].
@@ -206,14 +206,13 @@ pub(crate) fn build_crawl_session_pool(config: SessionPoolConfig) -> Arc<dyn Ses
     Arc::new(pool)
 }
 
-/// Composition-root factory for the sitemap parser port (ADR-0012-B sitemap
-/// port, follow-up of #1082).
+/// Composition-root factory for the sitemap parser port (#1082 follow-up).
 ///
 /// `application::crawler::sitemap_discovery` must not construct the
 /// infrastructure concrete `SitemapParser` — the layering rule is
-/// trait-in-domain, concrete-in-infra, DI-via-Container (ADR-0012-B §2.1),
-/// and this file is the permanent allowlist entry that owns the
-/// `application → infrastructure` edge. Callers pass the domain
+/// trait-in-domain, concrete-in-infra, DI-via-Container (`AGENTS.md`
+/// § *Intra-crate layers*), and this file is the permanent allowlist entry that
+/// owns the `application → infrastructure` edge. Callers pass the domain
 /// [`SitemapConfig`](crate::domain::crawler_port::SitemapConfig) DTO and a
 /// TLS/H2 profile, and receive the parser erased to the domain
 /// [`SitemapParserPort`](crate::domain::crawler_port::sitemap::SitemapParserPort)
@@ -237,8 +236,7 @@ pub(crate) fn build_sitemap_parser(
 
 /// Build the crawl robots.txt fetcher as the domain [`RobotsPort`](crate::domain::crawler_port::RobotsPort) seam.
 ///
-/// Composition-root helper (ADR-0012-B post-narrow robots slice, mirroring
-/// [`build_crawl_session_pool`]): the concrete
+/// Composition-root helper (mirroring [`build_crawl_session_pool`]): the concrete
 /// `infrastructure::crawler::robots_utils::RobotsFetcher` is named only here
 /// (and at the `cli/` construction sites, which are outside the layer gate);
 /// `application::crawler::engine` consumes the returned `Arc<dyn RobotsPort>`.
@@ -279,7 +277,7 @@ pub(crate) fn build_termination_source() -> TerminationSource {
     source
 }
 
-/// Composition-root factories for the concrete exporters (ADR-0012-B 3.H).
+/// Composition-root factories for the concrete exporters.
 ///
 /// `application::export_factory` must not construct the infrastructure
 /// concretes `jsonl_exporter::JsonlExporter` / `vector_exporter::VectorExporter`
@@ -292,8 +290,8 @@ pub(crate) fn build_jsonl_exporter(config: ExporterConfig) -> Box<dyn Exporter> 
     Box::new(JsonlExporter::new(config))
 }
 
-/// Composition-root factory for the vector exporter concrete
-/// (ADR-0012-B 3.H). Mirrors [`build_jsonl_exporter`].
+/// Composition-root factory for the vector exporter concrete, mirroring
+/// [`build_jsonl_exporter`].
 #[must_use]
 pub(crate) fn build_vector_exporter(config: ExporterConfig) -> Box<dyn Exporter> {
     Box::new(VectorExporter::new(config))
@@ -301,8 +299,7 @@ pub(crate) fn build_vector_exporter(config: ExporterConfig) -> Box<dyn Exporter>
 
 /// Build the HTML link extractor as the domain [`LinkExtractor`](crate::domain::link_extractor::LinkExtractor) seam.
 ///
-/// Composition-root helper (ADR-0012-B unit 6, mirroring
-/// [`build_binary_writer`]): the concrete
+/// Composition-root helper (mirroring [`build_binary_writer`]): the concrete
 /// `infrastructure::crawler::link_extractor::HtmlLinkExtractor` (scraper
 /// DOM parsing) is named only here; application code consumes the erased
 /// domain trait object.
@@ -313,8 +310,8 @@ pub(crate) fn build_link_extractor(
 
 /// Build the static (non-JS) HTTP fetcher as the [`StaticFetchPort`](crate::domain::crawler_port::StaticFetchPort) seam.
 ///
-/// Composition-root helper (ADR-0012-B unit 7, mirroring
-/// [`build_link_extractor`]): the wreq-backed concrete is named only here.
+/// Composition-root helper (mirroring [`build_link_extractor`]): the
+/// wreq-backed concrete is named only here.
 pub(crate) fn build_static_fetcher(
 ) -> std::sync::Arc<dyn crate::domain::crawler_port::StaticFetchPort> {
     std::sync::Arc::new(crate::infrastructure::crawler::http_client::StaticHttpFetcher)
@@ -322,9 +319,9 @@ pub(crate) fn build_static_fetcher(
 
 /// Build the discovery queue as the [`UrlQueuePort`](crate::domain::crawler_port::UrlQueuePort) seam.
 ///
-/// Composition-root helper (ADR-0012-B unit 8, mirroring
-/// [`build_static_fetcher`]): the dedup+priority concrete is named only
-/// here; scheduler and per-page tasks share the erased port object.
+/// Composition-root helper (mirroring [`build_static_fetcher`]): the
+/// dedup+priority concrete is named only here; scheduler and per-page tasks
+/// share the erased port object.
 pub(crate) fn build_url_queue() -> std::sync::Arc<dyn crate::domain::crawler_port::UrlQueuePort> {
     std::sync::Arc::new(crate::infrastructure::crawler::url_queue::UrlQueue::new())
 }
@@ -332,8 +329,7 @@ pub(crate) fn build_url_queue() -> std::sync::Arc<dyn crate::domain::crawler_por
 /// Build the default filesystem binary writer as the [`BinaryWriterPort`](crate::domain::ports::BinaryWriterPort)
 /// fallback seam.
 ///
-/// Composition-root helper (ADR-0012-B unit 4, mirroring
-/// [`build_robots_fetcher`]): the concrete
+/// Composition-root helper (mirroring [`build_robots_fetcher`]): the concrete
 /// `infrastructure::crawler::binary_writer::FsBinaryWriter` is named only
 /// here; `application::crawler::discovery` consumes the returned concrete
 /// through the domain `BinaryWriterPort` trait when no writer is injected.
@@ -343,8 +339,8 @@ pub(crate) fn build_binary_writer() -> crate::infrastructure::crawler::FsBinaryW
 
 /// Build the resume state store as the domain [`StateStorePort`] seam.
 ///
-/// Composition-root factory (ADR-0012-B 3.H, #1097, mirroring
-/// [`build_binary_writer`]): the legacy `StateStore` concrete is named only
+/// Composition-root factory (#1097, mirroring [`build_binary_writer`]): the
+/// legacy `StateStore` concrete is named only
 /// here (and at the `cli/` construction sites, which sit outside the layer
 /// gate); `cli` consumes the returned `Arc<dyn StateStorePort>`.
 ///
@@ -889,7 +885,7 @@ impl Container {
 
         // 2. CpuBridge wraps the Rayon pool with catch_unwind safety. The DI
         //    root keeps naming the concrete (permanent allowlist entry);
-        //    ElasticIngestion holds it behind the domain port (ADR-0012-B 3.E.2).
+        //    ElasticIngestion holds it behind the `CpuExecutorPort` domain port.
         let bridge: std::sync::Arc<dyn crate::domain::cpu_executor::CpuExecutorPort> =
             Arc::new(CpuBridge::new(
                 cpu_pool,

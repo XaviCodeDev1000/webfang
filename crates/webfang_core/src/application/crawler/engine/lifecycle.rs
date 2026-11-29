@@ -33,7 +33,8 @@ impl Engine {
     /// is reached through the port. Also fires the cancellation token (#509)
     /// so workers blocked on rate-limit or resource-governor waits abort
     /// instead of hanging. The source only *fires* it: this token stays the
-    /// run's one shutdown authority (ADR-0016).
+    /// run's one shutdown authority — one decision per run, the property
+    /// `tests_termination.rs` asserts.
     ///
     /// A REJECTED registration (the OS refused the handler) is not a
     /// termination event: the run keeps going and waits for an explicit
