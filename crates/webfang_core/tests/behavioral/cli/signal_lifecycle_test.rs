@@ -28,8 +28,13 @@
 
 use crate::common::{
     count_page_fetches, send_signal, spawn_webfang, wait_exit, wait_for_page_fetches, KillOnDrop,
-    PAGE_DELAY, POLL,
+    PAGE_DELAY,
 };
+// Poll interval read only by the signal-delivery tests, all `#[cfg(unix)]`: leaving
+// it in the unconditional import above is an unused import under the windows target,
+// which `-D warnings` turns into a hard error — invisible to every Linux gate.
+#[cfg(unix)]
+use crate::common::POLL;
 use crate::BehavioralTest;
 use std::collections::BTreeMap;
 use tempfile::TempDir;
