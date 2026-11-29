@@ -169,18 +169,24 @@ breaking_queue_method_from_mirror() {
 # as an integration answers FORBIDDEN on Repository.mergeQueue.configuration
 # (#2412), and `gh` may be absent or offline. The caller then falls back to the
 # tracked mirror. An unavailable read is never a method, and worst of all never a
-# guessed one — the method decides WHICH surface is kept.
+# guessed one — the method decides WHICH surface is kept. A raw GraphQL error
+# body printed on stdout is NOT an answer either, even when gh exits 0: only a
+# known method token is accepted.
 breaking_queue_method_live() {
-  local repo="$1" base="$2" owner name
+  local repo="$1" base="$2" owner name answer
   owner="${repo%%/*}"
   name="${repo#*/}"
   [[ -n "$repo" && -n "$owner" && -n "$name" && "$name" != "$repo" && -n "$base" ]] || return 0
   command -v gh >/dev/null 2>&1 || return 0
   # shellcheck disable=SC2016  # $owner/$repo/$branch are GraphQL variables
   local query='query($owner:String!,$repo:String!,$branch:String!){repository(owner:$owner,name:$repo){mergeQueue(branch:$branch){configuration{mergeMethod}}}}'
-  gh api graphql \
+  answer="$(gh api graphql \
     -f query="$query" \
     -F owner="$owner" -F repo="$name" -F branch="$base" \
-    --jq '.data.repository.mergeQueue.configuration.mergeMethod // empty' 2>/dev/null || return 0
+    --jq '.data.repository.mergeQueue.configuration.mergeMethod // empty' 2>/dev/null)" || return 0
+  case "$answer" in
+    SQUASH|MERGE|REBASE) printf '%s\n' "$answer" ;;
+    *) return 0 ;;
+  esac
   return 0
 }

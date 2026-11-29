@@ -106,6 +106,13 @@ case "${1:-}" in
           echo "gh: FORBIDDEN (Resource not accessible by integration)" >&2
           exit 1
         fi
+        # The real gh prints the FORBIDDEN GraphQL body on STDOUT before it
+        # exits (#2412). A reader that captures stdout without validating it
+        # mistakes that JSON for a merge method; this state reproduces it.
+        if [[ -f "$state/live-forbidden-json" ]]; then
+          cat "$state/live-forbidden-json"
+          exit 1
+        fi
         if [[ -f "$state/live-method" ]]; then
           emit "$(jq -n --arg m "$(cat "$state/live-method")" \
             '{data:{repository:{mergeQueue:{configuration:{mergeMethod:$m}}}}}')" "$jqexpr"
@@ -409,6 +416,18 @@ write_mirror MERGE
 run_check
 check "live read FORBIDDEN + a mirror that lies -> red (the mirror still decides)" "1" "$RUN_RC"
 rm -f "$STATE/live-unavailable"
+
+# A FORBIDDEN GraphQL body is printed on stdout by the real gh (#2412), then
+# gh exits non-zero. That body is not a merge method: the reader must discard
+# it and fall back to the mirror, not fail closed on a JSON string.
+write_mirror SQUASH
+write_pr_meta 'fix(cli)!: marcador solo en el titulo' '1111000000000000000000000000000000000000'
+write_rest "[$(rest_commit '07e81f8f0000' 'fix(cli): el aviso describe la retirada'),$(rest_commit '11aa22bb3300' 'chore(release): preparar la version')]"
+printf '%s\n' '{"data":{"repository":{"mergeQueue":{"configuration":null}}},"errors":[{"type":"FORBIDDEN","path":["repository","mergeQueue","configuration"],"message":"Resource not accessible by integration"}]}' > "$STATE/live-forbidden-json"
+run_check
+check "FORBIDDEN GraphQL body on stdout -> falls back to the mirror" "0" "$RUN_RC"
+check_contains "a non-method live answer is announced as a fallback" "falling back to the tracked mirror" "$RUN_OUT"
+rm -f "$STATE/live-forbidden-json"
 
 # ─── 6. The matrix is the SHARED library ────────────────────────────────────
 # Structural equivalence pin: both consumers source the same lib, and the
