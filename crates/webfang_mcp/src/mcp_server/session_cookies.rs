@@ -309,7 +309,7 @@ mod tests {
             "the reason names what was rejected: {line}"
         );
         assert!(
-            line.contains("cookie_jar_scope=shared"),
+            line.contains("cookie_jar_scope=session"),
             "the server keeps the default rather than claiming isolation: {line}"
         );
     }
@@ -317,7 +317,7 @@ mod tests {
     #[test]
     fn an_absent_value_is_the_default_scope_with_nothing_to_report() {
         let resolution = resolve_scope(None);
-        assert_eq!(resolution.scope, JarScope::Shared);
+        assert_eq!(resolution.scope, JarScope::Session);
         assert_eq!(resolution.rejected, None);
     }
 
@@ -338,7 +338,7 @@ mod tests {
     #[test]
     fn an_unknown_value_keeps_the_default_and_names_the_reason() {
         let resolution = resolve_scope(Some("jar-of-jars"));
-        assert_eq!(resolution.scope, JarScope::Shared);
+        assert_eq!(resolution.scope, JarScope::Session);
         let reason = resolution.rejected.expect("the rejection is reported");
         assert!(reason.contains("unknown cookie jar scope"), "{reason}");
         assert!(

@@ -81,9 +81,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_scope_is_shared() {
-        assert_eq!(JarScope::default(), JarScope::Shared);
-        assert!(JarScope::default().is_shared());
+    fn default_scope_is_session() {
+        assert_eq!(JarScope::default(), JarScope::Session);
+        assert!(JarScope::default().is_session());
     }
 
     #[test]
