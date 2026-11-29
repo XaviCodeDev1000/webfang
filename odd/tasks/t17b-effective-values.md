@@ -61,3 +61,16 @@ Verbatim from #3173 (owner-approved body):
   amended to what it was defending: every pre-slice line survives byte for byte, and a provider
   declaring no selector gains **no wire-shape line**. The new completion block is the single
   intended addition and carries its own snapshot. A comment on #3173 records the same amendment.
+- L5 (rounds 3-4, delivery state): `doctor` now reports the completion provider too (same source of
+  truth and same block body as `show`, section printed last so the embeddings verdict keeps reading
+  as one diagnosis; no credential verdict for a slot doctor never probes — recorded as debt). The
+  pre-slice goldens moved to `tests/fixtures/pre_slice_output/*.txt` + `include_str!` and the
+  fixtures/harness were rewritten, because the new target pushed the jscpd ratchet to 8289 over
+  the 8212 baseline; it now sits exactly at 8212 with 35 tests before and after and **no snapshot
+  re-accepted**, which is what proves the rewrite is output-identical. The `intra-crate-lint`
+  real-tree golden was refreshed with its generator (the tool's contract wants it in the source
+  commit; `2d69715e` was already pushed, so it lands in `588885f5` and the message says so).
+  Commits `2d69715e` (feat) and `588885f5` (test), branch pushed. `bash scripts/ci_fast_gate.sh
+  --base-ref origin/main` → `PASS=48 FAIL=0 SKIP=2`, rc=0. `#3173` carries `status:approved`; the
+  PR waits only on the merge of #3168 (no stacked PRs). Known headroom risk: the ratchet is at
+  baseline, so the next duplicated line anywhere in `crates/` fails the gate.
