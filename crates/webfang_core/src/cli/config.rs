@@ -75,6 +75,11 @@ pub struct ConfigDefaults {
 #[path = "config_error.rs"]
 mod config_error;
 
+// Same `#[path]` treatment: the warn-and-name report of the keys the
+// permissive surfaces drop (#3129) lives beside this module, not under it.
+#[path = "config_report.rs"]
+mod config_report;
+
 pub use config_error::ConfigLoadError;
 
 impl ConfigDefaults {
@@ -129,10 +134,15 @@ impl ConfigDefaults {
                 }
             }
         })?;
-        toml::from_str(&content).map_err(|source| ConfigLoadError::Malformed {
-            path: path.display().to_string(),
-            source,
-        })
+        toml::from_str(&content)
+            .map_err(|source| ConfigLoadError::Malformed {
+                path: path.display().to_string(),
+                source,
+            })
+            // Every loader shares this core, so every one of them names the
+            // keys the permissive surfaces silently dropped (#3129 axis 2).
+            // The report never rejects — see the module's own docs.
+            .inspect(|_| config_report::warn_ignored_keys(path, &content))
     }
 }
 

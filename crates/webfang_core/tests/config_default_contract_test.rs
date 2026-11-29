@@ -381,11 +381,17 @@ async fn valid_explicit_override_is_accepted() {
 
 /// Write one explicit config, run a dry-run, and report exit code, stderr
 /// and the number of outbound requests the mock saw (#3074).
+///
+/// The config's temp dir comes back too: a caller that snapshots a SILENT
+/// run needs it for the redactor (a spawn's stderr carries the harness
+/// notice with a real timestamp); callers that snapshot through the
+/// `snapshot` argument, or not at all, ignore it.
+#[allow(clippy::type_complexity)]
 async fn run_with_config(
     t: &BehavioralTest,
     body: &str,
     snapshot: Option<&str>,
-) -> (Option<i32>, String, usize) {
+) -> (Option<i32>, String, usize, tempfile::TempDir) {
     let tmp = tempfile::TempDir::new().expect("create temp dir");
     let config_path = tmp.path().join("config.toml");
     std::fs::write(&config_path, body).expect("write config");
@@ -400,8 +406,14 @@ async fn run_with_config(
         assert_stderr_snapshot(name, tmp.path(), &stderr);
     }
     let requests = t.server.received_requests().await.unwrap_or_default().len();
-    (out.status.code(), stderr, requests)
+    (out.status.code(), stderr, requests, tmp)
 }
+
+/// The `[[providers]]` prologue the strict-parser tests mutate: shared once
+/// so the duplication ratchet does not count the repetition.
+const PROVIDER_ENTRY_BODY: &str = "[[providers]]\nid = \"p\"\ndisplay_name = \"P\"\n\
+kind = \"open_ai_compatible\"\nbase_url = \"https://api.example.test/v1\"\n\
+auth = { source = \"none\" }\ncapabilities = [\"embedding\"]\n";
 
 /// An unrecognized key under `[[providers]]` is a typo that used to be dropped
 /// silently: the operator believed `input_type` was configured while the wire
@@ -412,12 +424,9 @@ async fn explicit_override_with_unknown_provider_key_exits_78_before_any_dial() 
     let t = BehavioralTest::new().await;
     mount_discovery(&t).await;
 
-    let (code, stderr, requests) = run_with_config(
+    let (code, stderr, requests, _config_dir) = run_with_config(
         &t,
-        "[[providers]]\nid = \"p\"\ndisplay_name = \"P\"\n\
-         kind = \"open_ai_compatible\"\nbase_url = \"https://api.example.test/v1\"\n\
-         auth = { source = \"none\" }\ncapabilities = [\"embedding\"]\n\
-         input_type = \"passage\"\n",
+        &format!("{PROVIDER_ENTRY_BODY}input_type = \"passage\"\n"),
         Some("override_has_unknown_provider_key"),
     )
     .await;
@@ -445,12 +454,9 @@ async fn reserved_extra_body_key_exits_78_before_any_dial() {
     let t = BehavioralTest::new().await;
     mount_discovery(&t).await;
 
-    let (code, stderr, requests) = run_with_config(
+    let (code, stderr, requests, _config_dir) = run_with_config(
         &t,
-        "[[providers]]\nid = \"p\"\ndisplay_name = \"P\"\n\
-         kind = \"open_ai_compatible\"\nbase_url = \"https://api.example.test/v1\"\n\
-         auth = { source = \"none\" }\ncapabilities = [\"embedding\"]\n\
-         [providers.extra_body]\nmodel = \"attacker\"\n",
+        &format!("{PROVIDER_ENTRY_BODY}[providers.extra_body]\nmodel = \"attacker\"\n"),
         None,
     )
     .await;
@@ -467,5 +473,227 @@ async fn reserved_extra_body_key_exits_78_before_any_dial() {
     assert_eq!(
         requests, 0,
         "the config gate must reject before any dial, got {requests} requests"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Keys the permissive surfaces would drop are named, never rejected (#3129)
+// ---------------------------------------------------------------------------
+
+/// The full config body that exercises EVERY declared key of every permissive
+/// surface: root document, `[[providers]]` with an inline `proxy`, the
+/// `[[proxies]]` catalog and a `[[model_profiles.profiles]]` patch.
+///
+/// The report's drift guard: a struct field added without its allowlist entry
+/// turns the detector's report on THIS body red — the fixture may not gain a
+/// silent drop.
+const EVERY_DECLARED_KEY: &str = "\
+format = \"markdown\"
+export_format = \"jsonl\"
+concurrency = \"auto\"
+selector = \"article\"
+max_pages = 3
+delay_ms = 10
+jitter_ms = 5
+log_level = \"warn\"
+use_sitemap = false
+obsidian_wiki_links = true
+obsidian_tags = \"t1,t2\"
+obsidian_relative_assets = false
+vault_path = \"vault\"
+ignore_waf = false
+rate_limit_burst = 2
+
+[[providers]]
+id = \"fixture-provider\"
+display_name = \"Fixture\"
+kind = \"open_ai_compatible\"
+base_url = \"https://api.example.test/v1\"
+auth = { source = \"none\" }
+capabilities = [\"embedding\"]
+model = \"nomic-embed-text\"
+embedding_dim = 1536
+
+[providers.proxy]
+url = \"http://proxy.corp.internal:3128\"
+allow_loopback = false
+network_policy = {}
+auth = { user = \"svc\", password = { source = \"none\" } }
+
+[[proxies]]
+id = \"corp-egress\"
+url = \"http://proxy.corp.internal:3128\"
+allow_loopback = false
+network_policy = {}
+auth = { user = \"svc\", password = { source = \"none\" } }
+
+[[model_profiles.profiles]]
+id = \"granite-97m\"
+schema_version = 1
+dim = 512
+batch_max = 100
+query_prefix = \"query: \"
+passage_prefix = \"passage: \"
+context = 768
+chars_per_token = 3.5
+matryoshka = true
+";
+
+/// A config exercising every declared key is SILENT: the report is additive,
+/// and a clean config produces byte-identical stderr to the pre-report loader
+/// (the snapshot pins it — any future output change for a clean config turns
+/// this red). The run proceeds: the mock sees the one discovery request.
+#[tokio::test]
+async fn a_config_with_every_declared_key_is_silent() {
+    let t = BehavioralTest::new().await;
+    mount_discovery(&t).await;
+
+    // `snapshot = None` on purpose: the REDACTED variant needs the fixture's
+    // own temp dir (a spawn's stderr carries the harness notice with a real
+    // timestamp), so this test redacts its capture through the dir the
+    // helper hands back instead of the inline `snapshot` argument.
+    let (code, stderr, requests, config_dir) = run_with_config(&t, EVERY_DECLARED_KEY, None).await;
+
+    assert_eq!(
+        code,
+        Some(0),
+        "a clean config must run normally.\nstderr:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("does not apply"),
+        "a config with no unknown keys must not be reported, got:\n{stderr}"
+    );
+    assert_eq!(
+        requests, 1,
+        "a clean config must run past the config gate, got {requests} requests"
+    );
+    assert_stderr_snapshot("every_declared_key_is_silent", config_dir.path(), &stderr);
+}
+
+/// Two root typos are named on stderr and the run CONTINUES: warn-and-name is
+/// not an exit (#3129 decision 3), and the permissive root stays permissive
+/// for `connect`'s round-trip.
+#[tokio::test]
+async fn unknown_root_keys_are_named_and_the_run_continues() {
+    let t = BehavioralTest::new().await;
+    mount_discovery(&t).await;
+
+    let (code, stderr, requests, _config_dir) = run_with_config(
+        &t,
+        "formt = \"json\"\nconcurrencyy = \"auto\"\n",
+        Some("root_keys_unknown_are_named"),
+    )
+    .await;
+
+    assert_eq!(
+        code,
+        Some(0),
+        "unknown root keys must be reported, never rejected (#3129).\nstderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("formt") && stderr.contains("concurrencyy"),
+        "the report must name every ignored key, got:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("does not apply"),
+        "the report must say the keys are not applied, got:\n{stderr}"
+    );
+    assert_eq!(
+        requests, 1,
+        "the run must continue past the config gate, got {requests} requests"
+    );
+}
+
+/// An unknown key inside a `[[proxies]]` catalog entry is named with its full
+/// path. This is the corporate-egress table — `ProxyConfig` flattens
+/// `ProxyDefinition`, so serde cannot deny it and the report is the only
+/// trace a dropped key gets (#3129 decision 6).
+#[tokio::test]
+async fn unknown_proxy_catalog_key_is_named_and_the_run_continues() {
+    let t = BehavioralTest::new().await;
+    mount_discovery(&t).await;
+
+    let (code, stderr, requests, _config_dir) = run_with_config(
+        &t,
+        "[[proxies]]\nid = \"corp\"\nurl = \"http://proxy.corp.internal:3128\"\n\
+         allow_loopbck = true\n",
+        Some("proxy_catalog_unknown_key_is_named"),
+    )
+    .await;
+
+    assert_eq!(
+        code,
+        Some(0),
+        "an unknown proxy key must be reported, never rejected.\nstderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("proxies[0].allow_loopbck"),
+        "the report must name the dropped key with its entry path, got:\n{stderr}"
+    );
+    assert_eq!(
+        requests, 1,
+        "the run must continue past the config gate, got {requests} requests"
+    );
+}
+
+/// An unknown key inside a `[[model_profiles.profiles]]` patch is named with
+/// its full path: a dropped override silently reverts the profile to the
+/// shipped numbers.
+#[tokio::test]
+async fn unknown_model_profile_key_is_named_and_the_run_continues() {
+    let t = BehavioralTest::new().await;
+    mount_discovery(&t).await;
+
+    let (code, stderr, requests, _config_dir) = run_with_config(
+        &t,
+        "[[model_profiles.profiles]]\nid = \"granite-97m\"\nschema_version = 1\ndims = 512\n",
+        Some("model_profile_unknown_key_is_named"),
+    )
+    .await;
+
+    assert_eq!(
+        code,
+        Some(0),
+        "an unknown override key must be reported, never rejected.\nstderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("model_profiles.profiles[0].dims"),
+        "the report must name the dropped override key, got:\n{stderr}"
+    );
+    assert_eq!(
+        requests, 1,
+        "the run must continue past the config gate, got {requests} requests"
+    );
+}
+
+/// An unknown key inside a per-provider INLINE `proxy` table is named: the
+/// inline form shares `ProxyDefinition` with the catalog and hides its typos
+/// exactly the same way.
+#[tokio::test]
+async fn unknown_inline_proxy_key_is_named_and_the_run_continues() {
+    let t = BehavioralTest::new().await;
+    mount_discovery(&t).await;
+
+    let (code, stderr, requests, _config_dir) = run_with_config(
+        &t,
+        &format!(
+            "{PROVIDER_ENTRY_BODY}[providers.proxy]\nurl = \"http://proxy.corp.internal:3128\"\nallw_loopback = true\n"
+        ),
+        Some("inline_proxy_unknown_key_is_named"),
+    )
+    .await;
+
+    assert_eq!(
+        code,
+        Some(0),
+        "an unknown inline-proxy key must be reported, never rejected.\nstderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("providers[0].proxy.allw_loopback"),
+        "the report must name the dropped inline-proxy key, got:\n{stderr}"
+    );
+    assert_eq!(
+        requests, 1,
+        "the run must continue past the config gate, got {requests} requests"
     );
 }

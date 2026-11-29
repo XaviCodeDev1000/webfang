@@ -68,3 +68,15 @@ Quotes from the approved issue (verbatim fragments):
   repoints — the "MCP stays on load" doc comment named no live call site, as measured).
   `config.rs` 855 → 779 lines; ratchet descent recorded in `scripts/quality-baselines.json`.
   Gates so far: check rc=0, clippy -D warnings rc=0, fmt --check rc=0 (fixer applied once).
+- L5 (T2): detector lands as `cli/config_report.rs` — two-pass on `toml::Value` diffed
+  against per-surface allowlists (root, `[[proxies]]`, inline `proxy`,
+  `[[model_profiles.profiles]]`), no new dependency; wired into `read_and_parse` via
+  `inspect` so every loader reports alike. Five behavioral tests added (target now 30):
+  root/proxy/model-profile/inline typos named with exit 0, and the drift fixture
+  `EVERY_DECLARED_KEY` silent end-to-end (byte-identical stderr snapshot). All snapshots
+  reviewed then accepted. The first jscpd run measured +64 (the full fixture was cloned
+  between the unit test and the behavioral one) — deduplicated: the drift fixture lives
+  once, `PROVIDER_ENTRY_BODY` is one shared const, and `run_with_config` hands back the
+  config dir for the redactor → 8212 == baseline. `config.rs` baseline bumped 779 → 787
+  (the `inspect` wire + module decl; far below the historical 855, recorded here).
+  Gates: fmt rc=0, clippy rc=0, doc rc=0, golden already matching, unit 26/26.
