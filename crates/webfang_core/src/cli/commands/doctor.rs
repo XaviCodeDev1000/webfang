@@ -59,7 +59,7 @@ pub async fn run(config_path: &Path, args: &SubcommandArgs) -> CliExit {
         providers: providers.clone(),
     });
 
-    match args.provider_id.as_deref() {
+    let exit = match args.provider_id.as_deref() {
         Some(id) => match registry.resolve(id, Capability::Embedding) {
             Ok(provider) => {
                 diagnose_provider(&provider.clone(), args, &profiles, &proxy_registry).await
@@ -81,7 +81,34 @@ pub async fn run(config_path: &Path, args: &SubcommandArgs) -> CliExit {
             },
             Err(_) => diagnose_no_usable_provider(&providers, &proxy_registry),
         },
-    }
+    };
+
+    // #3173: the completion provider was absent from every diagnostic surface.
+    // Reported LAST so the embeddings verdicts above keep reading as one
+    // diagnosis — `Credential:` / `Connection:` belong to the provider block
+    // they follow, and a second provider's block in between would blur that.
+    report_completion_provider(&defaults);
+
+    exit
+}
+
+/// Report the completion provider: which endpoint a run would dial, and the
+/// wire shape it carries (#3173).
+///
+/// It reuses [`super::show::resolve_completion_provider`] and
+/// [`crate::cli::commands::blocks::print_completion_provider_block`], so this
+/// surface cannot drift from `show`. It renders identity only: `doctor` probes
+/// the EMBEDDINGS path, so there is deliberately no credential or reachability
+/// verdict here — reporting one would claim a health nobody measured.
+///
+/// Prints nothing when no provider declares the `completion` capability, which
+/// is what keeps a config without one byte-identical to its pre-slice output.
+fn report_completion_provider(defaults: &crate::cli::config::ConfigDefaults) {
+    let Some(provider) = super::show::resolve_completion_provider(defaults) else {
+        return;
+    };
+    println!("\n=== doctor: completion provider ===\n");
+    crate::cli::commands::blocks::print_completion_provider_block(&provider);
 }
 
 /// No embedding-capable provider resolved. Distinguish "nothing configured"
@@ -139,6 +166,13 @@ async fn diagnose_provider(
     crate::cli::commands::blocks::print_proxy_posture(Some(provider), proxy_registry);
     println!();
     crate::cli::commands::blocks::print_provider_block(provider, args.provider_id.is_some());
+    // The SAME renderer `show` uses (#3173): two diagnostics, one set of
+    // effective wire values, so they cannot disagree about what a request
+    // carries.
+    if super::wire_shape::declares_wire_shape(provider) {
+        println!();
+        super::wire_shape::print_wire_shape(provider);
+    }
     if let Err(exit) = print_profile_and_budget(args, profiles) {
         return exit;
     }

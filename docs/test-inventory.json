@@ -1541,6 +1541,15 @@
       "tier": "integration_mock"
     },
     {
+      "path": "crates/webfang_core/tests/wire_shape_diagnostics_test.rs",
+      "crate": "webfang_core",
+      "area": "core",
+      "test_count": 12,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "ai_model_semantic"
+    },
+    {
       "path": "crates/webfang_core/tests/wreq_invariants_test.rs",
       "crate": "webfang_core",
       "area": "core",
