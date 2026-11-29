@@ -940,6 +940,35 @@ rc="$(tail -1 <<<"$out_rc")"
 check "I.17 wrong declared branch -> exit 1" "1" "$rc"
 if grep -q 'origin/support/9.9' <<<"$out"; then check "I.17 error names the derived lineage ref" "yes" "yes"; else check "I.17 error names the derived lineage ref" "yes" "no"; fi
 check "I.17 is L1.3 Lineage, not identity" "L1.3 Lineage" "$(extract_clause "$out")"
+# A minor absent from the inventory (a brand-new line, not rotated in yet) keeps
+# main: refusing it would block the very tag that creates the line.
+reset_state
+printf '%s\n' '{"schema_version":1,"lines":[{"minor":"1.0","state":"EOL","branch":null,"latest":"1.0.0"}]}' >"$FIXTURE/.github/support.json"
+out_rc="$(run_gate_capture preflight \
+  PROV_EVENT_NAME=push \
+  PROV_EVENT_SHA="$COMMIT_C" \
+  PROV_LINE_REF= \
+  PROV_TAG=v2.1.0)"
+out="$(head -n -1 <<<"$out_rc")"
+rc="$(tail -1 <<<"$out_rc")"
+check "I.17 minor absent from the inventory -> exit 0" "0" "$rc"
+check "I.17 minor absent -> expected_line=main" "main" "$(sed -n 's/^expected_line=//p' "$GITHUB_OUT" | head -1)"
+
+# A malformed inventory must fail CLOSED (#3149 review R3-02): silently falling
+# back to main while the message claims "derived from support.json" is the worst
+# of both worlds — no protection and a misleading trail.
+reset_state
+printf '%s\n' '{"schema_version":1,"lines":"not-an-array"}' >"$FIXTURE/.github/support.json"
+out_rc="$(run_gate_capture preflight \
+  PROV_EVENT_NAME=push \
+  PROV_EVENT_SHA="$COMMIT_C" \
+  PROV_LINE_REF= \
+  PROV_TAG=v2.1.0)"
+out="$(head -n -1 <<<"$out_rc")"
+rc="$(tail -1 <<<"$out_rc")"
+check "I.17 malformed inventory -> exit 1" "1" "$rc"
+check "I.17 malformed inventory -> L1.3 Lineage clause" "L1.3 Lineage" "$(extract_clause "$out")"
+if grep -q 'refusing to assume main' <<<"$out"; then check "I.17 malformed inventory -> says it will not assume main" "yes" "yes"; else check "I.17 malformed inventory -> says it will not assume main" "yes" "no"; fi
 rm -f "$FIXTURE/.github/support.json"
 
 echo "test_release_provenance: PASS=$PASS FAIL=$FAIL"

@@ -657,6 +657,55 @@ SC_LIST="$(sed -n '/^EXPECTED_ASSETS=(/,/^)/p' "$REPO_ROOT/scripts/ensure-releas
 check "wiring: release.yml inventory == ensure-release.sh inventory" "" "$(diff <(printf '%s\n' "$WF_LIST") <(printf '%s\n' "$SC_LIST") | grep . || true)"
 check "wiring: inventory is not empty on either side" "15 15" "$(printf '%s\n' "$WF_LIST" | grep -c .) $(printf '%s\n' "$SC_LIST" | grep -c .)"
 
+# ═══════════════════════════════════════════════════════════════════════════════
+# 12. A tag whose OWN rust-toolchain.toml pins a channel the pipeline does not
+#     install is a permanent gap, not a pending dispatch (#3149, H-04, review
+#     R3-01). rustup lets the tree's channel file outrank the toolchain the
+#     workflow installs, so such a tag builds its cross targets where they never
+#     were and dies with E0463 — three times a day, forever. The static floor
+#     ($REBUILDABLE_FROM_TAG) cannot see this: v7.5.0 is ABOVE the floor and
+#     still unbuildable, which is exactly the drift the constant recorded.
+# ═══════════════════════════════════════════════════════════════════════════════
+mkdir -p "$FIXTURE/.github/workflows"
+printf '      toolchain: 1.100.0\n' >"$FIXTURE/.github/workflows/release.yml"
+printf 'channel = "1.88.0"\n' >"$FIXTURE/rust-toolchain.toml"
+# `git add -A` is load-bearing: rust-toolchain.toml is a NEW file, and `commit -a`
+# only stages tracked paths, so without this the tag's tree has no channel file
+# and the guard silently finds nothing to compare.
+git -C "$FIXTURE" add -A
+git -C "$FIXTURE" -c user.email=fixture@example.invalid -c user.name=fixture -c commit.gpgsign=false \
+  commit -q -m "fixture: pin an older channel"
+git -C "$FIXTURE" tag -a v7.5.0 -m "v7.5.0"
+
+# Precondition, asserted rather than assumed: the tag's tree must really carry
+# the older channel, or the case below would pass by luck.
+check "12 fixture tag carries the channel file" 'channel = "1.88.0"' \
+  "$(git -C "$FIXTURE" show v7.5.0:rust-toolchain.toml 2>/dev/null | head -1)"
+check "12 fixture pipeline pin is readable" "1.100.0" \
+  "$(sed -n 's/^[[:space:]]*toolchain:[[:space:]]*\([^[:space:]]*\).*/\1/p' "$FIXTURE/.github/workflows/release.yml" | head -1)"
+
+reset_state
+out="$(run_fixture ensure-release.sh v7.5.0 2>&1)"
+rc=$?
+check "12 tag pinning an older channel -> exit 0 (permanent gap, not a failure)" "0" "$rc"
+if grep -qi 'cannot be rebuilt by the current pipeline' <<<"$out"; then
+  check "12 older channel -> announces a permanent gap" "yes" "yes"
+else
+  check "12 older channel -> announces a permanent gap" "yes" "no"
+fi
+check "12 older channel -> dispatched nothing" "" "$(dispatched)"
+
+# Control: the same tag geography with a matching channel DOES dispatch. Without
+# this the case above would pass for the wrong reason (any early exit).
+printf 'channel = "1.100.0"\n' >"$FIXTURE/rust-toolchain.toml"
+git -C "$FIXTURE" add -A
+git -C "$FIXTURE" -c user.email=fixture@example.invalid -c user.name=fixture -c commit.gpgsign=false \
+  commit -q -m "fixture: match the pipeline channel"
+git -C "$FIXTURE" tag -a v7.6.0 -m "v7.6.0"
+reset_state
+run_fixture ensure-release.sh v7.6.0 >/dev/null 2>&1 || true
+check "12 matching channel -> dispatches (control)" "v7.6.0" "$(dispatched)"
+
 echo "test_release_reconcile: PASS=$PASS FAIL=$FAIL"
 if (( FAIL > 0 )); then
   exit 1

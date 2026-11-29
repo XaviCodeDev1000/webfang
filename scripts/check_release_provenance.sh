@@ -223,6 +223,15 @@ case "$SUBCOMMAND" in
       line_minor="$(printf '%s' "${PROV_TAG#v}" | cut -d. -f1,2)"
       support_inventory="$REPO_ROOT/.github/support.json"
       if [[ -f "$support_inventory" ]]; then
+        # Validate BEFORE looking anything up (#3149 review R3-02). A malformed
+        # inventory used to make jq fail silently: line_branch came back empty,
+        # the gate fell back to main, and the error message still claimed the
+        # lineage was derived from support.json. Silent fallback + a message that
+        # lies about its source is worse than failing closed.
+        if ! jq -e '.lines | type == "array"' "$support_inventory" >/dev/null 2>&1; then
+          echo "::error::L1.3 Lineage: .github/support.json has no readable \"lines\" array, so the lineage for tag $PROV_TAG cannot be derived from the inventory. Fix the inventory; refusing to assume main." >&2
+          exit 1
+        fi
         line_branch="$(jq -r --arg m "$line_minor" '[.lines[]? | select(.minor == $m)][0].branch // empty' "$support_inventory" 2>/dev/null)" || line_branch=""
         [[ -n "$line_branch" ]] && EXPECTED_LINE="$line_branch"
       fi

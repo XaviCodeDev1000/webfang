@@ -256,8 +256,12 @@ fi
 # tree pins 1.100.0.
 # `|| true` inside each substitution: this script runs under `set -euo pipefail`, and a
 # tag without the file (or a missing tag) would abort it instead of skipping the check.
-pipeline_toolchain="$(sed -n 's/^[[:space:]]*toolchain:[[:space:]]*\([^[:space:]]*\).*/\1/p' "$REPO_ROOT/.github/workflows/release.yml" 2>/dev/null | head -1 || true)"
-tag_toolchain="$(git -C "$REPO_ROOT" show "$TAG:rust-toolchain.toml" 2>/dev/null | sed -n 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' | head -1 || true)"
+# The tree this script lives in — NOT `$REPO_ROOT`, which this script never
+# defines: the first version of this guard referenced it and silently compared
+# nothing at all (caught by test 12, which is why that test exists).
+script_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+pipeline_toolchain="$(sed -n 's/^[[:space:]]*toolchain:[[:space:]]*\([^[:space:]]*\).*/\1/p' "$script_root/.github/workflows/release.yml" 2>/dev/null | head -1 || true)"
+tag_toolchain="$(git -C "$script_root" show "$TAG:rust-toolchain.toml" 2>/dev/null | sed -n 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' | head -1 || true)"
 if [[ -n "$pipeline_toolchain" && -n "$tag_toolchain" && "$pipeline_toolchain" != "$tag_toolchain" ]]; then
   echo "Release $TAG cannot be rebuilt by the current pipeline: the tag pins channel=$tag_toolchain in its own rust-toolchain.toml, which outranks the toolchain release.yml installs ($pipeline_toolchain) — the build would fail with E0463. Permanent gap, not a pending dispatch."
   exit 0
