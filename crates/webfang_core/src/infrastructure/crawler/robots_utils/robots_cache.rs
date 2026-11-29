@@ -3,18 +3,20 @@
 //!
 //! Extracted from `robots_utils.rs` to keep both under the file-size rule.
 //!
-//! Two invariants shape this module:
+//! Two invariants shape this module.
 //!
-//! 1. **Origin keying.** A robots.txt authority is the ORIGIN (scheme + host
-//!    + port), not the bare host: `http://h` and `https://h` must not share a
-//!    cell, or the first origin's failure poisons the second (D4 defect 5).
-//! 2. **Restartable failure windows.** An `Unreachable` cell lives for
-//!    [`ROBOTS_FAILURE_TTL`] and is then re-probed on the next check. The
-//!    write-once shape #794 shipped would have turned a five-second 503 into
-//!    a whole-session failure once the fail-open default flipped to
-//!    fail-closed (D4 defect 3). Success states (`Rules`, `NoRobots`) keep
-//!    the #794 session-lifetime contract — a session-bounded cache needs no
-//!    success TTL, and the RFC's 24 h ceiling applies to persistent caches.
+//! **Origin keying.** A robots.txt authority is the ORIGIN — scheme, host
+//! and port together, not the bare host: `http://h` and `https://h` must not
+//! share a cell, or the first origin's failure poisons the second (D4 defect
+//! 5).
+//!
+//! **Restartable failure windows.** An `Unreachable` cell lives for
+//! [`ROBOTS_FAILURE_TTL`] and is then re-probed on the next check. The
+//! write-once shape #794 shipped would have turned a five-second 503 into
+//! a whole-session failure once the fail-open default flipped to
+//! fail-closed (D4 defect 3). Success states (`Rules`, `NoRobots`) keep
+//! the #794 session-lifetime contract — a session-bounded cache needs no
+//! success TTL, and the RFC's 24 h ceiling applies to persistent caches.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
