@@ -163,7 +163,7 @@ async fn test_robots_allowed_link_queued() {
 // is NOT queued (queueing it would fetch an unvetted page), the task still
 // succeeds, and the defer lands on the run counter the crawl summary reports.
 #[tokio::test]
-async fn robots_unreachable_link_not_queued_and_counted() {
+async fn issue_3137_robots_unreachable_link_not_queued_and_counted() {
     let (collector, _) = mock_collector();
     let ctx = TestCtxBuilder::new(collector)
         .robots(Arc::new(MockRobotsChecker {

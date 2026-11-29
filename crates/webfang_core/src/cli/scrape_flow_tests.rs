@@ -185,7 +185,7 @@ fn build_http_client_config_rejects_unknown_profile() {
 
 #[cfg_attr(miri, ignore)] // btls/wreq FFI (BoringSSL TLS_method) not supported by Miri
 #[tokio::test]
-async fn robots_unreachable_for_a_dead_origin_fails_closed() {
+async fn issue_3137_robots_unreachable_for_a_dead_origin_fails_closed() {
     let fetcher = RobotsFetcher::new(wreq_util::Profile::Chrome145, 30).unwrap();
     // Nothing listens on localhost:18080 → the probe fails on the transport →
     // D4 (#3137) fail-closed: the URL is deferred (Unreachable), never

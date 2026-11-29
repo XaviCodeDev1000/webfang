@@ -42,7 +42,7 @@ fn test_classify_transient_backoff_429() {
 // D4 (#3137): an unreachable robots.txt is a service-side transient —
 // backoff-then-retry, never a WAF block (71) or a robots rule (77).
 #[test]
-fn robots_unreachable_classifies_transient_backoff() {
+fn issue_3137_robots_unreachable_classifies_transient_backoff() {
     let err = ScraperError::robots_unreachable("https://example.com/", 300);
     assert_eq!(err.classify(), ErrorClass::TransientBackoff);
 }

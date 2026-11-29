@@ -251,7 +251,7 @@ async fn cached_rules_are_not_downgraded_by_later_failures() {
 /// allowed in silence — a direct RFC 9309 §2.3.1.4 violation.
 #[cfg_attr(miri, ignore)] // real network stack via wreq — unsupported by Miri
 #[tokio::test]
-async fn unreachable_robots_fails_closed_not_open() {
+async fn issue_3137_unreachable_robots_fails_closed_not_open() {
     let server = MockServer::start().await;
     mount_robots(&server, 503, "Service Unavailable").await;
 
@@ -284,7 +284,7 @@ async fn unreachable_robots_fails_closed_not_open() {
 /// which the RFC obliges us to honor — are lost for the whole crawl.
 #[cfg_attr(miri, ignore)] // real network stack via wreq — unsupported by Miri
 #[tokio::test]
-async fn oversized_robots_prefix_rules_still_apply() {
+async fn issue_3137_oversized_robots_prefix_rules_still_apply() {
     let server = MockServer::start().await;
     // Real rules in the first bytes, filler to push the body past the cap.
     let oversized = format!(
@@ -325,7 +325,7 @@ async fn oversized_robots_prefix_rules_still_apply() {
 /// server A silences server B's real `Disallow` rules.
 #[cfg_attr(miri, ignore)] // real network stack via wreq — unsupported by Miri
 #[tokio::test]
-async fn different_ports_do_not_share_the_robots_cache() {
+async fn issue_3137_different_ports_do_not_share_the_robots_cache() {
     let server_a = MockServer::start().await;
     let server_b = MockServer::start().await;
     mount_robots(&server_a, 503, "Service Unavailable").await;
@@ -363,7 +363,7 @@ async fn different_ports_do_not_share_the_robots_cache() {
 /// `enforce_robots_policy` sees `Allowed` and returns `Ok(())`.
 #[cfg_attr(miri, ignore)] // real network stack via wreq — unsupported by Miri
 #[tokio::test]
-async fn enforce_robots_policy_errors_on_unreachable_robots() {
+async fn issue_3137_enforce_robots_policy_errors_on_unreachable_robots() {
     use url::Url;
     use webfang_core::application::scraper_service::enforce_robots_policy;
 
@@ -396,7 +396,7 @@ async fn enforce_robots_policy_errors_on_unreachable_robots() {
 /// deterministic instead of wall-clock-flaky.
 #[cfg_attr(miri, ignore)] // real network stack via wreq — unsupported by Miri
 #[tokio::test]
-async fn unreachable_cell_restarts_after_the_failure_window() {
+async fn issue_3137_unreachable_cell_restarts_after_the_failure_window() {
     use std::time::Duration;
     use webfang_core::domain::clock::MockClock;
 
@@ -456,7 +456,7 @@ async fn unreachable_cell_restarts_after_the_failure_window() {
 /// allowed `NoRobots` verdict a bare 4xx earns.
 #[cfg_attr(miri, ignore)] // real network stack via wreq — unsupported by Miri
 #[tokio::test]
-async fn robots_429_is_transient_and_never_no_robots() {
+async fn issue_3137_robots_429_is_transient_and_never_no_robots() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/robots.txt"))

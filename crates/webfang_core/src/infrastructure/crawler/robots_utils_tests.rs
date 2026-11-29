@@ -150,7 +150,7 @@ fn test_get_crawl_delay_is_none_for_negative_entry() {
 
 #[cfg_attr(miri, ignore)] // btls/wreq FFI (BoringSSL TLS_method) not supported by Miri
 #[tokio::test]
-async fn test_cached_no_robots_entry_allows_without_fetch() {
+async fn issue_3137_cached_no_robots_entry_allows_without_fetch() {
     // A cached definitive-4xx entry must be served from the cache — the URL
     // used points at a host with no routes, so any fetch attempt would fail
     // (and be observable via timing); correctness here is enforced by the
