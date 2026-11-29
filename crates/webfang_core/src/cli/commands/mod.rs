@@ -4,7 +4,7 @@
 //! testability. Each command handler is isolated and can be tested
 //! independently.
 //!
-//! The `connect` / `doctor` / `show` subcommands (issue #1933, ADR-0004 step 4)
+//! The `connect` / `doctor` / `show` subcommands (issue #1933)
 //! live in their own files under this module; the shared preflight helper below
 //! stays here because it is used by the main dispatch path, not by a
 //! subcommand.

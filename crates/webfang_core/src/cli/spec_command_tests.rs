@@ -48,8 +48,8 @@ fn ai_arg_ids(headings: Headings) -> Vec<String> {
 const EXPECTED_AI_IDS: [&str; 4] = ["threshold", "max_chars", "offline", "strict_clean_ai"];
 
 /// The AI surface is IDENTICAL in every cargo configuration and for both
-/// heading shapes (ADR-0004 slice C, terminal state after paso 6: the
-/// flag is pure and there is no cargo feature to split the surface).
+/// heading shapes (no AI flag is cargo-gated: the
+/// surface has no feature to split).
 ///
 /// This used to be split: without `ai` the group collapsed to the ungated
 /// pair, and each `cfg` arm asserted its own
@@ -79,13 +79,13 @@ fn ai_args_has_four_entries() {
         expected_ai_arg_count(),
         EXPECTED_AI_IDS.len(),
         "one hand-built `threshold` + three spec-built slots, ungated in \
-         every configuration (ADR-0004 slice C)"
+         every configuration (no AI flag is gated)"
     );
 }
 
-/// The ungated slots render in EVERY configuration (ADR-0004). Before
-/// paso 6 the group collapsed to exactly `max_chars` on a build without
-/// the `ai` feature — never to zero, or the chunk-size guard would be
+/// The ungated slots render in EVERY configuration. Before the gate was
+/// removed the group collapsed to exactly `max_chars` on a build without the
+/// `ai` feature — never to zero, or the chunk-size guard would be
 /// invisible and an operator's stale flag would come back as
 /// "unexpected argument".
 #[test]
@@ -192,7 +192,7 @@ fn runtime_shape_applies_spec_headings() {
         }
     }
     specs.extend(options_spec::obsidian::GROUP.iter());
-    // Every AI spec slot, ungated (ADR-0004 slice C) — asserted in EVERY
+    // Every AI spec slot, ungated — asserted in EVERY
     // build, so no configuration can lose an AI flag's heading. `threshold`
     // is the one hand-built arg and carries its heading literally in
     // `manual_threshold`, so it is pinned by `manual_args_carry_headings`

@@ -94,7 +94,7 @@ pub fn check_db_path_requires_elastic(opts: &CrawlOptions) -> Result<(), CliExit
 /// This gate used to answer twice: once for a build that carried the local
 /// inference stack, once for a build that did not — the second arm told the
 /// operator to compile a configuration that no longer exists, an instruction
-/// nobody can follow. ADR-0004 paso 6 removed that local stack, so there is
+/// nobody can follow. That local stack is gone, so there is
 /// exactly ONE question left ("did the operator ask for vectors without
 /// asking for the thing that produces them?"), and the sibling gate
 /// (`orchestrator::output_vectors_gate`) has already answered it the same

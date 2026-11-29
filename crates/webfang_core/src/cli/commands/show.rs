@@ -1,6 +1,5 @@
 //! `webfang show` — dump the effective embeddings provider, the configured
-//! budget, and the historical model-profile metadata (issue #2106, ADR-0004
-//! step 4).
+//! budget, and the historical model-profile metadata (issue #2106).
 //!
 //! The **provider** is the identity of the run: it is the endpoint a scrape
 //! would dial, resolved through the very same path the run uses
@@ -8,7 +7,7 @@
 //! report whether they came from the operator or from the spec default.
 //!
 //! The `[[model_profiles]]` layer is **historical metadata** and is printed
-//! as such: it describes the LOCAL ONNX models that ADR-0004 step 6 retired,
+//! as such: it describes the LOCAL ONNX models the retired stack served,
 //! and no run consumes it. Presenting `granite-97m` as "the profile of the
 //! run" was the false-provenance defect #2106 closes.
 //!
@@ -77,7 +76,7 @@ pub fn run(args: &SubcommandArgs, config_path: &Path) -> CliExit {
     }
 
     let registry = ModelProfileRegistry::new(defaults.model_profiles.clone());
-    println!("\n=== show: historical model-profile metadata (ADR-0004 step 4) ===\n");
+    println!("\n=== show: historical model-profile metadata (no run consumes it) ===\n");
     crate::cli::commands::blocks::print_historical_profiles(&registry);
 
     print_notes();
@@ -145,7 +144,7 @@ fn print_budget(max_chars: usize, args: &SubcommandArgs) {
 fn print_notes() {
     println!("\nNotes:");
     println!("  - The historical metadata section is all that remains of the model");
-    println!("    profiles: no run consumes them (ADR-0004 step 6 retired the local runtime).");
+    println!("    profiles: no run consumes them (the local runtime is retired).");
     println!(
         "  - No value comes from models.dev: the numbers come from the repo (profile.citation)."
     );
