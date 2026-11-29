@@ -38,9 +38,15 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use common::cli_harness::{
-    assert_snapshot_redacted, assert_spawn_within_output_blocking, spawn_webfang,
-    spawn_webfang_with, std_scraper_cmd, wait_exit, BehavioralTest, SPAWN_LATENCY_BUDGET,
+    assert_snapshot_redacted, assert_spawn_within_output_blocking, std_scraper_cmd, BehavioralTest,
+    SPAWN_LATENCY_BUDGET,
 };
+// Only the crash-resume row spawns a child and waits on its exit status; with
+// the feature off that row is compiled out, so these imports are gated with it
+// (an orphaned import is fatal under `-D warnings` in the feature-off
+// cfg(windows) cross-lint lane — T1B, #3148).
+#[cfg(feature = "crash-injection")]
+use common::cli_harness::{spawn_webfang, spawn_webfang_with, wait_exit};
 use common::hub_site::{mount_hub_site, LEAVES};
 use tempfile::TempDir;
 // Only the crash-resume row drives the gated harness (T1B, #3148); the other
@@ -180,7 +186,8 @@ fn jsonl_records(dir: &Path) -> Vec<String> {
 }
 
 /// Split the numbers out of a `webfang: checkpoint: S settled, R re-driving,
-/// Q queued` line: `(S, R, Q)`.
+/// Q queued` line: `(S, R, Q)`. Only the gated crash-resume row reads it.
+#[cfg(feature = "crash-injection")]
 fn checkpoint_counts(stderr: &str) -> Option<(usize, usize, usize)> {
     let line = stderr
         .lines()

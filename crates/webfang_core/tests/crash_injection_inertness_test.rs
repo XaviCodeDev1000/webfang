@@ -14,9 +14,15 @@
 #[path = "common/mod.rs"]
 mod common;
 
+// Gated exactly like the test that consumes them: the binary half of the
+// contract reasons about SIGNAL death, so it is unix-only, and on
+// x86_64-pc-windows-gnu these imports would be orphaned (unused imports are
+// fatal under `-D warnings` in the cfg(windows) cross-lint job).
+#[cfg(unix)]
 use common::cli_harness::{
     mount_single_page_site, spawn_webfang_with, wait_exit, wait_for_page_fetches, BehavioralTest,
 };
+#[cfg(unix)]
 use tempfile::TempDir;
 
 use webfang_core::cli::crash_points::{arm_from_env, hit, is_armed_for, ENV_VAR, MID_FETCH};
