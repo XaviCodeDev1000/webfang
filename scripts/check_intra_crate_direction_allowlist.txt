@@ -1,5 +1,5 @@
-application/container.rs # DI root — PERMANENT, never removed. The composition root must name concretes (CpuBridge, RayonCpuPool, DomainSessionPool, ResourceDownloader, StateStore, WafInspector). Migration that would end this exemption: make cli/ the only construction site; tracked in #994.
-infrastructure::observability # Transversal — PERMANENT, never removed. log_scrape_error and memory_probe carry no domain value; tracing is the stack (no OpenTelemetry since #356). Migration that would end this exemption: none planned.
+application/container.rs # ADR-0011 retired (index: docs/adr/README.md) — DI root, PERMANENT, never removed. The composition root must name concretes (CpuBridge, RayonCpuPool, DomainSessionPool, ResourceDownloader, StateStore, WafInspector). Migration that would end this exemption: make cli/ the only construction site; tracked in #994.
+infrastructure::observability # ADR-0011 retired (index: docs/adr/README.md) — transversal, PERMANENT, never removed. log_scrape_error and memory_probe carry no domain value; tracing is the stack (no OpenTelemetry since #356). Migration that would end this exemption: none planned.
 # The 10→2 path is COMPLETE (2026-09-03): every non-permanent entry is gone.
 #   - infrastructure::export::* (8 entries) removed by the 3.H drain, #1083.
 #   - infrastructure::crawler::* (8 entries) removed by the crawler port units 1-8.
