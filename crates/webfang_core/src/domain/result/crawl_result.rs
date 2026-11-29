@@ -39,6 +39,11 @@ pub struct CrawlResult {
     /// dispatching. A separate count is what lets it do that without moving a
     /// category.
     pub resolution_failures: usize,
+    /// Links deferred because an origin's robots.txt was UNREACHABLE at
+    /// vetting time (D4 #3137) — fail-closed, counted APART from errors: a
+    /// robots outage defers pages, it does not fail them. The crawl summary
+    /// reports this count so the outage is visible without mislabeling.
+    pub robots_unreachable: usize,
 }
 
 impl CrawlResult {
@@ -56,6 +61,7 @@ impl CrawlResult {
             error_breakdown,
             transport_cause: None,
             resolution_failures: 0,
+            robots_unreachable: 0,
         }
     }
 

@@ -40,6 +40,12 @@ impl Engine {
         summary.resolution_failures = self
             .resolution_failures
             .load(std::sync::atomic::Ordering::SeqCst);
+        // Links deferred by an UNREACHABLE robots.txt (D4 #3137): counted
+        // apart from the error total — a robots outage defers pages, it does
+        // not fail them.
+        summary.robots_unreachable = self
+            .robots_unreachable
+            .load(std::sync::atomic::Ordering::SeqCst);
         summary
     }
 
@@ -73,6 +79,10 @@ impl Engine {
             total_pages = total_pages,
             succeeded = succeeded,
             errors = errors,
+            // D4 (#3137): robots-unreachable defers, counted APART from the
+            // error total — a robots outage is visible without mislabeling.
+            robots_unreachable = self.robots_unreachable
+                .load(std::sync::atomic::Ordering::SeqCst),
             errors_waf = self.error_breakdown[CrawlErrorCategory::Waf.index()]
                 .load(std::sync::atomic::Ordering::SeqCst),
             errors_http = self.error_breakdown[CrawlErrorCategory::Http.index()]
