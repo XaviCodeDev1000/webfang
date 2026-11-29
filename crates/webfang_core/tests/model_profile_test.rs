@@ -157,10 +157,12 @@ fn the_dimension_citation_names_the_symbols_and_not_a_deleted_path() {
     }
 }
 
-/// The verified anchors, pinned so a future edit cannot move the citation
-/// silently.
+/// The verified fragments of the citation, pinned so a future edit cannot move
+/// them silently.
 ///
-/// Verified by hand against the two files this repo still owns:
+/// Verified by hand against the two sources this repo still owns — the ADR
+/// index by **path** (its `§` section documents which table row backs the
+/// value, but the path is what is pinned) and the budget constants by **line**:
 ///
 /// ```text
 /// docs/adr/README.md                                            §Granite embedding profile dimensions
@@ -181,7 +183,7 @@ fn the_dimension_citation_names_the_symbols_and_not_a_deleted_path() {
 /// tests guard the weaker, durable invariant instead of pretending to the
 /// stronger one.
 #[test]
-fn citation_keeps_the_hand_verified_line_numbers() {
+fn citation_keeps_the_hand_verified_fragments() {
     let citation = &builtin_profiles()[0].citation;
     for fragment in [
         "docs/adr/README.md",

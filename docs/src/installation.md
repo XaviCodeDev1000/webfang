@@ -81,6 +81,8 @@ Set the version once and reuse it. Copy the tag from
 
 Observed output for `v2.11.0`: <!-- version-stale:allow -->
 
+(The trailing `version-stale:allow` marker tells `scripts/check_docs_version_pins.sh` that the version on that line records a past release instead of a pin a reader should copy.)
+
 ```text
 SHA256SUMS.txt
 SHA256SUMS.txt.sigstore.json
