@@ -152,7 +152,7 @@ fn deterministic_serialization_btree_ordering_stable_diffs() {
 }
 
 // --- D3 commit-point: crash between EXPORTED and COMMITTED saves ------
-// ADR-0014 hybrid strategy: the filesystem-owned side of the commit
+// Hybrid commit strategy: the filesystem-owned side of the commit
 // point is verified deterministically via the StoreFs seam (the
 // SIGKILL harness covers the same points end-to-end in
 // tests/crash_matrix_test.rs). rename(2) IS the commit point; the

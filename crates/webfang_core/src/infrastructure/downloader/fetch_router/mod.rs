@@ -5,15 +5,15 @@
 //! dispatch and test mocking. `build_fetch_router` is the single source of
 //! truth for the strategy → router mapping.
 //!
-//! ADR-0012 sub-slice 3.B-1b (issue #994) moved this module out of
-//! `application::crawler` into `infrastructure::downloader`: the strategy →
-//! concrete-downloader mapping *is* infrastructure. `application` now reaches it
+//! Moved here from `application::crawler` (issue #994) because the strategy →
+//! concrete-downloader mapping *is* infrastructure, not orchestration.
+//! `application` now reaches it
 //! through the [`DownloaderFactory`] port in [`crate::domain::downloader_factory`]
 //! via [`DefaultDownloaderFactory`].
 //!
 //! The old `application::crawler::{FetchRouter, build_fetch_router}` paths are
 //! removed without a re-export shim: a shim would keep `application` naming
-//! infrastructure concretes and need its own ADR-0010 allowlist entry, which is
+//! infrastructure concretes and need its own intra-crate allowlist entry, which is
 //! exactly what this slice deletes.
 
 use std::path::PathBuf;
@@ -261,7 +261,7 @@ impl Downloader for FetchRouter {
 /// This is the only place the strategy → downloader-stack mapping is turned
 /// into an object the `application` layer can hold, so it is the single
 /// injection point that keeps `application::crawler` free of infrastructure
-/// downloader concretes (ADR-0012 sub-slice 3.B-1b). It is stateless, so a
+/// downloader concretes. It is stateless, so a
 /// unit struct is enough; callers share one `Arc` across the process.
 ///
 /// # Errors

@@ -27,7 +27,7 @@ use crate::domain::record_transition;
 mod record_store_file;
 use record_store_file::{LoadedStore, RealFs, StoreFile, StoreFs, StoreLock};
 
-// Backwards-compat shim (ADR-0012-B 3.H): the record DTOs and their error
+// Backwards-compat shim: the record DTOs and their error
 // moved to `domain::exporter`; re-export them so `infrastructure::export::*`
 // paths keep resolving until the one-minor-version shim window closes.
 pub use crate::domain::exporter::RecordStorePort;
@@ -43,7 +43,7 @@ pub use crate::domain::page_state::MIGRATED_V1_RUN_ID;
 ///
 /// The enum itself lives in `domain::exporter` next to the port it guards;
 /// this re-export keeps the historical `record_store::RecordStoreError` path
-/// resolving during the shim window (ADR-0012-B 3.H).
+/// resolving during the shim window.
 pub use crate::domain::exporter::RecordStoreError;
 
 fn now_millis() -> i64 {
@@ -421,7 +421,7 @@ impl RecordStore {
     /// D2/E6 invariant table applied at the single persistence seam.
     /// Violations are QUARANTINED (dropped from the in-memory view and
     /// re-drivable next run), never panics: `warn!` names url + invariant +
-    /// file path. The rule itself lives in the pure ADR-0014 state machine
+    /// file path. The rule itself lives in the pure state machine
     /// ([`crate::domain::record_transition`]); this wrapper
     /// contributes only the file-path context and the `warn!` I/O.
     fn validate_and_quarantine(records: DomainRecords, path: &std::path::Path) -> DomainRecords {
@@ -439,7 +439,7 @@ impl RecordStore {
 
     /// Count of `COMMITTED` records — the compat replacement for v1's stored
     /// `total_exported` counter (A3): derived, never authoritative. The
-    /// rule lives in the pure ADR-0014 state machine; this associated
+    /// rule lives in the pure state machine; this associated
     /// function is a delegating alias kept for its existing callers.
     #[must_use]
     pub fn derived_total_exported(records: &DomainRecords) -> u64 {
