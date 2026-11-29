@@ -66,6 +66,10 @@ pub struct ResultsCollector {
     tx: mpsc::Sender<CrawlMessage>,
     /// Contador atómico para verificar max_pages sin lock
     counter: Arc<AtomicUsize>,
+    /// Pages the worker actually collected. `counter` counts what was handed to
+    /// the channel; this one counts what the worker turned into a page, so a
+    /// panic reports real loss instead of hand-off (#3163).
+    collected: Arc<AtomicUsize>,
     /// Handle del worker para esperar terminación
     handle: Option<JoinHandle<Vec<DiscoveredUrl>>>,
 }
@@ -75,6 +79,7 @@ impl Clone for ResultsCollector {
         Self {
             tx: self.tx.clone(),
             counter: Arc::clone(&self.counter),
+            collected: Arc::clone(&self.collected),
             handle: None, // Only original puede collect
         }
     }
@@ -95,10 +100,15 @@ impl ResultsCollector {
         let capacity = capacity.max(1);
         let (tx, mut rx) = mpsc::channel(capacity);
         let counter = Arc::new(AtomicUsize::new(0));
+        // The worker's own tally: pages it actually collected, which is what a
+        // panic destroys. `counter` above is a hand-off tally used by
+        // `is_full`, so the two differ whenever the channel holds URLs the
+        // worker never turned into a page (#3163).
+        let collected = Arc::new(AtomicUsize::new(0));
         let vec_capacity = max_capacity.unwrap_or(capacity);
 
         // Worker dedicado que posee el receiver y el Vec final
-        let _counter_clone = Arc::clone(&counter);
+        let collected_in_worker = Arc::clone(&collected);
         // Supervised: the JoinHandle is stored in `ResultsCollector.handle`
         // and joined in `collect()`, which returns the collected results.
         #[allow(clippy::disallowed_methods)]
@@ -110,7 +120,7 @@ impl ResultsCollector {
                 while let Some(CrawlMessage::Success(url)) = rx.recv().await {
                     debug!("Collected: {}", url.url);
                     results.push(url);
-                    // Counter already updated in send()
+                    collected_in_worker.fetch_add(1, Ordering::Relaxed);
                 }
 
                 info!("Collector finished: {} URLs", results.len());
@@ -122,6 +132,7 @@ impl ResultsCollector {
         Self {
             tx,
             counter,
+            collected,
             handle: Some(handle),
         }
     }
@@ -175,13 +186,18 @@ impl ResultsCollector {
     pub(crate) fn with_panicking_worker(capacity: usize, after_pages: usize) -> Self {
         let (tx, mut rx) = mpsc::channel(capacity.max(1));
         let counter = Arc::new(AtomicUsize::new(0));
+        let collected = Arc::new(AtomicUsize::new(0));
+        let collected_in_worker = Arc::clone(&collected);
         // Supervised by the collector itself: `collect()` awaits this handle.
         #[allow(clippy::disallowed_methods)]
         let handle = tokio::spawn(async move {
             let mut results = Vec::new();
             while results.len() < after_pages {
                 match rx.recv().await {
-                    Some(CrawlMessage::Success(url)) => results.push(url),
+                    Some(CrawlMessage::Success(url)) => {
+                        results.push(url);
+                        collected_in_worker.fetch_add(1, Ordering::Relaxed);
+                    },
                     None => break,
                 }
             }
@@ -190,6 +206,7 @@ impl ResultsCollector {
         Self {
             tx,
             counter,
+            collected,
             handle: Some(handle),
         }
     }
@@ -217,15 +234,21 @@ impl ResultsCollector {
         match handle.await {
             Ok(results) => Ok(results),
             Err(e) => {
+                // Two different numbers, deliberately not merged: pages the
+                // worker had already collected — the real losses — and URLs it
+                // was handed but never turned into a page. Reporting the
+                // hand-off count as lost pages was the defect (#3163).
+                let collected = self.collected.load(Ordering::Relaxed);
                 let handed = self.counter.load(Ordering::Relaxed);
-                error!(error = %e, handed, "results collector worker panicked");
-                // `handed` counts every URL this collector accepted onto the
-                // channel, not only the ones the worker had already drained.
-                // On a panic the channel dies with the worker, so every
-                // accepted URL is lost and the count is exact rather than an
-                // estimate — the wording says "handed" for that reason.
+                let never_collected = handed.saturating_sub(collected);
+                error!(
+                    error = %e,
+                    collected,
+                    never_collected,
+                    "results collector worker panicked"
+                );
                 Err(CrawlError::Internal(format!(
-                    "results collector worker panicked: {e} — all {handed} URL(s) handed to the collector were lost with it"
+                    "results collector worker panicked: {e} — the worker had collected {collected} page(s) and they were lost with it; {never_collected} more URL(s) were accepted but never collected"
                 )))
             },
         }
@@ -389,14 +412,12 @@ mod tests {
     // Loss quantification (#3163)
     // =========================================================================
 
-    /// The failure must say HOW MUCH died with the worker.
+    /// The failure must say HOW MUCH the worker actually lost.
     ///
-    /// The worker owns the pages, so its panic destroys them; an error that only
-    /// admitted "the worker panicked" left the operator unable to tell an empty
-    /// crawl from a crawl that lost everything it had already collected — the
-    /// number of pages handed over is the only evidence of the size of the loss
-    /// (#3163). Two pages reach the collector BEFORE the worker dies, so the
-    /// count is real and not zero.
+    /// An error that only admitted "the worker panicked" left the operator
+    /// unable to tell an empty crawl from one that lost everything it had
+    /// collected (#3163). The number that matters is the worker's own tally of
+    /// pages, not the count of URLs handed to the channel.
     #[tokio::test]
     async fn issue_3163_panicking_collector_quantifies_the_urls_it_lost() {
         let collector = ResultsCollector::with_panicking_worker(8, 2);
@@ -409,9 +430,47 @@ mod tests {
             .collect()
             .await
             .expect_err("a panicked worker must not report an empty success");
+        let msg = error.to_string();
         assert!(
-            error.to_string().contains("2 URL(s)"),
-            "the failure must quantify the loss it caused, got: {error}"
+            msg.contains("collected 2 page(s)"),
+            "the failure must quantify what the worker lost, got: {msg}"
+        );
+        assert!(
+            msg.contains("0 more URL(s) were accepted but never collected"),
+            "every handed URL was also collected here, so nothing is pending, got: {msg}"
+        );
+    }
+
+    /// The reported loss is the WORKER's tally, not the hand-off count.
+    ///
+    /// Five URLs are handed over, the worker turns two of them into pages and
+    /// then dies: two pages are lost and three URLs were never collected.
+    /// Reporting the hand-off count (five) as lost pages overstates the real
+    /// loss — that conflation is what made the number misleading (#3163).
+    #[tokio::test]
+    async fn issue_3163_collector_reports_worker_losses_not_hand_off() {
+        let collector = ResultsCollector::with_panicking_worker(8, 2);
+        for i in 0..5 {
+            collector
+                .send(CrawlMessage::success(make_url(&format!(
+                    "https://lost-{i}.com"
+                ))))
+                .await
+                .unwrap();
+        }
+
+        let error = collector
+            .collect()
+            .await
+            .expect_err("a panicked worker must not report an empty success");
+        let msg = error.to_string();
+        assert!(
+            msg.contains("collected 2 page(s)"),
+            "the loss must be the worker's two pages, not the five handed over, got: {msg}"
+        );
+        assert!(
+            msg.contains("3 more URL(s) were accepted but never collected"),
+            "the three uncollected URLs must be reported apart from the loss, got: {msg}"
         );
     }
 }
