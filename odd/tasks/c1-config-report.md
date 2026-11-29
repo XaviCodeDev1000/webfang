@@ -117,3 +117,25 @@ Quotes from the approved issue (verbatim fragments):
   in `btls-sys`. Reproduced with the wrapper disabled and after `cargo clean -p btls-sys`
   served nothing (0 hits, 1 miss). Rebuild in progress with the real `cargo` (mbx removed from
   `PATH`) so no cached object reaches the link; the behavioural gate stands on that result.
+- L11 (S3 differential, executed): pre-slice binary built from a detached worktree of `origin/main`
+  (`b68e67f3`) in its own `CARGO_TARGET_DIR` under `TMPDIR`, never committed. 14 probes
+  (7 config states × `show` + run path), `env -i` with isolated `HOME`/`TMPDIR`/`XDG_CONFIG_HOME`,
+  stderr and stdout normalized only for the temp path, timestamps and trace ids.
+  **10 IDENTICAL** (rc + stdout + stderr): clean config explicit and discovered (both commands),
+  missing discovered, empty explicit, malformed explicit (78 both), malformed discovered via
+  `show` (78 both — the diagnostics already refused it). **3 DIFFERS, all intended**:
+  (a) `typo-explicit`, both commands: only the new `Warning: … declares formt but this version
+  does not apply them` line, rc unchanged; (b) `malformed-discovered` on the RUN path: rc 2 → 78,
+  `Warning:` → `Error:`, and the "The file is ignored and defaults are used" line is gone — the
+  `!` change, measured against the real pre-slice binary. No unintended difference exists.
+  The differential is evidence in this document, not a committed test: committed tests never read
+  git history or a fixed commit.
+- L12 (independent verifier, `gentle-ai-verify`, `Risk: item 3`): S1 PASS, S1-completeness PASS
+  (`ConfigDefaults::load(` zero live call sites; MCP binaries build `Config::default()` and never
+  read `config.toml`), S3 PASS, S3 anti-rot **executed** (removing `"format",` from `ROOT_KEYS`
+  turns the drift fixture red, restored byte-identically), S4 PASS. Advisories acted on: the
+  `config_error.rs` doc named the deleted `ConfigDefaults::load` (fixed, `19b4ccf3`); the stale
+  `docs/test-inventory.json` the gate caught (regenerated, `7f835fcb`). Recorded, not acted on:
+  `load_config_defaults` stays `pub` with no in-tree caller (its re-export lives in `lib.rs`,
+  outside this lane's surfaces), and the file-size ratchet widened +8 on `config.rs` (787, still
+  far below the 855 baseline).
