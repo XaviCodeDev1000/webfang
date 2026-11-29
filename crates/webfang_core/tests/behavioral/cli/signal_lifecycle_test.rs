@@ -6,9 +6,11 @@
 //!   followed by `--resume` re-fetches ZERO pages and exits 0.
 //! - **P8-5** — `sigint_shutdown_is_resumable` / `sigterm_shutdown_is_resumable`:
 //!   a real signal delivered at a DETERMINISTIC moment (after the k-th request
-//!   observed by wiremock — the crash-matrix pattern) exits 0 gracefully
-//!   (#509 semantics), persists state, and the resumed run completes every
-//!   remaining page without re-fetching anything already committed.
+//!   observed by wiremock — the crash-matrix pattern) drains in-flight work,
+//!   persists state, exits with the code D3 assigns that signal (#3162:
+//!   SIGINT 130, SIGTERM 143; SIGHUP has no distinct code and keeps 0), and the
+//!   resumed run completes every remaining page without re-fetching anything
+//!   already committed.
 //! - **F-39** — `sigint_checkpoint_frontier_is_bounded`: SIGINT during a
 //!   link-dense DOM crawl persists a checkpoint whose queued frontier is
 //!   bounded by the run's OWN `max_pages`, never the whole discovered set,
@@ -178,8 +180,9 @@ async fn p84_resume_after_completion_is_idempotent() {
 // ---------------------------------------------------------------------------
 
 /// One signal case for the graceful-shutdown evidence: run the sitemap scrape,
-/// deliver `signal` after the 3rd page fetch, and prove (1) exit 0 (cooperative
-/// cancellation, #509 semantics), (2) the cancelled export DRAINS instead of
+/// deliver `signal` after the 3rd page fetch, and prove (1) the drain concludes
+/// on `expected_code` — the interruption code D3 assigns that signal (#3162:
+/// 130 SIGINT, 143 SIGTERM, 0 SIGHUP), (2) the cancelled export DRAINS instead of
 /// running to completion (#2244 decision A): every item whose D3 sequence
 /// finished before the token was observed is COMMITTED and persisted, while
 /// pages that had not reached their export turn have NO record — nothing
@@ -198,7 +201,7 @@ async fn p84_resume_after_completion_is_idempotent() {
 /// export ignored the token and committed EVERY fetched page of the signalled
 /// run, which is exactly what made this case red under the new wiring.
 #[cfg_attr(not(unix), allow(dead_code))]
-async fn p85_signal_case(signal: &str, label: &'static str) {
+async fn p85_signal_case(signal: &str, label: &'static str, expected_code: i32) {
     let t = BehavioralTest::new().await;
     let base = t.server.uri();
     let pages = mount_delayed_pages(&t.server, 8).await;
@@ -215,9 +218,10 @@ async fn p85_signal_case(signal: &str, label: &'static str) {
     wait_for_page_fetches(&t.server, 3).await;
     send_signal(&child, signal, label);
     let (status, stderr) = wait_exit(child, label);
-    assert!(
-        status.success(),
-        "{label}: graceful shutdown must exit 0 (cooperative cancellation), got {status:?}; \
+    assert_eq!(
+        status.code(),
+        Some(expected_code),
+        "{label}: the drain must conclude with exit {expected_code} (#3162/D3), got {status:?}; \
          child stderr: {stderr}"
     );
 
@@ -320,8 +324,9 @@ async fn p85_signal_case(signal: &str, label: &'static str) {
     );
 }
 
-/// P8-5 — SIGINT mid-scrape shuts down gracefully and the state is resumable
-/// with zero duplicate fetches (ADR-0016 §3 "After signal" row).
+/// P8-5 — SIGINT mid-scrape drains in-flight work, persists state, exits 130
+/// (POSIX 128+2, D3/#3162), and the state is resumable with zero duplicate
+/// fetches (ADR-0016 §3 "After signal" row).
 ///
 /// Unix-only: see the module header — the signal cannot be delivered to a
 /// child process on Windows, so the run would assert on the harness, not on
@@ -329,11 +334,12 @@ async fn p85_signal_case(signal: &str, label: &'static str) {
 #[cfg(unix)]
 #[tokio::test]
 async fn p85_sigint_shutdown_is_resumable() {
-    p85_signal_case("INT", "SIGINT run").await;
+    p85_signal_case("INT", "SIGINT run", 130).await;
 }
 
-/// P8-5 — SIGTERM behaves exactly like SIGINT: graceful drain, persisted
-/// state, idempotent resume.
+/// P8-5 — SIGTERM drains exactly like SIGINT and persists the same state, but
+/// exits 143 (POSIX 128+15, D3/#3162): a service manager stopping the run is
+/// not the operator pressing Ctrl+C, so the code tells them apart.
 ///
 /// Unix-only (SIGTERM does not exist on Windows): the product registers only
 /// `tokio::signal::ctrl_c()` there (`cli/shutdown.rs`), so a SIGTERM case can
@@ -341,16 +347,19 @@ async fn p85_sigint_shutdown_is_resumable() {
 #[cfg(unix)]
 #[tokio::test]
 async fn p85_sigterm_shutdown_is_resumable() {
-    p85_signal_case("TERM", "SIGTERM run").await;
+    p85_signal_case("TERM", "SIGTERM run", 143).await;
 }
 
 /// XP-S-03 (#1608) — SIGHUP behaves exactly like SIGINT/SIGTERM: closing the
 /// terminal no longer kills the run abruptly; it drains, persists state and
 /// resumes idempotently. Unix-only (SIGHUP does not exist on Windows).
+///
+/// It has NO distinct exit code: D3/#3162 named only 130 (SIGINT) and 143
+/// (SIGTERM), so no 129 is invented and the run keeps #509's exit 0.
 #[cfg(unix)]
 #[tokio::test]
 async fn p85_sighup_shutdown_is_resumable() {
-    p85_signal_case("HUP", "SIGHUP run").await;
+    p85_signal_case("HUP", "SIGHUP run", 0).await;
 }
 
 // ---------------------------------------------------------------------------
@@ -417,9 +426,10 @@ async fn f39_sigint_checkpoint_frontier_is_bounded() {
     wait_for_page_fetches(&t.server, 4).await;
     send_signal(&child, "INT", "signalled crawl");
     let (status, stderr) = wait_exit(child, "signalled crawl");
-    assert!(
-        status.success(),
-        "signalled crawl must exit 0 (cooperative cancellation), got {status:?}; \
+    assert_eq!(
+        status.code(),
+        Some(130),
+        "the SIGINT-interrupted crawl must exit 130 (#3162/D3), got {status:?}; \
          child stderr: {stderr}"
     );
 
