@@ -166,11 +166,11 @@ impl ResultsCollector {
 
     /// Test-only seam: a collector whose worker panics (#3163).
     ///
-    /// The worker owns the collected pages, so nothing an operator can feed a
-    /// crawl makes it panic — which is exactly why the loss path stayed
-    /// unreachable AND silent: the panic takes every already-collected page
-    /// down with the worker. `after_pages` messages are collected, then the
-    /// worker panics while still holding them.
+    /// No crawl input can make the real worker panic, which is why the loss
+    /// path stayed unreachable AND silent: such a panic takes every
+    /// already-collected page down with the worker. This seam makes that state
+    /// reachable from a test instead: `after_pages` messages are collected,
+    /// then the worker panics while still holding them.
     #[cfg(test)]
     pub(crate) fn with_panicking_worker(capacity: usize, after_pages: usize) -> Self {
         let (tx, mut rx) = mpsc::channel(capacity.max(1));
@@ -219,8 +219,13 @@ impl ResultsCollector {
             Err(e) => {
                 let handed = self.counter.load(Ordering::Relaxed);
                 error!(error = %e, handed, "results collector worker panicked");
+                // `handed` counts every URL this collector accepted onto the
+                // channel, not only the ones the worker had already drained.
+                // On a panic the channel dies with the worker, so every
+                // accepted URL is lost and the count is exact rather than an
+                // estimate — the wording says "handed" for that reason.
                 Err(CrawlError::Internal(format!(
-                    "results collector worker panicked: {e} — the {handed} URL(s) handed to the collector were lost with it"
+                    "results collector worker panicked: {e} — all {handed} URL(s) handed to the collector were lost with it"
                 )))
             },
         }

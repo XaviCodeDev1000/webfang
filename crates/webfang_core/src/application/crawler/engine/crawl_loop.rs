@@ -338,7 +338,10 @@ impl Engine {
                     // `visited` entry cannot tell a finished page from one
                     // still in memory, the completion can (#3079). A PANIC has
                     // no outcome at all, so the same URL is also registered
-                    // against the task id here (#3163).
+                    // against the task id here (#3163). This is the ONLY spawn
+                    // site in the crawler, so the ledger is complete by
+                    // construction: the drain loops only join tasks, they never
+                    // create one.
                     let url = discovered_url.url.as_str().to_owned();
                     let dispatched = url.clone();
                     // Spawn task — single Arc clone instead of 18 individual clones

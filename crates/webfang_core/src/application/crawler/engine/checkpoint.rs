@@ -130,6 +130,9 @@ impl Engine {
         let state = self.build_checkpoint_state().await;
         let saved = self.persist_checkpoint(state, path).await;
         if !saved {
+            // A statistics counter, not a synchronization point: no reader
+            // orders anything on it, and `fetch_add` is atomic on its own, so
+            // `Relaxed` cannot under-report a concurrent failure.
             self.checkpoint_failures
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
