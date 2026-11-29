@@ -168,6 +168,34 @@ else
   fi
 fi
 
+# --- case 6b: the bootstrap accepts its OWN artefact on a re-run -----------
+# The first version compared the file's literal $HOME against an EXPANDED target,
+# so it refused its own correct output on every re-run — a bootstrap that works
+# once and then reports a false error. Nothing caught it, because the harness
+# only ever bootstrapped a fresh tree: the idempotent path was untested.
+before_sum="$(cksum <"$WT/.envrc" 2>/dev/null || echo none)"
+if bash "$BASH_DIR" "$WT" >/dev/null 2>&1; then
+  after_sum="$(cksum <"$WT/.envrc" 2>/dev/null || echo none)"
+  if [ "$before_sum" = "$after_sum" ]; then
+    pass "a re-run accepts the correct artifact and leaves it byte-identical"
+  else
+    fail "a re-run rewrote an artifact that was already correct"
+  fi
+else
+  fail "the bootstrap refused its own correct artifact on a re-run"
+fi
+
+# --- and it still refuses a declaration that belongs to another tree -------
+printf 'export CARGO_TARGET_DIR=%s\n' "$HOME/.cache/cargo-target/some-other-tree" >"$WT/.envrc"
+if bash "$BASH_DIR" "$WT" >/dev/null 2>&1; then
+  fail "the bootstrap overwrote an artifact declaring another tree"
+elif grep -q 'some-other-tree' "$WT/.envrc"; then
+  pass "the bootstrap refuses to clobber a declaration belonging to another tree"
+else
+  fail "the bootstrap exited non-zero but rewrote the foreign declaration anyway"
+fi
+bash "$BASH_DIR" "$WT" --force >/dev/null 2>&1 || fail "could not restore the correct artifact"
+
 # --- case 7 (NEGATION): the historical defective form must be refused -------
 # This is the part that makes the file a harness. The literal `$TREE` form is
 # exactly what the printed recipe produced in a real tree; both guards must

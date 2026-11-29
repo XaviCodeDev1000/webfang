@@ -126,19 +126,19 @@ git worktree add -b "$branch" "$target" "$base"
 # printed recipe leaves .envrc and .worktree-identity to transcription, and the
 # historical literal `$TREE` paste produced a path no tree can own. The mechanism
 # is shared with the harness that proves the artefact, so the two cannot drift.
-# `git worktree add` neither copies nor inherits an .envrc: a present one here is
-# left untouched rather than rewritten with a stranger's policy.
-if [[ -f "$target/.envrc" ]]; then
-  echo "==> NOTE: $target/.envrc is already present (gitignored, never copied by 'git worktree add'); left unchanged"
-else
-  echo "==> Bootstrapping $target (.envrc + .worktree-identity from the tree's own name)"
-  if ! bash "$SCRIPT_DIR/lib/worktree_bootstrap.sh" "$target"; then
-    echo "error: bootstrap failed — $target is neither buildable nor committable." >&2
-    echo "       The worktree is left in place so the failure can be inspected:" >&2
-    echo "         cd $target && git worktree remove --force $target" >&2
-    echo "         git branch -D $branch" >&2
-    exit 2
-  fi
+#
+# It runs UNCONDITIONALLY, including when the file already exists: the mechanism
+# accepts one that declares this tree and refuses (exit 2) one that declares
+# another. Skipping on presence would let an artifact left by an interrupted run
+# — or the historical defective form — survive unvalidated, which is the whole
+# defect this step removes.
+echo "==> Bootstrapping $target (.envrc + .worktree-identity from the tree's own name)"
+if ! bash "$SCRIPT_DIR/lib/worktree_bootstrap.sh" "$target"; then
+  echo "error: bootstrap failed — $target is neither buildable nor committable." >&2
+  echo "       The worktree is left in place so the failure can be inspected:" >&2
+  echo "         cd $target && git worktree remove --force $target" >&2
+  echo "         git branch -D $branch" >&2
+  exit 2
 fi
 
 failed=""

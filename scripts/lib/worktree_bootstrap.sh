@@ -95,9 +95,32 @@ EOF
     mv "$tmp" "$ENVRC" || die "cannot write $ENVRC"
 }
 
+# The declaration is written with a literal $HOME (the guards expand it), so a
+# comparison against the expanded TARGET has to expand it too. Without this the
+# script refuses its own correct output on every re-run: the bootstrap would be
+# a one-shot that turns into a false error, and "already bootstrapped" would be
+# indistinguishable from "bootstrapped by someone else".
+normalize_declaration() {
+    local v="$1"
+    if [[ ${#v} -ge 2 ]]; then
+        case "$v" in
+        \"*\") v="${v:1:${#v}-2}" ;;
+        \'*\') v="${v:1:${#v}-2}" ;;
+        esac
+    fi
+    v="${v//\$\{HOME\}/$HOME}"
+    v="${v//\$HOME/$HOME}"
+    if [[ "$v" == \~/* ]]; then
+        v="$HOME/${v:2}"
+    elif [[ "$v" == \~ ]]; then
+        v="$HOME"
+    fi
+    printf '%s' "$v"
+}
+
 envrc_state="written"
 if [[ -f "$ENVRC" ]]; then
-    current="$(declared_target || true)"
+    current="$(normalize_declaration "$(declared_target || true)")"
     if [[ "$current" == "$TARGET" ]]; then
         envrc_state="already correct, left unchanged"
     elif [[ "$FORCE" -eq 1 ]]; then
