@@ -3,10 +3,10 @@
 //! Extracted from `infrastructure::crawler::sitemap_config` and helpers
 //! (`extract_links`, `is_internal_link`, `normalize_url`, `derive_filename`)
 //! so `application::crawler::*` can depend on `domain::*` without
-//! `application→infrastructure` (ADR-0010). Infrastructure keeps a `pub use`
+//! `application→infrastructure` (the intra-crate direction gate). Infrastructure keeps a `pub use`
 //! shim and the `LinkExtractor` impl.
 //!
-//! # Sub-slice 3.A (ADR-0012)
+//! # Sub-slice 3.A (intra-crate port extraction)
 //!
 //! Moves the `UrlSource` enum from `infrastructure::crawler::url_queue`
 //! into domain. The remaining `infrastructure::crawler` types
@@ -16,7 +16,7 @@
 //! sub-slices — `RobotsFetcher` needs a domain trait (3.C), the rest
 //! are pure re-exports to be bundled in 3.A+ (DTO migration).
 //!
-//! # Sitemap port (ADR-0012-B, follow-up of #1082)
+//! # Sitemap port (follow-up of #1082)
 //!
 //! The sitemap surface (`SitemapUrl` VO, `SitemapError`, and the new
 //! `SitemapParserPort` trait) moved into [`sitemap`](crate::domain::crawler_port::sitemap) (this module's
@@ -284,7 +284,7 @@ impl SitemapConfigBuilder {
 }
 
 // ============================================================================
-// RobotsPort — domain seam over robots.txt enforcement (ADR-0012-B post-narrow)
+// RobotsPort — domain seam over robots.txt enforcement (allowlist win, #994)
 // ============================================================================
 
 /// Typed verdict of a robots.txt policy check (#1329).
@@ -325,7 +325,7 @@ impl RobotsDecision {
 /// consumes this trait; the concrete
 /// `infrastructure::crawler::robots_utils::RobotsFetcher` — TLS-fingerprinted
 /// `wreq` client (#337) + per-domain cache with negative caching (#794) —
-/// implements it and stays in infrastructure (ADR-0012-B §2.1: trait in
+/// implements it and stays in infrastructure (trait in
 /// domain, concrete in infra, DI via the `Container` composition root).
 ///
 /// Fail-open contract: when robots.txt cannot be fetched, the URL is allowed

@@ -47,7 +47,7 @@ pub(crate) mod keyring_store;
 pub mod link_extractor;
 pub mod llm;
 pub mod local_secret_store;
-/// Per-provider network allowlist policy (B2, ADR-0004). Config types and
+/// Per-provider network allowlist policy (B2). Config types and
 /// validation; the dial-time verdict lives in `ssrf_guard`.
 pub mod network_policy;
 /// Typed 8-state page lifecycle (persisted enum + compile-time
@@ -60,7 +60,7 @@ pub mod pipeline_item;
 pub mod ports;
 pub mod post_load_wait;
 pub mod profile;
-/// Explicit per-provider forward proxy for AI egress (ADR-0021): the
+/// Explicit per-provider forward proxy for AI egress: the
 /// `[[proxies]]` catalog, the fail-closed validation of the proxy dial, and
 /// the destination/proxy policy pair the guard consumes.
 pub mod proxy_config;
@@ -76,24 +76,24 @@ pub mod user_agent;
 pub mod value_objects;
 pub mod waf;
 
-/// Downloader port — domain-owned trait for page fetching (ADR-0010).
+/// Downloader port — domain-owned trait for page fetching (inward only).
 pub mod downloader_port;
 
 /// Asset downloader factory port — domain-owned seam for building the batch
 /// asset downloader, so `application` stops constructing the adapter concrete
-/// (ADR-0012-B cheap wins).
+/// (an allowlist-removal win, #994).
 pub mod asset_downloader_factory;
 
 /// Downloader factory port — domain-owned seam for building the strategy
 /// fetch downloader, so `application` stops constructing infrastructure
-/// concretes (ADR-0012 sub-slice 3.B-1b).
+/// concretes (domain-owned seam, #994).
 pub mod downloader_factory;
 
 /// Cookie bridge — domain-owned in-memory cookie jar over the downloader
-/// DTOs, injected into CDP sessions (ADR-0012 sub-slice 3.B-1a).
+/// DTOs, injected into CDP sessions (domain-owned, no infra import).
 pub mod cookie_bridge;
 
-/// Crawler port — SitemapConfig + pure helpers (ADR-0010).
+/// Crawler port — SitemapConfig + pure helpers (domain-owned).
 pub mod crawler_port;
 
 /// Budget model: Global→Domain→Operation→Asset concurrency tiers,
@@ -104,10 +104,10 @@ pub mod embedding_port;
 /// Shared excerpt byline-repair invariant (regex + whitespace), pure & IO-free.
 pub(crate) mod excerpt_repair;
 pub mod llm_port;
-// Module docs live in `model_profile.rs` (ADR-0004 §"Perfiles de modelo").
+// Module docs live in `model_profile.rs`.
 pub mod model_profile;
 pub mod note_repository;
-/// Single source of truth for user-facing options (ADR-002): declarative
+/// Single source of truth for user-facing options: declarative
 /// specs that generate clap args, JSON Schema, and shared validators.
 pub mod options_spec;
 /// Persistence mode — unified control-plane for `--resume`/`--state-dir` and
@@ -118,9 +118,9 @@ pub mod persistence;
 pub mod providers;
 /// System RAM-usage probe port — domain-owned seam for autoscale-loop
 /// reads so `application` stops importing `infrastructure::downloader`
-/// (ADR-0012 sub-slice 3.B-1c).
+/// (domain-owned, no infra import).
 pub mod ram_probe_port;
-/// Pure ADR-0014 record state-transition machine: D2/E6 invariants, quarantine
+/// Pure record state-transition machine: the quarantine and refusal
 /// classification, and the EXPORTED→COMMITTED commit point shared with the
 /// binding loom model. Pure — no filesystem, locks, clock, or tracing.
 pub(crate) mod record_transition;

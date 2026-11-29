@@ -1,4 +1,4 @@
-//! Export flag group (ADR-002 slice 1): mirrors `cli::args::ExportArgs`
+//! Export flag group: mirrors `cli::args::ExportArgs`
 //! field-by-field. The parity tests in that module enforce lockstep.
 use super::{DefaultValue, NumericPolicy, OptionSpec, ValueKind};
 

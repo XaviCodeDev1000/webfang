@@ -196,7 +196,7 @@ pub fn is_always_denied_ip(ip: &IpAddr) -> bool {
     }
 }
 
-/// Policy-parameterized verdict (B2, ADR-0004, issue #1947):
+/// Policy-parameterized verdict (B2, issue #1947):
 /// [`is_forbidden_ip`] plus a per-provider [`NetworkPolicy`] allowlist.
 ///
 /// Evaluation order is security-first:

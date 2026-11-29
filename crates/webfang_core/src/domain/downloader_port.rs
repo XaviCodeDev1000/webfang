@@ -1,7 +1,7 @@
 //! Downloader port — domain-owned trait for page fetching.
 //!
 //! Extracted from `infrastructure::downloader` so `application::*` can depend
-//! on the trait without `application→infrastructure` (ADR-0010). Infrastructure
+//! on the trait without `application→infrastructure`. Infrastructure
 //! (`WreqDownloader`, `ObscuraDownloader`, `ChromiumoxideDownloader`,
 //! `HybridRouter`) implements this trait; application orchestrates via
 //! `Arc<dyn Downloader>` (cloned before `.await`, never held across lock).
