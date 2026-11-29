@@ -39,11 +39,19 @@ SUFFIX="$$-$RANDOM"
 BRANCH="chore/t20c-boot-$SUFFIX"
 WT="$SCRATCH/chore-t20c-boot-$SUFFIX"
 
+# The literal form a printed recipe produced, kept in one place: it is both the
+# pattern the artifact is searched for and the text of the negative case.
+literal_tree_form="\$TREE"
+
 PASS=0
 FAIL=0
 pass() { PASS=$((PASS + 1)); echo "ok   $1"; }
 fail() { FAIL=$((FAIL + 1)); echo "FAIL $1"; }
 
+# shellcheck disable=SC1091 # resolved against ROOT at runtime
+source "$ROOT/scripts/lib/worktree_paths.sh"
+
+# shellcheck disable=SC2329  # invoked by the EXIT trap below, which shellcheck cannot follow
 cleanup() {
   git -C "$ROOT" worktree remove --force "$WT" >/dev/null 2>&1 || true
   git -C "$ROOT" branch -D "$BRANCH" >/dev/null 2>&1 || true
@@ -89,7 +97,7 @@ if [ "$rc" -ne 0 ]; then
   fail "the bootstrap mechanism exited $rc on a normal tree"
 elif [ ! -f "$WT/.envrc" ]; then
   fail "the bootstrap wrote no .envrc: the tree inherits the caller's target dir"
-elif grep -q '\$TREE' "$WT/.envrc"; then
+elif grep -qF "$literal_tree_form" "$WT/.envrc"; then
   fail "the produced .envrc still carries the literal \$TREE — no tree can own that path"
 else
   declared="$(sed -n 's/^export CARGO_TARGET_DIR=//p' "$WT/.envrc" | head -1)"
@@ -125,11 +133,36 @@ else
   fail "the identity gate denied the produced tree (rc=$id_rc): the artifact is not committable"
 fi
 
-# --- case 6 (NEGATION): the historical defective form must be refused -------
+# --- case 6: the ambient hazard, which has no file to read ------------------
+# Without direnv, the invoking shell's CARGO_TARGET_DIR survives into the new
+# tree. The produced .envrc is then correct and every assertion above passes
+# while the build writes into ANOTHER live tree's cache — silently, because the
+# hazard lives in the environment, not in an artefact. A harness that only reads
+# files cannot see it; it appears only when the guard is asked with the ambient
+# value a build would actually carry.
+invoking_target="$(wt_envrc_target "$ROOT/.envrc" 2>/dev/null || true)"
+if [[ -z "$invoking_target" ]]; then
+  fail "cannot read the invoking tree's declared target, so the ambient case cannot run"
+else
+  out="$(cd "$WT" && CARGO_TARGET_DIR="$invoking_target" bash "$ISOLATION" --root "$WT" 2>&1)"
+  amb_rc=$?
+  if [ "$amb_rc" -ne 0 ] && grep -q 'target-owned-by-other-worktree' <<<"$out"; then
+    pass "an ambient target owned by another live worktree is refused, not inherited"
+  else
+    fail "ambient CARGO_TARGET_DIR='$invoking_target' was accepted (rc=$amb_rc): a direnv-less build writes into another tree's cache"
+  fi
+fi
+
+# --- case 7 (NEGATION): the historical defective form must be refused -------
 # This is the part that makes the file a harness. The literal `$TREE` form is
 # exactly what the printed recipe produced in a real tree; both guards must
 # reject it, or the assertions above prove nothing.
-printf 'export CARGO_TARGET_DIR=$HOME/.cache/cargo-target/$TREE\nexport CARGO_INCREMENTAL=0\nunset RUSTC_WRAPPER\nexport CARGO_LLVM_COV_TARGET_DIR=$HOME/.cache/cargo-target/$TREE-llvm-cov\n' > "$WT/.envrc"
+cat > "$WT/.envrc" <<'DEFECTIVE'
+export CARGO_TARGET_DIR=$HOME/.cache/cargo-target/$TREE
+export CARGO_INCREMENTAL=0
+unset RUSTC_WRAPPER
+export CARGO_LLVM_COV_TARGET_DIR=$HOME/.cache/cargo-target/$TREE-llvm-cov
+DEFECTIVE
 out="$(bash "$ISOLATION" --root "$WT" 2>&1)"; iso_rc=$?
 if [ "$iso_rc" -ne 0 ]; then
   pass "the isolation guard refuses the literal \$TREE form"

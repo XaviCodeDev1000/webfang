@@ -22,7 +22,7 @@
 #   0  Branch created and all SHAs merged cleanly (or --dry-run valid).
 #   1  A merge conflicted: worktree is left in place, nothing auto-committed.
 #   2  Usage error or input validation failure (branch/dir exists, bad SHA,
-#      gh/git missing, base ref unresolvable).
+#      gh/git missing, base ref unresolvable, bootstrap of the new tree fails).
 #
 # Scope notes:
 #   - Never resolves conflicts automatically and never commits a conflict
@@ -33,6 +33,7 @@
 set -euo pipefail
 
 WORKTREE_PARENT="$HOME/Projects/Rust/webfang-worktrees"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 usage() {
   sed -n '2,27p' "$0"
@@ -119,30 +120,24 @@ git worktree add -b "$branch" "$target" "$base"
 # new tree starts without one. That is worse than a missing convenience — the
 # tree then inherits CARGO_TARGET_DIR from the invoking shell, which is main's
 # target dir, and builds a batch worktree straight into it: the exact #1267
-# hazard. From this PR the fast gate also fails closed (exit 2). Bootstrap it
-# here, while we still know the path.
-main_repo="$(dirname "$(git -C "$target" rev-parse --path-format=absolute --git-common-dir)")"
-if [[ ! -f "$target/.envrc" ]]; then
-  if [[ -f "$main_repo/.envrc" ]]; then
-    echo "==> NOTE: $target/.envrc is absent (gitignored, never copied by 'git worktree add')."
-    echo "    Bootstrap it before the fast gate, or this tree inherits main's target dir:"
-    echo "      cd $target"
-    # Written from the tree's own name, never derived by rewriting main's. The old
-    # sed form silently produced a VALID CARGO_TARGET_DIR pointing at main's target
-    # once main moved off 'cargo-target/webfang', so every new worktree would have
-    # inherited a broken isolation policy and only the fast gate would have caught
-    # it, one build later. See AGENTS.md, worktree bootstrap.
-    echo "      TREE=\$(basename \"\$PWD\")"
-    echo "      cat > .envrc <<EOF"
-    echo "      export CARGO_TARGET_DIR=\$HOME/.cache/cargo-target/\$TREE"
-    echo "      export CARGO_INCREMENTAL=0"
-    echo "      unset RUSTC_WRAPPER"
-    echo "      export CARGO_LLVM_COV_TARGET_DIR=\$HOME/.cache/cargo-target/\$TREE-llvm-cov"
-    echo "      EOF"
-    echo "      direnv allow"
-  else
-    echo "    WARNING: no .envrc in $target nor in $main_repo — write one by hand"
-    echo "             (see AGENTS.md § Worktree lifecycle) before building."
+# hazard. From this PR the fast gate also fails closed (exit 2).
+#
+# The producer PERFORMS the bootstrap instead of printing it (T20c, #3125). A
+# printed recipe leaves .envrc and .worktree-identity to transcription, and the
+# historical literal `$TREE` paste produced a path no tree can own. The mechanism
+# is shared with the harness that proves the artefact, so the two cannot drift.
+# `git worktree add` neither copies nor inherits an .envrc: a present one here is
+# left untouched rather than rewritten with a stranger's policy.
+if [[ -f "$target/.envrc" ]]; then
+  echo "==> NOTE: $target/.envrc is already present (gitignored, never copied by 'git worktree add'); left unchanged"
+else
+  echo "==> Bootstrapping $target (.envrc + .worktree-identity from the tree's own name)"
+  if ! bash "$SCRIPT_DIR/lib/worktree_bootstrap.sh" "$target"; then
+    echo "error: bootstrap failed — $target is neither buildable nor committable." >&2
+    echo "       The worktree is left in place so the failure can be inspected:" >&2
+    echo "         cd $target && git worktree remove --force $target" >&2
+    echo "         git branch -D $branch" >&2
+    exit 2
   fi
 fi
 
@@ -178,7 +173,8 @@ fi
 cat <<EOF
 ==> Batch branch ready: $branch @ $target
 Next steps:
-  1. If the bootstrap above was printed, run it (it writes .envrc + direnv allow):
+  1. Cache the .envrc this script just wrote (the guards read the file, so this
+     is a convenience, not a prerequisite):
        cd $target && direnv allow
   2. Fast gate in the new worktree (fails closed with exit 2 while
      CARGO_TARGET_DIR is unset — #1677):
