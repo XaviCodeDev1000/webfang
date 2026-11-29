@@ -68,8 +68,11 @@ fn a_parent_domain_cookie_is_evictable_from_a_child_host_visit() {
 
     store.trim("session-a");
 
+    // The jar the store hands out AFTER the trim, never the `Arc` captured
+    // before it: a rebuild publishes a replacement jar (see the store's docs).
+    let held = store.jar_for("session-a", None, VISITED);
     assert_eq!(
-        offered(&jar, VISITED),
+        offered(&held, VISITED),
         vec!["child=1".to_owned()],
         "the oldest cookie is the parent-domain one, and it must be evictable"
     );
@@ -93,8 +96,9 @@ fn a_host_only_cookie_from_an_unrecorded_host_cannot_escape_the_cookie_bound() {
         Some(1),
         "the cap is a guarantee: the jar never keeps more cookies than the limit"
     );
+    let held = store.jar_for("session-a", None, PARENT);
     assert_eq!(
-        offered(&jar, PARENT),
+        offered(&held, PARENT),
         vec!["new=1".to_owned()],
         "the cookie the site set last is the one that survives"
     );
@@ -114,8 +118,9 @@ fn trimming_keeps_the_cookies_it_can_address() {
 
     store.trim("session-a");
 
+    let held = store.jar_for("session-a", None, PARENT);
     assert_eq!(
-        offered(&jar, PARENT),
+        offered(&held, PARENT),
         vec!["b=1".to_owned(), "c=1".to_owned()],
         "the two newest cookies of the visited host survive, the unaddressable one is gone"
     );

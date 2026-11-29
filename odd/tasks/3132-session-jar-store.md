@@ -47,6 +47,11 @@ finding 3 is a measurement with a conditional change.
 - **T5** (S5) — Every task above ships with its test, and each test is shown RED against the
   pre-change tree. Tests observe the public surface, not internals.
 
+- **T6** (L4, owner-directed) — `rebuild_within_bounds` must not clear the live jar. Build the
+  replacement `Jar`, re-add the survivors at their exact scope, then swap the `Arc` held by the
+  session entry, all with the store mutex held, so no reader ever observes a jar emptied in place.
+  Rewrite the three trim tests to read the jar the store now holds instead of the captured
+  pre-trim `Arc`, and keep every existing assertion true.
 Commit per task (work-unit commits), tests alongside the behaviour. English only in every
 artifact. No `.unwrap()` in production. Files stay under the 500-line ratchet: split, never widen.
 
@@ -65,3 +70,25 @@ artifact. No `.unwrap()` in production. Files stay under the 500-line ratchet: s
   21.2-22.5 us against 20.1-20.5 us for eight sessions — and same-session requests must
   serialize on the jar itself whatever the shard key is. Verdict: the mutex is NOT hot; the
   store was not sharded (numbers: `the_store_mutex_is_measured_against_the_work_it_guards`).
+- **L4** (owner decision, closes the `R3-1` escalation) — the concurrency window is FIXED, not
+  accepted. Verified: it was introduced by this slice (`1c76fc69`), not by #3127, and does not
+  exist on `main`. `jar.clear()` and `jar.add()` take separate locks, so between them the shared
+  `Arc<Jar>` is read **empty** and a concurrent request of the same session goes out with no
+  session cookies. The close is to rebuild into a NEW `Jar` and swap the `Arc` in the entry under
+  the store mutex, with no `clear()` in place. Known cost, already measured: the three trim tests
+  in `session_jars_tests.rs:193-243` hold the pre-trim `Arc` and must be rewritten to observe what
+  the store now holds. `docs/` stays untouched in this slice: the jar scopes belong to lane-c and
+  `docs/` stays untouched in this slice: the jar scopes belong to lane-c and
+  #3169 is covered there.
+- **L5** (T6 implemented, closes L4) — `rebuild_within_bounds` now builds the replacement `Jar`
+  (returning it with the survivors' `unaddressed` count) instead of clearing the live one, and
+  `SessionJarStore::trim` installs it (`entry.jar = rebuilt`) while it holds the store mutex, so
+  no reader can observe an emptied jar. The one-by-one removals stay in place: they only narrow
+  the live jar, and a rebuild is reachable only when a cookie cannot be named — at which point the
+  live jar is never emptied, because a jar that reached zero cookies is no longer over its bounds.
+  The three trim tests in `session_jars_tests.rs` and the three store-level ones now read the jar
+  the store hands out AFTER the trim, and
+  `a_rebuilt_jar_is_published_already_populated_and_never_emptied_in_place` pins the swap (RED on
+  the pre-change tree: `the rebuild must publish a new jar, not refill the live one in place`).
+  The mid-trim emptiness itself is a lock-gap defect no single-threaded test can observe
+  deterministically; the swap is the property that closes it.

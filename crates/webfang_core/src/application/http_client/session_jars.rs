@@ -31,8 +31,8 @@
 //! - **The bound is a guarantee, not a claim.** Removing the cookies it can name
 //!   is not always enough (a redirect hop stores cookies under a host the store
 //!   never saw), so a trim that still leaves the jar above its bounds rebuilds
-//!   the jar from the newest cookies that fit. [`SessionJarStore::trim`] is
-//!   where that happens; `session_jars/trim.rs` documents what it costs.
+//!   it into a NEW jar, published under the store's mutex so no reader sees it
+//!   emptied; `session_jars/trim.rs` documents what that costs.
 //! - **Host index.** A jar may hold host-only cookies, and naming their scope
 //!   needs the hosts the session requested: one entry per host, most recently
 //!   used last, never more than `max_hosts_per_jar`. A session that crawls
@@ -249,21 +249,31 @@ impl SessionJarStore {
     ///
     /// The bounds hold when this returns: cookies the store can name are removed
     /// one by one at their exact scope, and a jar whose unnameable cookies keep
-    /// it over its bounds is rebuilt from the newest cookies that fit.
+    /// it over its bounds is replaced by a new one rebuilt from the newest
+    /// cookies that fit. The replacement is published here, under the store's
+    /// own mutex, so no reader of this session's jar can observe it emptied:
+    /// `wreq`'s jar locks per operation, so clearing the live jar and re-adding
+    /// its survivors would open exactly that window.
     pub fn trim(&self, session: &str) {
         let mut state = self.lock();
         let Some(entry) = state.entries.get_mut(session) else {
             return;
         };
-        let outcome = trim::trim_to_bounds(&entry.jar, &entry.hosts, self.limits);
-        if outcome.is_empty() {
+        let trimmed = trim::trim_to_bounds(&entry.jar, &entry.hosts, self.limits);
+        if trimmed.outcome.is_empty() {
             return;
+        }
+        // The swap: a request that already took the previous `Arc` keeps adding
+        // to a jar the store no longer tracks (accepted, session-transient loss),
+        // which is strictly better than handing out a jar with no cookies in it.
+        if let Some(rebuilt) = trimmed.rebuilt {
+            entry.jar = rebuilt;
         }
         tracing::debug!(
             session,
-            removed = outcome.removed,
-            rebuilt = outcome.rebuilt,
-            unaddressed = outcome.unaddressed,
+            removed = trimmed.outcome.removed,
+            rebuilt = trimmed.outcome.rebuilt,
+            unaddressed = trimmed.outcome.unaddressed,
             kept = entry.jar.len(),
             "session_cookie_jar_trimmed"
         );

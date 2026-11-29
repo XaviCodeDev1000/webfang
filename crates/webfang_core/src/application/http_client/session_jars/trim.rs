@@ -29,6 +29,18 @@
 //! scope cannot be named is dropped by that rebuild: the alternative is a jar
 //! that keeps more cookies than the limit, which is the defect this module
 //! exists to close.
+//!
+//! # The live jar is never emptied
+//!
+//! The rebuild therefore builds a NEW jar and hands it back to the store, which
+//! publishes it while holding its own mutex. It must never clear the jar it
+//! replaces: `wreq::cookie::Jar` locks per operation, so `clear()` followed by
+//! `add()` are two separate critical sections, and a request that already holds
+//! the shared `Arc<Jar>` can read it EMPTY in between and send it out with no
+//! session cookies at all. A rebuilt jar is published already populated, so a
+//! reader sees either the jar it holds (whole) or the new one (complete).
+
+use std::sync::Arc;
 
 use wreq::cookie::{Cookie, Jar};
 
@@ -55,12 +67,26 @@ impl TrimOutcome {
     }
 }
 
+/// One trim pass, as the store must apply it.
+#[derive(Debug, Default)]
+pub(super) struct TrimmedJar {
+    /// What the pass changed, for the store's structured log.
+    pub(super) outcome: TrimOutcome,
+    /// The rebuilt jar, when the pass had to re-add the survivors at their exact
+    /// scope. `None` when the live jar was only narrowed in place: a trim that
+    /// can name every cookie it drops never needs to replace the jar.
+    ///
+    /// The store installs this while holding its own mutex, so a request either
+    /// keeps the jar it already holds or receives this one already populated.
+    pub(super) rebuilt: Option<Arc<Jar>>,
+}
+
 /// Bring `jar` back inside `limits`, using `hosts` to name host-only cookies.
-pub(super) fn trim_to_bounds(jar: &Jar, hosts: &[String], limits: SessionJarLimits) -> TrimOutcome {
+pub(super) fn trim_to_bounds(jar: &Jar, hosts: &[String], limits: SessionJarLimits) -> TrimmedJar {
     let cookies: Vec<Cookie<'static>> = jar.get_all().collect();
     let drop = how_many_to_drop(&cookies, limits);
     if drop == 0 {
-        return TrimOutcome::default();
+        return TrimmedJar::default();
     }
     let mut removed = 0usize;
     for cookie in &cookies[..drop] {
@@ -69,16 +95,23 @@ pub(super) fn trim_to_bounds(jar: &Jar, hosts: &[String], limits: SessionJarLimi
         }
     }
     if !is_over_bounds(jar, limits) {
-        return TrimOutcome {
-            removed,
-            rebuilt: false,
-            unaddressed: 0,
+        return TrimmedJar {
+            outcome: TrimOutcome {
+                removed,
+                rebuilt: false,
+                unaddressed: 0,
+            },
+            rebuilt: None,
         };
     }
-    TrimOutcome {
-        removed,
-        rebuilt: true,
-        unaddressed: rebuild_within_bounds(jar, hosts, limits),
+    let (rebuilt, unaddressed) = rebuild_within_bounds(jar, hosts, limits);
+    TrimmedJar {
+        outcome: TrimOutcome {
+            removed,
+            rebuilt: true,
+            unaddressed,
+        },
+        rebuilt: Some(rebuilt),
     }
 }
 
@@ -88,26 +121,30 @@ fn is_over_bounds(jar: &Jar, limits: SessionJarLimits) -> bool {
     how_many_to_drop(&cookies, limits) > 0
 }
 
-/// Rebuild `jar` from the newest cookies that fit, each at its exact scope.
+/// Rebuild the newest cookies that fit into a NEW jar, each at its exact scope.
 ///
-/// Returns how many survivors had to be dropped because their storage scope
-/// could not be named.
-fn rebuild_within_bounds(jar: &Jar, hosts: &[String], limits: SessionJarLimits) -> usize {
+/// Returns the replacement jar and how many survivors had to be dropped because
+/// their storage scope could not be named. `jar` itself is left untouched: the
+/// caller publishes the replacement, so no reader can observe a jar emptied in
+/// place (see the module docs).
+fn rebuild_within_bounds(
+    jar: &Jar,
+    hosts: &[String],
+    limits: SessionJarLimits,
+) -> (Arc<Jar>, usize) {
     let cookies: Vec<Cookie<'static>> = jar.get_all().collect();
     let drop = how_many_to_drop(&cookies, limits);
-    let mut replaceable: Vec<(Cookie<'static>, String)> = Vec::new();
+    let rebuilt = Jar::default();
     let mut unaddressed = 0usize;
     for cookie in cookies.into_iter().skip(drop) {
+        // The scope is read from the jar the cookie LIVES in: a host-only
+        // snapshot carries no domain, and the replacement holds none of them yet.
         match storage_scope(jar, &cookie, hosts) {
-            Some(scope) => replaceable.push((cookie, scope)),
+            Some(scope) => rebuilt.add(cookie, scope),
             None => unaddressed += 1,
         }
     }
-    jar.clear();
-    for (cookie, scope) in replaceable {
-        jar.add(cookie, scope);
-    }
-    unaddressed
+    (Arc::new(rebuilt), unaddressed)
 }
 
 /// Remove `cookie` at the one scope that stores it; `true` when the jar shrank.
