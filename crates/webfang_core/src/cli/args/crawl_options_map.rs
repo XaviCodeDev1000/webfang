@@ -85,6 +85,7 @@ impl From<Args> for crate::application::crawl_options::CrawlOptions {
                 download_timeout_secs: args.crawler.download_timeout,
                 h2_profile: args.crawler.h2_profile,
                 js_strategy: args.crawler.js_strategy,
+                cookie_jar_scope: args.crawler.cookie_jar_scope,
                 obscura_binary: args.crawler.obscura_binary,
                 // F-52-b: default idle; CLI/env override via --js-wait.
                 post_load_wait: args.crawler.post_load_wait,
@@ -223,5 +224,6 @@ fn build_ai_config(args: &Args) -> crate::application::crawl_options::AiConfig {
         threshold: args.ai.threshold,
         max_chars: args.ai.max_chars,
         offline: args.ai.offline,
+        strict_clean_ai: args.ai.strict_clean_ai,
     }
 }

@@ -542,6 +542,15 @@
       "tier": "integration_mock"
     },
     {
+      "path": "crates/webfang_core/tests/cleaning_degradation_test.rs",
+      "crate": "webfang_core",
+      "area": "core",
+      "test_count": 3,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "ai_model_semantic"
+    },
+    {
       "path": "crates/webfang_core/tests/cleaning_pipelines_regression.rs",
       "crate": "webfang_core",
       "area": "core",
@@ -558,6 +567,15 @@
       "ignored_count": 1,
       "snapshot_usage": true,
       "tier": "ai_model_semantic"
+    },
+    {
+      "path": "crates/webfang_core/tests/common/cleaning_site.rs",
+      "crate": "webfang_core",
+      "area": "core",
+      "test_count": 0,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "integration_mock"
     },
     {
       "path": "crates/webfang_core/tests/common/cli_harness.rs",
@@ -591,6 +609,15 @@
       "crate": "webfang_core",
       "area": "core",
       "test_count": 10,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "integration_mock"
+    },
+    {
+      "path": "crates/webfang_core/tests/common/hub_site.rs",
+      "crate": "webfang_core",
+      "area": "core",
+      "test_count": 0,
       "ignored_count": 0,
       "snapshot_usage": true,
       "tier": "integration_mock"
@@ -714,6 +741,24 @@
     },
     {
       "path": "crates/webfang_core/tests/connection_cause_taxonomy_test.rs",
+      "crate": "webfang_core",
+      "area": "core",
+      "test_count": 5,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "integration_mock"
+    },
+    {
+      "path": "crates/webfang_core/tests/cookie_jar_scope_test.rs",
+      "crate": "webfang_core",
+      "area": "core",
+      "test_count": 6,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "integration_mock"
+    },
+    {
+      "path": "crates/webfang_core/tests/cookie_jar_session_test.rs",
       "crate": "webfang_core",
       "area": "core",
       "test_count": 5,
@@ -1130,7 +1175,7 @@
       "path": "crates/webfang_core/tests/record_store_transaction_test.rs",
       "crate": "webfang_core",
       "area": "core",
-      "test_count": 5,
+      "test_count": 6,
       "ignored_count": 0,
       "snapshot_usage": true,
       "tier": "integration_mock"
@@ -1158,6 +1203,15 @@
       "crate": "webfang_core",
       "area": "core",
       "test_count": 20,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "integration_mock"
+    },
+    {
+      "path": "crates/webfang_core/tests/resume_message_test.rs",
+      "crate": "webfang_core",
+      "area": "core",
+      "test_count": 4,
       "ignored_count": 0,
       "snapshot_usage": true,
       "tier": "integration_mock"
@@ -1653,6 +1707,15 @@
       "crate": "webfang_mcp",
       "area": "mcp",
       "test_count": 9,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "mcp_contract"
+    },
+    {
+      "path": "crates/webfang_mcp/tests/mcp_session_cookie_scope_test.rs",
+      "crate": "webfang_mcp",
+      "area": "mcp",
+      "test_count": 3,
       "ignored_count": 0,
       "snapshot_usage": true,
       "tier": "mcp_contract"

@@ -358,6 +358,7 @@ fn test_ai_config_parity_with_flags() {
             threshold: 0.5,
             max_chars: 1024,
             offline: true,
+            strict_clean_ai: false,
         }
     );
 }
@@ -390,6 +391,7 @@ fn test_ai_config_parity_no_flags() {
             threshold: 0.3,
             max_chars: 98_304,
             offline: false,
+            strict_clean_ai: false,
         }
     );
     assert_eq!(
@@ -852,6 +854,7 @@ fn prop_crawler_args() -> CrawlerArgs {
         autoscale: false,
         h2_profile: "Chrome145".into(),
         js_strategy: webfang_core::domain::JsStrategy::Static,
+        cookie_jar_scope: webfang_core::domain::JarScope::Shared,
         obscura_binary: "obscura".into(),
         post_load_wait: webfang_core::domain::PostLoadWait::Idle,
         asset_naming: "hash".into(),

@@ -208,6 +208,44 @@ fn ignore_robots_flag_defaults_to_false() {
 
 // ===== apply_resume_mode tests (via PersistenceMode) =====
 
+/// The two output directories a resume compares its records against. The
+/// tests below exercise the FILTER, not the output-mismatch gate, so they use
+/// a pair of tempdirs that no committed record points at — and every one of
+/// them either has no committed record or does not reach the gate.
+fn output_roots() -> (std::path::PathBuf, std::path::PathBuf) {
+    let doc = TempDir::new().expect("persistence root tempdir");
+    let rag = TempDir::new().expect("export dir tempdir");
+    (doc.path().to_path_buf(), rag.path().to_path_buf())
+}
+
+/// [`apply_resume_mode`] over the filter-only roots, with the seed fixed.
+///
+/// The resume FILTER is what these tests pin, so the two output roots and the
+/// seed URL are noise at every call site; one helper keeps the six tests
+/// stating only the mode, the URLs and the expectation.
+async fn apply_resume(
+    urls: Vec<Url>,
+    mode: &crate::domain::persistence::PersistenceMode,
+    correlation: &crate::domain::CorrelationId,
+) -> Result<
+    (
+        Vec<Url>,
+        Option<std::sync::Arc<dyn crate::domain::persistence::StateStorePort>>,
+    ),
+    crate::cli::error::CliExit,
+> {
+    let roots = output_roots();
+    apply_resume_mode(
+        urls,
+        mode,
+        "https://example.com",
+        correlation,
+        &roots.0,
+        &roots.1,
+    )
+    .await
+}
+
 #[tokio::test]
 async fn apply_resume_mode_disabled_returns_all_urls() {
     let root = crate::domain::CorrelationId::new();
@@ -217,10 +255,9 @@ async fn apply_resume_mode_disabled_returns_all_urls() {
     ];
     let mode = crate::domain::persistence::PersistenceMode::Disabled;
 
-    let (filtered, state_store) =
-        apply_resume_mode(urls.clone(), &mode, "https://example.com", &root)
-            .await
-            .expect("resume disabled should not fail");
+    let (filtered, state_store) = apply_resume(urls.clone(), &mode, &root)
+        .await
+        .expect("resume disabled should not fail");
 
     assert_eq!(filtered.len(), 2);
     assert!(state_store.is_none());
@@ -240,10 +277,9 @@ async fn apply_resume_mode_checkpoint_returns_all_urls() {
         },
     };
 
-    let (filtered, state_store) =
-        apply_resume_mode(urls.clone(), &mode, "https://example.com", &root)
-            .await
-            .expect("checkpoint only should not fail");
+    let (filtered, state_store) = apply_resume(urls.clone(), &mode, &root)
+        .await
+        .expect("checkpoint only should not fail");
 
     assert_eq!(filtered.len(), 2);
     assert!(state_store.is_none());
@@ -269,7 +305,7 @@ async fn apply_resume_mode_skips_previously_scraped_urls() {
         dir: state_dir.clone(),
     };
 
-    let (filtered, state_store) = apply_resume_mode(urls, &mode, "https://example.com", &root)
+    let (filtered, state_store) = apply_resume(urls, &mode, &root)
         .await
         .expect("valid state dir should not fail");
 
@@ -309,7 +345,7 @@ async fn apply_resume_mode_full_skips_previously_scraped_urls() {
         },
     };
 
-    let (filtered, state_store) = apply_resume_mode(urls, &mode, "https://example.com", &root)
+    let (filtered, state_store) = apply_resume(urls, &mode, &root)
         .await
         .expect("Full mode should not fail");
 
@@ -335,7 +371,7 @@ async fn apply_resume_mode_with_corrupted_state_fails_closed() {
         dir: state_dir.clone(),
     };
 
-    let err = match apply_resume_mode(urls.clone(), &mode, "https://example.com", &root).await {
+    let err = match apply_resume(urls.clone(), &mode, &root).await {
         Ok(_) => panic!("unreadable resume state must be an operator-visible error"),
         Err(err) => err,
     };
@@ -363,7 +399,7 @@ async fn apply_resume_mode_with_custom_state_dir() {
         dir: state_dir.clone(),
     };
 
-    let (filtered, state_store) = apply_resume_mode(urls, &mode, "https://example.com", &root)
+    let (filtered, state_store) = apply_resume(urls, &mode, &root)
         .await
         .expect("custom state dir should not fail");
 
