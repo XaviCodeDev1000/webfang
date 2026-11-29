@@ -1,4 +1,4 @@
-//! Versioned model profiles (ADR-0004 §"Model profiles").
+//! Versioned model profiles (`docs/adr/README.md` § *Granite embedding profile dimensions*).
 //!
 //! Domain-only: a declarative record plus pure resolution. No I/O, no HTTP,
 //! no client wiring — the HTTP payload is built by the adapter that owns the
@@ -18,8 +18,8 @@
 //! # What "verified" means here
 //!
 //! Every shipped profile is [`ProfileProvenance::RepoVerified`] and carries a
-//! [`ModelProfile::citation`] pointing at what pins its numbers: the ADR-0004
-//! profile authority, plus the recovery tag where the literals of the removed
+//! [`ModelProfile::citation`] pointing at what pins its numbers: the profile
+//! authority recorded in `docs/adr/README.md`, plus the recovery tag where the literals of the removed
 //! local inference stack live. An override that changes the **audited identity**
 //! of the model (`dim`, `matryoshka`) drops the profile to
 //! [`ProfileProvenance::OperatorOverride`] / `verified: false` while keeping
@@ -53,7 +53,7 @@ pub use builtins::{builtin_profiles, GRANITE_311M_PROFILE_ID, GRANITE_97M_PROFIL
 
 /// Schema version of the profile records this build understands.
 ///
-/// Pinned by ADR-0004 §"Model profiles" (Stage D). A profile carrying any
+/// Pinned by the profile authority in `docs/adr/README.md`. A profile carrying any
 /// other version is rejected rather than reinterpreted — a profile is a
 /// record whose meaning a future build may change, so guessing is the one
 /// thing that must not happen.
@@ -67,7 +67,7 @@ pub const PROFILE_SCHEMA_VERSION: u32 = 1;
 ///
 /// The literals that pinned it (`AiModel::embedding_dim` → 384/768 and
 /// `AiModel::output_dim` → 384) lived in the local inference stack that
-/// ADR-0004 step 6 deleted; `CITATION_DIMENSIONS` names the authority that
+/// the ONNX removal deleted; `CITATION_DIMENSIONS` names the authority that
 /// survives and the tag where the original code is recoverable.
 pub const MATRYOSHKA_OUTPUT_DIM: usize = 384;
 

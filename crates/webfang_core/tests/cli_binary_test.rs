@@ -313,7 +313,7 @@ fn show_default_render_names_the_repo_verified_profiles_as_history() {
         "the historical profile must carry its repo-verified provenance, got:\n{stdout}"
     );
     assert!(
-        stdout.contains("citation: docs/adr/0004-onnx-local-removal.md"),
+        stdout.contains("citation: docs/adr/README.md"),
         "the profile must cite its repo source, got:\n{stdout}"
     );
     assert!(

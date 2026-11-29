@@ -1797,8 +1797,8 @@ domain/link_extractor.rs	44	inline	crate::domain::url_validation::is_internal_li
 domain/llm_port.rs	11	use	crate::error::ScraperError
 domain/local_secret_store.rs	99	inline	crate::domain::paths::default_credentials_path
 domain/local_secret_store.rs	115	inline	crate::domain::keyring_store::entry
-domain/model_profile/builtins.rs	66	inline	crate::domain::options_spec::ai::DEFAULT_CHARS_PER_TOKEN
-domain/model_profile/builtins.rs	80	inline	crate::domain::options_spec::ai::DEFAULT_CHARS_PER_TOKEN
+domain/model_profile/builtins.rs	67	inline	crate::domain::options_spec::ai::DEFAULT_CHARS_PER_TOKEN
+domain/model_profile/builtins.rs	81	inline	crate::domain::options_spec::ai::DEFAULT_CHARS_PER_TOKEN
 domain/model_profile/tests.rs	102	inline	crate::domain::options_spec::ai::DEFAULT_MAX_CHARS
 domain/note_repository.rs	23	use	crate::domain::text_chunker::ByteSpan
 domain/note_repository.rs	24	use	crate::domain::Sha256Hex
