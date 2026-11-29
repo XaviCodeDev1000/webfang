@@ -1150,6 +1150,17 @@ jobs:
       # `rustup target add x86_64-pc-windows-msvc`.
       - name: Windows platform type-check guard semantics harness
         run: bash scripts/tests/test_check_windows_platform.sh
+      # The producer's own bootstrap harness (T20c, #3125). It runs the real
+      # producer against a scratch worktree and then judges the ARTEFACT —
+      # .envrc and .worktree-identity — through the two guards that decide
+      # whether a tree may be built and committed. Case 6 asks the isolation
+      # guard with the ambient CARGO_TARGET_DIR a direnv-less build would carry
+      # (a hazard with no file to read), and the last case requires BOTH guards
+      # to refuse the historical literal-$TREE form, so the assertions above
+      # cannot pass by being unable to fail. Hermetic: mktemp worktrees only,
+      # no network, no cargo.
+      - name: Batch branch bootstrap semantics harness
+        run: bash scripts/tests/test_batch_branch_bootstrap.sh
       # Meta-guard for the whole guard layer (#2056). The audit
       # AUDIT-SCRIPTS-FAIL-OPEN-20261018-222141 found 12 CRITICAL defects and
       # every one of them lived in a branch no test exercised: a `|| true` over

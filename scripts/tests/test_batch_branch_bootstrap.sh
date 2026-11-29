@@ -55,6 +55,10 @@ source "$ROOT/scripts/lib/worktree_paths.sh"
 cleanup() {
   git -C "$ROOT" worktree remove --force "$WT" >/dev/null 2>&1 || true
   git -C "$ROOT" branch -D "$BRANCH" >/dev/null 2>&1 || true
+  if [ -n "${SIB:-}" ]; then
+    git -C "$ROOT" worktree remove --force "$SIB" >/dev/null 2>&1 || true
+    git -C "$ROOT" branch -D "$SIB_BRANCH" >/dev/null 2>&1 || true
+  fi
   rm -rf "$SCRATCH"
 }
 trap cleanup EXIT
@@ -140,16 +144,27 @@ fi
 # hazard lives in the environment, not in an artefact. A harness that only reads
 # files cannot see it; it appears only when the guard is asked with the ambient
 # value a build would actually carry.
-invoking_target="$(wt_envrc_target "$ROOT/.envrc" 2>/dev/null || true)"
-if [[ -z "$invoking_target" ]]; then
-  fail "cannot read the invoking tree's declared target, so the ambient case cannot run"
+#
+# The owning sibling is created HERE rather than borrowed from the invoking
+# tree: a CI checkout has no .envrc (gitignored), so borrowing would make this
+# case unrunnable exactly where it needs to run.
+SIB_BRANCH="chore/t20c-sib-$SUFFIX"
+SIB="$SCRATCH/chore-t20c-sib-$SUFFIX"
+if git -C "$ROOT" worktree add -q -b "$SIB_BRANCH" "$SIB" HEAD >/dev/null 2>&1 &&
+  bash "$BASH_DIR" "$SIB" >/dev/null 2>&1; then
+  sibling_target="$(wt_envrc_target "$SIB/.envrc" 2>/dev/null || true)"
 else
-  out="$(cd "$WT" && CARGO_TARGET_DIR="$invoking_target" bash "$ISOLATION" --root "$WT" 2>&1)"
+  sibling_target=""
+fi
+if [[ -z "$sibling_target" ]]; then
+  fail "could not create a sibling worktree to own the ambient target"
+else
+  out="$(cd "$WT" && CARGO_TARGET_DIR="$sibling_target" bash "$ISOLATION" --root "$WT" 2>&1)"
   amb_rc=$?
   if [ "$amb_rc" -ne 0 ] && grep -q 'target-owned-by-other-worktree' <<<"$out"; then
     pass "an ambient target owned by another live worktree is refused, not inherited"
   else
-    fail "ambient CARGO_TARGET_DIR='$invoking_target' was accepted (rc=$amb_rc): a direnv-less build writes into another tree's cache"
+    fail "ambient CARGO_TARGET_DIR='$sibling_target' was accepted (rc=$amb_rc): a direnv-less build writes into another tree's cache"
   fi
 fi
 
