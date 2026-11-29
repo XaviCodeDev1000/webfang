@@ -628,6 +628,26 @@ else
   check "I.10 GITHUB_OUTPUT written" "yes" "no"
 fi
 rm -f "$GITHUB_OUT"
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# I.10d: an RC tag stays on main even when its line declares a support branch
+#        (#3149, H-01). The RC channel never ships from a maintenance branch, so
+#        a derivation that honoured the inventory here would fail every RC
+#        preflight the moment a line is cut.
+# ═══════════════════════════════════════════════════════════════════════════════
+mkdir -p "$FIXTURE/.github"
+printf '%s\n' '{"schema_version":1,"lines":[{"minor":"2.2","state":"MAINTENANCE","branch":"support/2.2","latest":"2.2.0"}]}' >"$FIXTURE/.github/support.json"
+reset_state
+out_rc="$(run_gate_capture preflight \
+  PROV_EVENT_NAME=push \
+  PROV_EVENT_SHA="$(git -C "$FIXTURE" rev-parse 'refs/tags/v2.2.0-rc.1^{commit}')" \
+  PROV_LINE_REF= \
+  PROV_TAG=v2.2.0-rc.1)"
+out="$(head -n -1 <<<"$out_rc")"
+rc="$(tail -1 <<<"$out_rc")"
+check "I.10d RC stays on main -> exit 0" "0" "$rc"
+check "I.10d RC ignores the line's declared branch" "main" "$(sed -n 's/^expected_line=//p' "$GITHUB_OUT" | head -1)"
+rm -f "$FIXTURE/.github/support.json"
 # ═════════════════════════════════════════════════════════════════════════
 # I.10c (audit B5, mirror): the STABLE tag v2.2.0 must not certify the RC
 # manifest either — same asymmetry, opposite direction.

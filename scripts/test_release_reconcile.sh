@@ -74,11 +74,16 @@ case "${1:-}" in
     shift # drop 'api'
     path=""
     jq_expr=""
+    paginate="no"
     while [[ $# -gt 0 ]]; do
       case "$1" in
       --jq)
         jq_expr="${2:-}"
         shift 2 || shift
+        ;;
+      --paginate)
+        paginate="yes"
+        shift
         ;;
       --* | -X)
         shift
@@ -121,6 +126,14 @@ case "${1:-}" in
             tag="${id#fixture-}"
             if [[ -f "$state/assets-$tag" ]]; then
               cat "$state/assets-$tag"
+              # A paged fixture: <file>.page2 holds the rest of the inventory.
+              # `gh api --paginate` emits one JSON array per page, so this second
+              # cat is what the sweep's `jq -s ... | add` folds. Without the flag
+              # the second page is invisible, which is the silent truncation the
+              # REST default page size produces for a 30-asset inventory.
+              if [[ -f "$state/assets-$tag.page2" && "$paginate" == "yes" ]]; then
+                cat "$state/assets-$tag.page2"
+              fi
               exit 0
             fi
             ;;
@@ -705,6 +718,38 @@ git -C "$FIXTURE" tag -a v7.6.0 -m "v7.6.0"
 reset_state
 run_fixture ensure-release.sh v7.6.0 >/dev/null 2>&1 || true
 check "12 matching channel -> dispatches (control)" "v7.6.0" "$(dispatched)"
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# 13. A paged asset inventory (#3149, H-03). The REST default page is 30 items and
+#     the current-era inventory IS 30, so a sweep that reads only page 1 calls a
+#     COMPLETE release incomplete — and, once an artifact is added, a TRUNCATED
+#     one complete. Both directions dispatch a rebuild of something already there.
+# ═══════════════════════════════════════════════════════════════════════════════
+PAGED="$STATE/assets-v8.0.0"
+jq -c '.[0:14]' "$COMPLETE_ASSETS" >"$PAGED"
+jq -c '.[14:]' "$COMPLETE_ASSETS" >"$PAGED.page2"
+check "13 the inventory really is split in two pages" "14" \
+  "$(jq 'length' "$PAGED")"
+
+reset_state
+out="$(run_fixture ensure-release.sh v8.0.0 2>&1)"
+rc=$?
+check "13 two pages folded -> exit 0" "0" "$rc"
+if grep -q 'already complete' <<<"$out"; then
+  check "13 two pages folded -> release seen as complete" "yes" "yes"
+else
+  check "13 two pages folded -> release seen as complete" "yes" "no"
+fi
+check "13 two pages folded -> dispatched nothing" "" "$(dispatched)"
+
+# Control: with page 2 unavailable the same release looks incomplete and the
+# sweep dispatches — the failure mode pagination fixes. Without this the case
+# above could pass on any other early exit.
+reset_state
+mv "$PAGED.page2" "$PAGED.page2.off"
+run_fixture ensure-release.sh v8.0.0 >/dev/null 2>&1 || true
+mv "$PAGED.page2.off" "$PAGED.page2"
+check "13 page 2 unavailable -> dispatches (control)" "v8.0.0" "$(dispatched)"
 
 echo "test_release_reconcile: PASS=$PASS FAIL=$FAIL"
 if (( FAIL > 0 )); then
