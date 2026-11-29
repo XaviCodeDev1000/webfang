@@ -80,3 +80,14 @@ Quotes from the approved issue (verbatim fragments):
   config dir for the redactor → 8212 == baseline. `config.rs` baseline bumped 779 → 787
   (the `inspect` wire + module decl; far below the historical 855, recorded here).
   Gates: fmt rc=0, clippy rc=0, doc rc=0, golden already matching, unit 26/26.
+- L6 (T3 BLOCKED — the owner decision recorded in `BLOQUEO.md`): mid-T3 the measured
+  tree contradicted the issue's premise — `--cookie-jar-scope` is a DEAD flag in the
+  CLI: `CrawlOptions.network.cookie_jar_scope` has zero consumers (only the MCP
+  composition roots apply scopes). The full precedence route I built (FieldBook slot,
+  ConfigFile stage, Cli stage via ArgSources, projection + merge) routes into a slot
+  nobody reads — reverted: shipping it would be accepted-but-unapplied, the silence
+  class this mission closes. What shipped from axis 3: the MCP event pin (decision 4)
+  — `mcp_cookie_jar_scope_event_test.rs`, 2/2 green, WARN level + value + fallback
+  pinned through the real composition root (`build_container`). The consumption
+  (flag AND config route together) is the owner's split-or-cross call; C1 stops here
+  per the lane blocking protocol.
