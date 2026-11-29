@@ -27,7 +27,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tracing::{debug, error, info, Instrument};
 
-use crate::domain::DiscoveredUrl;
+use crate::domain::{CrawlError, DiscoveredUrl};
 
 /// Mensajes para el canal de resultados (URLs descubiertas)
 ///
@@ -59,7 +59,7 @@ impl CrawlMessage {
 /// collector.send(CrawlMessage::success(url)).await;
 ///
 /// // Al finalizar:
-/// let results = collector.collect().await;
+/// let results = collector.collect().await.expect("collector must drain");
 /// ```
 pub struct ResultsCollector {
     /// Sender para producir mensajes (clonado para cada worker)
@@ -164,24 +164,65 @@ impl ResultsCollector {
         self.tx.send(msg).await.map_err(Box::new)
     }
 
-    /// Recolectar y retornar resultados
+    /// Test-only seam: a collector whose worker panics (#3163).
+    ///
+    /// The worker owns the collected pages, so nothing an operator can feed a
+    /// crawl makes it panic — which is exactly why the loss path stayed
+    /// unreachable AND silent: the panic takes every already-collected page
+    /// down with the worker. `after_pages` messages are collected, then the
+    /// worker panics while still holding them.
+    #[cfg(test)]
+    pub(crate) fn with_panicking_worker(capacity: usize, after_pages: usize) -> Self {
+        let (tx, mut rx) = mpsc::channel(capacity.max(1));
+        let counter = Arc::new(AtomicUsize::new(0));
+        // Supervised by the collector itself: `collect()` awaits this handle.
+        #[allow(clippy::disallowed_methods)]
+        let handle = tokio::spawn(async move {
+            let mut results = Vec::new();
+            while results.len() < after_pages {
+                match rx.recv().await {
+                    Some(CrawlMessage::Success(url)) => results.push(url),
+                    None => break,
+                }
+            }
+            panic!("injected collector worker panic (#3163)");
+        });
+        Self {
+            tx,
+            counter,
+            handle: Some(handle),
+        }
+    }
+
+    /// Drain the collector and return every page it collected.
     ///
     /// IMPORANTE: Debe llamarse UNA SOLA VEZ al finalizar el crawl.
-    pub async fn collect(mut self) -> Vec<DiscoveredUrl> {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CrawlError::Internal`] when the worker task panicked. The
+    /// worker is the sole owner of the collected pages, so its panic destroys
+    /// them: answering `Vec::new()` here reported a clean crawl that collected
+    /// nothing while `error_count` stayed at zero — the pages were lost, not
+    /// absent (#3163). The count of URLs handed to the collector travels with
+    /// the error so the loss is quantified instead of merely admitted.
+    pub async fn collect(mut self) -> Result<Vec<DiscoveredUrl>, CrawlError> {
         // Cerrar el canal - el worker recibirá None y terminará
         drop(self.tx);
 
-        // Esperar al worker
-        if let Some(handle) = self.handle.take() {
-            match handle.await {
-                Ok(results) => results,
-                Err(e) => {
-                    error!("Worker panicked: {}", e);
-                    Vec::new()
-                },
-            }
-        } else {
-            Vec::new()
+        // A clone carries no handle: nothing was ever collected through it.
+        let Some(handle) = self.handle.take() else {
+            return Ok(Vec::new());
+        };
+        match handle.await {
+            Ok(results) => Ok(results),
+            Err(e) => {
+                let handed = self.counter.load(Ordering::Relaxed);
+                error!(error = %e, handed, "results collector worker panicked");
+                Err(CrawlError::Internal(format!(
+                    "results collector worker panicked: {e} — the {handed} URL(s) handed to the collector were lost with it"
+                )))
+            },
         }
     }
 }
@@ -247,7 +288,7 @@ mod tests {
 
         assert_eq!(collector.len(), 2);
 
-        let results = collector.collect().await;
+        let results = collector.collect().await.expect("collector must drain");
         assert_eq!(results.len(), 2);
     }
 
@@ -287,7 +328,7 @@ mod tests {
 
         assert_eq!(collector.len(), 50);
 
-        let results = collector.collect().await;
+        let results = collector.collect().await.expect("collector must drain");
         assert_eq!(results.len(), 50);
     }
 
@@ -309,7 +350,7 @@ mod tests {
             .await
             .unwrap();
 
-        let results = collector.collect().await;
+        let results = collector.collect().await.expect("collector must drain");
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].url.as_str(), "https://before-collect.com/");
     }
@@ -335,7 +376,37 @@ mod tests {
         drop(clone); // Drop clone's tx so channel can close
 
         // Original can collect
-        let results = collector.collect().await;
+        let results = collector.collect().await.expect("collector must drain");
         assert_eq!(results.len(), 1);
+    }
+
+    // =========================================================================
+    // Loss quantification (#3163)
+    // =========================================================================
+
+    /// The failure must say HOW MUCH died with the worker.
+    ///
+    /// The worker owns the pages, so its panic destroys them; an error that only
+    /// admitted "the worker panicked" left the operator unable to tell an empty
+    /// crawl from a crawl that lost everything it had already collected — the
+    /// number of pages handed over is the only evidence of the size of the loss
+    /// (#3163). Two pages reach the collector BEFORE the worker dies, so the
+    /// count is real and not zero.
+    #[tokio::test]
+    async fn issue_3163_panicking_collector_quantifies_the_urls_it_lost() {
+        let collector = ResultsCollector::with_panicking_worker(8, 2);
+        let first = make_url("https://lost-a.com");
+        let second = make_url("https://lost-b.com");
+        collector.send(CrawlMessage::success(first)).await.unwrap();
+        collector.send(CrawlMessage::success(second)).await.unwrap();
+
+        let error = collector
+            .collect()
+            .await
+            .expect_err("a panicked worker must not report an empty success");
+        assert!(
+            error.to_string().contains("2 URL(s)"),
+            "the failure must quantify the loss it caused, got: {error}"
+        );
     }
 }

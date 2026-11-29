@@ -32,6 +32,7 @@ fn success_leaves_counters_unchanged() {
     let (error_count, breakdown, resolution_failures, transport_cause) = counters();
     handle_crawl_result(
         Ok(Ok(())),
+        None,
         &error_count,
         &breakdown,
         &resolution_failures,
@@ -46,6 +47,7 @@ fn crawl_error_increments_count_and_own_category() {
     let (error_count, breakdown, resolution_failures, transport_cause) = counters();
     handle_crawl_result(
         Ok(Err(CrawlError::timeout())),
+        None,
         &error_count,
         &breakdown,
         &resolution_failures,
@@ -72,6 +74,7 @@ fn http_403_increments_waf_category() {
             status: 403,
             url: "https://example.com".into(),
         })),
+        None,
         &error_count,
         &breakdown,
         &resolution_failures,
@@ -98,6 +101,7 @@ fn crawl_error_category_is_derived_from_error() {
     let (error_count, breakdown, resolution_failures, transport_cause) = counters();
     handle_crawl_result(
         Ok(Err(CrawlError::Parse("bad html".into()))),
+        None,
         &error_count,
         &breakdown,
         &resolution_failures,
@@ -121,6 +125,7 @@ async fn join_error_increments_panic_category() {
     let join_err = tokio::spawn(async { panic!("boom") }).await.unwrap_err();
     handle_crawl_result(
         Err(join_err),
+        None,
         &error_count,
         &breakdown,
         &resolution_failures,
@@ -147,6 +152,7 @@ fn cancelled_result_is_not_counted_as_error() {
     let (error_count, breakdown, resolution_failures, transport_cause) = counters();
     handle_crawl_result(
         Ok(Err(CrawlError::Cancelled)),
+        None,
         &error_count,
         &breakdown,
         &resolution_failures,
@@ -170,6 +176,7 @@ async fn aborted_join_result_is_not_counted_as_panic() {
 
     handle_crawl_result(
         Err(join_err),
+        None,
         &error_count,
         &breakdown,
         &resolution_failures,

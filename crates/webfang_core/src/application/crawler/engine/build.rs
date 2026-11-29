@@ -96,6 +96,7 @@ impl Engine {
             checkpoint_state: None,
             checkpoint_path: None,
             checkpoint_interval: 100,
+            checkpoint_failures: AtomicUsize::new(0),
             robots_fetcher,
             pages_crawled,
             shutdown,

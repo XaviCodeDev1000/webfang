@@ -117,11 +117,30 @@ impl Engine {
     }
 
     /// Save the current checkpoint to disk (non-blocking wrapper).
-    pub(crate) async fn save_checkpoint(&self) {
-        if let Some(path) = &self.checkpoint_path {
-            let state = self.build_checkpoint_state().await;
-            self.persist_checkpoint(state, path).await;
+    ///
+    /// Returns whether the state reached the disk, and counts every failure on
+    /// [`Self::checkpoint_write_failures`]. A failed save is deliberately NOT
+    /// fatal (#3163): the crawl keeps producing pages, and what must never
+    /// happen is the old shape — the `Result` discarded, one `error!` line, and
+    /// a close verdict that still claimed a write.
+    pub(crate) async fn save_checkpoint(&self) -> bool {
+        let Some(path) = &self.checkpoint_path else {
+            return true;
+        };
+        let state = self.build_checkpoint_state().await;
+        let saved = self.persist_checkpoint(state, path).await;
+        if !saved {
+            self.checkpoint_failures
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
+        saved
+    }
+
+    /// How many checkpoint saves this run could not write (#3163).
+    #[must_use]
+    pub(crate) fn checkpoint_write_failures(&self) -> usize {
+        self.checkpoint_failures
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Snapshot the current engine state into a checkpoint.
@@ -131,11 +150,13 @@ impl Engine {
         let pages = self
             .pages_crawled
             .load(std::sync::atomic::Ordering::Relaxed);
+        // Recovered like every other read of this lock (#3163): defaulting to
+        // an empty list would quietly erase the bans this run recorded.
         let banned = self
             .banned_domains
             .read()
-            .map(|d| d.clone())
-            .unwrap_or_default();
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         CrawlCheckpoint {
             visited: visited_set,
             // The terminal verdicts of this run: a resume must not retry them,
@@ -157,10 +178,13 @@ impl Engine {
     }
 
     /// Persist a checkpoint on a blocking thread, logging the outcome.
-    async fn persist_checkpoint(&self, state: CrawlCheckpoint, path: &std::path::Path) {
+    ///
+    /// Returns whether the state reached the disk — the caller decides what a
+    /// failure means, and every caller must say something (#3163).
+    async fn persist_checkpoint(&self, state: CrawlCheckpoint, path: &std::path::Path) -> bool {
         let outcome =
             persist_checkpoint_state(BincodeCheckpoint::new(), state, path.to_path_buf()).await;
-        log_checkpoint_save(outcome);
+        log_checkpoint_save(outcome)
     }
 
     /// Load checkpoint state if resuming (visited, queued, banned domains and
@@ -237,9 +261,13 @@ impl Engine {
     /// Restore banned domains from a checkpoint.
     fn restore_banned(banned_domains: &RwLock<Vec<BannedDomain>>, cp_banned: &[BannedDomain]) {
         if !cp_banned.is_empty() {
-            if let Ok(mut banned) = banned_domains.write() {
-                *banned = cp_banned.to_vec();
-            }
+            // A poisoned lock is recovered, so the "Restored N banned domains"
+            // event below describes a restore that actually happened (#3163).
+            // The previous `if let Ok(..)` form logged the same line while
+            // silently keeping the empty list.
+            *banned_domains
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = cp_banned.to_vec();
             info!(
                 "Restored {} banned domains from checkpoint",
                 cp_banned.len()

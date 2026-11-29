@@ -11,7 +11,7 @@
 use tracing::info;
 
 use super::Engine;
-use crate::domain::{CrawlErrorCategory, CrawlResult};
+use crate::domain::{CrawlError, CrawlErrorCategory, CrawlResult};
 
 impl Engine {
     /// Snapshot the collector and the error counters into a [`CrawlResult`].
@@ -22,8 +22,14 @@ impl Engine {
     ///
     /// Callers must have released the task context first, so every collector
     /// sender is gone and the mpsc drain terminates.
-    pub(super) async fn collect_result_summary(&mut self) -> CrawlResult {
-        let collected_urls = std::mem::take(&mut self.collector).collect().await;
+    ///
+    /// # Errors
+    ///
+    /// Propagates a collector-worker panic: the pages it owned are gone, and a
+    /// summary built from nothing would report a successful empty crawl
+    /// (#3163).
+    pub(super) async fn collect_result_summary(&mut self) -> Result<CrawlResult, CrawlError> {
+        let collected_urls = std::mem::take(&mut self.collector).collect().await?;
         let total_pages = collected_urls.len();
         let errors = self.error_count.load(std::sync::atomic::Ordering::SeqCst);
         let breakdown = self.collect_error_breakdown();
@@ -50,7 +56,7 @@ impl Engine {
         {
             summary = summary.with_resume(stats);
         }
-        summary
+        Ok(summary)
     }
 
     /// Build the per-category error breakdown map (issue #374).

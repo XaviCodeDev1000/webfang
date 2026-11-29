@@ -26,7 +26,6 @@
 
 use std::collections::HashSet;
 use std::fmt;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
@@ -41,6 +40,9 @@ use tracing::{debug, info, instrument, warn, Instrument};
 mod private {
     pub trait Sealed {}
 }
+
+/// The atomic write path — `[CRC32][JSON]` → `.tmp` → `sync_all` → `rename`.
+mod write;
 
 // ---------------------------------------------------------------------------
 // BannedDomain — a domain temporarily banned due to WAF or rate-limiting
@@ -292,28 +294,9 @@ impl CheckpointStore for BincodeCheckpoint {
             .map_err(|e| format!("checkpoint serialization failed: {e}"))?
             .into_bytes();
 
-        // Compute CRC32 of the payload
-        let checksum = crc32fast::hash(&payload);
-
-        // Write to .tmp file first
-        let tmp_path = tmp_path_for(path);
-        {
-            let mut file = std::fs::File::create(&tmp_path)
-                .map_err(|e| format!("create checkpoint tmp file: {e}"))?;
-            file.write_all(&checksum.to_ne_bytes())
-                .map_err(|e| format!("write checkpoint checksum: {e}"))?;
-            file.write_all(&payload)
-                .map_err(|e| format!("write checkpoint payload: {e}"))?;
-            file.sync_all()
-                .map_err(|e| format!("sync checkpoint file: {e}"))?;
-        }
-
-        // Atomic rename
-        if let Err(e) = std::fs::rename(&tmp_path, path) {
-            // Clean up tmp file on rename failure
-            let _ = std::fs::remove_file(&tmp_path);
-            return Err(format!("atomic rename checkpoint: {e}"));
-        }
+        // `[CRC32][payload]` → `<path>.tmp` → `sync_all` → `rename`. The writer
+        // owns the tmp-file lifecycle, so EVERY failure arm cleans up (#3163).
+        write::write_atomically(path, &payload)?;
 
         info!(
             "checkpoint saved: {} ({} bytes)",
@@ -495,21 +478,37 @@ pub(crate) async fn persist_checkpoint_state(
         .await
 }
 
-/// Log the outcome of a checkpoint save attempt.
+/// Log the outcome of a checkpoint save attempt and report whether the state
+/// actually reached the disk.
 ///
 /// The messages are load-bearing: snapshots and the benchmark aggregator key
 /// on them — change only with tripwire re-verification.
-pub(crate) fn log_checkpoint_save(outcome: Result<Result<(), String>, tokio::task::JoinError>) {
+///
+/// A failed save is declared NON-FATAL in the event itself (`fatal = false`)
+/// and returned as `false`, so the caller can count it and the close verdict
+/// can stop reporting a write that never happened (#3163). It must never be
+/// silent: a stale checkpoint silently re-drives or skips the wrong pages on
+/// the next resume.
+pub(crate) fn log_checkpoint_save(
+    outcome: Result<Result<(), String>, tokio::task::JoinError>,
+) -> bool {
     match outcome {
         Ok(Ok(())) => {
             tracing::debug!("checkpoint saved successfully");
+            true
         },
         Ok(Err(e)) => {
-            tracing::error!(error = %e, "checkpoint save failed");
+            tracing::error!(error = %e, fatal = false, "checkpoint save failed");
+            false
         },
         // LCOV_EXCL_START defensive: checkpoint-join-error — a JoinError occurs only when the spawned task panicked, a bug
         Err(join_err) => {
-            tracing::error!(error = %join_err, "checkpoint save task panicked");
+            tracing::error!(
+                error = %join_err,
+                fatal = false,
+                "checkpoint save task panicked"
+            );
+            false
         },
         // LCOV_EXCL_STOP
     }

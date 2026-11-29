@@ -5,6 +5,9 @@ use crate::application::crawler::session::CrawlExec;
 use crate::domain::downloader_factory::DEFAULT_OBSCURA_BINARY;
 use crate::domain::persistence::PersistenceMode;
 use crate::domain::session_port::SessionPort;
+use url::Url;
+use wiremock::matchers::path;
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 /// #1615 (F11 / G-3 / G-4 / G-5): these tests drive real fetches against
 /// wiremock's 127.0.0.1, which the literal-IP entry guard now refuses.
@@ -83,6 +86,28 @@ pub(super) fn pool_session(
     session_pool_enabled: bool,
     pipeline: Option<Arc<PipelineExecutor>>,
 ) -> CrawlSession {
+    session_with_ports(config, pool, session_pool_enabled, pipeline, None)
+}
+
+/// Test helper: the same session shape, carrying a content sink.
+///
+/// `capture` runs inline on the per-page worker task, so this is the seam that
+/// lets a test fail INSIDE a live crawl worker (#3163).
+pub(super) fn session_engine_with_sink(
+    config: CrawlerConfig,
+    sink: Arc<dyn CrawlContentSink>,
+) -> Engine {
+    Engine::from_session(session_with_ports(config, None, false, None, Some(sink)))
+        .expect("engine must build")
+}
+
+fn session_with_ports(
+    config: CrawlerConfig,
+    pool: Option<Arc<FakeSessionPort>>,
+    session_pool_enabled: bool,
+    pipeline: Option<Arc<PipelineExecutor>>,
+    content_sink: Option<Arc<dyn CrawlContentSink>>,
+) -> CrawlSession {
     // #1439: identity is a REQUIRED builder part (no silent mint), so
     // the pool-wiring proof supplies its own standalone root. The label
     // is read BEFORE `.config(...)` moves the config into the builder.
@@ -107,7 +132,7 @@ pub(super) fn pool_session(
         .ports(crate::application::crawler::session::CrawlPorts {
             session_pool: pool.map(|p| p as Arc<dyn SessionPort>),
             downloader_factory: None,
-            content_sink: None,
+            content_sink,
             pipeline,
         })
         .identity(crate::application::crawler::session::CrawlIdentity {
@@ -116,6 +141,48 @@ pub(super) fn pool_session(
         })
         .build()
         .expect("test session must build")
+}
+
+/// Test helper: a wiremock server answering `/` with `body`, plus the seed URL
+/// that points at it — the arrange every engine test repeats.
+///
+/// Returns the server WITH the seed on purpose: dropping it would stop the very
+/// server the run is about to fetch from.
+pub(super) async fn seed_page(body: &str) -> (MockServer, Url) {
+    let server = MockServer::start().await;
+    Mock::given(path("/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(body))
+        .mount(&server)
+        .await;
+    let seed = Url::parse(&format!("http://127.0.0.1:{}/", server.address().port()))
+        .expect("valid seed URL");
+    (server, seed)
+}
+
+/// Test helper: drive one `crawl_loop` under a 2 s ceiling.
+///
+/// Every loop-level test passes the same arguments; the watchdog — never the
+/// wall clock — decides the verdict, so a loop that parks fails here by
+/// assertion instead of hanging the runner.
+pub(super) async fn run_loop_bounded(
+    engine: &mut Engine,
+    tasks: &mut tokio::task::JoinSet<CrawlTaskOutcome>,
+    task_ctx: &Arc<CrawlTaskCtx>,
+    worker_wait_bound: Duration,
+    watchdog: PauseWatchdog,
+) -> Result<(), crate::domain::CrawlError> {
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        engine.crawl_loop(
+            tasks,
+            task_ctx,
+            std::time::Instant::now(),
+            worker_wait_bound,
+            watchdog,
+        ),
+    )
+    .await
+    .expect("crawl_loop must return instead of parking")
 }
 
 /// Test helper: the task context plus an empty in-flight set that

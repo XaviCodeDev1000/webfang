@@ -247,8 +247,10 @@ impl Engine {
             .await;
 
         // Collect results via mpsc channel — now all Senders are dropped,
-        // so the receiver worker will drain and terminate.
-        let summary = self.collect_result_summary().await;
+        // so the receiver worker will drain and terminate. A panicked
+        // collector worker destroyed the pages it owned, so the run FAILS
+        // instead of reporting an empty success (#3163).
+        let summary = self.collect_result_summary().await?;
         let total_pages = summary.total_pages;
         let errors = summary.errors;
 
@@ -263,11 +265,16 @@ impl Engine {
         let checkpoint_action = match close.action {
             CheckpointAction::Delete => "deleted",
             CheckpointAction::Write => "wrote",
+            // #3163: a failed close-time write is its own outcome. The old
+            // shape reported "wrote" for it, so a run whose resume state never
+            // reached the disk looked exactly like one that saved correctly.
+            CheckpointAction::WriteFailed => "failed",
             CheckpointAction::Skip => "skipped",
         };
         info!(
             run_label = %close.run_label,
             checkpoint_action = %checkpoint_action,
+            checkpoint_save_failures = self.checkpoint_write_failures(),
             total_pages = total_pages,
             "crawl session closed"
         );
@@ -288,7 +295,22 @@ impl Engine {
     /// message — the benchmark aggregator keys on that message and a failed
     /// run must not look like a completed one.
     pub(super) async fn fail_run_with_partials(&mut self, err: CrawlError) -> CrawlError {
-        let partial = self.collect_result_summary().await;
+        let partial = match self.collect_result_summary().await {
+            Ok(partial) => partial,
+            // The partial results died with the collector worker: the run is
+            // already failing, and this must not turn into a second silent
+            // empty summary (#3163).
+            Err(collector_err) => {
+                warn!(
+                    reason = %err,
+                    collector = %collector_err,
+                    "crawl failed and its collected pages were lost"
+                );
+                return CrawlError::Internal(format!(
+                    "{err} — and the collected pages were lost: {collector_err}"
+                ));
+            },
+        };
         warn!(
             collected = partial.total_pages,
             reason = %err,
@@ -361,8 +383,9 @@ impl Engine {
         bound: Duration,
     ) {
         let drained = tokio::time::timeout(bound, async {
-            while let Some(result) = tasks.join_next().await {
-                self.record_completion(result);
+            while let Some(joined) = tasks.join_next_with_id().await {
+                let (id, result) = super::crawl_loop::split_join(joined);
+                self.record_completion(id, result);
             }
         })
         .await
@@ -376,8 +399,9 @@ impl Engine {
                 "task drain timed out — aborting remaining workers"
             );
             tasks.abort_all();
-            while let Some(result) = tasks.join_next().await {
-                self.record_completion(result);
+            while let Some(joined) = tasks.join_next_with_id().await {
+                let (id, result) = super::crawl_loop::split_join(joined);
+                self.record_completion(id, result);
             }
         }
     }

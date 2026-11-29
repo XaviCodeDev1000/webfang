@@ -76,6 +76,8 @@ mod tests_checkpoint_settled;
 #[cfg(test)]
 mod tests_common;
 #[cfg(test)]
+mod tests_issue_3163;
+#[cfg(test)]
 mod tests_pause;
 #[cfg(test)]
 mod tests_pool;
@@ -209,6 +211,9 @@ pub struct Engine {
     checkpoint_path: Option<PathBuf>,
     /// Pages between automatic checkpoint saves (0 = disabled).
     checkpoint_interval: u64,
+    /// Checkpoint saves this run could not write (#3163): non-fatal — the crawl
+    /// keeps producing pages — but counted, so "wrote" can never describe it.
+    checkpoint_failures: AtomicUsize,
     /// Shared robots.txt port for the crawl session (TLS-fingerprinted, #337).
     /// The concrete `RobotsFetcher` is built by the composition-root helper
     /// `application::container::build_robots_fetcher` (ADR-0012-B post-narrow).
@@ -454,9 +459,10 @@ impl Engine {
 
     /// Restore banned domains from a checkpoint.
     pub fn with_banned_domains(self, domains: Vec<BannedDomain>) -> Self {
-        if let Ok(mut banned) = self.banned_domains.write() {
-            *banned = domains;
-        }
+        *self
+            .banned_domains
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = domains;
         self
     }
 
