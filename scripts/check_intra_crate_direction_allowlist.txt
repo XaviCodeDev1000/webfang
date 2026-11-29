@@ -1,8 +1,8 @@
-application/container.rs # ADR-0011 DI root — PERMANENT, never removed. The composition root must name concretes (CpuBridge, RayonCpuPool, DomainSessionPool, ResourceDownloader, StateStore, WafInspector). Migration that would end this exemption: make cli/ the only construction site; tracked in #994.
-infrastructure::observability # ADR-0011 transversal — PERMANENT, never removed. log_scrape_error and memory_probe carry no domain value; tracing is the stack (no OpenTelemetry since #356). Migration that would end this exemption: none planned.
-# ADR-0012-B 10→2 path COMPLETE (2026-09-03): every non-permanent entry is gone.
+application/container.rs # ADR-0011 retired (index: docs/adr/README.md) — DI root, PERMANENT, never removed. The composition root must name concretes (CpuBridge, RayonCpuPool, DomainSessionPool, ResourceDownloader, StateStore, WafInspector). Migration that would end this exemption: make cli/ the only construction site; tracked in #994.
+infrastructure::observability # ADR-0011 retired (index: docs/adr/README.md) — transversal, PERMANENT, never removed. log_scrape_error and memory_probe carry no domain value; tracing is the stack (no OpenTelemetry since #356). Migration that would end this exemption: none planned.
+# The 10→2 path is COMPLETE (2026-09-03): every non-permanent entry is gone.
 #   - infrastructure::export::* (8 entries) removed by the 3.H drain, #1083.
 #   - infrastructure::crawler::* (8 entries) removed by the crawler port units 1-8.
-# The two entries above are PERMANENT by ADR-0011 (DI root + transversal tracing).
+# The two entries above are PERMANENT: DI root + transversal tracing.
 # Any new violation fails closed. Do not add an entry here without citing its
 # removal condition by SYMBOL, never by line number (#1032).
