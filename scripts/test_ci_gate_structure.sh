@@ -420,7 +420,13 @@ fi
 # One level of self-tests is the contract; deeper levels skip them.
 expect_fail() {
   local case_name="$1"
-  if bash "$0" > /dev/null 2>&1; then
+  # One level of self-tests is the contract for EVERY case, not only the intact
+  # one. Without this, a mutation whose anchor has rotted yields a GREEN nested
+  # run that reaches its own self-tests and recurses: measured on a branch that
+  # had rewritten `coverage.if`, the suite stalled 44 minutes spawning one
+  # process every ~3.7 s. `timeout` turns any future hang into a FAIL in
+  # seconds instead of a stalled CI job.
+  if timeout 120 env CI_GATE_STRUCTURE_SELFTEST_DEPTH=1 bash "$0" > /dev/null 2>&1; then
     bad "self-test '$case_name': the harness stayed GREEN on a broken input"
   else
     ok "self-test '$case_name': the harness fails closed"
