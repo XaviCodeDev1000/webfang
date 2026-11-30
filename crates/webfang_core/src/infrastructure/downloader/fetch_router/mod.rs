@@ -149,7 +149,11 @@ pub(crate) fn build_fetch_router(
                 backoff_max_ms,
                 max_page_bytes,
             )?
-            .with_ignore_waf(ignore_waf),
+            .with_ignore_waf(ignore_waf)
+            // T7A (#3140): the retry backoff inside the wreq layer is cut
+            // when the run shuts down — a SIGINT during a 429 backoff used
+            // to be observed and ignored while the ladder kept its budget.
+            .with_cancel_token(cancel_token.clone()),
         )),
         JsStrategy::Hybrid => {
             let l2 = build_obscura_layer(
@@ -171,7 +175,11 @@ pub(crate) fn build_fetch_router(
                 backoff_max_ms,
                 max_page_bytes,
             )?
-            .with_ignore_waf(ignore_waf);
+            .with_ignore_waf(ignore_waf)
+            // T7A (#3140): same backoff cut for the Hybrid L1 ladder; the
+            // token is cloned because the Hybrid governor below still needs
+            // the original.
+            .with_cancel_token(cancel_token.clone());
             let l3 = ChromiumoxideDownloader::new(
                 cookie_bridge,
                 post_load_wait,

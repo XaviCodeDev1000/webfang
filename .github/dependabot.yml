@@ -1,0 +1,33 @@
+# Dependabot: keeps the GitHub Actions pins fresh (#3149, S3).
+#
+# Why this file exists: the audit found action pins drifting across 18 workflow
+# files — six `taiki-e/install-action` SHAs, three `dtolnay/rust-toolchain`
+# SHAs — with no mechanism to move them together. PR 3 collapses the current
+# set; this file is what keeps it collapsed instead of re-diverging.
+#
+# Scope is `github-actions` ONLY. Cargo dependencies are release-plz's job on
+# `main` (see .github/workflows/release-plz.yml); a second updater on the same
+# manifest would fight it.
+#
+# One grouped PR per week, not one PR per action: five bots racing the merge
+# queue is worse than one reviewable bump, and the queue needs green checks.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 3
+    commit-message:
+      # `ci` is in this repository's commit-type vocabulary, so a bot commit
+      # stays a valid Conventional Commit for cliff.toml and the title gate.
+      prefix: "ci"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+    labels:
+      - dependencies

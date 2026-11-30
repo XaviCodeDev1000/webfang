@@ -108,9 +108,27 @@ case "${1:-}" in
     exit 0
     ;;
   api)
-    path="${2:-}"
+    # Parse flags generically instead of assuming `<path> --jq <expr>` order:
+    # the asset sweep now pages (`--paginate`, `?per_page=100`, #3149 H-03), and
+    # an exact-argv fake turns that into a fabricated 404.
+    shift # drop 'api'
+    path=""
     jq_expr=""
-    [[ "${3:-}" == "--jq" ]] && jq_expr="${4:-}"
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+      --jq)
+        jq_expr="${2:-}"
+        shift 2 || shift
+        ;;
+      --* | -X)
+        shift
+        ;;
+      *)
+        path="${1%%\?*}"
+        shift
+        ;;
+      esac
+    done
     not_found() {
       printf '{"message":"Not Found","status":"404"}\n'
       echo "gh: Not Found (HTTP 404)" >&2

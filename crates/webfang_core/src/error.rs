@@ -166,6 +166,23 @@ pub enum ScraperError {
     #[error("rate limited, retry after {0}s")]
     RateLimited(u64),
 
+    /// robots.txt could not be obtained for an origin (5xx / network /
+    /// body-read — RFC 9309 §2.3.1.4 "unreachable"; D4, #3137).
+    ///
+    /// Its OWN variant on purpose: a dead origin is neither a WAF block
+    /// (exit 71) nor a robots.txt permission rule (exit 77) — the taxonomy
+    /// does not lie. Classifies as [`ErrorClass::TransientBackoff`]: the
+    /// class default is exit 69 (EX_UNAVAILABLE) and the retry window
+    /// travels in the variant. The dedicated matrix row is owed (docs/ is
+    /// frozen for the remediation program); it inverts no existing row.
+    #[error("robots.txt unreachable for {origin}; retry in ~{retry_in_secs}s")]
+    RobotsUnreachable {
+        /// The origin whose robots.txt could not be obtained.
+        origin: String,
+        /// Seconds until the robots.txt probe is retried.
+        retry_in_secs: u64,
+    },
+
     /// Crawl limit exceeded.
     ///
     /// Groups all crawl-budget configuration limits — max-depth, max-pages,
@@ -303,6 +320,16 @@ impl ScraperError {
         Self::WafBlocked {
             url: url.into(),
             provider: provider.into(),
+        }
+    }
+
+    /// Create a RobotsUnreachable error (D4, #3137): the origin's robots.txt
+    /// could not be obtained and the URL is deferred, not allowed.
+    #[must_use]
+    pub fn robots_unreachable(origin: impl Into<String>, retry_in_secs: u64) -> Self {
+        Self::RobotsUnreachable {
+            origin: origin.into(),
+            retry_in_secs,
         }
     }
 

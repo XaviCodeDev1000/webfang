@@ -201,6 +201,10 @@ pub struct Engine {
     /// cause into `Network`, so a batch run can tell "the site refused us"
     /// from "the resolver is down".
     resolution_failures: Arc<AtomicUsize>,
+    /// Links deferred by an UNREACHABLE robots.txt at vetting time (D4
+    /// #3137). Counted apart from the error total: a robots outage defers
+    /// pages, it does not fail them — the summary reports it separately.
+    robots_unreachable: Arc<AtomicUsize>,
     /// Checkpoint store for persistence (stateless — always available).
     checkpoint_store: BincodeCheckpoint,
     /// Loaded checkpoint state for crash recovery (`None` = fresh start).
