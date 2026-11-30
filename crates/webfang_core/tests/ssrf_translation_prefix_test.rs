@@ -201,11 +201,16 @@ fn probe_invariant_4_flat_path_semantics_unchanged() {
         println!("INV4 is_forbidden_ip({lit}) = {got}");
         assert!(!got, "INV4: {lit} must stay allowed on the flat path");
     }
-    // OBSERVATION (pre-existing, unchanged by the diff): the FLAT path does not
-    // deny multicast, while the policy path does (is_always_denied_ip).
-    println!(
-        "OBS is_forbidden_ip(224.0.0.1) = {}",
-        is_forbidden_ip(&ip("224.0.0.1"))
+    // #3179 (T10): the flat path now denies IPv4 multicast too, closing the
+    // gap this observation used to record — so it is ASSERTED, not printed:
+    // a printed observation nobody asserts is how the drift survived.
+    assert!(
+        is_forbidden_ip(&ip("224.0.0.1")),
+        "the flat path must deny IPv4 multicast 224.0.0.0/4 (RFC 5771)"
+    );
+    assert!(
+        is_always_denied_ip(&ip("224.0.0.1")),
+        "the dial-layer never-allowable set keeps denying it (FIN-017)"
     );
     // CGNAT is deny-by-default on the flat path but allowlistable, so it is
     // deliberately absent from the always-denied set.
