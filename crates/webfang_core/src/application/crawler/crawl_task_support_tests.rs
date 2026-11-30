@@ -6,6 +6,7 @@ use crate::application::crawler::ports::{
 };
 use crate::application::rate_limiter::{RateLimiterConfig, SharedRateLimiter};
 use crate::domain::cookie_bridge::CookieBridge;
+use crate::domain::crawler_port::RobotsDecision;
 use crate::domain::downloader_port::Cookie;
 use crate::domain::session_port::{SessionId, SessionPort};
 use crate::domain::CorrelationId;
@@ -116,19 +117,20 @@ impl PageFetcher for MockPageFetcher {
 }
 
 pub(super) struct MockRobotsChecker {
-    pub(super) allowed: bool,
+    /// The verdict every check returns (D4 #3137: typed, not a bool).
+    pub(super) verdict: RobotsDecision,
     pub(super) call_count: Arc<AtomicUsize>,
 }
 
 impl RobotsChecker for MockRobotsChecker {
-    fn is_robots_allowed<'a>(
+    fn check_robots<'a>(
         &'a self,
         _url: &'a str,
         _domain: &'a str,
-    ) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = RobotsDecision> + Send + 'a>> {
         Box::pin(async move {
             self.call_count.fetch_add(1, Ordering::SeqCst);
-            self.allowed
+            self.verdict.clone()
         })
     }
 }
@@ -242,7 +244,7 @@ impl TestCtxBuilder {
                 final_url: None,
             }),
             robots: Arc::new(MockRobotsChecker {
-                allowed: true,
+                verdict: RobotsDecision::Allowed,
                 call_count: Arc::new(AtomicUsize::new(0)),
             }),
             link_extractor: Arc::new(MockLinkExtractor {
@@ -326,6 +328,7 @@ impl TestCtxBuilder {
                 AtomicUsize::new(0),
             ]),
             pages_crawled: Arc::new(AtomicU64::new(0)),
+            robots_unreachable: Arc::new(AtomicUsize::new(0)),
             collector: self.collector,
             cookie_bridge: Arc::new(AsyncRwLock::new(CookieBridge::new())),
             banned_domains: Arc::new(RwLock::new(Vec::new())),

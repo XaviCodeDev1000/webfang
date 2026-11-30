@@ -11,6 +11,7 @@ fn summary(total_pages: u64, succeeded: u64) -> CrawlSummary {
         total_pages,
         succeeded,
         errors: total_pages - succeeded,
+        robots_unreachable: 0,
         errors_waf: 0,
         errors_http: 0,
         errors_timeout: 0,

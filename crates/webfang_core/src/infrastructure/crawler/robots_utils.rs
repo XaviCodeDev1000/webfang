@@ -12,31 +12,37 @@
 //! page downloader's fingerprint. Routing the fetch through an emulated client
 //! keeps the robots.txt fingerprint consistent with the rest of the crawl.
 //!
-//! Failed outcomes are cached too (#794): a 404 / non-2xx / network error
-//! stores a fail-open [`RobotsCacheEntry::AllowAll`] decision per domain, so
-//! the robots.txt of a site without one is fetched once per crawl instead of
-//! once per checked URL.
+//! Every outcome is cached per ORIGIN, and each failure mode gets its own
+//! contract (D4, issue #3137): a definitive 4xx is "no robots.txt" — allowed
+//! per RFC 9309 §2.3.1.3; a 5xx / network / body-read failure is
+//! *unreachable* — fail-CLOSED (§2.3.1.4) behind a restartable failure window
+//! (see `robots_cache`). The write-once fail-open state #794 shipped for
+//! *every* failure is gone: flipping that shape to fail-closed would have let
+//! a five-second 503 poison a whole session.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use dashmap::DashMap;
 use robotstxt::DefaultMatcher;
 use tokio::sync::OnceCell;
 use url::Url;
 use wreq::Client;
 use wreq_util::Profile;
 
-use crate::domain::body_cap::read_body_capped;
-use crate::domain::crawler_port::{RobotsDecision, RobotsPort};
+use crate::domain::clock::{Clock, SystemClock};
+use crate::domain::crawler_port::{origin_key, RobotsDecision, RobotsPort};
 use crate::infrastructure::error::InfraError;
 
-/// Maximum robots.txt body size (decompressed bytes). robots.txt files are
-/// tiny by convention; 1 MiB bounds a malicious or broken origin without ever
-/// being hit in practice. Closes audit finding F-R3-5 (AUDIT-02
-/// rc3-closure-gate MATRIX.md): the robots fetcher must not read unbounded
-/// bodies either.
-const ROBOTS_MAX_BODY_BYTES: u64 = 1024 * 1024;
+mod robots_cache;
+mod robots_fetch;
+
+#[cfg(test)]
+use robots_cache::init_cache_cell;
+use robots_cache::{
+    entry_label, new_robots_cache, unreachable_expired, RobotsCache, RobotsCacheEntry,
+    ROBOTS_FAILURE_TTL,
+};
+
 use futures::future::BoxFuture;
 
 /// Parsed robots.txt rules for a domain.
@@ -45,52 +51,12 @@ use futures::future::BoxFuture;
 /// Following **own-arc-shared**: wrapped in `Arc` for cache sharing.
 #[derive(Debug, Clone)]
 pub struct RobotsRules {
-    /// Raw robots.txt content for the robotstxt matcher.
+    /// Raw robots.txt content for the robotstxt matcher. An oversized body
+    /// arrives truncated to the cap (D4): the prefix the RFC obliges us to
+    /// parse, never the whole file discarded.
     pub content: String,
     /// Parsed Crawl-delay in seconds, if present.
     pub crawl_delay_secs: Option<f64>,
-}
-
-/// Cached robots.txt decision per domain (#794).
-///
-/// Using `DashMap` for lock-free concurrent reads during crawl.
-/// No TTL — robots.txt rarely changes during a single crawl session.
-/// Each domain maps to a [`OnceCell`]-guarded decision: the first check for a
-/// domain initializes it with exactly one fetch (success → `Rules`, any
-/// failure → fail-open `AllowAll`), and concurrent first-checks share that
-/// initialization instead of stampeding. The decision lives as long as the
-/// owning [`RobotsFetcher`] — one crawl/session.
-pub type RobotsCache = DashMap<String, Arc<OnceCell<Arc<RobotsCacheEntry>>>>;
-
-/// Cached robots.txt outcome for one domain (#794).
-///
-/// Previously the cache only stored successful fetches, so a 404 or fetch
-/// failure left the map empty forever and every [`RobotsFetcher::is_allowed`]
-/// call re-fetched robots.txt (459 fetches for a 5-page crawl on sites
-/// without robots.txt). Caching the fail-open decision makes "no rules" a
-/// remembered state, distinct from "never fetched".
-#[derive(Debug, Clone)]
-pub enum RobotsCacheEntry {
-    /// Successfully fetched and parsed robots.txt — real rules to match.
-    Rules(Arc<RobotsRules>),
-    /// robots.txt unavailable (404 / non-2xx / network / body-read error).
-    /// Fail-open is kept and cached for the lifetime of the cache, which
-    /// lives as long as its owning [`RobotsFetcher`] — one crawl/session.
-    AllowAll,
-}
-
-/// Create an initialized cache cell holding `entry` (test helper).
-#[cfg(test)]
-fn init_cache_cell(entry: RobotsCacheEntry) -> Arc<OnceCell<Arc<RobotsCacheEntry>>> {
-    let cell = OnceCell::new();
-    let _ = cell.set(Arc::new(entry));
-    Arc::new(cell)
-}
-
-/// Create a new empty robots.txt cache.
-#[must_use]
-pub fn new_robots_cache() -> RobotsCache {
-    DashMap::new()
 }
 
 /// Parse Crawl-delay from raw robots.txt content.
@@ -135,28 +101,7 @@ pub fn parse_crawl_delay(content: &str) -> Option<f64> {
 /// port was dropped and the scheme forced to https). Deriving the URL from the
 /// page's own origin fixes both. Falls back to the https form if parsing fails.
 fn robots_txt_url(url: &str, domain: &str) -> String {
-    match Url::parse(url) {
-        Ok(parsed) => format!("{}/robots.txt", parsed.origin().ascii_serialization()),
-        Err(_) => format!("https://{domain}/robots.txt"),
-    }
-}
-
-/// Structured robots.txt fetch failure — reasons the domain is cached as
-/// fail-open (`AllowAll`) instead of being re-fetched (#794).
-#[derive(Debug, Clone)]
-struct RobotsFetchFailure {
-    /// Machine-readable failure reason: `network_error`, `http_status:<code>`,
-    /// or `body_read_error`. Recorded on the `robots_txt_negative_cached`
-    /// tracing event so trace.jsonl shows *why* a domain went fail-open.
-    reason: String,
-}
-
-/// Label for a cache entry in tracing fields (`rules` / `allow_all`).
-fn entry_label(entry: &RobotsCacheEntry) -> &'static str {
-    match entry {
-        RobotsCacheEntry::Rules(_) => "rules",
-        RobotsCacheEntry::AllowAll => "allow_all",
-    }
+    format!("{}/robots.txt", origin_key(url, domain))
 }
 
 /// Fetches and caches robots.txt rules using a TLS-fingerprinted HTTP client.
@@ -171,11 +116,14 @@ fn entry_label(entry: &RobotsCacheEntry) -> &'static str {
 pub struct RobotsFetcher {
     /// Shared HTTP client built with the configured TLS emulation profile.
     client: Arc<Client>,
-    /// Per-domain robots.txt cache (lock-free, shared across tasks). Each
-    /// domain maps to a [`OnceCell`]: the first check initializes it — exactly
-    /// one fetch per domain, with concurrent first-checks sharing the same
-    /// initialization — and every later check reads the cached decision (#794).
+    /// Per-origin robots.txt cache (lock-free, shared across tasks) — see
+    /// `robots_cache` for the entry contracts and the restartable failure
+    /// windows.
     cache: RobotsCache,
+    /// Injected monotonic clock: timestamps the failure windows and expires
+    /// them. Production uses [`SystemClock`]; tests inject a `MockClock` so a
+    /// TTL restart is deterministic instead of wall-clock-flaky.
+    clock: Arc<dyn Clock>,
 }
 
 impl RobotsFetcher {
@@ -232,6 +180,7 @@ impl RobotsFetcher {
         Ok(Self {
             client: Arc::new(client),
             cache: new_robots_cache(),
+            clock: Arc::new(SystemClock),
         })
     }
 
@@ -249,140 +198,94 @@ impl RobotsFetcher {
         Self::new(Profile::Chrome145, timeout_secs)
     }
 
-    /// Resolve the cached robots.txt decision for a domain, fetching on first
-    /// access and caching the outcome — including failed outcomes (#794).
+    /// Inject the monotonic clock that timestamps and expires failure windows.
     ///
-    /// On cache miss, fetches `robots.txt` from the domain root using the shared
-    /// emulated client. A successful parse is cached as [`RobotsCacheEntry::Rules`].
-    /// Any failure (non-2xx, network error, body-read error) is cached as
-    /// [`RobotsCacheEntry::AllowAll`] (fail-open, remembered) so later calls for
-    /// the same domain never re-fetch. Previously only successes reached the
-    /// cache, so 404/error domains were re-fetched on every `is_allowed` call —
-    /// 459 robots fetches for a 5-page crawl (issue #794).
+    /// Tests inject a [`MockClock`](crate::domain::clock::MockClock) (share its
+    /// `handle()` with the test) so the TTL restart of an `Unreachable` cell is
+    /// deterministic. Production keeps the [`SystemClock`] default from
+    /// [`Self::new`].
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    /// Resolve the cached robots.txt decision for an origin, fetching on first
+    /// access and caching every outcome (D4 re-keying of #794).
+    ///
+    /// The cache key is the ORIGIN of `url` (`origin_key`) — never the bare
+    /// host: two schemes or ports of one host are two robots.txt authorities,
+    /// and the first origin's failure must not silence the second (D4 defect
+    /// 5). A successful probe is cached as
+    /// [`RobotsCacheEntry::Rules`]; a definitive 4xx as
+    /// [`RobotsCacheEntry::NoRobots`] (allowed, §2.3.1.3); a transient failure
+    /// as [`RobotsCacheEntry::Unreachable`] (fail-closed, §2.3.1.4) whose cell
+    /// RESTARTS once [`ROBOTS_FAILURE_TTL`] measured on the injected clock has
+    /// elapsed.
     ///
     /// # Concurrency
     ///
-    /// Each domain maps to a [`OnceCell`]: the first check to win the `entry`
-    /// slot inserts it, then `get_or_init` runs exactly one fetch while every
-    /// concurrent first-check for that domain awaits the same initialization.
+    /// Each origin maps to a [`OnceCell`]: the first check to win the `entry`
+    /// slot inserts it, then `get_or_init` runs exactly one probe while every
+    /// concurrent first-check for that origin awaits the same initialization.
     /// The shard guard is dropped before the fetch (no lock held across
-    /// `.await`), and `OnceCell` keeps the exactly-once guarantee even then.
-    /// Fetch count is therefore exactly one per domain per fetcher lifetime.
-    ///
-    /// # Arguments
-    ///
-    /// * `domain` - Cache key for the site (typically the bare host)
-    /// * `url` - A page URL on the site, used to derive the robots.txt origin
+    /// `.await`). Restarting an expired cell removes the generation and lets
+    /// the fresh cell restart single-flight; two probes may overlap at the
+    /// expiry boundary — a bounded, benign window.
     async fn resolve_entry(&self, domain: &str, url: &str) -> Arc<RobotsCacheEntry> {
+        let key = origin_key(url, domain);
+        if let Some(cell) = self.cache.get(&key) {
+            if let Some(entry) = cell.value().get().cloned() {
+                if unreachable_expired(&entry, self.clock.now()) {
+                    // The failure window elapsed: drop the generation so the
+                    // fresh cell below re-probes. The shared read guard is
+                    // dropped before the map write and before any `.await`.
+                    drop(cell);
+                    self.cache.remove(&key);
+                    tracing::debug!(
+                        origin = %key,
+                        ttl_secs = ROBOTS_FAILURE_TTL.as_secs(),
+                        "robots_txt_failure_window_elapsed"
+                    );
+                    return Box::pin(self.resolve_entry(domain, url)).await;
+                }
+                tracing::trace!(
+                    origin = %key,
+                    entry = entry_label(&entry),
+                    "robots_txt_cache_hit"
+                );
+                return entry;
+            }
+        }
         let cell: Arc<OnceCell<Arc<RobotsCacheEntry>>> = self
             .cache
-            .entry(domain.to_string())
+            .entry(key.to_string())
             .or_insert_with(|| Arc::new(OnceCell::new()))
             .value()
             .clone();
 
         if let Some(entry) = cell.get().cloned() {
             tracing::trace!(
-                domain = %domain,
+                origin = %key,
                 entry = entry_label(&entry),
                 "robots_txt_cache_hit"
             );
             return entry;
         }
-        cell.get_or_init(|| self.fetch_or_allow_all(domain, url))
+        cell.get_or_init(|| self.fetch_entry(domain, url))
             .await
             .clone()
     }
 
-    /// Fetch and parse robots.txt for a domain, or build the fail-open
-    /// decision when the fetch fails. This is the per-domain single-flight
-    /// initializer run by [`OnceCell::get_or_init`] — exactly once.
-    async fn fetch_or_allow_all(&self, domain: &str, url: &str) -> Arc<RobotsCacheEntry> {
-        let robots_url = robots_txt_url(url, domain);
-        tracing::debug!("Fetching robots.txt from {}", robots_url);
-
-        match self.fetch_robots_content(domain, &robots_url).await {
-            Ok(content) => {
-                let crawl_delay_secs = parse_crawl_delay(&content);
-                Arc::new(RobotsCacheEntry::Rules(Arc::new(RobotsRules {
-                    content,
-                    crawl_delay_secs,
-                })))
-            },
-            Err(failure) => {
-                tracing::debug!(
-                    domain = %domain,
-                    reason = %failure.reason,
-                    "robots_txt_negative_cached"
-                );
-                Arc::new(RobotsCacheEntry::AllowAll)
-            },
-        }
-    }
-
-    /// Fetch the raw robots.txt content, or a structured failure reason (#794).
-    async fn fetch_robots_content(
-        &self,
-        domain: &str,
-        robots_url: &str,
-    ) -> Result<String, RobotsFetchFailure> {
-        let resp = match self.client.get(robots_url).send().await {
-            Ok(resp) => resp,
-            Err(e) => {
-                tracing::warn!(
-                    domain = %domain,
-                    error = %e,
-                    "robots.txt fetch failed; failing open as all-allowed"
-                );
-                return Err(RobotsFetchFailure {
-                    reason: "network_error".to_string(),
-                });
-            },
-        };
-
-        if !resp.status().is_success() {
-            let status = resp.status().as_u16();
-            tracing::debug!(
-                "robots.txt for {} returned status {}, treating as all-allowed",
-                domain,
-                status
-            );
-            return Err(RobotsFetchFailure {
-                reason: format!("http_status:{status}"),
-            });
-        }
-
-        self.read_robots_body(domain, resp).await
-    }
-
-    /// Read the body of a successful robots.txt response.
-    async fn read_robots_body(
-        &self,
-        domain: &str,
-        resp: wreq::Response,
-    ) -> Result<String, RobotsFetchFailure> {
-        match read_body_capped(resp, ROBOTS_MAX_BODY_BYTES).await {
-            Ok(text) => Ok(text),
-            Err(e) => {
-                tracing::warn!(
-                    domain = %domain,
-                    error = %e,
-                    "robots.txt body read failed; failing open as all-allowed"
-                );
-                Err(RobotsFetchFailure {
-                    reason: "body_read_error".to_string(),
-                })
-            },
-        }
-    }
-
     /// Check `url` against the site's robots.txt and return the typed verdict.
     ///
-    /// Fetches robots.txt on first encounter (cached per domain, including
-    /// failed outcomes — see [`RobotsCacheEntry`]). Uses the `robotstxt` crate's
-    /// `DefaultMatcher` for path matching. Fail-open: if robots.txt cannot be
-    /// fetched, the verdict is [`RobotsDecision::Allowed`], and that decision
-    /// is cached so later calls do not re-fetch (#794).
+    /// Fetches robots.txt on first encounter (cached per origin — see
+    /// `robots_cache`). Uses the `robotstxt` crate's `DefaultMatcher` for path
+    /// matching. Verdicts by outcome (D4): rules → [`RobotsDecision::Allowed`]
+    /// / [`RobotsDecision::RulesDenied`]; a definitive 4xx → `Allowed` (no
+    /// robots.txt, §2.3.1.3); an unreachable origin →
+    /// [`RobotsDecision::Unreachable`] carrying the remaining failure window —
+    /// neither allowed nor denied, and NEVER mapped onto the WAF path.
     ///
     /// When the SSRF literal-IP entry guard (F-06 + F-32, #1217) rejects the
     /// URL, the verdict is [`RobotsDecision::PolicyRefused`] carrying the
@@ -393,14 +296,8 @@ impl RobotsFetcher {
     /// # Arguments
     ///
     /// * `url` - The full URL to check
-    /// * `domain` - The domain key for cache lookup
-    ///
-    /// # Returns
-    ///
-    /// [`RobotsDecision::Allowed`] if the URL is allowed by robots.txt (or if
-    /// robots.txt is unavailable — fail-open), [`RobotsDecision::RulesDenied`]
-    /// on a genuine rules denial, [`RobotsDecision::PolicyRefused`] when the
-    /// SSRF entry guard cut the URL before robots was consulted.
+    /// * `domain` - The host the caller resolved (used to derive the origin
+    ///   key and the robots.txt URL)
     ///
     /// # Examples
     ///
@@ -435,30 +332,34 @@ impl RobotsFetcher {
                     RobotsDecision::RulesDenied
                 }
             },
-            RobotsCacheEntry::AllowAll => RobotsDecision::Allowed,
+            RobotsCacheEntry::NoRobots => RobotsDecision::Allowed,
+            RobotsCacheEntry::Unreachable { fetched_at, .. } => RobotsDecision::Unreachable {
+                retry_in: (*fetched_at + ROBOTS_FAILURE_TTL)
+                    .saturating_duration_since(self.clock.now()),
+            },
         }
     }
 
-    /// Get the crawl-delay for a domain in seconds, if configured.
+    /// Get the crawl-delay for an origin in seconds, if configured.
     ///
-    /// Returns `None` if the domain has not been fetched yet, if the cached
-    /// decision is a negative `AllowAll` entry (no robots.txt ⇒ no Crawl-delay
-    /// directive can exist), or if no Crawl-delay directive was present in its
-    /// robots.txt.
+    /// Returns `None` if the origin has not been fetched yet, if its cached
+    /// decision is not `Rules` (no robots.txt reachable ⇒ no Crawl-delay
+    /// directive can exist), or if no Crawl-delay directive was present.
     ///
     /// # Arguments
     ///
-    /// * `domain` - Domain to get crawl-delay for
+    /// * `origin` - The cache key origin, exactly as produced by
+    ///   [`origin_key`] (scheme + host + port)
     ///
     /// # Returns
     ///
     /// Crawl-delay in seconds, or None if not configured
-    pub fn get_crawl_delay(&self, domain: &str) -> Option<f64> {
+    pub fn get_crawl_delay(&self, origin: &str) -> Option<f64> {
         self.cache
-            .get(domain)
+            .get(origin)
             .and_then(|cell| match cell.value().get()?.as_ref() {
                 RobotsCacheEntry::Rules(rules) => rules.crawl_delay_secs,
-                RobotsCacheEntry::AllowAll => None,
+                RobotsCacheEntry::NoRobots | RobotsCacheEntry::Unreachable { .. } => None,
             })
     }
 }
