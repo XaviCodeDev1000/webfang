@@ -1142,6 +1142,34 @@ jobs:
           # finding (file:line:col: severity: message [SCnnnn]) in the job log.
           SC_EXCLUDE="$(IFS=,; echo "${SHELLCHECK_IGNORE[*]}")"
           "$DIR/shellcheck" -x --exclude="$SC_EXCLUDE" --format=gcc scripts/*.sh
+          # The two steps below are the REAL gates for these linters: no code
+          # ignored, a per-finding baseline, and a NEW finding fails. This step
+          # cannot be that gate, because the ignore list above covers every
+          # finding the tree has today (measured: all 30 shellcheck findings and
+          # every actionlint `[shellcheck]` finding are one of those eight
+          # codes). The paths of these two binaries are exported instead of
+          # downloaded a second time, so this file keeps exactly ONE pinned
+          # version of each and no step installs anything twice.
+          {
+            echo "ACTIONLINT_BIN=$DIR/actionlint"
+            echo "SHELLCHECK_BIN=$DIR/shellcheck"
+          } >> "$GITHUB_ENV"
+      # The shell lint's real gate: `shellcheck -x` over scripts/*.sh,
+      # scripts/tests/*.sh and scripts/githooks/* with NO ignored code,
+      # subtracting scripts/shellcheck_baseline.txt. A finding that is not in
+      # the baseline fails and is named with its file:line:col; a baseline entry
+      # that no longer matches a finding fails as STALE and prints the line to
+      # delete, so the list can only shrink.
+      - name: Shellcheck baseline gate (no ignored codes)
+        timeout-minutes: 5
+        run: bash scripts/check_shellcheck_baseline.sh --tool shellcheck
+      # The actionlint half of the same mechanism, same baseline contract:
+      # .github/workflows/*.yml with no `-ignore`, minus
+      # scripts/actionlint_baseline.txt. The two halves share one matching
+      # engine; a second copy of it is the drift these baselines exist to stop.
+      - name: Actionlint baseline gate (no ignored codes)
+        timeout-minutes: 5
+        run: bash scripts/check_shellcheck_baseline.sh --tool actionlint
       # Static analysis security testing for GitHub Actions workflows (zizmor).
       # Catches template injection, credential persistence (artipacked),
       # excessive permissions, and dangerous workflow triggers.

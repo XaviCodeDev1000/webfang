@@ -489,6 +489,34 @@ collect_shell_files() {
   done <"$UNION_TMP"
 }
 
+# run_baseline_lint_gates: the two `repo-guards` steps that can actually FAIL a
+# lint finding (scripts/check_shellcheck_baseline.sh). They run over the WHOLE
+# corpus, not the changed scope: once installed neither linter needs a download
+# (~1 s each over ~215 scripts and 19 workflows, measured), and a changed-scope
+# gate cannot see a baseline entry that has gone stale — the one failure this
+# mechanism exists to force.
+#
+# Fail-open on a MISSING tool (warn + skip: this gate never installs anything),
+# fail-closed on real findings. Called from BOTH the CI lane and the
+# repo-guards mirror, so a CI-only or docs-only change is held to the same
+# baselines as a code change; `lane_full` runs the guards mirror and then the
+# CI lane with `always`, so it skips the second copy rather than report every
+# step twice.
+run_baseline_lint_gates() {
+  if command -v shellcheck >/dev/null 2>&1; then
+    run_guard "shellcheck baseline gate (no ignored codes)" scripts/check_shellcheck_baseline.sh \
+      bash scripts/check_shellcheck_baseline.sh --tool shellcheck
+  else
+    skip_step "shellcheck baseline gate" "shellcheck not installed"
+  fi
+  if command -v actionlint >/dev/null 2>&1; then
+    run_guard "actionlint baseline gate (no ignored codes)" scripts/check_shellcheck_baseline.sh \
+      bash scripts/check_shellcheck_baseline.sh --tool actionlint
+  else
+    skip_step "actionlint baseline gate" "actionlint not installed"
+  fi
+}
+
 # --- lane: ci-only (NO cargo) ----------------------------------------------------
 # CI_HARNESS_MODE decides how the semantics harnesses below are triggered:
 #   "triggered" (the default) runs a harness when the files it pins changed;
@@ -557,6 +585,12 @@ EOF
     fi
   else
     skip_step "workflow validation" "no changed workflows"
+  fi
+  if [[ "$CI_HARNESS_MODE" == "always" ]]; then
+    skip_step "shellcheck/actionlint baseline gates (CI lane)" \
+      "already covered by the FULL lane's repo-guards mirror"
+  else
+    run_baseline_lint_gates
   fi
   # CI Health close semantics harness (slice4-branch-guard): offline fake-gh
   # proof that the shared close_mine owns all close behavior. Runs only when a
@@ -1201,6 +1235,10 @@ lane_fmt_and_guards() {
     bash scripts/test_ci_gate_structure.sh
   # Degraded lint + audit guards (changed-scope / cached-only, never download).
   run_pinned_lint_changed_scope
+  # The two REAL lint gates of the repo-guards job (no code ignored, a baseline
+  # per tool). Shared with the CI lane, which runs them for a CI-only or
+  # docs-only change; see run_baseline_lint_gates for the scope.
+  run_baseline_lint_gates
   run_zizmor_cached_only
 }
 
