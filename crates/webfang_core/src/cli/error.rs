@@ -136,10 +136,9 @@ pub fn format_cli_error(err: &CliError, no_color: bool) -> String {
 // T-051: CliExit enum with Termination trait
 // ============================================================================
 
-/// Exit codes following sysexits convention:
-/// 0 = success, 64 = usage error, 65 = data format error, 69 = service unavailable (network/partial),
-/// 70 = SSRF-blocked target, 71 = WAF-blocked target,
-/// 74 = I/O error, 76 = protocol error, 77 = forbidden (robots.txt), 78 = config error
+/// Exit codes: the sysexits rows 0 (success), 64 (usage), 65 (data format),
+/// 69 (unavailable), 70 (SSRF-blocked), 71 (WAF-blocked), 74 (I/O), 76 (protocol),
+/// 77 (forbidden), 78 (config), plus the interruption codes 130 (SIGINT), 143 (SIGTERM).
 #[derive(Debug, Clone, PartialEq)]
 pub enum CliExit {
     /// Exit 0 — everything OK
@@ -173,6 +172,8 @@ pub enum CliExit {
         /// Number of failed URLs
         failed: usize,
     },
+    /// Exit 130 (SIGINT) or 143 (SIGTERM) — an operator signal stopped the run
+    Interrupted(crate::cli::shutdown::TerminationEvent),
 }
 
 // ============================================================================
@@ -419,16 +420,17 @@ pub fn ingestion_exit_for(error: &ScraperError) -> CliExit {
     CliExit::DataFormatError(message)
 }
 
-/// Special cell — Cancelled. Cooperative cancellation is a control signal, NOT
-/// an operational failure: intercepted BEFORE any classification-based routing,
-/// it yields [`CliExit::Success`] (exit 0).
+/// Special cell — Cancelled / Interrupted: cooperative cancellation is a
+/// control signal, not an operational failure, and it is intercepted BEFORE any
+/// classification-based routing.
 ///
-/// The domain's defensive fallback (`CrawlError::Cancelled → InternalFatal`)
-/// only covers signals escaping through unexpected paths; this function is the
-/// primary interception point at the CLI boundary.
+/// An operator signal reports its own code (#3162/D3: SIGINT 130, SIGTERM 143)
+/// through [`CliExit::Interrupted`]; any other cancellation (MCP, a nested
+/// engine token) keeps exit 0, and SIGHUP has no distinct code. The domain's
+/// `Cancelled → InternalFatal` fallback covers only paths that bypass this one.
 #[must_use]
 pub fn cancelled_exit(cancelled: bool) -> Option<CliExit> {
-    cancelled.then_some(CliExit::Success)
+    cancelled.then(crate::cli::shutdown::take_interrupted_exit)
 }
 
 impl std::process::Termination for CliExit {
@@ -480,6 +482,7 @@ impl std::process::Termination for CliExit {
                 ExitCode::from(EXIT_SCRAPER_FAILURE)
             },
             CliExit::PartialSuccess { .. } => ExitCode::from(EXIT_UNAVAILABLE),
+            CliExit::Interrupted(event) => ExitCode::from(event.exit_code()),
         }
     }
 }

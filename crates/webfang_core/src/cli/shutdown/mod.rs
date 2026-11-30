@@ -15,10 +15,16 @@
 
 use crate::application::crawler::engine::{TerminationOutcome, TERMINATION_REGISTRATION_REJECTED};
 use crate::application::crawler::ports::TerminationWait;
+use crate::cli::error::CliExit;
+use std::sync::atomic::{AtomicU8, Ordering};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
 use tracing::{info, warn};
+
+mod forced_exit;
+
+use forced_exit::wait_for_second_termination_then_force_exit;
 
 /// Owns the run's signal listener and its [`CancellationToken`].
 ///
@@ -107,6 +113,7 @@ async fn wait_for_signal_from(token: CancellationToken, mut event: TerminationWa
             match outcome {
                 TerminationOutcome::Event(name) => {
                     info!("received {name} — draining in-flight work");
+                    record_termination_event(name);
                 }
                 TerminationOutcome::RegistrationRejected => {
                     warn!(authority = "cli", "{}", TERMINATION_REGISTRATION_REJECTED);
@@ -120,76 +127,6 @@ async fn wait_for_signal_from(token: CancellationToken, mut event: TerminationWa
     };
     if signalled {
         token.cancel();
-    }
-}
-
-/// Body of the forced-exit listener task (T7A, #3140): armed once the run's
-/// cancellation fired, a SECOND termination signal — the operator's repeated
-/// Ctrl+C — forces the exit. Today a second signal was observed by nobody: the
-/// drain ran at its natural pace with no acknowledgement, and the only escape
-/// was SIGKILL.
-///
-/// `second` creates the termination wait lazily: the stream must be
-/// registered only AFTER the first signal was consumed, or the fresh instance
-/// would receive a copy of that first signal and force an instant exit on the
-/// first press (see `armed_second_termination`).
-async fn wait_for_second_termination_then_force_exit(
-    token: CancellationToken,
-    second: impl FnOnce() -> TerminationWait,
-) {
-    if let Some(name) = armed_second_termination(token, second).await {
-        warn!(
-            signal = name,
-            "second termination signal — forcing exit, in-flight drain abandoned"
-        );
-        force_exit(name);
-    }
-}
-
-/// Wait for the run's cancellation, then for the next termination event.
-///
-/// Returns the delivered signal name for the caller to log and force with;
-/// `None` (OS rejected the second registration) degrades to a plain drain —
-/// the run keeps going, the same answer the other shutdown paths give
-/// (#509, #1835). Split from [`wait_for_second_termination_then_force_exit`]
-/// so tests can observe the arming order without killing the test process.
-async fn armed_second_termination(
-    token: CancellationToken,
-    second: impl FnOnce() -> TerminationWait,
-) -> Option<&'static str> {
-    token.cancelled().await;
-    second().await
-}
-
-/// Die by the signal the operator actually sent: restore its default
-/// disposition and re-raise. That is the OS's own termination semantics, not a
-/// webfang exit code — the interruption exit-code contract (130/143) belongs
-/// to T7B (owner decision D3) and is deliberately untouched here.
-#[allow(unsafe_code)] // SIG_DFL + raise: the process dies by the operator's own signal
-fn force_exit(name: &str) -> ! {
-    #[cfg(unix)]
-    {
-        let sig = match name {
-            "SIGTERM" => libc::SIGTERM,
-            "SIGHUP" => libc::SIGHUP,
-            _ => libc::SIGINT,
-        };
-        // SAFETY: `signal` only swaps one signal's disposition inside this
-        // process and `raise` delivers it to ourselves; neither takes or
-        // retains pointers. With SIG_DFL restored, the kernel terminates the
-        // process on delivery, so nothing runs past the raise.
-        unsafe {
-            libc::signal(sig, libc::SIG_DFL);
-            libc::raise(sig);
-        }
-        // Unreachable in practice — the re-raised signal terminates the
-        // process — but the function must stay total.
-        std::process::exit(1);
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = name;
-        std::process::exit(1);
     }
 }
 
@@ -275,6 +212,112 @@ async fn first_termination_signal(
     names[index]
 }
 
+// ---------------------------------------------------------------------------
+// Interruption exit contract — D3/#3162: SIGINT 130, SIGTERM 143
+// ---------------------------------------------------------------------------
+
+/// Exit 130 — a SIGINT stopped the run (POSIX 128 + 2).
+///
+/// Declared here, next to the recorder, because the event that selects the code
+/// is observed here and `cli/error.rs` sits at its 500-line ratchet ceiling.
+/// Callers never hardcode the number: they carry the [`TerminationEvent`] and
+/// [`crate::cli::error::CliExit::Interrupted`] maps it.
+pub const EXIT_INTERRUPTED_SIGINT: u8 = 130;
+
+/// Exit 143 — a SIGTERM stopped the run (POSIX 128 + 15).
+pub const EXIT_INTERRUPTED_SIGTERM: u8 = 143;
+
+/// The operator signal that stopped this run, as the CLI exit mapping needs it.
+///
+/// SIGHUP is deliberately absent: D3 named only 130 (SIGINT) and 143 (SIGTERM),
+/// so a hangup drains like the others and keeps exit 0 — no 129 is invented
+/// (S5). The same holds for any name an injected termination source reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminationEvent {
+    /// SIGINT (Ctrl+C) — exit 130.
+    SigInt,
+    /// SIGTERM — exit 143.
+    SigTerm,
+}
+
+impl TerminationEvent {
+    /// Classify a termination-event name, when that name carries a code.
+    ///
+    /// Accepts the names this module's wait produces (`SIGINT`, `SIGTERM`) plus
+    /// Windows' console Ctrl+C event, the SIGINT analogue on the console source
+    /// (S5 declares Windows unverified). `SIGHUP` and every other name return
+    /// `None`: they have no distinct code of their own.
+    #[must_use]
+    pub fn from_event_name(name: &str) -> Option<Self> {
+        match name {
+            "SIGINT" | crate::application::crawler::ports::CTRL_C_EVENT_NAME => Some(Self::SigInt),
+            "SIGTERM" => Some(Self::SigTerm),
+            _ => None,
+        }
+    }
+
+    /// The process exit status this event reports.
+    #[must_use]
+    pub const fn exit_code(self) -> u8 {
+        match self {
+            Self::SigInt => EXIT_INTERRUPTED_SIGINT,
+            Self::SigTerm => EXIT_INTERRUPTED_SIGTERM,
+        }
+    }
+}
+
+/// No termination event was recorded.
+const RECORD_NONE: u8 = 0;
+/// A SIGINT was recorded.
+const RECORD_SIGINT: u8 = 1;
+/// A SIGTERM was recorded.
+const RECORD_SIGTERM: u8 = 2;
+
+/// The signal recorded for the current run.
+///
+/// One process delivers one terminating signal, so a single atomic is enough.
+/// It is read ONCE ([`take_interrupted_exit`]), which is exactly what keeps two
+/// runs in the same process from inheriting each other's code.
+static OBSERVED_TERMINATION: AtomicU8 = AtomicU8::new(RECORD_NONE);
+
+/// Record the delivered termination event for the CLI exit mapping.
+///
+/// First event wins: the first signal is the one that stopped the run, and the
+/// listener is aborted as soon as the token fires, so a later signal must not
+/// rewrite the reason. A name with no distinct code (SIGHUP, an injected test
+/// event) records nothing at all, and the run keeps exit 0.
+pub(crate) fn record_termination_event(name: &str) {
+    let Some(event) = TerminationEvent::from_event_name(name) else {
+        return;
+    };
+    let record = match event {
+        TerminationEvent::SigInt => RECORD_SIGINT,
+        TerminationEvent::SigTerm => RECORD_SIGTERM,
+    };
+    let _ = OBSERVED_TERMINATION.compare_exchange(
+        RECORD_NONE,
+        record,
+        Ordering::AcqRel,
+        Ordering::Acquire,
+    );
+}
+
+/// The exit cell for a cancelled run: the interruption code when an operator
+/// signal was observed, otherwise the #509 success.
+///
+/// Read-once on purpose. A cancellation with no recorded event (MCP, a nested
+/// engine token, any `token.cancel()`) is not an interruption and keeps exit 0,
+/// and consuming the record guarantees that a later run in the same process
+/// starts clean instead of replaying this one's code.
+#[must_use]
+pub(crate) fn take_interrupted_exit() -> CliExit {
+    match OBSERVED_TERMINATION.swap(RECORD_NONE, Ordering::AcqRel) {
+        RECORD_SIGINT => CliExit::Interrupted(TerminationEvent::SigInt),
+        RECORD_SIGTERM => CliExit::Interrupted(TerminationEvent::SigTerm),
+        _ => CliExit::Success,
+    }
+}
+
 /// Stop the checkpoint flush watch and join it under a bounded budget.
 ///
 /// #S13: timing out over a `JoinHandle` only DROPS it, which detaches the task
@@ -301,6 +344,7 @@ pub(crate) async fn stop_flush_watch(done: CancellationToken, task: Option<JoinH
 
 #[cfg(test)]
 mod tests {
+    use super::forced_exit::armed_second_termination;
     use super::*;
 
     #[tokio::test]
