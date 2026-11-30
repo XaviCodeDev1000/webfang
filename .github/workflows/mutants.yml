@@ -288,16 +288,20 @@ jobs:
         continue-on-error: true
         env:
           SHARD_COUNT: ${{ needs.mutants-pr-prepare.outputs.shard_count }}
+          # SC-09: the shard id arrives through `env:` and is used twice below —
+          # once in the k/N partition, once in the log file name. One entry
+          # serves both.
+          SHARD: ${{ matrix.shard }}
         run: |
           cargo mutants -p webfang_core \
             --features crash-injection \
             --in-diff git.diff \
             --no-shuffle \
-            --shard ${{ matrix.shard }}/${SHARD_COUNT} \
+            --shard "${SHARD}/${SHARD_COUNT}" \
             --baseline=skip \
             --timeout=300 \
             --in-place \
-            2>&1 | tee "mutants-pr-${{ matrix.shard }}.txt"
+            2>&1 | tee "mutants-pr-${SHARD}.txt"
 
       - name: Upload results
         if: always()
@@ -336,6 +340,14 @@ jobs:
           path: mutants-results/
 
       - name: Summarize survivors
+        env:
+          # SC-09: every value this aggregator needs from the workflow context
+          # arrives through `env:` and is read as a quoted shell variable. The
+          # shard result is used three times below; one entry serves all three.
+          PREPARE: ${{ needs.mutants-pr-prepare.result }}
+          EXPECTED: ${{ needs.mutants-pr-prepare.outputs.shard_count }}
+          EVENT_NAME: ${{ github.event_name }}
+          SHARDS_RESULT: ${{ needs.mutants-pr-shards.result }}
         run: |
           TOTAL=0
           SHARDS=0
@@ -351,10 +363,8 @@ jobs:
           # prepare job that FAILED used to report green. A SKIPPED prepare is
           # not a failure — it is an out-of-scope event (weekly schedule), where
           # no shard ran and there is nothing to aggregate.
-          PREPARE="${{ needs.mutants-pr-prepare.result }}"
-          EXPECTED="${{ needs.mutants-pr-prepare.outputs.shard_count }}"
           if [ "$PREPARE" = "skipped" ]; then
-            echo "prepare skipped (event: ${{ github.event_name }}); no shards ran."
+            echo "prepare skipped (event: $EVENT_NAME); no shards ran."
             exit 0
           fi
           if [ "$PREPARE" != "success" ]; then
@@ -373,9 +383,9 @@ jobs:
             echo "::error::$TOTAL surviving mutants in the PR diff — the diff is under-tested"
             exit 1
           fi
-          if [ "${{ needs.mutants-pr-shards.result }}" != "success" ] \
-             && [ "${{ needs.mutants-pr-shards.result }}" != "skipped" ]; then
-            echo "::error::a mutation-testing shard failed: ${{ needs.mutants-pr-shards.result }}"
+          if [ "$SHARDS_RESULT" != "success" ] \
+             && [ "$SHARDS_RESULT" != "skipped" ]; then
+            echo "::error::a mutation-testing shard failed: $SHARDS_RESULT"
             exit 1
           fi
           echo "PR diff: no surviving mutants."
@@ -425,22 +435,31 @@ jobs:
         # aggregates every shard's outcomes. --no-shuffle keeps the k/96
         # partition deterministic (no overlap, no gaps).
         continue-on-error: true
+        env:
+          # SC-09: the shard id arrives through `env:` and is used twice below —
+          # in the k/96 partition and in the log file name. One entry serves
+          # both. 96 is the fixed weekly shard count, not a matrix output.
+          SHARD: ${{ matrix.shard }}
         run: |
           cargo mutants -p webfang_core \
             --features crash-injection \
             --no-shuffle \
-            --shard ${{ matrix.shard }}/96 \
+            --shard "${SHARD}/96" \
             --baseline=skip \
             --timeout=300 \
             --in-place \
-            2>&1 | tee "mutants-${{ matrix.shard }}.txt"
+            2>&1 | tee "mutants-${SHARD}.txt"
 
       - name: Check for survivors
         if: always()
+        env:
+          # SC-09: same rule as the shard step above; the shard id is used
+          # three times below.
+          SHARD: ${{ matrix.shard }}
         run: |
-          if grep -q "MISSED" "mutants-${{ matrix.shard }}.txt"; then
-            echo "::warning::Surviving mutants detected in shard ${{ matrix.shard }}/96"
-            grep "MISSED" "mutants-${{ matrix.shard }}.txt"
+          if grep -q "MISSED" "mutants-${SHARD}.txt"; then
+            echo "::warning::Surviving mutants detected in shard ${SHARD}/96"
+            grep "MISSED" "mutants-${SHARD}.txt"
           fi
 
       - name: Upload results

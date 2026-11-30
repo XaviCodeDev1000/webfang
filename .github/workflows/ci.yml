@@ -2624,6 +2624,10 @@ jobs:
           # but still detects real aliasing UB (unlike -Zmiri-disable-stacked-borrows).
           # If a third-party crate fails, isolate that test with #[cfg(not(miri))].
           MIRIFLAGS: -Zmiri-tree-borrows -Zmiri-disable-isolation -Zmiri-ignore-leaks -Zmiri-seed=42 -Zmiri-permissive-provenance
+          # SC-09 (issue #1607, the rule stated at the `Resolve change plan`
+          # step below): no `${{ }}` inside a `run:` block. The module filter
+          # reaches the script through `env:` and is read as a shell value.
+          MIRI_FILTER: ${{ matrix.filter }}
         run: |
           cargo miri setup
           # #2235: NO skip-net. The per-submodule `--skip` flags are gone:
@@ -2631,8 +2635,13 @@ jobs:
           # the UB inside it. The tests that genuinely need FFI/asm carry
           # their own per-test gate with a written reason (the downloader
           # submodules), and the tests that do not need it run under Miri.
-          cargo miri test --lib -- \
-            ${{ matrix.filter }}
+          # MIRI_FILTER is a LIST of cargo arguments, not one value, so it is
+          # split into an explicit argv array instead of an unquoted expansion
+          # at the call site. bash's default IFS collapses runs of whitespace
+          # exactly as the previous unquoted expansion did, so the argv is the
+          # same one: `--`, then the module filters of this matrix group.
+          read -r -a MIRI_FILTER_ARGS <<< "${MIRI_FILTER}"
+          cargo miri test --lib -- "${MIRI_FILTER_ARGS[@]}"
 
   # ============================================================================
   # MIRI INFRA-FAST: 10 modules, needs a 120 min timeout (#1512: a job
@@ -2803,14 +2812,20 @@ jobs:
       - name: "Setup & Run Miri (infra-slow: ${{ matrix.group }})"
         env:
           MIRIFLAGS: -Zmiri-tree-borrows -Zmiri-disable-isolation -Zmiri-ignore-leaks -Zmiri-seed=42 -Zmiri-permissive-provenance
+          # SC-09: the module filter reaches this script through `env:`, never
+          # as a `${{ }}` expansion inside the `run:` block.
+          MIRI_FILTER: ${{ matrix.filter }}
         run: |
           cargo miri setup
           # #2235: NO skip-net — see the design block above the `miri` job.
           # The three FFI downloader submodules are back in the filter of the
           # `content` group: their FFI/asm tests carry a per-test gate with a
           # written reason, and the rest run under Miri.
-          cargo miri test --lib -- \
-            ${{ matrix.filter }}
+          # MIRI_FILTER is a LIST of cargo arguments, not one value: see the
+          # argv-array note in the `miri` job's step of the same name. The
+          # same split, the same resulting argv.
+          read -r -a MIRI_FILTER_ARGS <<< "${MIRI_FILTER}"
+          cargo miri test --lib -- "${MIRI_FILTER_ARGS[@]}"
       # Integration targets are excluded by --lib above; the cleaning-pipeline
       # regression target is run explicitly so its ungated tests are covered by
       # the UB detector. Its interpreter-limited tests carry per-test reasons.
@@ -3023,8 +3038,12 @@ jobs:
           retention-days: 14
       - name: Report flake-lane result
         if: always()
+        env:
+          # SC-09: the aggregate job status arrives through `env:` and is read
+          # as a quoted shell value — never spliced into the script as code.
+          JOB_STATUS: ${{ job.status }}
         run: |
-          if [ "${{ job.status }}" != "success" ]; then
+          if [ "$JOB_STATUS" != "success" ]; then
             echo "::warning::flake-detection red: at least one test failed with zero retries ([profile.flake-nightly]). Investigate before flipping PR lanes to zero retries (#2286)."
           else
             echo "flake-detection green: no flake observed in this nightly run."

@@ -305,16 +305,24 @@ jobs:
         # probe): 17.76 s for the CLI leg, then 11.60 s to rebuild
         # `webfang_core` alone on the MCP leg. Unified here, the feature sets
         # merge and the crate is compiled once per target.
-        run: cargo build --release --locked --features "webfang_cli/mcp" --target ${{ matrix.target }} -p webfang_cli -p webfang_mcp --bins
+        env:
+          # SC-09: the matrix target reaches cargo through `env:` and is used
+          # as a quoted shell value, never spliced into the script as code.
+          TARGET: ${{ matrix.target }}
+        run: cargo build --release --locked --features "webfang_cli/mcp" --target "$TARGET" -p webfang_cli -p webfang_mcp --bins
 
       - name: Strip binaries (Linux/macOS)
         if: runner.os != 'Windows'
+        env:
+          # SC-09: same rule as the build step above — the path is built from a
+          # quoted shell variable, not from an expression inside the script.
+          TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
           # STRIP is set to the target-prefixed binutils only in the
           # cross job; native jobs fall back to host `strip`.
           for bin in webfang webfang-mcp webfang-mcp-stdio; do
-            ${STRIP:-strip} "target/${{ matrix.target }}/release/$bin"
+            ${STRIP:-strip} "target/$TARGET/release/$bin"
           done
 
       # SC-04: reproducibility. SOURCE_DATE_EPOCH is derived from the COMMITTER
@@ -980,6 +988,10 @@ jobs:
           VALIDATED_COMMIT: ${{ needs.preflight.outputs.validated_commit }}
           EXPECTED_LINE: ${{ needs.preflight.outputs.expected_line }}
           PRERELEASE: ${{ needs.preflight.outputs.prerelease }}
+          # SC-09: the channel label is decided by an expression, so it is
+          # resolved in `env:` and echoed as a quoted shell value. Same value,
+          # same placement in the notes table.
+          CHANNEL: ${{ needs.preflight.outputs.prerelease == 'true' && 'Release Candidate' || 'Stable' }}
         run: |
           {
             echo "## What's Changed"
@@ -1057,7 +1069,7 @@ jobs:
             echo "| Tag | \`$TAG\` |"
             echo "| Validated Commit | \`$VALIDATED_COMMIT\` |"
             echo "| Lineage | \`$EXPECTED_LINE\` (ancestor) |"
-            echo "| Channel | ${{ needs.preflight.outputs.prerelease == 'true' && 'Release Candidate' || 'Stable' }} |"
+            echo "| Channel | $CHANNEL |"
             echo "| L1 Gate | \`check_release_provenance.sh preflight | ruleset | publish\` |"
             echo "| Ruleset | \`release-tags-immutable\` (update + deletion blocked) |"
             echo "| Signed Ref | \`$GITHUB_REF\` (trigger: \`$GITHUB_EVENT_NAME\`) |"
