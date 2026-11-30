@@ -118,7 +118,14 @@ jobs:
     # the labeler did — a labeler failure must never turn this required
     # check into "never reported".
     needs: auto-label-type
-    if: ${{ !cancelled() }}
+    # Dependabot opens the action-bump PR itself (#3149, S3) and can satisfy
+    # none of the gates below: it links no issue, cannot carry a protected
+    # `status:approved`, and its branch name is `dependabot/github_actions/...`.
+    # Running the gate would make every weekly bump permanently red, so this
+    # job — and only this job — steps aside for that one actor. A merge_group
+    # event carries no `pull_request` payload, so the comparison is false there
+    # and the queue still validates every entry.
+    if: ${{ !cancelled() && github.event.pull_request.user.login != 'dependabot[bot]' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

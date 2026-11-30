@@ -15,15 +15,23 @@ on:
     - cron: "0 5 * * 1" # Weekly, Monday 05:00 UTC (before stale at 06:00)
   workflow_dispatch:
 
-permissions:
-  actions: write
-  pull-requests: read
+# Serialize the sweep: two concurrent runs can list the same cache id and both
+# try to delete it, so the loser fails on a 404. Queue instead of cancel — the
+# later run re-lists, which is exactly what we want.
+concurrency:
+  group: cache-hygiene
+  cancel-in-progress: false
 
 jobs:
   purge-merge-ref-caches:
     name: Purge merge-ref caches of closed PRs
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Scoped to this job: nothing else in the file needs write access to the
+    # cache API (#3149, S4). The workflow-level grant was broader than the job.
+    permissions:
+      actions: write
+      pull-requests: read
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -31,8 +39,17 @@ jobs:
         # No checkout by design; -R "$GITHUB_REPOSITORY" gives gh the repo context (gh otherwise fails "not a git repository" — run 34833473003).
         run: |
           set -euo pipefail
-          gh cache list -R "$GITHUB_REPOSITORY" --limit 100 --json id,ref > /tmp/caches.json
-          jq -r '.[] | select(.ref | test("^refs/pull/[0-9]+/merge$")) | "\(.id) \(.ref)"' /tmp/caches.json | while read -r id ref; do
+          # Paged on purpose: the cache API caps a page at 100 and this pool has
+          # crossed that ceiling, so `gh cache list --limit 100` silently lost
+          # every entry past the first page (#3149, S4). `--paginate` streams one
+          # JSON object per page; `jq -s` slurps them into a single list.
+          gh api --paginate \
+            "repos/${GITHUB_REPOSITORY}/actions/caches?per_page=100" \
+            | jq -s -r '[.[].actions_caches[]?]
+                | map(select(.ref | test("^refs/pull/[0-9]+/merge$")))
+                | .[] | "\(.id) \(.ref)"' > /tmp/merge-ref-caches.txt
+          echo "found $(wc -l < /tmp/merge-ref-caches.txt) merge-ref cache(s)"
+          while read -r id ref; do
             n="${ref#refs/pull/}"
             n="${n%/merge}"
             state="$(gh pr view "$n" -R "$GITHUB_REPOSITORY" --json state --jq '.state' 2>/dev/null || echo OPEN)"
@@ -40,5 +57,5 @@ jobs:
               echo "deleting $id ($ref, PR #$n $state)"
               gh cache delete -R "$GITHUB_REPOSITORY" "$id"
             fi
-          done
+          done < /tmp/merge-ref-caches.txt
           echo "cache hygiene done"

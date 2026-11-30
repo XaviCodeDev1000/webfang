@@ -242,15 +242,21 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # The composite cannot own the checkout: the runner resolves a local
+      # action's files before any step runs, so a composite that starts with
+      # actions/checkout dies with "Can't find 'action.yml' … Did you forget to
+      # run actions/checkout before running your local action?".
+      - uses: ./.github/actions/setup-rust-env
+        with:
+          toolchain: stable
       # The intra-crate lint tool (tools/intra-crate-lint) is a STANDALONE
       # cargo project — excluded from the workspace, so it never touches the
       # product's build graph — but it must be BUILT and TESTED here, or its
       # 23 tests would be inert (the very shape that let the gate's four
       # fail-open defects survive: nothing in CI asserted what the gate
-      # decides). The toolchain is the same pinned action the other jobs use.
+      # decides).
       # --locked: the tool commits its own Cargo.lock, and a build that
       # re-resolves would make CI depend on the registry's current state.
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
       - name: Build the intra-crate lint tool
         run: cargo build --manifest-path tools/intra-crate-lint/Cargo.toml --locked
       - name: Intra-crate lint tool tests
@@ -1433,10 +1439,11 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c
+      - uses: ./.github/actions/setup-rust-env
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          toolchain: stable
+          cache: "true"
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install stable toolchain for jscpd v5 (MSRV 1.96)
         run: rustup toolchain install stable --no-self-update --profile minimal
       - name: Remove jscpd-rs binary (name collision)
@@ -1511,7 +1518,7 @@ jobs:
       # repository's pin (mise.toml): the first version with `flaky-result`
       # (#2306). Building it needs Rust >= 1.91 (its MSRV since 0.9.129),
       # exactly what rust-toolchain.toml pins.
-      - uses: taiki-e/install-action@e88e69ecdb9658bd172693dcdc2c84e7f0ab6a11
+      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
         with:
           tool: nextest@0.9.131
       - name: Pre-build test binary
@@ -1607,7 +1614,7 @@ jobs:
       # repository's pin (mise.toml): the first version with `flaky-result`
       # (#2306). Building it needs Rust >= 1.91 (its MSRV since 0.9.129),
       # exactly what rust-toolchain.toml pins.
-      - uses: taiki-e/install-action@e88e69ecdb9658bd172693dcdc2c84e7f0ab6a11
+      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
         with:
           tool: nextest@0.9.131
       # NOTE: no model download here. test-full runs zero AI inference (all
@@ -1739,7 +1746,7 @@ jobs:
       # repository's pin (mise.toml): the first version with `flaky-result`
       # (#2306). Building it needs Rust >= 1.91 (its MSRV since 0.9.129),
       # exactly what rust-toolchain.toml pins.
-      - uses: taiki-e/install-action@e88e69ecdb9658bd172693dcdc2c84e7f0ab6a11
+      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
         with:
           tool: nextest@0.9.131
       - name: Pre-build test binary
@@ -1959,7 +1966,7 @@ jobs:
       # repository's pin (mise.toml): the first version with `flaky-result`
       # (#2306). Building it needs Rust >= 1.91 (its MSRV since 0.9.129),
       # exactly what rust-toolchain.toml pins.
-      - uses: taiki-e/install-action@e88e69ecdb9658bd172693dcdc2c84e7f0ab6a11
+      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
         with:
           tool: nextest@0.9.131
       - name: Compile proof (webfang_cli with console under unstable cfg)
@@ -1992,10 +1999,10 @@ jobs:
       # non-zero on a denied warning — without `-D warnings` that exit code is 0,
       # which is the SC-01/SC-07 defect itself. A silent bump of either binary
       # changes the verdict of the gate, so the version is stated here.
-      - uses: taiki-e/install-action@347438fa49c6c030ac9a8f98ea84f0e151483e84
+      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
         with:
           tool: cargo-deny@0.20.2
-      - uses: taiki-e/install-action@fd94a048c157f8a2d1975d01ffb26bd0de4f192e
+      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
         with:
           tool: cargo-audit@0.22.2
       - name: Advisories + licenses + bans + sources
@@ -2330,7 +2337,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # The compatibility harness runs `cargo nextest` per combo; `cargo hack`
       # comes from the same install step. Both are version-pinned (SC-11).
-      - uses: taiki-e/install-action@4787a8cb96c211ae024644db52123a03bf511c68
+      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
         with:
           # SC-11: both entries pinned. `tool:` accepts a comma-separated
           # `name@version` list, so a single install step still covers both
@@ -2546,7 +2553,7 @@ jobs:
       # commands against the new nightly on a representative commit and
       # update all three `dtolnay/rust-toolchain` toolchain inputs
       # below + the sysroot cache key (`miri-sysroot-...-YYYY-MM-DD`).
-      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
         with:
           toolchain: nightly-2026-08-27
           components: miri
@@ -2616,7 +2623,7 @@ jobs:
         with:
           persist-credentials: false
       # See the Miri nightly pin rationale in the `miri` job above (#991).
-      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
         with:
           toolchain: nightly-2026-08-27
           components: miri
@@ -2729,7 +2736,7 @@ jobs:
         with:
           persist-credentials: false
       # See the Miri nightly pin rationale in the `miri` job above (#991).
-      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
         with:
           toolchain: nightly-2026-08-27
           components: miri
@@ -2797,17 +2804,16 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-        with:
-          # Official nextest coverage setup: llvm-cov needs the LLVM tools.
-          components: llvm-tools-preview
+      # Official nextest coverage setup: llvm-cov needs the LLVM tools.
       # no rust-cache (#1171): non-gate job, compiles cold — cache pool budget, benches.yml:55-60 precedent
       # SC-11: both tools pinned; `tool:` accepts a comma-separated
       # `name@version` list (same pattern as feature-matrix). 0.9.131 is the
       # repository's nextest pin; `cargo llvm-cov nextest` needs it installed.
-      - uses: taiki-e/install-action@166cdddc0349c6f3c1da17f66a8fc88ec3bc4dd5
+      - uses: ./.github/actions/setup-rust-env
         with:
-          tool: cargo-llvm-cov@0.9.1,nextest@0.9.131
+          toolchain: stable
+          components: llvm-tools-preview
+          tools: cargo-llvm-cov@0.9.1,nextest@0.9.131
       # Coverage is informational: nextest parallelizes the test binaries. The
       # `coverage` profile in .config/nextest.toml preserves the old `cargo
       # test` test set (default-filter = "all()") and treats a retry-passed
@@ -2935,7 +2941,7 @@ jobs:
       - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c
         with:
           save-if: false # nightly-only, always cold; never evicts the PR/main cache pool
-      - uses: taiki-e/install-action@e88e69ecdb9658bd172693dcdc2c84e7f0ab6a11
+      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
         with:
           tool: nextest@0.9.131
       # #2337: same contract and same spec as test-full (full rationale in
