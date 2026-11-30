@@ -1825,8 +1825,19 @@ jobs:
       - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
         with:
           tool: nextest@0.9.131
+      # The pre-built child MUST carry the same feature set as the test crates
+      # below (`--features crash-injection`). The crash matrix arms through
+      # `WEBFANG_CRASH_AT`, and only a build with the feature reads that
+      # variable: the feature-off build ships `crash_points` stubs, so the
+      # child ignores the spec and exits 0. A crash point that never armed is
+      # indistinguishable from a clean run, which is exactly what this lane
+      # reported on main (#3210, `unix_wait_status(0)`) while `test-core` —
+      # which pre-builds WITH the feature — stayed green.
+      # Keep this list in sync with the `--features` of the nextest step it
+      # feeds; `test-full` and the nightly carry their full seven-feature spec
+      # here for the same reason.
       - name: Pre-build test binary
-        run: cargo build -p webfang_cli --bin webfang
+        run: cargo build -p webfang_cli --bin webfang --features crash-injection
       # ONE invocation for the whole default-feature surface: the lib unit
       # tests, the binaries' unit tests and the integration/behavioral
       # targets. `--tests` selects the targets BY KIND, so cargo SKIPS the
