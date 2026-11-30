@@ -126,9 +126,12 @@ pub async fn scrape_with_config(
 /// ("SSRF detected: ..."), so connect-family failures keep their real
 /// cause. Genuine rules denials below keep the WAF label.
 ///
-/// [`RobotsPort::is_allowed`] is FAIL-OPEN: if the robots.txt fetch itself
-/// fails (network error, non-2xx, timeout), the verdict is
-/// [`RobotsDecision::Allowed`] — matching the production crawl behavior.
+/// [`RobotsPort::is_allowed`] enforces the D4 failure contracts (#3137): a
+/// definitive 4xx is "no robots.txt" (allowed, RFC 9309 §2.3.1.3); an
+/// unreachable origin (5xx / network / body-read) yields
+/// [`RobotsDecision::Unreachable`] and surfaces here as
+/// [`ScraperError::RobotsUnreachable`] — a transient typed error, never a
+/// WAF label and never a silent allow.
 pub async fn enforce_robots_policy(
     url: &url::Url,
     robots: Option<&dyn RobotsPort>,
@@ -152,6 +155,22 @@ pub async fn enforce_robots_policy(
         RobotsDecision::RulesDenied => {
             tracing::warn!(url = %url, domain = %domain, "robots_txt_denied");
             return Err(ScraperError::waf_blocked(url.to_string(), "robots.txt"));
+        },
+        RobotsDecision::Unreachable { retry_in } => {
+            // D4: an unreachable origin is a transient service failure with
+            // its OWN error — never a WAF label, never a silent allow. The
+            // payload names the ORIGIN (scheme+host+port), the authority the
+            // cache and the retry window belong to.
+            tracing::warn!(
+                url = %url,
+                domain = %domain,
+                retry_in_secs = retry_in.as_secs(),
+                "robots_txt_unreachable_failing_closed"
+            );
+            return Err(ScraperError::robots_unreachable(
+                crate::domain::crawler_port::origin_key(url.as_str(), domain),
+                retry_in.as_secs(),
+            ));
         },
         RobotsDecision::PolicyRefused(forbidden) => {
             // The guard's real cause, verbatim — never a phantom WAF label.

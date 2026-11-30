@@ -73,10 +73,18 @@ async fn fetcher_client_enforces_ssrf_guard_from_the_port() {
     );
 }
 
-/// Seed a cached `Rules` decision for a domain, bypassing the fetch.
-fn seed_rules(fetcher: &RobotsFetcher, domain: &str, content: &str, crawl_delay: Option<f64>) {
+/// Seed a cached `Rules` decision for the ORIGIN of `url`, bypassing the
+/// fetch. The inserted key must be the same `origin_key(url, domain)` an
+/// `is_allowed(url, domain)` call computes (D4 origin keying).
+fn seed_rules(
+    fetcher: &RobotsFetcher,
+    url: &str,
+    domain: &str,
+    content: &str,
+    crawl_delay: Option<f64>,
+) {
     fetcher.cache.insert(
-        domain.to_string(),
+        origin_key(url, domain),
         init_cache_cell(RobotsCacheEntry::Rules(Arc::new(RobotsRules {
             content: content.to_string(),
             crawl_delay_secs: crawl_delay,
@@ -90,6 +98,7 @@ async fn test_robots_cache_hit() {
     let fetcher = RobotsFetcher::new(Profile::Chrome145, 30).expect("client should build");
     seed_rules(
         &fetcher,
+        "https://example.com/public",
         "example.com",
         "User-agent: *\nDisallow: /private/\n",
         Some(2.0),
@@ -111,36 +120,46 @@ async fn test_robots_cache_hit() {
 #[test]
 fn test_get_crawl_delay_returns_cached_value() {
     let fetcher = RobotsFetcher::new(Profile::Chrome145, 30).expect("client should build");
-    seed_rules(&fetcher, "slow-site.com", "", Some(7.5));
+    seed_rules(
+        &fetcher,
+        "https://slow-site.com/",
+        "slow-site.com",
+        "",
+        Some(7.5),
+    );
 
-    assert_eq!(fetcher.get_crawl_delay("slow-site.com"), Some(7.5));
-    assert_eq!(fetcher.get_crawl_delay("unknown.com"), None);
+    let origin = origin_key("https://slow-site.com/", "slow-site.com");
+    assert_eq!(fetcher.get_crawl_delay(&origin), Some(7.5));
+    assert_eq!(
+        fetcher.get_crawl_delay(&origin_key("https://unknown.com/", "unknown.com")),
+        None
+    );
 }
 
 #[cfg_attr(miri, ignore)] // btls/wreq FFI (BoringSSL TLS_method) not supported by Miri
 #[test]
 fn test_get_crawl_delay_is_none_for_negative_entry() {
     let fetcher = RobotsFetcher::new(Profile::Chrome145, 30).expect("client should build");
-    fetcher.cache.insert(
-        "no-robots.com".to_string(),
-        init_cache_cell(RobotsCacheEntry::AllowAll),
-    );
+    let origin = origin_key("https://no-robots.com/", "no-robots.com");
+    fetcher
+        .cache
+        .insert(origin.clone(), init_cache_cell(RobotsCacheEntry::NoRobots));
 
-    assert_eq!(fetcher.get_crawl_delay("no-robots.com"), None);
+    assert_eq!(fetcher.get_crawl_delay(&origin), None);
 }
 
 #[cfg_attr(miri, ignore)] // btls/wreq FFI (BoringSSL TLS_method) not supported by Miri
 #[tokio::test]
-async fn test_cached_allow_all_entry_allows_without_fetch() {
-    // A cached negative entry must be served from the cache — the URL used
-    // points at a host with no routes, so any fetch attempt would fail
+async fn issue_3137_cached_no_robots_entry_allows_without_fetch() {
+    // A cached definitive-4xx entry must be served from the cache — the URL
+    // used points at a host with no routes, so any fetch attempt would fail
     // (and be observable via timing); correctness here is enforced by the
     // entry being served synchronously from the map.
     let fetcher = RobotsFetcher::new(Profile::Chrome145, 1).expect("client should build");
-    fetcher.cache.insert(
-        "dead.example".to_string(),
-        init_cache_cell(RobotsCacheEntry::AllowAll),
-    );
+    let origin = origin_key("http://dead.example/anything", "dead.example");
+    fetcher
+        .cache
+        .insert(origin, init_cache_cell(RobotsCacheEntry::NoRobots));
 
     assert!(fetcher
         .is_allowed("http://dead.example/anything", "dead.example")
