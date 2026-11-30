@@ -212,8 +212,9 @@ pub struct CrawlerArgs {
     /// JavaScript rendering strategy: static (wreq only), hybrid (3-layer), full (Chromiumoxide only)
     pub js_strategy: JsStrategy,
 
-    /// Cookie jar scope: shared (one jar for the process, current behavior) or
-    /// operation (one fresh jar per operation)
+    /// Cookie jar scope: session (one jar per MCP session — the default),
+    /// shared (one jar for the whole process) or operation (one fresh jar per
+    /// operation)
     pub cookie_jar_scope: JarScope,
 
     /// Post-load settlement wait for the chromium render path (F-52-b):

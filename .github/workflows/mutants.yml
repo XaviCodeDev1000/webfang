@@ -102,8 +102,14 @@ env:
 jobs:
   # ---------------------------------------------------------------------------
   # PR GATE — mutates only the diff. Any surviving mutant fails the job.
-  # Runs on pull_request AND merge_group: the required check must be reported
-  # on the merge group too, or the queue blocks. Never on schedule (no base_ref).
+  # Runs on pull_request ONLY. The `merge_group` trigger stays (see `on:`), but
+  # this job steps aside there: the queue entry re-measures a diff that
+  # `pull_request` already measured, and a 60-minute shard inside the queue
+  # blocks every entry behind it. The required context still reports —
+  # `mutants-pr` has `if: always()` and its own `PREPARE == "skipped"` branch —
+  # measured on run 46477141260 (#3198). Removing the *trigger* instead would
+  # be the bug: no check run means a required context pending forever.
+  # Never on schedule (no base_ref).
   #
   # The diff's mutant count is MEASURED (scripts/ci_mutant_shards.sh) and the
   # matrix is sized from it (#2285): a docs-only PR worth of hunks gives 0
@@ -113,20 +119,80 @@ jobs:
   # 60-minute per-shard timeout below.
   # ---------------------------------------------------------------------------
   mutants-pr-prepare:
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    if: github.event_name == 'pull_request'
     name: "cargo-mutants (PR diff) prepare"
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
-      mutant_count: ${{ steps.matrix.outputs.mutant_count }}
-      shard_count: ${{ steps.matrix.outputs.shard_count }}
-      shards: ${{ steps.matrix.outputs.shards }}
+      mutant_count: ${{ steps.scope.outputs.mutant_count || steps.matrix.outputs.mutant_count }}
+      shard_count: ${{ steps.scope.outputs.shard_count || steps.matrix.outputs.shard_count }}
+      shards: ${{ steps.scope.outputs.shards || steps.matrix.outputs.shards }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           fetch-depth: 0
 
           persist-credentials: false
+
+      # Diff filter (#3154 S3): a PR whose diff cannot change a mutation outcome
+      # must not install a toolchain and cargo-mutants only to discover an empty
+      # mutant set. The measurement further down already reaches 0 mutants for
+      # such a diff; this decides it from PATHS, before either install runs, and
+      # emits the same `shard_count=0` + empty matrix the measurement would —
+      # so the shard gate below skips the shards exactly as it does today.
+      #
+      # BASE OF RECORD = HEAD^1, the same witness base
+      # `scripts/ci_mutant_shards.sh prepare-diff` diffs against: a merge
+      # branch's first parent (refs/pull/N/merge for pull_request, the queue's
+      # merge-group branch for merge_group) carries exactly this PR's changes
+      # and never the base advancement. EVENT_BASE_SHA is the event side this
+      # workflow already resolves (`pull_request.base.sha` or
+      # `merge_group.base_sha`, i.e. the queue ref's base branch commit); like
+      # the helper, a disagreement is a warning, never a second filter base.
+      #
+      # FAIL-CLOSED: every way the diff can fail to be computed — no first
+      # parent, `git rev-parse`/`git diff` erroring, a shallow or absent
+      # checkout — falls through to "mutants may be relevant" and the job runs
+      # exactly as before. A silent skip is worse than an unnecessary install.
+      #
+      # The relevant set also covers the mutation MACHINERY (mutants.toml, the
+      # sharding helper, the SSRF scope harness), so the cheap guards below can
+      # never be filtered out of existence: if a file that decides what gets
+      # mutated or how it is measured changed, the whole lane still runs.
+      - name: Diff filter (skip when no changed path can affect a mutant)
+        id: scope
+        env:
+          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          set -uo pipefail
+          relevant='^(crates/.*\.rs|(.*/)?Cargo\.(toml|lock)|rust-toolchain(\.toml)?|\.cargo/(mutants|config)\.toml|\.config/nextest\.toml|scripts/ci_mutant_shards\.sh|scripts/tests/test_mutation_ssrf_scope\.sh)$'
+          base="$(git rev-parse --verify HEAD^1 2>/dev/null)"
+          if [ -z "$base" ]; then
+            echo "::warning::no first parent for HEAD — cannot compute the diff; running the mutation lane (fail-closed)."
+            exit 0
+          fi
+          if [ -n "${EVENT_BASE_SHA:-}" ] && [ "$EVENT_BASE_SHA" != "$base" ]; then
+            echo "warning: event base sha ${EVENT_BASE_SHA} is not the head's first parent (${base}); the base advanced — filtering against the first parent, like prepare-diff." >&2
+          fi
+          changed="$(git diff --name-only "${base}..HEAD")" || {
+            echo "::warning::git diff ${base}..HEAD failed — cannot compute the diff; running the mutation lane (fail-closed)."
+            exit 0
+          }
+          total="$(printf '%s' "$changed" | grep -c . || true)"
+          matches="$(printf '%s\n' "$changed" | grep -E "$relevant" || true)"
+          if [ -z "$matches" ]; then
+            echo "mutants-irrelevant diff: $total changed path(s) in ${base}..HEAD, none of them can change a mutant:"
+            [ "$total" -gt 0 ] && printf '%s\n' "$changed" | sed 's/^/  changed: /'
+            {
+              printf 'mutant_count=0\n'
+              printf 'shard_count=0\n'
+              printf 'shards=[]\n'
+            } >> "$GITHUB_OUTPUT"
+            echo "emitted shard_count=0 — the shards are skipped; no toolchain and no cargo-mutants install was spent."
+            exit 0
+          fi
+          echo "mutants-relevant diff: $total changed path(s) in ${base}..HEAD, $(printf '%s\n' "$matches" | grep -c .) matching:"
+          printf '%s\n' "$matches" | sed 's/^/  relevant: /'
 
       # The SSRF surface must stay INSIDE the mutation scope (#3105, Guard 2).
       # Cheap on purpose: it parses .cargo/mutants.toml and compiles nothing —
