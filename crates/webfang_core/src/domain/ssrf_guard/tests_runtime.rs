@@ -177,6 +177,15 @@ fn loopback_permit_never_opens_other_ranges() {
         "100.64.1.1",
         "::ffff:127.0.0.1", // mapped form is not the ::1 permit
         "fe80::1",
+        // T10 (#3179): the newly denied ranges stay denied under the permit —
+        // the flag opens exactly 127.0.0.1 / ::1 and nothing else.
+        "224.0.0.1",    // 224.0.0.0/4 (RFC 5771)
+        "192.0.2.1",    // TEST-NET-1 (RFC 5737)
+        "198.51.100.1", // TEST-NET-2 (RFC 5737)
+        "203.0.113.1",  // TEST-NET-3 (RFC 5737)
+        "198.18.0.1",   // 198.18.0.0/15 (RFC 2544)
+        "fec0::1",      // deprecated site-local fec0::/10 (RFC 3879)
+        "100::1",       // discard-only 100::/64 (RFC 6666)
     ] {
         assert!(
             is_forbidden_ip_with(&addr(host), true),
@@ -185,6 +194,36 @@ fn loopback_permit_never_opens_other_ranges() {
     }
     assert!(!is_forbidden_ip_with(&addr("8.8.8.8"), true));
     assert!(!is_forbidden_ip_with(&addr("8.8.8.8"), false));
+}
+
+/// S6 (#3179) regression proof: the added deny ranges never touch ordinary
+/// global-unicast traffic. The public literals keep their verdict on the flat
+/// path, with the loopback permit on, and under an empty policy — including
+/// the addresses that sit right next to a new range.
+#[test]
+fn new_deny_ranges_leave_public_targets_allowed() {
+    let empty = NetworkPolicy::default();
+    for literal in [
+        "8.8.8.8",
+        "1.1.1.1",
+        "93.184.216.34",
+        "223.255.255.255",
+        "198.20.0.0",
+        "2606:4700::1111",
+        "2001:4860:4860::8888",
+        "100:0:0:1::",
+    ] {
+        let ip = addr(literal);
+        assert!(!is_forbidden_ip(&ip), "{literal} must stay allowed");
+        assert!(
+            !is_forbidden_ip_with(&ip, true),
+            "{literal} must stay allowed with the loopback permit on"
+        );
+        assert!(
+            !is_forbidden_ip_with_policy(&ip, false, &empty),
+            "{literal} must stay allowed under an empty policy"
+        );
+    }
 }
 
 #[test]

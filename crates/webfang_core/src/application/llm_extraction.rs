@@ -365,10 +365,12 @@ mod service_tests {
         json!({"type":"object","required":["name"],"properties":{"name":{"type":"string"}}})
     }
 
+    /// `.invalid` base URL (RFC 2606 §2): never resolvable, and never dialed —
+    /// `ssrf_gate` is its only consumer, so the fixture cannot become egress.
     /// max_tokens=100 → char budget 800 (≈8 chars/token).
     fn test_config() -> LlmConfig {
         LlmConfig {
-            base_url: Url::parse("https://203.0.113.7/v1").expect("TEST-NET base parses"),
+            base_url: Url::parse("https://llm.invalid/v1").expect(".invalid base parses"),
             api_key: ApiKey::new("sk-test"),
             max_tokens: 100,
             char_budget: 800,

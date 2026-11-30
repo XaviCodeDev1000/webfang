@@ -1033,10 +1033,10 @@ cli/args/crawler_args.rs	9	use	crate::domain::post_load_wait::PostLoadWait
 cli/args/crawler_args.rs	10	use	crate::domain::JarScope
 cli/args/crawler_args.rs	11	use	crate::domain::JsStrategy
 cli/args/crawler_args.rs	12	use	crate::domain::ValidUrl
-cli/args/crawler_args.rs	233	use	crate::cli::spec_command::extract
-cli/args/crawler_args.rs	259	inline	crate::cli::args::chosen_by_operator
-cli/args/crawler_args.rs	297	inline	crate::cli::spec_command::crawler_args
-cli/args/crawler_args.rs	298	inline	crate::cli::spec_command::Headings::Applied
+cli/args/crawler_args.rs	234	use	crate::cli::spec_command::extract
+cli/args/crawler_args.rs	260	inline	crate::cli::args::chosen_by_operator
+cli/args/crawler_args.rs	298	inline	crate::cli::spec_command::crawler_args
+cli/args/crawler_args.rs	299	inline	crate::cli::spec_command::Headings::Applied
 cli/args/export.rs	1	use	crate::domain::config::ExportFormat
 cli/args/export.rs	1	use	crate::domain::config::OutputFormat
 cli/args/export.rs	1	use	crate::domain::config::PipelineOutputFormat
@@ -1208,7 +1208,7 @@ cli/commands/connect.rs	137	inline	crate::domain::ssrf_guard::redirect_literal_b
 cli/commands/connect.rs	286	inline	crate::cli::config::ConfigDefaults
 cli/commands/connect/fixtures.rs	41	inline	crate::domain::providers::test_provider_config
 cli/commands/connect/tests_flow.rs	122	inline	crate::cli::config::ConfigDefaults::load_explicit
-cli/commands/connect/tests_flow.rs	201	inline	crate::cli::error::EXIT_SSRF_BLOCKED
+cli/commands/connect/tests_flow.rs	240	inline	crate::cli::error::EXIT_SSRF_BLOCKED
 cli/commands/connect/tests_merge.rs	12	inline	crate::cli::config::ConfigDefaults::load_explicit
 cli/commands/connect/tests_merge.rs	38	inline	crate::cli::config::ConfigDefaults::load_explicit
 cli/commands/connect/tests_merge.rs	57	inline	crate::cli::config::ConfigDefaults::load_explicit
