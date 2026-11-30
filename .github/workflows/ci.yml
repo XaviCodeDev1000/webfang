@@ -1561,6 +1561,24 @@ jobs:
           path: target/nextest/ci/junit.xml
           if-no-files-found: warn
           retention-days: 14
+      # T1B (#3148) R3-1: the inertness contract is the regression guard for a
+      # FEATURE-OFF build, and its `#![cfg(not(feature = "crash-injection"))]`
+      # made it compile out of every lane in this workflow — this job and
+      # `Tests (all features)` both pass the feature — so no CI run ever
+      # executed it. A guard no lane executes is not a guard.
+      #
+      # It lives in test-core ON PURPOSE: `CI Gate` needs this job, so a red
+      # inertness run blocks the gate. A step in a job the gate ignores would
+      # repeat exactly the defect it is here to catch.
+      #
+      # The child binary is rebuilt WITHOUT the feature first: the binary half of
+      # the contract asserts that a feature-off child survives a valid
+      # WEBFANG_CRASH_AT, so reusing the feature-carrying pre-build above would
+      # exercise the wrong artifact.
+      - name: Feature-off inertness contract (crash-injection OFF)
+        run: |
+          cargo build -p webfang_cli --bin webfang
+          WEBFANG_TEST_PREBUILT_BIN=1 cargo nextest run --profile ci -E 'binary(crash_injection_inertness_test)'
 
   # ============================================================================
   # TIER 4: TEST FULL (4-6 minutes)
