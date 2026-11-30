@@ -841,8 +841,8 @@ application/http_client/scoped.rs	21	use	crate::domain::http_error::HttpResult
 application/http_client/scoped.rs	22	use	crate::domain::http_port::HttpClientPort
 application/http_client/scoped.rs	22	use	crate::domain::http_port::HttpResponse
 application/http_client/scoped.rs	23	use	crate::domain::JarScope
-application/http_client/session_jars.rs	39	use	crate::domain::clock::Clock
-application/http_client/session_jars.rs	39	use	crate::domain::clock::SystemClock
+application/http_client/session_jars.rs	56	use	crate::domain::clock::Clock
+application/http_client/session_jars.rs	56	use	crate::domain::clock::SystemClock
 application/llm_extraction.rs	7	use	crate::application::scraper_service::enforce_robots_policy
 application/llm_extraction.rs	8	use	crate::domain::crawler_port::RobotsPort
 application/llm_extraction.rs	9	use	crate::domain::credentials::ApiKey
