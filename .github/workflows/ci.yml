@@ -1310,6 +1310,20 @@ jobs:
       # or unwired harness still reds a PR. The executing step's NAME states its
       # mode and its log repeats it, so no reader has to guess whether mutations
       # ran.
+      # Runs on every event, docs-only included: it reads workflow YAML only, so
+      # it is cheap enough to keep in narrow scope, and a job that adopts a local
+      # action before checkout fails in 4 seconds in CI instead of at runtime.
+      # Wired HERE and not only into pre-commit because
+      # `scripts/test_guard_coverage.sh` (the meta-guard below) demands that every
+      # guard be reachable from a workflow, justfile or mise task (#3149 PR 5).
+      - name: Local-action ordering guard (#3187)
+        timeout-minutes: 2
+        run: bash scripts/check_local_action_order.sh
+      # Its own harness, for the same reason (#1707 shape): a guard whose negative
+      # controls never run in CI can rot into a guard that always passes.
+      - name: Local-action ordering guard semantics harness (#3187)
+        timeout-minutes: 2
+        run: bash scripts/tests/test_local_action_order.sh
       - name: Guard coverage meta-guard (--no-mutation, pull_request + merge_group)
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
