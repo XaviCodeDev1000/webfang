@@ -319,6 +319,17 @@ Absolute `output_dir` / `checkpoint_dir` paths in a tool call are rejected
 unless they fall under a declared root — relative paths always work, so you
 only need this when a client passes absolute ones.
 
+**Sessions and the cookie jar.** The HTTP server serves one session per process
+from the `Mcp-Session-Id` header, and with the default
+`WEBFANG_COOKIE_JAR_SCOPE=session` each session gets its own jar (#3127, #3146).
+`webfang-mcp-stdio` has no session header, so the scope never binds there: the
+process keeps a single jar and never resets it while the process lives, which
+for a long-lived editor process means cookies accumulate for the whole session.
+When a caller needs a bounded jar regardless of transport, set
+`WEBFANG_COOKIE_JAR_SCOPE=operation`: the jar is bound to a single tool call,
+which is the deterministic escape — deterministic because it does not depend on
+a transport that may not be there.
+
 ---
 
 ## Platform requirements
