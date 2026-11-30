@@ -81,6 +81,11 @@ pub struct CrawlSummary {
     pub succeeded: u64,
     /// Total error count across all buckets.
     pub errors: u64,
+    /// Links deferred by an UNREACHABLE robots.txt at vetting time (D4
+    /// #3137) — counted APART from `errors`: a robots outage defers pages,
+    /// it does not fail them. Defaults to 0 for traces written before D4.
+    #[serde(default)]
+    pub robots_unreachable: u64,
     /// Errors attributed to WAF challenges / banned domains.
     pub errors_waf: u64,
     /// Errors attributed to HTTP-level failures.
@@ -249,6 +254,12 @@ fn lift_summary(
         total_pages: get_u64("total_pages")?,
         succeeded: get_u64("succeeded")?,
         errors: get_u64("errors")?,
+        // Tolerant read: traces written before D4 (#3137) carry no
+        // robots_unreachable field — 0 is the honest reading for them.
+        robots_unreachable: fields
+            .get("robots_unreachable")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0),
         errors_waf: get_u64("errors_waf")?,
         errors_http: get_u64("errors_http")?,
         errors_timeout: get_u64("errors_timeout")?,
