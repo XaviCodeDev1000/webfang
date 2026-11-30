@@ -29,6 +29,70 @@ use crate::domain::error::cause::FetchPhase;
 use crate::domain::error::mapping::with_cause;
 
 impl WreqDownloader {
+    /// Shared bounded body reader — the one place that streams, caps, decodes and
+    /// consumes a `wreq::Response`. Both the page path and the WAF sniff path route
+    /// through it so a fix to one cannot silently miss the other (F-11).
+    ///
+    /// `on_overflow` selects the only behavioural difference between them.
+    /// Lives here next to its two entry points: this module is the body-read
+    /// seam of the downloader.
+    pub(super) async fn read_body_bounded(
+        &self,
+        response: wreq::Response,
+        limit: u64,
+        on_overflow: BoundedRead,
+    ) -> Result<String, DownloadError> {
+        use futures::StreamExt;
+
+        // Charset from Content-Type BEFORE the body is consumed (headers stay
+        // readable until the body stream is taken).
+        let content_type = response
+            .headers()
+            .get(wreq::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| {
+                value.split(';').find_map(|part| {
+                    let part = part.trim();
+                    part.strip_prefix("charset=")
+                        .map(|c| c.trim_matches('"').trim().to_ascii_lowercase())
+                })
+            })
+            .unwrap_or_else(|| "utf-8".to_string());
+
+        let limit_len = usize::try_from(limit).unwrap_or(usize::MAX);
+        let mut stream = response.bytes_stream();
+        let mut buf = bytes::BytesMut::new();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(DownloadError::from)?;
+            if buf.len().saturating_add(chunk.len()) > limit_len {
+                match on_overflow {
+                    BoundedRead::Abort => {
+                        // The outer fetch span already carries the URL; the event only
+                        // needs the machine-readable cap facts.
+                        warn!(
+                            limit = limit,
+                            "response body exceeded the page size cap; aborting read"
+                        );
+                        return Err(DownloadError::BodyTooLarge { limit });
+                    },
+                    BoundedRead::Truncate => {
+                        // Keep the prefix that fits and stop pulling the stream: the rest
+                        // of the body is never read, so an oversized error page costs at
+                        // most the sniff budget.
+                        buf.extend_from_slice(&chunk[..limit_len.saturating_sub(buf.len())]);
+                        break;
+                    },
+                }
+            }
+            buf.extend_from_slice(&chunk);
+        }
+
+        let (text, _, _) = encoding_rs::Encoding::for_label(content_type.as_bytes())
+            .unwrap_or(encoding_rs::UTF_8)
+            .decode(&buf);
+        Ok(text.into_owned())
+    }
+
     /// Read the response body with a HARD cap on the decompressed byte count
     /// (FIX-1, #1231 F-12).
     ///
