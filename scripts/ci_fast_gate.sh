@@ -558,6 +558,17 @@ EOF
   else
     skip_step "workflow validation" "no changed workflows"
   fi
+  # Local-action ordering (webfang#3187 — the PR that went red in 4 seconds):
+  # the runner resolves a local action's own files BEFORE any step of the calling
+  # job runs, so a job whose first step is `uses: ./.github/actions/*` can never
+  # supply its own source ("Did you forget to run actions/checkout...?"). This is
+  # the lane a `.github/workflows/**`-only change lands in, and the guard is cheap
+  # and offline (bash + awk, no YAML tool), so it runs unconditionally here rather
+  # than behind a change trigger. Its harness rides the CODE lane's guard bank
+  # (lane_fmt_and_guards), because a `scripts/**`-only change classifies as code
+  # and never reaches this lane.
+  run_guard "local action before checkout guard (#3187)" scripts/check_local_action_order.sh \
+    bash scripts/check_local_action_order.sh
   # CI Health close semantics harness (slice4-branch-guard): offline fake-gh
   # proof that the shared close_mine owns all close behavior. Runs only when a
   # file in the close path changed; cheap enough (<1s) to never skip otherwise.
@@ -1043,6 +1054,17 @@ lane_fmt_and_guards() {
     bash scripts/check_concurrency_lints.sh
   run_guard "concurrency lint semantics harness (#1616)" scripts/test_concurrency_lints.sh \
     bash scripts/test_concurrency_lints.sh
+  # Local-action ordering (webfang#3187): the runner resolves a local action's
+  # own files BEFORE any step of the calling job runs, so a job whose first step
+  # is `uses: ./.github/actions/*` can never supply its own source. The guard
+  # also runs in the CI lane (that is where a `.github/workflows/**`-only change
+  # lands); this lane carries it because a `scripts/**`-only change classifies as
+  # code and never reaches the CI lane. The harness pins the verdicts and the
+  # fail-closed shapes, so it rides the same bank as the other guard harnesses.
+  run_guard "local action before checkout guard (#3187)" scripts/check_local_action_order.sh \
+    bash scripts/check_local_action_order.sh
+  run_guard "local action order semantics harness (#3187)" scripts/tests/test_local_action_order.sh \
+    bash scripts/tests/test_local_action_order.sh
   # Workflow-level concurrency hygiene (#2775/#2776): a `workflow_dispatch` whose
   # concurrency group has no per-run discriminator may not cancel on that event.
   # Deliberately does NOT demand uniqueness where `cancel-in-progress` is false:
