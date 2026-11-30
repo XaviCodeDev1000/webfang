@@ -32,6 +32,13 @@
 #      script NEVER creates a label — it only calls the additive "add labels
 #      to an issue" endpoint, which answers 422 for a label that does not
 #      exist.
+#   5. A PR opened from a FORK gets NOTHING and a log line saying why. A
+#      `pull_request` run from a fork holds a read-only token, so the write
+#      can only answer 403; the workflow's step is `continue-on-error: true`,
+#      which made that 403 silent (#3204). The fork is detected from REST
+#      (`head.repo.full_name` != `base.repo.full_name`) — the same surface
+#      the write goes to — and an identity that cannot be read is NOT treated
+#      as a fork: the run continues and the write fails loudly instead.
 #
 # WHEN IT RUNS
 #   The job reacts to exactly two events: `opened` and `edited`. A bot that
@@ -213,6 +220,35 @@ main() {
   if ! pr_json="$(gh pr view "$PR_NUMBER" --repo "$REPO" --json title,labels)"; then
     echo "::error::No se pudo leer el PR #$PR_NUMBER en $REPO." >&2
     exit 1
+  fi
+
+  # FORK GUARD (#3204). A `pull_request` run opened from a fork gets a
+  # READ-ONLY token, so the additive POST below can only answer 403 — and the
+  # workflow's step is `continue-on-error: true`, which turned that 403 into a
+  # silent no-op with nothing in the log. Detect the fork and SKIP the write
+  # with a line that says why.
+  #
+  # WHICH SURFACE, AND WHY. The identity comes from REST
+  # (`repos/{owner}/{repo}/pulls/{n}`): `head.repo.full_name` against
+  # `base.repo.full_name`. REST is the surface the write itself goes to
+  # (`repos/{owner}/{repo}/issues/{n}/labels`), so the decision and the write
+  # read one source. NOT `gh pr view --json author`: the author answers a
+  # different question (whose account opened the PR) and the two surfaces
+  # disagree — that mismatch is exactly what broke #3204.
+  local identity="" head_repo="" base_repo=""
+  if identity="$(gh api "repos/$REPO/pulls/$PR_NUMBER" \
+      --jq '[.head.repo.full_name // "", .base.repo.full_name // ""] | @tsv' 2>/dev/null)"; then
+    IFS=$'\t' read -r head_repo base_repo <<<"$identity"
+  else
+    # Fail OPEN on the READ, never closed on the WRITE: "the identity call
+    # failed" is not "this is a fork". Skipping here would silently stop
+    # labelling every same-repository PR on the first hiccup; the write below
+    # still fails loudly if the token really is read-only.
+    echo "::notice::Could not resolve the head/base repository of PR #$PR_NUMBER: assuming a same-repository PR."
+  fi
+  if [[ -n "$head_repo" && -n "$base_repo" && "$head_repo" != "$base_repo" ]]; then
+    echo "::notice::PR #$PR_NUMBER comes from a fork (head $head_repo into base $base_repo): a pull_request run from a fork gets a READ-ONLY token, so no 'type:*' label is applied. A maintainer labels the PR by hand, or the labeler runs from a same-repository branch."
+    return 0
   fi
 
   title="$(printf '%s' "$pr_json" | jq -r '.title // ""')"

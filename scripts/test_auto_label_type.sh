@@ -64,7 +64,7 @@ ORACLE="$REPO_ROOT/scripts/test_auto_label_type_state.sh"
 # it BY CONSTRUCTION. The oracle is the verifier's file and its semantics may
 # not be changed here, so the mutation stays in this section — the suite
 # above still catches it — and the gap is reported instead of hidden.
-ORACLE_BLIND_SPOT="the oracle's scenarios cover the label set (S1-S9), not the unknown-prefix rule"
+ORACLE_BLIND_SPOT="the oracle's scenarios cover the label set (S1-S9), not the unknown-prefix rule — and its fake gh has no REST identity endpoint, so the fork guard's identity read fails open there"
 
 # The prefix the PR gate counts ("Require exactly one type:* label").
 TYPE_LABEL_PREFIX='type:'
@@ -150,6 +150,22 @@ if [[ "$sub" == "pr" && "$path" == "view" ]]; then
     exit 1
   fi
   cat "$state/pr.json"
+  exit 0
+fi
+
+# The identity endpoint: GET .../pulls/<n> — REST, because REST is the
+# surface the label write itself goes to (`repos/<owner>/<repo>/issues/<n>/labels`).
+# The head/base pair is served from `pull-identity.tsv` so every case starts
+# from a known repository relationship: same-repo by default, a foreign head
+# for the fork case.
+if [[ "$sub" == "api" && "$method" == "GET" && "$path" == */pulls/* ]]; then
+  # The mode is a value, not the presence of a file: every case writes it, so
+  # no case depends on a leftover marker from an earlier one.
+  if [[ "$(cat "$state/identity-mode" 2>/dev/null)" == "fail" ]]; then
+    echo "gh: simulated API failure (403 Resource not accessible)" >&2
+    exit 1
+  fi
+  cat "$state/pull-identity.tsv"
   exit 0
 fi
 
@@ -274,12 +290,18 @@ type_labels_left() {
 # Runs the script against the fake gh with the given PR (the title and the
 # label names it carries) and records what the script did: the exit code, the
 # labels it added, the labels it removed and the FINAL state of the PR.
+#
+# `FORK_HEAD` decides the repository relationship the REST identity serves:
+# empty (the default) means the head lives in this repository, a value means
+# the head lives in that other repository, i.e. the PR comes from a fork.
 run_script() {
   local script="$1" title="$2"
   shift 2
   local labels_json label
   labels_json="$(jq -nc --args '$ARGS.positional | map({name: .})' "$@")"
   jq -n --arg t "$title" --argjson l "$labels_json" '{title: $t, labels: $l}' >"$STATE/pr.json"
+  printf '%s\t%s\n' "${FORK_HEAD:-owner/repo}" "owner/repo" >"$STATE/pull-identity.tsv"
+  printf '%s\n' "${IDENTITY_MODE:-ok}" >"$STATE/identity-mode"
   : >"$STATE/labels"
   for label in "$@"; do
     printf '%s\n' "$label" >>"$STATE/labels"
@@ -445,6 +467,34 @@ run_suite() {
   run_script "$script" "un titulo sin ningun prefijo"
   check "no prefix at all: no label is applied" "" "$ADDED"
   check "no prefix at all: no write call at all" "0" "$CALLS"
+
+  echo "-- a FORK PR: the pull_request token is READ-ONLY, so nothing is written --"
+  # The failure this pins: `pull_request` gives a fork PR a read-only token, so
+  # the additive POST can only answer 403 — and the workflow's step is
+  # `continue-on-error: true`, which turned that 403 into a silent no-op with
+  # nothing in the log. The skip must be a LOG LINE that says why, and there
+  # must be no write call at all.
+  FORK_HEAD="forkowner/webfang"
+  run_script "$script" "feat(cli): un PR abierto desde un fork"
+  FORK_HEAD=""
+  check "fork: no label is applied" "" "$ADDED"
+  check "fork: no write call at all" "0" "$CALLS"
+  check "fork: the label set is untouched" "" "$FINAL_TYPE"
+  check "fork: exits 0 (the validation stays red until a human labels it)" "0" "$RUN_RC"
+  check "fork: the log names the fork head repository" "yes" \
+    "$(text_contains "$RUN_OUT" "forkowner/webfang" && echo yes || echo no)"
+  check "fork: the log names the read-only token" "yes" \
+    "$(text_contains "$RUN_OUT" "READ-ONLY" && echo yes || echo no)"
+
+  # The negation: an identity that cannot be READ must not become a silent
+  # skip. The write still happens (and still fails loudly if the token really
+  # is read-only), because "the identity call failed" is not "this is a fork".
+  IDENTITY_MODE="fail"
+  run_script "$script" "feat(cli): identidad ilegible"
+  IDENTITY_MODE=""
+  check "fork: an unreadable identity is NOT a silent skip" "1" "$CALLS"
+  check "fork: an unreadable identity still applies the label" "type:feature" "$ADDED"
+  check "fork: an unreadable identity exits 0" "0" "$RUN_RC"
 
   echo "-- REPLACE: a stale type label gives way to the derived one --"
   run_script "$script" "feat(cli): el titulo cambio de tipo" "type:bug"
