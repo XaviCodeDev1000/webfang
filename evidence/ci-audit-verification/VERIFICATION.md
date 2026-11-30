@@ -8,13 +8,6 @@ bytes for every file reviewed here).
 The audit's own numbers are reproduced where they hold and corrected where they do not. Nothing
 below is taken from the audit's prose: every claim was re-derived from the code.
 
-> **Snapshot notice.** Every line number in this document is a `3ab24a31` line number. Three
-> remediation PRs have moved the files since (`.github/workflows/ci.yml` above all, with #3187
-> folding `toolchain` into `change-scope`, #3191 deleting the `release` job and #3200 rewriting the
-> `mutants` job conditions). Re-resolve every anchor in the current tree before citing one; when a
-> citation has to be stable, cite the symbol or the job name and the `origin/main` SHA, never the
-> line.
-
 ### Method
 
 1. **Parent (inline):** the flagship mechanisms read line by line — provenance lineage (L1.3),
