@@ -505,5 +505,14 @@ expect_fail "note-named script only wired on a commented-out line"
 
 unset CI_GATE_STRUCTURE_YML CI_PLAN CI_FAST_GATE_COVERAGE CI_FAST_GATE
 
+# `bad()` sets `fail=1`. This tail used to print "All ... passed" and `exit 0`
+# regardless, so a red assertion or a red self-test was MASKED: every consumer
+# (repo-guards, the local fast gate, pre-commit) read it as green. Demonstrated
+# on `origin/main` by forcing one `bad()`: 27 assertions, "All ... passed", rc 0.
+if [ "$fail" -ne 0 ]; then
+  echo "FAILED: at least one check or self-test went red; see the FAIL lines above." >&2
+  exit 1
+fi
+
 echo "All ci_gate_structure checks passed ($PASSED assertions, 10 self-tests)."
 exit 0
