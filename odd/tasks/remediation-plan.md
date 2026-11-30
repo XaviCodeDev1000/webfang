@@ -302,3 +302,13 @@ Not effort. Two things:
 2. **Nine slices have no code**, and three of those (`T15`, `T16`, `T18`) have no issue at all. They cannot finish without an owner decision on scope.
 
 The count is therefore: **18 merged, 4 in flight, 9 to start.**
+
+**L27** — Worktree bootstrap is delegated to the `opencode` agent, by owner instruction (2026-11-30). Every new worktree needs its per-tree environment declaration plus the copied env file, and the agent safety policy forbids the implementation lanes — and the coordinator — from reading or writing that declaration. The recipe, proven on `fix-3183-charset-label` in about two minutes:
+
+- Start or reuse an `opencode` pane, name it `bootstrap` so the status vigil can see it, and give it one flat instruction.
+- Template: copy the declaration of an already-bootstrapped sibling worktree, then **substitute the tree identity with the destination directory's literal name** — both the tree variable and the target-dir path. Never derive it from `main`: a `sed` over main's file silently points at main's target, the identity gate then denies every commit in that tree, and the symptom appears far from the cause.
+- State every time: exactly five lines, only `$HOME` stays literal, and the target-dir must end in `/<tree-directory>`. Then `direnv allow` inside that worktree, and copy main's env file to its root.
+- Ask for three things only in the report: the file exists, the resulting target-dir line, and the `direnv allow` exit. Never ask it to print the contents of either file.
+- The lane then polls for the declaration's existence itself instead of waiting for a message: an existence check is not a read, so it does not violate the guard, and it removes a round trip per worktree.
+
+**L28** — Mission split by owner instruction (2026-11-30): the coordinator orchestrates implementation up to an open, green pull request; a separate agent owns the merge mission and the queue. The handoff record is `odd/tasks/merge-handoff.md`, and the merge agent runs in its own pane. The coordinator does not enqueue, does not track the queue and does not perform post-merge cleanup.
