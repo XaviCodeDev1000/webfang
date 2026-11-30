@@ -37,7 +37,11 @@ close_mine() {
   local numbers
 
   # The list read is a read too: a failure here is not "no issues".
-  if ! numbers="$(gh issue list --state open --search "${title} in:title" --json number --jq '.[].number')"; then
+  # `--limit 100`, never the CLI default of 30: this is the CLOSE path, so a
+  # tracker that falls out of the window stays OPEN after the run went green,
+  # which is the failure mode nobody watches for (the open path at least
+  # produces a duplicate issue someone notices).
+  if ! numbers="$(gh issue list --state open --limit 100 --search "${title} in:title" --json number --jq '.[].number')"; then
     echo "error: could not list the open issues matching '${title}'." >&2
     return 1
   fi

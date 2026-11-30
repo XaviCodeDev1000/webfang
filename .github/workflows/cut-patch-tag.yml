@@ -40,6 +40,25 @@ on:
         required: true
         type: string
 
+# Serialized per TAG, never cancelled. The key is the tag this run cuts
+# (`inputs.branch` + `inputs.version`), because that is the identity of the
+# release act: two dispatches for the SAME X.Y.Z would otherwise race on
+# `git push` and on the release dispatch that follows it.
+#
+# cancel-in-progress: false is not a default here, it is the point: a run
+# killed between the tag push and the `gh workflow run` hand-off leaves a
+# published tag with no release — exactly the stranded v2.1.1 shape (#1478).
+# Queueing costs one waiting dispatch; cancelling costs a manual recovery on
+# a support line.
+#
+# This workflow is dispatchable, so the group would be constant without the
+# tag key and rule W1 of scripts/check_workflow_concurrency_hygiene.sh would
+# apply (github.head_ref is empty on workflow_dispatch); the tag key gives
+# each cut its own group, and cancellation stays off for every event.
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.branch }}-v${{ inputs.version }}
+  cancel-in-progress: false
+
 jobs:
   # Job 1 of 2 — the ONLY holder of `contents: write` in this file.
   tag:
