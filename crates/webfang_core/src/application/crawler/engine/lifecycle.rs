@@ -179,6 +179,7 @@ impl Engine {
             pages_crawled: Arc::clone(&self.pages_crawled),
             error_count: Arc::clone(&self.error_count),
             error_breakdown: Arc::clone(&self.error_breakdown),
+            robots_unreachable: Arc::clone(&self.robots_unreachable),
             collector: self.collector.clone(),
             cookie_bridge: Arc::clone(&self.cookie_bridge),
             banned_domains: Arc::clone(&self.banned_domains),
