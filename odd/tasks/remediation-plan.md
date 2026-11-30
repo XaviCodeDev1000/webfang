@@ -312,3 +312,12 @@ The count is therefore: **18 merged, 4 in flight, 9 to start.**
 - The lane then polls for the declaration's existence itself instead of waiting for a message: an existence check is not a read, so it does not violate the guard, and it removes a round trip per worktree.
 
 **L28** — Mission split by owner instruction (2026-11-30): the coordinator orchestrates implementation up to an open, green pull request; a separate agent owns the merge mission and the queue. The handoff record is `odd/tasks/merge-handoff.md`, and the merge agent runs in its own pane. The coordinator does not enqueue, does not track the queue and does not perform post-merge cleanup.
+
+**L29** — Scope rule, owner instruction (2026-11-30): anything that is not in the plan and is not related to the plan is declared OUT of the plan; anything related to implementing the plan is declared INSIDE it. Applied:
+
+- **INSIDE, already merged (18):** `T0`, `T1A`, `T2a-1`, `T2a-2`, `T2b`, `T3`, `T3B`, `T4`, `T4B`, `T6`, `T7A`, `T7B`, `T8`, `T11`, `T14`, `T20a`, `T20b`, `T20c`.
+- **INSIDE, in flight (4 slices / 5 PRs):** `T1B` #3180, `T10` #3186 + #3189, `T13` #3188 and its record #3178.
+- **INSIDE, issue approved, no code (7):** `T5` #3185, `T9` #3184, `T12` #3138, `T17a` #3129, `T17b` #3173, `T19` #3183, docs #3181.
+- **INSIDE, no issue yet (2):** `T15` and `T16`. The plan's own lines say "issue stub required", so they are inside the plan and the missing artefact is the issue, not a scope decision. An inventory is running to write both with a testable acceptance criterion.
+- **OUT:** every other open issue in the repository — the CI refactor #3187 that landed unasked, the mbrustdoc/mbx toolchain items, the file-size programme #2584, the staleness sweep #1817, and the rest of the backlog. None of them block this plan.
+- **INSIDE as recorded debt, not as slices:** the two process defects the plan's own execution exposed — the per-tree environment declaration that the agent safety policy forbids agents to write (solved procedurally, L27), and the merge-runner defects (empty API response read as an answer, silent watcher, verify-before-last-change). They block delivery, so they belong inside the plan; they are recorded in `odd/tasks/merge-handoff.md` rather than opened as slices, because each is already paid for.
