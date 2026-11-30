@@ -19,12 +19,15 @@
 # Fail-closed contract (never green by default):
 #   - the PR number cannot be resolved (the workflow step exits before us) or
 #     the PR metadata cannot be read / is incomplete / carries zero commits;
-#   - the base branch's merge-queue method is not available in the tracked
-#     mirror (.github/merge-queue.json) or is an unknown method — the method
+#   - the base branch's merge-queue method cannot be read from the LIVE queue
+#     configuration, and is not available in the tracked mirror
+#     (.github/merge-queue.json) either, or is an unknown method — the method
 #     decides WHICH surface is kept, so guessing one would judge the wrong
-#     surface. The mirror exists because GITHUB_TOKEN cannot read the live
-#     queue configuration (GraphQL answers FORBIDDEN on
-#     Repository.mergeQueue.configuration for integrations, #2412);
+#     surface. The live read comes first (it is what the queue will apply); the
+#     mirror is the fallback because GITHUB_TOKEN cannot read the live queue
+#     configuration (GraphQL answers FORBIDDEN on
+#     Repository.mergeQueue.configuration for integrations, #2412), and a
+#     disagreement between the two is reported rather than resolved silently;
 #   - the commit list cannot be read (REST, paginated).
 #
 # Commit pagination: `gh pr view --json commits` truncates the GraphQL
@@ -54,11 +57,13 @@ Usage:
   bash scripts/check_breaking_surface.sh --fixture <file> --strategy squash|merge
 
 The breaking-change invariant as a required CI check (#2328): the marker must
-live on the surface the merge strategy keeps. The strategy comes from the
-tracked mirror of the queue configuration (.github/merge-queue.json), never
-from a flag. Fail closed on unreadable/incomplete metadata, zero commits, or
-a method absent/unknown in the mirror. See the header comment for the full
-contract.
+live on the surface the merge strategy keeps. The strategy comes from the LIVE
+merge queue configuration for the base branch, falling back to the tracked
+mirror (.github/merge-queue.json) where that read is unavailable — never from
+a flag. Fail closed on unreadable/incomplete metadata, zero commits, or a
+method absent/unknown in both. A mirror that disagrees with the live queue is
+reported, because that divergence is how a check ends up judging a surface the
+queue will not keep. See the header comment for the full contract.
 EOF
 }
 
@@ -204,20 +209,30 @@ meta="$(gh pr view "$PR_NUMBER" --repo "$REPO" --json title,headRefOid,baseRefNa
 base="$(printf '%s' "$meta" | jq -r '.baseRefName // ""')"
 [[ -n "$base" ]] || die "El PR #${PR_NUMBER} no reporta baseRefName."
 
-# --- queue merge method (tracked mirror) -------------------------------------
-# GITHUB_TOKEN cannot read the live queue configuration: GraphQL answers
-# FORBIDDEN ("Resource not accessible by integration") on
-# Repository.mergeQueue.configuration for integrations (#2412). The method is
-# therefore mirrored in .github/merge-queue.json — tracked, auditable — and
-# scripts/merge-when-green.sh cross-checks the mirror against the LIVE
-# configuration at the merge boundary; a divergence refuses the merge there.
+# --- queue merge method: LIVE configuration first, tracked mirror as fallback --
+# A mirror is a copy, and a copy rots: judging the breaking surface on the mirror
+# means judging a surface the queue may no longer keep (T20c #3125, (c)). The
+# live read is the same GraphQL call scripts/merge-when-green.sh makes at the
+# merge boundary. It is unavailable to GITHUB_TOKEN as an integration (#2412)
+# and offline, so the mirror stays the fallback — and a divergence between them
+# is printed, because silencing it is what would make the fallback a lie.
 mirror_file="${BREAKING_SURFACE_QUEUE_FILE:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../.github/merge-queue.json}"
-queue_method="$(breaking_queue_method_from_mirror "$mirror_file" "$base")"
+queue_method_live="$(breaking_queue_method_live "$REPO" "$base")"
+queue_method_mirror="$(breaking_queue_method_from_mirror "$mirror_file" "$base")"
+if [[ -n "$queue_method_live" ]]; then
+  queue_method="$queue_method_live"
+  if [[ -n "$queue_method_mirror" && "$queue_method_mirror" != "$queue_method_live" ]]; then
+    echo "warning: the tracked mirror '${mirror_file}' records '${queue_method_mirror}' for '${base}' but the live queue applies '${queue_method_live}'; deciding on the live configuration (refresh the mirror)." >&2
+  fi
+else
+  queue_method="$queue_method_mirror"
+  echo "note: the live queue configuration for '${base}' is unreadable (gh/API unavailable or FORBIDDEN); falling back to the tracked mirror '${mirror_file}'." >&2
+fi
 case "$queue_method" in
   SQUASH) strategy="squash" ;;
   MERGE|REBASE) strategy="merge" ;;
   *)
-    die "El metodo de merge de la cola de '${base}' no esta disponible en el espejo '${mirror_file}' (archivo ilegible, entrada ausente para la base, o metodo desconocido: '${queue_method:-}'). Sin metodo conocido no se puede juzgar la superficie (fail closed)."
+    die "El metodo de merge de la cola de '${base}' no esta disponible (configuracion viva ilegible y espejo '${mirror_file}' sin entrada valida, o metodo desconocido: '${queue_method:-}'). Sin metodo conocido no se puede juzgar la superficie (fail closed)."
     ;;
 esac
 

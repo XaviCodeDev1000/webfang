@@ -178,9 +178,14 @@ if [[ -f "$ALLOWLIST" ]]; then
     trimmed=$(echo "$line" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
     [[ -z "$trimmed" ]] && continue
     [[ "$trimmed" == \#* ]] && continue
-    # Each entry must have ADR reason (must contain "ADR" or "adr" or "#")
-    if ! echo "$trimmed" | grep -q -i "ADR"; then
-      echo "::error::allowlist entry must contain ADR reason: $line (see ADR-0010)"
+    # Each entry must justify itself with a STRUCTURED reason: an `ADR-NNNN`
+    # reference, or an anchor into `docs/adr/README.md` — the routing table that
+    # keeps the reasons now that the numbered records are retired (#3143).
+    # A match on the bare word is not a reason: the previous `grep -i ADR`
+    # accepted any word containing "adr" ("quadrant"), so an unexplained entry
+    # slipped through (#3147).
+    if ! echo "$trimmed" | grep -q -E 'ADR-[0-9]{4}|docs/adr/README\.md'; then
+      echo "::error::allowlist entry must cite its reason: an ADR-NNNN reference or an anchor into docs/adr/README.md — got: $line"
       exit 1
     fi
     # Pattern is the first whitespace-separated token of the entry.

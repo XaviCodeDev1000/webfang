@@ -1,0 +1,79 @@
+name: setup-rust-env
+description: >
+  The Rust toolchain + build cache + cargo-tool prologue in one place.
+  Three of the four prologue steps every Rust job repeats used to carry their
+  own pins, drifted six ways across 18 workflow files (#3149, S1/S3); this
+  composite owns them, so a pin bump is one edit and Dependabot moves it in
+  one PR.
+
+  The checkout is NOT one of those steps, and cannot be: the runner resolves a
+  local action's own files BEFORE any step runs, so a composite that begins
+  with `actions/checkout` fails with "Can't find 'action.yml' … Did you forget
+  to run actions/checkout before running your local action?" — the workspace is
+  still empty. Callers keep `actions/checkout` as their first step.
+
+  Also deliberately not carried yet: the Linux GTK/OpenSSL/NASM block and
+  `targets:`. No current caller passes either, and an input nothing exercises
+  is a code path nothing tests. They land with the first job that needs them.
+
+inputs:
+  toolchain:
+    description: >
+      Toolchain to install, e.g. `stable` or `1.100.0`. Required on purpose:
+      when the channel comes from the action ref instead, the SHA silently
+      decides it — `.github/workflows/fuzz.yml` and `sanitizers.yml` rely on
+      that and cannot be collapsed until they say `nightly` out loud (#3149).
+    required: true
+  components:
+    description: Comma-separated rustup components, e.g. `llvm-tools-preview`.
+    required: false
+    default: ""
+  tools:
+    description: >
+      Comma-separated `name@version` list for taiki-e/install-action, e.g.
+      `cargo-llvm-cov@0.9.1,nextest@0.9.131`.
+    required: false
+    default: ""
+  cache:
+    description: >
+      Install Swatinem/rust-cache. OFF by default: the Actions cache pool has a
+      10 GB budget (#1171) and several jobs compile cold on purpose.
+    required: false
+    default: "false"
+  cache-save-if:
+    description: >
+      Expression controlling when the cache is saved. Pass `false` for a
+      nightly-only lane so it never evicts the PR/main pool.
+    required: false
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    # Two steps instead of one: a composite cannot omit `with:` conditionally,
+    # and an empty `components:` makes rustup try to install a component by that
+    # empty name.
+    - name: Install Rust toolchain ${{ inputs.toolchain }}
+      if: inputs.components == ''
+      uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
+      with:
+        toolchain: ${{ inputs.toolchain }}
+
+    - name: Install Rust toolchain ${{ inputs.toolchain }} with components
+      if: inputs.components != ''
+      uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
+      with:
+        toolchain: ${{ inputs.toolchain }}
+        components: ${{ inputs.components }}
+
+    - name: Cache Rust build artefacts
+      if: inputs.cache == 'true'
+      uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c
+      with:
+        save-if: ${{ inputs.cache-save-if }}
+
+    - name: Install cargo tools
+      if: inputs.tools != ''
+      uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
+      with:
+        tool: ${{ inputs.tools }}
