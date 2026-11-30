@@ -1,4 +1,8 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
+// T1B (#3148): the harness this matrix drives compiles only behind the
+// `crash-injection` feature, so the matrix compiles with it. The feature-off
+// contract lives in `crash_injection_inertness_test.rs`.
+#![cfg(feature = "crash-injection")]
 
 //! SIGKILL crash matrix harness (design D6, PR5a).
 //!
@@ -16,7 +20,7 @@
 //!    succeeds; committed records carry hash + location, no last_error);
 //!    (d) the resume rerun exits successfully.
 //!
-//! Run with: `cargo nextest run --test crash_matrix_test`
+//! Run with: `cargo nextest run --test crash_matrix_test --features crash-injection`
 
 #[path = "common/mod.rs"]
 mod common;
@@ -792,4 +796,61 @@ async fn sitemap_partition_stalls_discovery_then_recovery_resumes_with_zero_loss
 
     assert_store_records_complete(state_dir.path());
     assert_jsonl_exactly_once(&t);
+}
+
+/// T1B (#3148): an unparseable `WEBFANG_CRASH_AT` spec is ANNOUNCED, not
+/// discarded silently. The run completes normally (nothing armed, no
+/// self-kill) and the structured warning names the variable and the rejected
+/// spec. This pins the A0 execution finding's silent-discard behaviour
+/// (garbage specs used to complete with zero output about the discard).
+#[tokio::test]
+async fn unparseable_spec_warns_and_arms_nothing() {
+    let t = BehavioralTest::new().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            "<html><body><article><h1>Inert</h1><p>Substantive content long enough to \
+             clear the fifty character minimum content guard comfortably.</p></article>\
+             </body></html>",
+        ))
+        .mount(&t.server)
+        .await;
+    let run = std_cmd()
+        .env(
+            webfang_core::cli::crash_points::ENV_VAR,
+            // A spec that parse_spec REJECTS: a colon introduces an
+            // occurrence, and `notanumber` is not one. `garbage-no-colon`
+            // would be a VALID point name (one that simply never fires) —
+            // that variant of the A0 finding was a missing point, not a
+            // silent discard.
+            "not-a-point:notanumber",
+        )
+        .args([
+            "--url",
+            t.server.uri().as_str(),
+            "--single-page",
+            "--ignore-robots",
+            "--output",
+        ])
+        .arg(t.out.path())
+        .args(["--quiet"])
+        .output()
+        .expect("spawn garbage-spec run");
+    let stderr = String::from_utf8_lossy(&run.stderr).into_owned();
+    assert!(
+        run.status.success(),
+        "nothing was armed, so the run must complete normally, got {run:?}; stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("not a parseable crash-point spec"),
+        "the harness must announce the rejected spec instead of discarding it \
+         silently; stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("WEBFANG_CRASH_AT") && stderr.contains("not-a-point:notanumber"),
+        "the warning must name the variable and the rejected spec; stderr: {stderr}"
+    );
+    assert!(
+        !stderr.contains("killing self"),
+        "a garbage spec must not arm anything, so no kill may happen; stderr: {stderr}"
+    );
 }

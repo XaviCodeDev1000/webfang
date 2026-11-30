@@ -37,6 +37,13 @@ mcp = []
 persistence = ["webfang_core/persistence"]
 console = ["webfang_core/console"]
 dev-tracing = ["webfang_core/dev-tracing"]
+# T1B (#3148): capability-backed forward — the CLI harness
+# (`crates/webfang_core/tests/common/cli_harness.rs`) derives the child's
+# feature set from the test's own active features and forwards this one into
+# the binary build, exactly like `chromium` and `persistence` above. The
+# crash matrix runs with the mechanism; the inertness contract proves a
+# feature-off build ships none of it.
+crash-injection = ["webfang_core/crash-injection"]
 
 [[bin]]
 name = "webfang"

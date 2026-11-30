@@ -852,8 +852,8 @@ application/http_client/scoped.rs	21	use	crate::domain::http_error::HttpResult
 application/http_client/scoped.rs	22	use	crate::domain::http_port::HttpClientPort
 application/http_client/scoped.rs	22	use	crate::domain::http_port::HttpResponse
 application/http_client/scoped.rs	23	use	crate::domain::JarScope
-application/http_client/session_jars.rs	39	use	crate::domain::clock::Clock
-application/http_client/session_jars.rs	39	use	crate::domain::clock::SystemClock
+application/http_client/session_jars.rs	56	use	crate::domain::clock::Clock
+application/http_client/session_jars.rs	56	use	crate::domain::clock::SystemClock
 application/llm_extraction.rs	7	use	crate::application::scraper_service::enforce_robots_policy
 application/llm_extraction.rs	8	use	crate::domain::crawler_port::RobotsPort
 application/llm_extraction.rs	9	use	crate::domain::credentials::ApiKey
@@ -1219,7 +1219,7 @@ cli/commands/connect.rs	137	inline	crate::domain::ssrf_guard::redirect_literal_b
 cli/commands/connect.rs	286	inline	crate::cli::config::ConfigDefaults
 cli/commands/connect/fixtures.rs	41	inline	crate::domain::providers::test_provider_config
 cli/commands/connect/tests_flow.rs	122	inline	crate::cli::config::ConfigDefaults::load_explicit
-cli/commands/connect/tests_flow.rs	201	inline	crate::cli::error::EXIT_SSRF_BLOCKED
+cli/commands/connect/tests_flow.rs	240	inline	crate::cli::error::EXIT_SSRF_BLOCKED
 cli/commands/connect/tests_merge.rs	12	inline	crate::cli::config::ConfigDefaults::load_explicit
 cli/commands/connect/tests_merge.rs	38	inline	crate::cli::config::ConfigDefaults::load_explicit
 cli/commands/connect/tests_merge.rs	57	inline	crate::cli::config::ConfigDefaults::load_explicit
@@ -1418,11 +1418,12 @@ cli/orchestrator/mod.rs	18	use	crate::domain::semantic_cleaner::SemanticCleaner
 cli/orchestrator/mod.rs	60	inline	crate::application::container::VaultAiPorts
 cli/orchestrator/mod.rs	61	inline	crate::domain::llm_port::LlmPort
 cli/orchestrator/mod.rs	70	inline	crate::cli::ssrf_hatch_notice::emit_entry_hatch_notice
-cli/orchestrator/mod.rs	113	inline	crate::cli::preflight::check_export_format_vector
-cli/orchestrator/mod.rs	121	inline	crate::cli::shutdown::ShutdownGuard::install
-cli/orchestrator/mod.rs	172	inline	crate::cli::error::ingestion_exit_for
-cli/orchestrator/mod.rs	200	inline	crate::cli::retention::apply_retention
-cli/orchestrator/mod.rs	208	inline	crate::cli::error::cancelled_exit
+cli/orchestrator/mod.rs	73	inline	crate::cli::crash_points::emit_crash_spec_notice
+cli/orchestrator/mod.rs	116	inline	crate::cli::preflight::check_export_format_vector
+cli/orchestrator/mod.rs	124	inline	crate::cli::shutdown::ShutdownGuard::install
+cli/orchestrator/mod.rs	175	inline	crate::cli::error::ingestion_exit_for
+cli/orchestrator/mod.rs	203	inline	crate::cli::retention::apply_retention
+cli/orchestrator/mod.rs	211	inline	crate::cli::error::cancelled_exit
 cli/orchestrator/persistence.rs	6	use	crate::application::crawl_options::CrawlOptions
 cli/orchestrator/persistence.rs	7	use	crate::domain::persistence::PersistenceMode
 cli/orchestrator/persistence.rs	69	inline	crate::cli::scrape_flow::resolve_default_state_dir

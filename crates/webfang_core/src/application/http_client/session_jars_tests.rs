@@ -202,8 +202,12 @@ fn the_size_cap_keeps_the_newest_cookies() {
     store.trim("session-a");
 
     assert_eq!(store.cookie_count("session-a"), Some(2));
+    // Read the jar the store hands out NOW, never the `Arc` captured before the
+    // trim: a rebuild publishes a replacement jar, so only the store's current
+    // one is what a request of this session would actually get.
+    let kept = store.jar_for("session-a", None, HOST);
     assert_eq!(
-        offered(&jar),
+        offered(&kept),
         vec!["b".to_owned(), "c".to_owned()],
         "the cookie the site set last survives the trim"
     );
@@ -220,8 +224,9 @@ fn the_byte_cap_drops_the_oldest_cookies_until_it_holds() {
 
     store.trim("session-a");
 
+    let kept = store.jar_for("session-a", None, HOST);
     assert_eq!(
-        offered(&jar),
+        offered(&kept),
         vec!["ok".to_owned()],
         "the oversized oldest cookie is dropped, the small newest one stays"
     );
@@ -238,10 +243,55 @@ fn a_single_cookie_over_the_byte_cap_empties_the_jar_instead_of_keeping_it() {
 
     store.trim("session-a");
 
+    let kept = store.jar_for("session-a", None, HOST);
     assert_eq!(
-        offered(&jar),
+        offered(&kept),
         Vec::<String>::new(),
         "no cookie may survive above the cap: the bound is a hard one"
+    );
+}
+
+#[test]
+fn a_rebuilt_jar_is_published_already_populated_and_never_emptied_in_place() {
+    // Pins the L4 close of #3132: `trim` must never clear the live jar.
+    // `wreq::cookie::Jar` locks per operation, so `clear()` followed by `add()`
+    // are two separate critical sections, and a request that already holds the
+    // shared `Arc<Jar>` could read it EMPTY in between -- going out with no
+    // session cookies at all. A rebuild therefore publishes a NEW jar that
+    // already holds the survivors, and leaves the jar the session was using
+    // whole; a holder of the old `Arc` only loses the shared jar, never a
+    // populated one.
+    let store = SessionJarStore::with_limits(SessionJarLimits {
+        max_cookies_per_jar: 1,
+        ..SessionJarLimits::default()
+    });
+    let live = store.jar_for("session-a", None, HOST);
+    // A host the store never saw, which is what a redirect hop looks like: its
+    // cookie cannot be named, and that is the only way into the rebuild.
+    live.add("stray=1", "https://unrecorded.test/");
+    add(&live, &[("kept", "1")]);
+
+    store.trim("session-a");
+
+    let published = store.jar_for("session-a", None, HOST);
+    assert!(
+        !Arc::ptr_eq(&live, &published),
+        "the rebuild must publish a new jar, not refill the live one in place"
+    );
+    assert_eq!(
+        offered(&published),
+        vec!["kept".to_owned()],
+        "the jar the store now hands out is already populated with exactly the survivors"
+    );
+    assert_eq!(
+        store.cookie_count("session-a"),
+        Some(1),
+        "the store tracks the rebuilt jar, not the one it replaced"
+    );
+    assert_eq!(
+        live.len(),
+        2,
+        "the jar a request took before the trim is never emptied: neither cookie was cleared"
     );
 }
 
