@@ -8,6 +8,14 @@ on:
   # causes mergeStateStatus=UNSTABLE while required checks are green (GitHub
   # evaluates ALL checks, not just required).
 
+# Queue, never cancel: this is the EVIDENCE run of the whole repo — a killed
+# night leaves no record of which probes are non-hermetic, and the report is
+# the only output. Dispatchable too, so cancellation must stay off for
+# `workflow_dispatch` (scripts/check_workflow_concurrency_hygiene.sh, rule W1).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: false
+
 jobs:
   poisoned-env:
 

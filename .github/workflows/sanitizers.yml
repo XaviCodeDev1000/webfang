@@ -7,6 +7,15 @@ on:
 permissions:
   contents: read
 
+# Queue, never cancel. This is an EVIDENCE run: a cancelled sanitizer lane
+# leaves no verdict, which is worse than a late one. It is also dispatchable,
+# so `cancel-in-progress` must stay false for `workflow_dispatch`
+# (scripts/check_workflow_concurrency_hygiene.sh, rule W1: `github.head_ref`
+# is empty there, so every manual run shares one group).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: false
+
 jobs:
   miri:
 

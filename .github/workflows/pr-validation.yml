@@ -5,6 +5,19 @@ on:
     types: [opened, edited, reopened, synchronize, labeled, unlabeled]
   merge_group:
 
+concurrency:
+  # Cancel, and that is the change this workflow's absence of the key was
+  # hiding: a PR edited twice (retitle, label, push) used to keep BOTH runs
+  # to completion, and the older one can only report a verdict about a head
+  # that no longer exists. Every job here re-reports on the new run — the
+  # labeler rewrites the same label set idempotently, and the two required
+  # checks (`Validate PR metadata`, `breaking-surface`) run against the PR's
+  # current head — so there is nothing an older run can still contribute.
+  # No `workflow_dispatch` trigger here, so rule W1 of
+  # scripts/check_workflow_concurrency_hygiene.sh does not apply.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   pull-requests: read
   issues: read
