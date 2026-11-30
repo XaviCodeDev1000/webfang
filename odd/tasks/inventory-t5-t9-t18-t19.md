@@ -86,3 +86,26 @@ plan line and the code, which this record says explicitly.
 Ranked by cost: T19 slice, T5 slice (visibility half), T9 fold into T1B, T18
 fold into T17 or OUT. None of the four has a linked issue, so none can open a
 PR until the owner decides and an issue carries `status:approved`.
+
+## Owner decisions (2026-11-30)
+
+| Task | Decision | Issue |
+|---|---|---|
+| T19 | SLICE — fix the charset label parse | #3183 |
+| T5 | SLICE — **full**: visibility *and* policy | #3185 |
+| T9 | SLICE — own re-verification, not a fold into T1B | #3184 |
+| T18 | FOLD into T17 (#3129 / PR #3168) | — |
+
+Two of these override the inventory's recommendation, and the record says so
+because the consequence is not cosmetic:
+
+- **T5 full** carries the identity change, so it inherits T4B's recorded
+  condition. #3185 S4 forces the implementer to choose and justify a migration
+  or revalidation story before coding; a silent re-drive of pages on resume is
+  the failure this slice must not produce. The default stays `drop`,
+  bit-for-bit, and the `!` is earned only if the diff cannot keep it.
+- **T9 as its own slice** means the deliverable is a verification record plus
+  the batch-vs-append-only go/no-go, with a code change only where the
+  verification finds a gap. Recorded explicitly in #3184 that a PR of tests
+  over already-green behaviour would be the decoration this plan exists to
+  remove.
