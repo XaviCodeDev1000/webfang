@@ -76,3 +76,22 @@ The channel is provable from the commit's own content: `git diff 6bed0761 d10310
 `gh api "repos/dtolnay/rust-toolchain/contents/action.yml?ref=<sha>" --jq .content | base64 -d | grep -A1 '^  toolchain:'`.
 Consequence: T2's conversions of `6bed0761` are safe on `default: stable`, and T3's "do not unify `be39649a…`"
 note rests on `default: nightly`, not on any branch head.
+
+L8 (evidence — a composite action cannot own the checkout). The first push of PR #3187 went red in 4s on
+`Repo guards`, 6s on `Sandbox smoke (macOS / Seatbelt)` and 3s on `Windows sandbox build checks`, all with the
+same error (run 46412420176, job 141826444405):
+
+    ##[error]Can't find 'action.yml', 'action.yaml' or 'Dockerfile' under
+    '/home/runner/work/webfang/webfang/.github/actions/setup-rust-env'.
+    Did you forget to run actions/checkout before running your local action?
+
+Cause: the runner resolves a local action's own files BEFORE executing any step, so a composite whose first step
+is `actions/checkout` can never provide its own source — the workspace is empty when the action is resolved.
+Fix: the composite dropped the checkout step and the `fetch-depth`/`persist-credentials` inputs; every caller
+keeps `actions/checkout` as its first step and the composite supplies toolchain + cache + tools. The PR body and
+the action's own description now say this, because it is the kind of thing that reads as obvious only after it
+fails once.
+
+Follow-up owed (PR 5, hygiene): a static guard that fails when a job uses `./.github/actions/*` before an
+`actions/checkout` step. CI caught this in 4 seconds, but only because three jobs adopted the composite in the
+same push; the next adopter in an untouched workflow would find out the same way.

@@ -1,15 +1,20 @@
 name: setup-rust-env
 description: >
-  The one checkout + Rust toolchain + build cache + cargo-tool prologue.
-  Every job that needs Rust used to repeat these four steps with its own
-  action SHAs; the audit found them drifted six ways across 18 workflow files
-  (#3149, S1/S3). Adopt this instead of copying the prologue again, so a pin
-  bump is one edit here and Dependabot moves it in a single PR.
+  The Rust toolchain + build cache + cargo-tool prologue in one place.
+  Three of the four prologue steps every Rust job repeats used to carry their
+  own pins, drifted six ways across 18 workflow files (#3149, S1/S3); this
+  composite owns them, so a pin bump is one edit and Dependabot moves it in
+  one PR.
 
-  Deliberately NOT carried yet: the Linux GTK/OpenSSL/NASM block and
-  `targets:`. No current adopter installs either, and an input nobody passes is
-  a code path nothing exercises. They land together with the first job that
-  needs them, with the pin already centralised here.
+  The checkout is NOT one of those steps, and cannot be: the runner resolves a
+  local action's own files BEFORE any step runs, so a composite that begins
+  with `actions/checkout` fails with "Can't find 'action.yml' … Did you forget
+  to run actions/checkout before running your local action?" — the workspace is
+  still empty. Callers keep `actions/checkout` as their first step.
+
+  Also deliberately not carried yet: the Linux GTK/OpenSSL/NASM block and
+  `targets:`. No current caller passes either, and an input nothing exercises
+  is a code path nothing tests. They land with the first job that needs them.
 
 inputs:
   toolchain:
@@ -41,29 +46,13 @@ inputs:
       nightly-only lane so it never evicts the PR/main pool.
     required: false
     default: "true"
-  fetch-depth:
-    description: >
-      Checkout depth. Pass `0` only for the jobs that need tags or full history
-      (`repo-guards` reads `git tag --list 'v*'`).
-    required: false
-    default: "1"
-  persist-credentials:
-    description: Keep the checkout token in the git config. Off by default.
-    required: false
-    default: "false"
 
 runs:
   using: composite
   steps:
-    - name: Checkout
-      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-      with:
-        fetch-depth: ${{ inputs.fetch-depth }}
-        persist-credentials: ${{ inputs.persist-credentials }}
-
-    # Two steps instead of one: an empty `components:` input cannot be passed
-    # conditionally from a composite, and an empty component name makes rustup
-    # try to install nothing by that name.
+    # Two steps instead of one: a composite cannot omit `with:` conditionally,
+    # and an empty `components:` makes rustup try to install a component by that
+    # empty name.
     - name: Install Rust toolchain ${{ inputs.toolchain }}
       if: inputs.components == ''
       uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87

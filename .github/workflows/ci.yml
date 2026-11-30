@@ -238,10 +238,17 @@ jobs:
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # The composite cannot own the checkout: the runner resolves a local
+      # action's files before any step runs, so a composite that starts with
+      # actions/checkout dies with "Can't find 'action.yml' … Did you forget to
+      # run actions/checkout before running your local action?".
       - uses: ./.github/actions/setup-rust-env
         with:
           toolchain: stable
-          fetch-depth: 0
       # The intra-crate lint tool (tools/intra-crate-lint) is a STANDALONE
       # cargo project — excluded from the workspace, so it never touches the
       # product's build graph — but it must be BUILT and TESTED here, or its
@@ -1429,6 +1436,9 @@ jobs:
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-rust-env
         with:
           toolchain: stable
@@ -2770,6 +2780,9 @@ jobs:
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
       # Official nextest coverage setup: llvm-cov needs the LLVM tools.
       # no rust-cache (#1171): non-gate job, compiles cold — cache pool budget, benches.yml:55-60 precedent
       # SC-11: both tools pinned; `tool:` accepts a comma-separated
