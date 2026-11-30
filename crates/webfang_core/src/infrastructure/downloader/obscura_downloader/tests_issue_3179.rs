@@ -11,6 +11,12 @@
 //! job points at the pinned binary. Without it the tests skip with a printed
 //! reason — never a silent pass, because a skip is not evidence.
 
+// The whole module is Unix-only: these tests spawn child processes and serve a
+// loopback fixture. Gating the module instead of each item keeps the imports
+// from compiling — and failing `-D warnings` as unused — on the Windows
+// cross-lint job, which is the only target where none of this is reachable.
+#![cfg(unix)]
+
 use std::io::Write;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -43,7 +49,6 @@ const REFUSED_TARGETS: [&str; 3] = [
     "http://[::1]/",                            // IPv6 loopback
 ];
 
-#[cfg(unix)]
 fn e2e_binary() -> Option<PathBuf> {
     match std::env::var_os("WEBFANG_OBSCURA_E2E_BIN") {
         Some(path) if !path.is_empty() => Some(PathBuf::from(path)),
@@ -55,7 +60,6 @@ fn e2e_binary() -> Option<PathBuf> {
 }
 
 /// One child run, reduced to what the assertions read.
-#[cfg(unix)]
 struct ChildRun {
     success: bool,
     stdout: String,
@@ -64,7 +68,6 @@ struct ChildRun {
 
 /// Run `obscura fetch --dump html <url>` with the declaration either set or
 /// explicitly absent, so the two runs differ in nothing else.
-#[cfg(unix)]
 async fn run_obscura(binary: &Path, url: &Url, declaration: Option<&str>) -> ChildRun {
     let mut command = tokio::process::Command::new(binary);
     command
@@ -93,12 +96,10 @@ async fn run_obscura(binary: &Path, url: &Url, declaration: Option<&str>) -> Chi
 /// Minimal loopback HTTP fixture. Lives in its own thread so it works under the
 /// current-thread test runtime; it serves until the deadline or three
 /// connections, then exits on its own.
-#[cfg(unix)]
 struct LoopbackFixture {
     port: u16,
 }
 
-#[cfg(unix)]
 impl LoopbackFixture {
     fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback fixture");
@@ -136,7 +137,6 @@ impl LoopbackFixture {
 
 /// Criterion 1: each private target is refused, and the refusal is visible in
 /// the exit code and the trace instead of in an HTTP status.
-#[cfg(unix)]
 #[cfg_attr(miri, ignore)]
 #[tokio::test]
 async fn issue_3179_private_targets_are_refused_by_range_not_by_status() {
@@ -199,7 +199,6 @@ async fn issue_3179_private_targets_are_refused_by_range_not_by_status() {
 /// Criterion 1, positive control: the same binary renders the same loopback URL
 /// once the relaxation is declared. The refusal above is therefore Obscura's
 /// policy decision, not a dead binary or a broken spawn.
-#[cfg(unix)]
 #[cfg_attr(miri, ignore)]
 #[tokio::test]
 async fn issue_3179_loopback_refusal_is_policy_not_a_broken_spawn() {
