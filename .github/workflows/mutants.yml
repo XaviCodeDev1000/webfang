@@ -492,23 +492,23 @@ jobs:
         run: |
           TOTAL=0
           FILES=$(ls mutants-results/ 2>/dev/null | wc -l)
-          echo "## Mutation Testing Report" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Survivor summary" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "| Shard | Survivors |" >> $GITHUB_STEP_SUMMARY
-          echo "|---|---|" >> $GITHUB_STEP_SUMMARY
+          echo "## Mutation Testing Report" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Survivor summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Shard | Survivors |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
           for f in mutants-results/*; do
             [ -f "$f" ] || continue
             SHARD=$(basename "$f" .txt)
             COUNT=$(grep -c "MISSED" "$f" || true)
             TOTAL=$((TOTAL + COUNT))
-            echo "| $SHARD | $COUNT |" >> $GITHUB_STEP_SUMMARY
+            echo "| $SHARD | $COUNT |" >> "$GITHUB_STEP_SUMMARY"
           done
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Total surviving mutants: $TOTAL**" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "Shard artifacts processed: $FILES" >> $GITHUB_STEP_SUMMARY
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "**Total surviving mutants: $TOTAL**" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Shard artifacts processed: $FILES" >> "$GITHUB_STEP_SUMMARY"
           echo "Total survivors: $TOTAL"
           if [ "$TOTAL" -gt 0 ]; then
             echo "::warning::$TOTAL surviving mutants across hot paths — review coverage"

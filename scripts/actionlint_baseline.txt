@@ -1,0 +1,70 @@
+# actionlint baseline — the accepted workflow-lint findings, one per line, with the reason it stays.
+#
+# WHAT THIS FILE IS
+#   A shrinking exception list for the actionlint half of
+#   scripts/check_shellcheck_baseline.sh, which runs `actionlint -no-color` over
+#   .github/workflows/*.yml. Same contract as scripts/shellcheck_baseline.txt: a new finding FAILS
+#   the gate, and an entry that no longer matches a finding FAILS as STALE, naming the line to
+#   delete. The list may only shrink.
+#
+# FORMAT
+#   <path>:<CODE>[:<part of the message>]        # <reason it stays>
+#
+#   - The `# reason` tail is MANDATORY, and is separated from the key by whitespace + `#`.
+#   - `<CODE>` is `SCxxxx` for a finding actionlint reports through shellcheck inside a `run:`
+#     block, and otherwise actionlint's own kind (`expression`, `syntax-check`, ...). actionlint
+#     prints the kind in square brackets at the end of each finding; the baseline never stores it
+#     for the shellcheck case, because the code is what a maintainer acts on.
+#   - The optional `<message>` part is a SUBSTRING of the finding's message. Omitting it makes the
+#     entry match any message for that file and code, which is a weaker exemption — prefer naming
+#     the message. Entries are consumed one-for-one per `<path>:<CODE>`, findings in report order,
+#     so the file IS a count of accepted defects per file and code.
+#   - No line numbers anywhere: they rot on every edit above them (AGENTS.md), and actionlint
+#     reports the `run:` key's position rather than the offending shell line anyway.
+#
+# WHAT QUALIFIES FOR AN ENTRY (the whole point of this comment)
+#   Only a finding that is NOT MECHANICAL, or that lives in a file the change that created this
+#   gate could not edit. "Not mechanical" means: the fix restructures the shell rather than
+#   changing how a value is expressed. A missing pair of quotes is mechanical and must be FIXED.
+#   That rule is why mutants.yml — a file inside this change's edit surface — carries only one
+#   SC2012 and two SC2129 entries while its eleven `>> $GITHUB_STEP_SUMMARY` sites were fixed
+#   instead of baselined.
+#
+# MEASURED (actionlint 1.7.12, shellcheck 0.11.0, no `-ignore` list)
+#   before the SC-09 work:  30 findings — fuzz.yml 4, mutants.yml 15, release.yml 3, sanitizers.yml 8
+#   after  the SC-09 work:  29 findings — mutants.yml 14 (one real SC2086 fixed by the change)
+#   after  quoting the redirects in mutants.yml: 18 findings — fuzz.yml 4, mutants.yml 3,
+#   release.yml 3, sanitizers.yml 8. All 18 are accepted below; all 18 are `[shellcheck]` findings,
+#   and actionlint reports no schema, expression, `needs` or deprecated-input finding at all.
+#
+# Every one of the 18 is outside what this change may edit (fuzz.yml, sanitizers.yml) or is a
+# restructure rather than a quote (the three SC2012 enumerations and the two group-redirect
+# suggestions in mutants.yml). The actionlint-native classes — a bad expression, a broken `needs`,
+# a step swallowed into a `run:` block — are NOT accepted here and can never appear in this file:
+# they fail the gate on the first occurrence.
+
+# ── fuzz.yml (4) — not in this change's edit surface ────────────────────────────────────────────
+.github/workflows/fuzz.yml:SC2010:Don't use ls | grep. Use a glob or a for loop with a condition to allow non-alphanumeric filenames # Counts the built fuzz binaries with `ls fuzz/target/*/release/fuzz_* | grep -v .d$ | wc -l`. The fix is a glob count, and this workflow is outside the change that created this gate.
+.github/workflows/fuzz.yml:SC2126:Consider using 'grep -c' instead of 'grep|wc -l'              # Same line as the entry above: `grep -v .d$ | wc -l` is `grep -cv`. Same file, same reason — outside this change's edit surface.
+.github/workflows/fuzz.yml:SC2086:Double quote to prevent globbing and word splitting            # `echo ... >> $GITHUB_STEP_SUMMARY`: a real one-character defect. Outside this change's edit surface; the same fix was applied where the surface allowed it (mutants.yml).
+.github/workflows/fuzz.yml:SC2086:Double quote to prevent globbing and word splitting            # The second of the two: one per echo of the build summary. Same file, same reason.
+
+# ── sanitizers.yml (8) — not in this change's edit surface ──────────────────────────────────────
+.github/workflows/sanitizers.yml:SC2086:Double quote to prevent globbing and word splitting       # `>> $GITHUB_STEP_SUMMARY` in the Miri job's summary step. A real one-character defect, in a workflow outside this change's edit surface.
+.github/workflows/sanitizers.yml:SC2086:Double quote to prevent globbing and word splitting       # The ThreadSanitizer job's header echo.
+.github/workflows/sanitizers.yml:SC2086:Double quote to prevent globbing and word splitting       # The ThreadSanitizer job's `Scope:` echo.
+.github/workflows/sanitizers.yml:SC2086:Double quote to prevent globbing and word splitting       # `echo "Status: $JOB_STATUS" >> $GITHUB_STEP_SUMMARY` in the Miri job.
+.github/workflows/sanitizers.yml:SC2086:Double quote to prevent globbing and word splitting       # The same Status echo in the ThreadSanitizer job.
+.github/workflows/sanitizers.yml:SC2086:Double quote to prevent globbing and word splitting       # The same Status echo in the LeakSanitizer job.
+.github/workflows/sanitizers.yml:SC2086:Double quote to prevent globbing and word splitting       # The LeakSanitizer job's header echo.
+.github/workflows/sanitizers.yml:SC2129:Consider using { cmd1; cmd2; } >> file instead of individual redirects # Wants the three appends of the ThreadSanitizer summary collapsed into one group redirect. A restructure of the script, not a quoting change; same file, same reason as the SC2086 entries above.
+
+# ── mutants.yml (3) — inside the surface, and deliberately left ─────────────────────────────────
+.github/workflows/mutants.yml:SC2012:Use find instead of ls to better handle non-alphanumeric filenames # `FILES=$(ls mutants-results/ | wc -l)` counts the artifacts the workflow itself downloaded into a directory it created. The count IS the summary line; a `find -mindepth 1` rewrite buys no correctness, so it is not the mechanical change the eleven redirect quotes were.
+.github/workflows/mutants.yml:SC2129:Consider using { cmd1; cmd2; } >> file instead of individual redirects # Wants the whole report body wrapped in `{ ... } >> "$GITHUB_STEP_SUMMARY"`. That is a restructure of the report script; this change quotes each redirect instead, which is line-level and behaviour-preserving. Collapsing them is a separate, reviewable cleanup.
+.github/workflows/mutants.yml:SC2129:Consider using { cmd1; cmd2; } >> file instead of individual redirects # The second report of the same shape (the weekly aggregator). Same reason as the entry above.
+
+# ── release.yml (3) — inside the surface, and not mechanical ────────────────────────────────────
+.github/workflows/release.yml:SC2012:Use find instead of ls to better handle non-alphanumeric filenames # `ls -1 webfang-*.tar.gz webfang-*.zip SHA256SUMS.txt ...` enumerates the assets that must exist before anything is uploaded. The glob list IS the contract and the command's status is part of the check, so replacing `ls` with a `find` loop is a rewrite of the assertion, not a quoting change. Three audit steps enumerate the same list.
+.github/workflows/release.yml:SC2012:Use find instead of ls to better handle non-alphanumeric filenames # The signature-verification step's copy of that same enumeration.
+.github/workflows/release.yml:SC2012:Use find instead of ls to better handle non-alphanumeric filenames # The publish step's copy of that same enumeration.

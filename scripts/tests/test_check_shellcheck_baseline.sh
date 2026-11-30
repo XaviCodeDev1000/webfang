@@ -1,0 +1,246 @@
+#!/usr/bin/env bash
+# test_check_shellcheck_baseline.sh — behaviour harness for
+# scripts/check_shellcheck_baseline.sh (#3205 hand-off, audit S8).
+#
+# A baseline gate that cannot fail is indistinguishable from no gate at all,
+# and this one has four ways to be wrong instead of one: it can pass a NEW
+# finding, pass a STALE entry, pass a baseline line with no reason, or pass a
+# tool that never ran. Every case below drives the real gate over a throwaway
+# fixture tree and asserts the exit code AND the message, so "red" is always a
+# named red rather than a number.
+#
+# Fixtures are built with `mktemp -d` (the system temp dir, never a path inside
+# the worktree) and deleted by the EXIT trap. The linters are the real binaries
+# from PATH: a stub would prove the matcher works against the stub's output, not
+# against the linter's.
+#
+# Hermetic: no cargo, no network, no repository writes — every path the gate
+# reads is either a fixture or the two baselines this harness hands it.
+#
+# Usage: bash scripts/tests/test_check_shellcheck_baseline.sh
+# Skips (loudly, exit 0) when shellcheck or actionlint is not installed.
+
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+GATE="$REPO_ROOT/scripts/check_shellcheck_baseline.sh"
+
+PASS=0
+FAIL=0
+
+ok() {
+  PASS=$((PASS + 1))
+  echo "OK: $1"
+}
+bad() {
+  FAIL=$((FAIL + 1))
+  echo "FAIL: $1"
+}
+
+if ! command -v shellcheck >/dev/null 2>&1; then
+  echo "SKIP: shellcheck is not installed (mise install) — the gate cannot be exercised"
+  exit 0
+fi
+if ! command -v actionlint >/dev/null 2>&1; then
+  echo "SKIP: actionlint is not installed (mise install) — the gate cannot be exercised"
+  exit 0
+fi
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+# --- the fixture tree ---------------------------------------------------------
+#
+# A tree shaped like the repository's lint corpus, small enough to read: one
+# script, one workflow, and the two baseline files the gate consumes.
+ROOT="$WORK/tree"
+mkdir -p "$ROOT/scripts/tests" "$ROOT/scripts/githooks" "$ROOT/.github/workflows"
+
+write_clean_script() {
+  cat > "$ROOT/scripts/clean.sh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+greeting="hello"
+printf '%s\n' "$greeting"
+SH
+}
+
+write_finding_script() {
+  cat > "$ROOT/scripts/clean.sh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+greeting="hello"
+dead="never read"
+printf '%s\n' "$greeting"
+SH
+}
+
+write_clean_workflow() {
+  cat > "$ROOT/.github/workflows/clean.yml" <<'YML'
+name: clean
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Say hello
+        run: |
+          echo "hello"
+YML
+}
+
+write_finding_workflow() {
+  cat > "$ROOT/.github/workflows/clean.yml" <<'YML'
+name: clean
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Say hello
+        run: |
+          echo "## Summary" >> $GITHUB_STEP_SUMMARY
+YML
+}
+
+: > "$ROOT/scripts/shellcheck_baseline.txt"
+: > "$ROOT/scripts/actionlint_baseline.txt"
+
+# expect <name> <expected-rc> <tool> <needle-in-output>...
+#
+# The needles are the whole assertion for the red cases: a gate that fails with
+# exit 1 for the wrong reason (a tool error, a broken fixture) would otherwise
+# pass. Every one of them must be present in the output.
+expect() {
+  local name="$1" want_rc="$2" tool="$3"
+  shift 3
+  local out rc=0
+  out="$(SC_BASELINE_ROOT="$ROOT" bash "$GATE" --tool "$tool" 2>&1)" || rc=$?
+  if [[ "$rc" != "$want_rc" ]]; then
+    bad "$name: exit $rc, expected $want_rc"
+    printf '%s\n' "$out" | sed 's/^/    /'
+    return 0
+  fi
+  local needle
+  for needle in "$@"; do
+    if ! grep -qF -- "$needle" <<< "$out"; then
+      bad "$name: exit $rc as expected, but the output never says '$needle'"
+      printf '%s\n' "$out" | sed 's/^/    /'
+      return 0
+    fi
+  done
+  ok "$name (exit $rc)"
+}
+
+# --- (a) a clean tree passes --------------------------------------------------
+write_clean_script
+write_clean_workflow
+expect "clean tree, shell half" 0 shellcheck "all baselined"
+expect "clean tree, actionlint half" 0 actionlint "all baselined"
+
+# --- (b) a NEW finding fails and is named -------------------------------------
+write_finding_script
+expect "new shellcheck finding" 1 shellcheck \
+  "NEW shellcheck finding" "scripts/clean.sh" "SC2034" "not in"
+# The same tree with the entry present must pass: that is what proves the case
+# above failed on the baseline subtraction and not because the fixture is broken.
+printf 'scripts/clean.sh:SC2034:dead   # fixture: accepted for this case only\n' \
+  > "$ROOT/scripts/shellcheck_baseline.txt"
+expect "the same finding, baselined, passes" 0 shellcheck "all baselined"
+
+# --- (c) a STALE baseline entry fails -----------------------------------------
+# The entry is present, the finding is gone: the exemption now exempts nothing.
+write_clean_script
+expect "stale shellcheck baseline entry" 1 shellcheck \
+  "STALE shellcheck baseline entry" "has no matching finding" "Remove that exact line"
+: > "$ROOT/scripts/shellcheck_baseline.txt"
+
+# --- (d) a REMOVED entry that is still needed fails ---------------------------
+# The baseline may only shrink, which means deleting an entry the tree still
+# needs has to be a red gate, not a silent widening of what passes.
+write_finding_script
+printf 'scripts/clean.sh:SC2034:dead   # fixture\n' > "$ROOT/scripts/shellcheck_baseline.txt"
+: > "$ROOT/scripts/shellcheck_baseline.txt"
+expect "entry removed while the finding remains" 1 shellcheck \
+  "NEW shellcheck finding" "SC2034"
+write_clean_script
+
+# --- (e) an entry whose symbol is not on the finding's line is stale ----------
+# The substance check: same path, same code, a different variable. Accepting it
+# would mean the entry had silently re-bound itself to another finding.
+write_finding_script
+printf 'scripts/clean.sh:SC2034:not_on_that_line   # fixture\n' \
+  > "$ROOT/scripts/shellcheck_baseline.txt"
+expect "entry whose symbol is absent from the line" 1 shellcheck \
+  "NEW shellcheck finding" "STALE shellcheck baseline entry"
+: > "$ROOT/scripts/shellcheck_baseline.txt"
+write_clean_script
+
+# --- (f) an entry with no reason is a malformed baseline ----------------------
+write_finding_script
+printf 'scripts/clean.sh:SC2034:dead\n' > "$ROOT/scripts/shellcheck_baseline.txt"
+expect "baseline entry without a reason" 2 shellcheck "has no \`# reason\`"
+: > "$ROOT/scripts/shellcheck_baseline.txt"
+write_clean_script
+
+# --- (g) an unreadable baseline fails closed ----------------------------------
+# A path the gate cannot read must be a red gate, never "no entries, so nothing
+# is absorbed, so everything passes": the second half of that sentence is what
+# a missing baseline does when the corpus is empty.
+write_finding_script
+out="$(SC_BASELINE_ROOT="$ROOT" SC_BASELINE_SHELLCHECK="$WORK/absent-baseline.txt" \
+  bash "$GATE" --tool shellcheck 2>&1)"
+rc=$?
+if [[ "$rc" == "2" ]] && grep -qF "cannot read the baseline" <<< "$out"; then
+  ok "unreadable baseline fails closed (exit 2, cause named)"
+else
+  bad "unreadable baseline: exit $rc, expected 2 with a named cause"
+  printf '%s\n' "$out" | sed 's/^/    /'
+fi
+write_clean_script
+
+# --- (h) the actionlint half: new finding, then baselined, then stale ---------
+write_finding_workflow
+expect "new actionlint finding" 1 actionlint \
+  "NEW actionlint finding" ".github/workflows/clean.yml" "SC2086"
+printf '.github/workflows/clean.yml:SC2086:Double quote to prevent globbing   # fixture: accepted for this case only\n' \
+  > "$ROOT/scripts/actionlint_baseline.txt"
+expect "the same actionlint finding, baselined, passes" 0 actionlint "all baselined"
+write_clean_workflow
+expect "stale actionlint baseline entry" 1 actionlint \
+  "STALE actionlint baseline entry" "has no matching finding"
+: > "$ROOT/scripts/actionlint_baseline.txt"
+
+# --- (i) a missing linter is a red gate, never a green one --------------------
+# The failure mode being closed: "the tool never ran" must not read as "no
+# findings". A path that does not exist cannot be silently dropped.
+out="$(SC_BASELINE_ROOT="$ROOT" SHELLCHECK_BIN="$WORK/does-not-exist" \
+  bash "$GATE" --tool shellcheck 2>&1)"
+rc=$?
+if [[ "$rc" == "2" ]] && grep -qF "not an executable file" <<< "$out"; then
+  ok "a bogus SHELLCHECK_BIN fails closed (exit 2, cause named)"
+else
+  bad "a bogus SHELLCHECK_BIN: exit $rc, expected 2 with a named cause"
+  printf '%s\n' "$out" | sed 's/^/    /'
+fi
+
+# --- (j) the real tree: the baselines this repository ships hold --------------
+# The fixture cases prove the gate can fail; this one proves it is green on the
+# tree it is wired into, so a red CI is a real finding and not the gate itself.
+out="$(bash "$GATE" 2>&1)"
+rc=$?
+if [[ "$rc" == "0" ]] && grep -qF "shellcheck gate holds" <<< "$out" \
+  && grep -qF "actionlint gate holds" <<< "$out"; then
+  ok "the repository's own baselines hold"
+else
+  bad "the repository's own baselines do not hold (exit $rc)"
+  printf '%s\n' "$out" | sed 's/^/    /'
+fi
+
+echo
+if [[ "$FAIL" -ne 0 ]]; then
+  echo "check_shellcheck_baseline: $PASS passed, $FAIL FAILED."
+  exit 1
+fi
+echo "check_shellcheck_baseline: all $PASS checks passed."
