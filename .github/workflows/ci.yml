@@ -2868,8 +2868,27 @@ jobs:
     # push branch would leave `coverage` skipped on the other one — and the
     # gate fails on an unexpected `skipped`, which would turn that branch's CI
     # Gate permanently red. The push condition is therefore unfiltered.
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule' || github.event_name == 'push'
-    needs: [test-full]
+    #
+    # PARALLEL, NOT BEHIND `test-full` (#3206). This job consumed NOTHING from
+    # `test-full` — no `actions/download-artifact`, no artifact reference, no
+    # shared file — so `needs: [test-full]` bought pure serialization: on run
+    # 46442634172 `coverage` (1163 s) started only after the last code test job
+    # ended, so a whole instrumented workspace run sat on the critical path
+    # instead of overlapping it. It needs the PLAN, not the tests: the scope
+    # condition below is what keeps it skippable in a docs-only PR.
+    #
+    # THE `if:` IS MANDATORY, NOT COSMETIC. `coverage` is a `gate.needs`
+    # producer, and the gate's NARROW branch requires it to be exactly
+    # `skipped` on a docs-only diff (the gate lists the skipped code producers
+    # by name). Behind `needs: [test-full]` that `skipped` was INHERITED;
+    # `needs: [change-scope]` removes the inheritance source, so the condition
+    # has to say it. An event list WITHOUT the plan condition would RUN the job
+    # on every docs-only PR and red a required check.
+    # scripts/test_ci_gate_structure.sh (assertion 8) pins this shape, because
+    # the failure mode is one edit away and arrives as a red required check,
+    # not as a log line.
+    if: (github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule' || github.event_name == 'push') && needs.change-scope.outputs.run_code_jobs == 'true'
+    needs: [change-scope]
     env:
       # Same rationale as mutants.yml:53-54 (which already sets this): coverage is a
       # single-use build, so rustc's incremental bookkeeping is pure overhead - and
