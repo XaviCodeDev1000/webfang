@@ -130,6 +130,8 @@ pub(crate) struct CrawlExec {
     pub error_count: Arc<AtomicUsize>,
     /// Per-category error counters.
     pub error_breakdown: Arc<[AtomicUsize; 8]>,
+    /// Links deferred by an UNREACHABLE robots.txt at vetting time (D4 #3137).
+    pub robots_unreachable: Arc<AtomicUsize>,
     /// Results collector (cloned; the engine keeps draining its own handle).
     pub collector: ResultsCollector,
     /// Shared cookie jar.
@@ -341,6 +343,7 @@ impl CrawlSession {
             }),
             error_count: exec.error_count,
             error_breakdown: exec.error_breakdown,
+            robots_unreachable: exec.robots_unreachable,
             pages_crawled: exec.pages_crawled,
             collector: Arc::new(ports::ProductionCollector {
                 collector: exec.collector,

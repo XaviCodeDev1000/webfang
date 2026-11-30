@@ -291,16 +291,29 @@ impl SitemapConfigBuilder {
 ///
 /// A `bool` cannot distinguish "robots.txt rules deny the path" from "the SSRF
 /// literal-IP entry guard refused the URL before robots.txt was ever
-/// consulted" (#1301). The verdict names the real cause once, at the only
+/// consulted" (#1301), nor from "robots.txt itself could not be obtained"
+/// (D4, #3137). The verdict names the real cause once, at the only
 /// guard call site in the `enforce_robots_policy → RobotsPort` chain, so
 /// callers never re-validate the URL to label the denial.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RobotsDecision {
-    /// The URL is permitted: robots.txt rules allow the path, or robots.txt
-    /// could not be fetched and the fail-open contract applies (#697, #794).
+    /// The URL is permitted: robots.txt rules allow the path, or the origin
+    /// has no robots.txt at all — a definitive 4xx is "unavailable" and the
+    /// crawler MAY access (RFC 9309 §2.3.1.3; #697, #794).
     Allowed,
     /// The robots.txt rules deny the path — a genuine robots denial.
     RulesDenied,
+    /// robots.txt could not be obtained: 5xx, network or body-read failure —
+    /// RFC 9309 §2.3.1.4 "unreachable", the crawler MUST complete-disallow
+    /// (D4, #3137). The URL is neither allowed nor denied: it is DEFERRED.
+    /// `retry_in` is the remaining failure window (5 minutes from the last
+    /// failed probe); a caller may re-check — or re-queue the URL — once it
+    /// elapses. Never mapped onto the WAF path: a dead origin is not a WAF
+    /// block, and the error taxonomy does not lie.
+    Unreachable {
+        /// Remaining time until the robots.txt probe is retried.
+        retry_in: Duration,
+    },
     /// The SSRF literal-IP entry guard refused the URL before any socket
     /// opened and before robots.txt was consulted (#1301). Carries the
     /// guard's own [`ForbiddenLiteral`](crate::domain::ssrf_guard::ForbiddenLiteral) cause so the caller can surface the
@@ -311,11 +324,27 @@ pub enum RobotsDecision {
 impl RobotsDecision {
     /// Boolean view of the verdict for callers whose contract is a plain
     /// allow/deny (crawl skip logic): `true` only for [`RobotsDecision::Allowed`].
-    /// A [`RobotsDecision::PolicyRefused`] also denies — but callers that can
+    /// [`RobotsDecision::RulesDenied`], [`RobotsDecision::Unreachable`] and
+    /// [`RobotsDecision::PolicyRefused`] all deny — but callers that can
     /// distinguish causes should match on the verdict instead.
     #[must_use]
     pub fn allows(&self) -> bool {
         matches!(self, Self::Allowed)
+    }
+}
+
+/// Cache/queue key for an origin: scheme + host + port (`Url::origin`).
+///
+/// D4 (#3137): a robots.txt authority is the ORIGIN — `http://h` and
+/// `https://h` (and distinct ports) are different authorities and must not
+/// share cache cells or politeness budgets. Falls back to the https form of
+/// `fallback_domain` when `url` does not parse, mirroring the concrete
+/// fetcher's historical fallback.
+#[must_use]
+pub fn origin_key(url: &str, fallback_domain: &str) -> String {
+    match url::Url::parse(url) {
+        Ok(parsed) => parsed.origin().ascii_serialization(),
+        Err(_) => format!("https://{fallback_domain}"),
     }
 }
 
@@ -324,22 +353,26 @@ impl RobotsDecision {
 /// `application` (`scraper_service`, `crawler::engine`, `llm_extraction`)
 /// consumes this trait; the concrete
 /// `infrastructure::crawler::robots_utils::RobotsFetcher` — TLS-fingerprinted
-/// `wreq` client (#337) + per-domain cache with negative caching (#794) —
-/// implements it and stays in infrastructure (ADR-0012-B §2.1: trait in
-/// domain, concrete in infra, DI via the `Container` composition root).
+/// `wreq` client (#337) + per-origin cache with negative caching (#794,
+/// re-keyed and split by D4) — implements it and stays in infrastructure
+/// (ADR-0012-B §2.1: trait in domain, concrete in infra, DI via the
+/// `Container` composition root).
 ///
-/// Fail-open contract: when robots.txt cannot be fetched, the URL is allowed
-/// and the negative decision is cached for the fetcher's lifetime (#794),
-/// matching the production crawl behavior documented on the concrete.
+/// Failure contracts (D4): a definitive 4xx is "no robots.txt" and the URL is
+/// allowed (§2.3.1.3); an unreachable origin (5xx / network / body-read)
+/// yields [`RobotsDecision::Unreachable`] — fail-closed behind a restartable
+/// failure window, never silently allowed (§2.3.1.4).
 pub trait RobotsPort: Send + Sync {
     /// Check `url` against `domain`'s robots.txt and return the typed verdict.
     ///
-    /// Fetches robots.txt on first encounter (cached per domain, including
-    /// failed outcomes — exactly one fetch per domain per fetcher lifetime).
-    /// Fail-open: an unavailable robots.txt yields [`RobotsDecision::Allowed`]
-    /// (#697). When the SSRF literal-IP entry guard rejects the URL before any
-    /// socket opens, the verdict is [`RobotsDecision::PolicyRefused`] carrying
-    /// the guard's cause (#1301, #1329) — the ONLY guard call in this chain.
+    /// Fetches robots.txt on first encounter (cached per origin, every
+    /// outcome remembered — exactly one probe per origin per cell generation).
+    /// An unreachable robots.txt yields [`RobotsDecision::Unreachable`] with
+    /// the remaining window (D4); a definitive 4xx yields
+    /// [`RobotsDecision::Allowed`] (§2.3.1.3). When the SSRF literal-IP entry
+    /// guard rejects the URL before any socket opens, the verdict is
+    /// [`RobotsDecision::PolicyRefused`] carrying the guard's cause (#1301,
+    /// #1329) — the ONLY guard call in this chain.
     fn is_allowed<'a>(&'a self, url: &'a str, domain: &'a str) -> BoxFuture<'a, RobotsDecision>;
 }
 

@@ -27,7 +27,8 @@
 //!
 //! | Test | Spec question |
 //! |------|---------------|
-//! | `shared_scope_offers_a_cookie_set_by_a_previous_response` | the default reproduces the historical behavior |
+//! | `the_default_scope_offers_a_cookie_set_by_a_previous_response` | the default's unbound facade still fetches through the process jar |
+//! | `the_declared_flag_default_is_session` | the declared flag default follows the enum default |
 //! | `operation_scope_does_not_survive_the_call` | two operations share nothing |
 //! | `operation_scope_sends_the_operator_seed_with_the_site_cookie` | the seed reaches the wire and the site's cookie is accepted next to it |
 //! | `a_set_cookie_on_a_302_hop_reaches_the_next_hop_with_the_per_request_provider` | a `Set-Cookie` on a redirect hop reaches the next hop |
@@ -39,7 +40,10 @@ mod wreq_invariants;
 
 use std::sync::Arc;
 
+use clap::Parser;
+
 use webfang_core::application::http_client::ScopedHttpClient;
+use webfang_core::cli::args::Args;
 use webfang_core::domain::ports::HttpClientPort;
 use webfang_core::domain::JarScope;
 use wreq::cookie::Jar;
@@ -104,12 +108,14 @@ fn assert_single_connection_of_gets(server: &TestServer) {
     );
 }
 
-/// The default scope reproduces the historical behavior: one jar for the whole
-/// process, so a cookie a response sets is offered to the next request.
+/// The default scope (`session` since T2b) keeps the process jar for an unbound
+/// facade: with no session bound the facade forwards no request-level jar, so
+/// the client's own jar applies and a cookie a response sets is offered to the
+/// next request.
 #[tokio::test]
-async fn shared_scope_offers_a_cookie_set_by_a_previous_response() {
+async fn the_default_scope_offers_a_cookie_set_by_a_previous_response() {
     // `Container::new` wires exactly this: `JarScope::default()` and no seed.
-    assert_eq!(JarScope::default(), JarScope::Shared);
+    assert_eq!(JarScope::default(), JarScope::Session);
     let server = TestServer::start().await;
     let client = facade(JarScope::default(), None);
 
@@ -123,7 +129,8 @@ async fn shared_scope_offers_a_cookie_set_by_a_previous_response() {
     assert_eq!(
         cookie_pairs(&server, 1),
         pairs(&["probe=1"]),
-        "the default `shared` scope offers the stored cookie to the next request"
+        "the default scope's unbound facade offers the stored cookie to the next \
+         request through the process jar"
     );
     // Both requests ride the same keep-alive connection and are the GETs the
     // test issued: the cookie above came from the shared jar, not from a
@@ -134,6 +141,41 @@ async fn shared_scope_offers_a_cookie_set_by_a_previous_response() {
         "one keep-alive connection served both requests"
     );
     assert_single_connection_of_gets(&server);
+}
+
+static CLI_ENV_GUARD: std::sync::Once = std::sync::Once::new();
+
+/// Remove ambient `WEBFANG_*` variables once, so the parse below observes the
+/// declared default and not an inherited environment (same pattern as
+/// `args_test.rs`: permanent process-wide removal under the env lock).
+fn clean_cli_env() {
+    CLI_ENV_GUARD.call_once(|| {
+        let poisoned: Vec<String> = {
+            let _lock = webfang_test_utils::env_lock();
+            std::env::vars()
+                .filter(|(k, _)| k.starts_with("WEBFANG_"))
+                .map(|(k, _)| k)
+                .collect()
+        };
+        for key in poisoned {
+            webfang_test_utils::env_remove(&key);
+        }
+    });
+}
+
+/// The flag's declared default follows the enum default (T2b): parsing without
+/// `--cookie-jar-scope` and without `WEBFANG_COOKIE_JAR_SCOPE` yields `session`,
+/// so the option spec, the enum and the parse cannot disagree.
+#[test]
+fn the_declared_flag_default_is_session() {
+    clean_cli_env();
+    let args = Args::try_parse_from(["webfang"]).expect("minimal parse must succeed");
+    assert_eq!(args.crawler.cookie_jar_scope, JarScope::Session);
+    assert_eq!(
+        args.crawler.cookie_jar_scope,
+        JarScope::default(),
+        "the declared default and the enum default cannot disagree"
+    );
 }
 
 /// `operation` buys isolation: the jar lives for one call, so two operations

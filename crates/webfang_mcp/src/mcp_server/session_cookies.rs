@@ -35,9 +35,10 @@
 //!   open. `operation` is the deterministic escape: it bounds the jar to a
 //!   single call regardless of transport.
 //!
-//! The fallback is the historical jar, not a fresh one, because this slice is
-//! additive: a transport that never had per-session jars must not gain an
-//! unannounced behavior change from a scope that is otherwise opt-in.
+//! The fallback is the historical jar, not a fresh one: a transport that never
+//! had per-session jars must not gain one that resets behind the operator's
+//! back. `session` is the default scope, so this is what an unconfigured server
+//! ships with — not an opt-in edge reached only by configuration.
 
 use std::sync::Arc;
 
@@ -80,7 +81,7 @@ pub(crate) struct ScopeResolution {
 
 /// Resolve the configured value into a scope.
 ///
-/// An absent value is the default ([`JarScope::Shared`]) with nothing to report.
+/// An absent value is the default ([`JarScope::Session`]) with nothing to report.
 /// A value that names no scope keeps the default AND reports why: the server has
 /// no argv to fail on, and silently claiming isolation the operator did not get
 /// would be worse than the default.
@@ -309,7 +310,7 @@ mod tests {
             "the reason names what was rejected: {line}"
         );
         assert!(
-            line.contains("cookie_jar_scope=shared"),
+            line.contains("cookie_jar_scope=session"),
             "the server keeps the default rather than claiming isolation: {line}"
         );
     }
@@ -317,7 +318,7 @@ mod tests {
     #[test]
     fn an_absent_value_is_the_default_scope_with_nothing_to_report() {
         let resolution = resolve_scope(None);
-        assert_eq!(resolution.scope, JarScope::Shared);
+        assert_eq!(resolution.scope, JarScope::Session);
         assert_eq!(resolution.rejected, None);
     }
 
@@ -338,7 +339,7 @@ mod tests {
     #[test]
     fn an_unknown_value_keeps_the_default_and_names_the_reason() {
         let resolution = resolve_scope(Some("jar-of-jars"));
-        assert_eq!(resolution.scope, JarScope::Shared);
+        assert_eq!(resolution.scope, JarScope::Session);
         let reason = resolution.rejected.expect("the rejection is reported");
         assert!(reason.contains("unknown cookie jar scope"), "{reason}");
         assert!(

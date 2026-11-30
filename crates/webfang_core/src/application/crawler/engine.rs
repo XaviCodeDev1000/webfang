@@ -203,6 +203,10 @@ pub struct Engine {
     /// cause into `Network`, so a batch run can tell "the site refused us"
     /// from "the resolver is down".
     resolution_failures: Arc<AtomicUsize>,
+    /// Links deferred by an UNREACHABLE robots.txt at vetting time (D4
+    /// #3137). Counted apart from the error total: a robots outage defers
+    /// pages, it does not fail them — the summary reports it separately.
+    robots_unreachable: Arc<AtomicUsize>,
     /// Checkpoint store for persistence (stateless — always available).
     checkpoint_store: BincodeCheckpoint,
     /// Loaded checkpoint state for crash recovery (`None` = fresh start).
@@ -454,15 +458,6 @@ impl Engine {
     #[must_use]
     pub fn with_ram_probe(mut self, probe: Arc<dyn RamProbePort>) -> Self {
         self.ram_probe = probe;
-        self
-    }
-
-    /// Restore banned domains from a checkpoint.
-    pub fn with_banned_domains(self, domains: Vec<BannedDomain>) -> Self {
-        *self
-            .banned_domains
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = domains;
         self
     }
 
