@@ -94,9 +94,11 @@ pub async fn build_container(
     let container = webfang_core::di::Container::from_config(config).await?;
     // The cookie-jar scope is server-level configuration read from the same
     // environment variable the CLI flag uses, resolved ONCE here so both
-    // transports serve from an identically scoped client. `shared` (the default)
-    // rebuilds the facade with the scope it already had, so an unconfigured
-    // server behaves exactly as before.
+    // transports serve from an identically scoped client. `session` (the
+    // default) gives every HTTP session its own jar and degenerates to the one
+    // process jar wherever no `Mcp-Session-Id` exists — so stdio, which never
+    // carries one, behaves exactly as it did under `shared`. Export
+    // WEBFANG_COOKIE_JAR_SCOPE=shared for the process-wide jar.
     Ok(session_cookies::apply_configured_scope(container))
 }
 

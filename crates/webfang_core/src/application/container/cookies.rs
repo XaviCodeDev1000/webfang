@@ -40,11 +40,11 @@ pub(super) fn facade(
 impl Container {
     /// Rebuild the HTTP port facade with a different cookie-jar scope.
     ///
-    /// [`Container::new`] wires [`JarScope::Shared`], the historical behavior:
-    /// one jar for the whole process, so a cookie any response sets is offered
-    /// to every later request. That default is unchanged here — the scope is
-    /// opt-in configuration, so passing it changes nothing until a caller asks
-    /// for another scope.
+    /// [`Container::new`] wires `JarScope::default()` — `session` since T2b
+    /// (#3141). Without a bound session the facade still forwards no
+    /// request-level jar, so the historical process-jar behavior is what an
+    /// unbound caller sees. The scope is opt-in configuration: passing a value
+    /// changes nothing until a caller asks for another scope.
     ///
     /// [`JarScope::Operation`] gives every request a fresh jar that starts with
     /// the `seed` operator cookies (`--cookie`) matching the target URL and
