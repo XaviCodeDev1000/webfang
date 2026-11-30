@@ -36,7 +36,7 @@ export SEED_REPO_ROOT="$REPO_ROOT"
 seed_recipe_parse "$REPO_ROOT" --features ''
 seed_recipe_compute_key "$REPO_ROOT"
 mapfile -t KEY_ARGS < <(seed_recipe_key_args)
-KEY="$SEED_RECIPE_KEY" CARGO_INCREMENTAL=0
+KEY="$SEED_RECIPE_KEY"
 unset RUSTC_WRAPPER RUSTUP_TOOLCHAIN
 
 # On the real cache filesystem, not tmpfs: rename and unlink behaviour differs,

@@ -304,12 +304,15 @@ if ! bash "$CLASSIFIER" --base-ref "$BASE_REF" --head-ref "$HEAD_REF" \
 fi
 
 # Load only the 14 known keys (never blind-source tool output).
-# Pre-initialised so `set -u`-style readers and shellcheck (SC2154) see
-# real assignments; printf -v below only overwrites them.
-docs_only=false ci_only=false code_changed=false ai_changed=false
+# Every key a lane READS is pre-initialised here, so `set -u`-style readers and
+# the SC2154 check see real assignments; printf -v below only overwrites them.
+# ai_changed and lock_changed are pre-initialised by that printf -v alone: this
+# script reads neither, but both stay in CLASS_KEYS so the 14-key assertion
+# below still proves the classifier emits the whole contract.
+docs_only=false ci_only=false code_changed=false
 mcp_changed=false cli_changed=false core_changed=false crawler_changed=false
 downloader_changed=false tests_changed=false release_changed=false
-lock_changed=false lib_src_changed=false all=false
+lib_src_changed=false all=false
 CLASS_KEYS=(docs_only ci_only code_changed ai_changed mcp_changed cli_changed
   core_changed crawler_changed downloader_changed tests_changed
   release_changed lock_changed lib_src_changed all)
@@ -1296,10 +1299,17 @@ targeted_cargo() {
     pkgs+=(webfang_core)
   fi
   echo "fast-gate: targeted packages: ${pkgs[*]}"
-  # shellcheck disable=SC2068
-  run_step "cargo check (-p ${pkgs[*]}, all targets+features)" cargo check $(printf -- '-p %s ' ${pkgs[@]}) --all-targets --all-features
-  # shellcheck disable=SC2068
-  run_step "clippy strict (-p ${pkgs[*]})" cargo clippy $(printf -- '-p %s ' ${pkgs[@]}) --all-targets --all-features -- -D warnings -W clippy::cognitive_complexity -W clippy::too_many_lines
+  # The `-p <pkg>` pairs are built ONCE into an explicit array. Every call site
+  # used to spell `$(printf -- '-p %s ' ${pkgs[@]})` unquoted, relying on word
+  # splitting to fan the output back out into arguments (shellcheck SC2046, and
+  # SC2068 from the unquoted array inside the substitution). The fan-out moved
+  # with the file, so an argument could be added or lost without the call site
+  # showing it. An array is the same argument list, stated instead of implied.
+  local -a pkg_args=()
+  local pkg
+  for pkg in "${pkgs[@]}"; do pkg_args+=(-p "$pkg"); done
+  run_step "cargo check (-p ${pkgs[*]}, all targets+features)" cargo check "${pkg_args[@]}" --all-targets --all-features
+  run_step "clippy strict (-p ${pkgs[*]})" cargo clippy "${pkg_args[@]}" --all-targets --all-features -- -D warnings -W clippy::cognitive_complexity -W clippy::too_many_lines
   if [[ "$cli_changed" == "true" || "$core_changed" == "true" ]]; then
     # Pre-build mirrors ci.yml test-core: behavioral tests resolve the
     # binary via tests/common/cli_harness.rs webfang_path().
@@ -1314,11 +1324,9 @@ targeted_cargo() {
   # `persistence` gates) is compiled out without it, so a targeted -p run
   # discovers 0 tests in those subtrees and fails vacuous-green — and, worse,
   # a clippy run without it sees the gated imports as dead code.
-  # shellcheck disable=SC2068
-  run_step "nextest unit (-p ${pkgs[*]} --lib, all features)" cargo nextest run $(printf -- '-p %s ' ${pkgs[@]}) --all-features --lib
+  run_step "nextest unit (-p ${pkgs[*]} --lib, all features)" cargo nextest run "${pkg_args[@]}" --all-features --lib
   if [[ "$tests_changed" == "true" || "$crawler_changed" == "true" || "$downloader_changed" == "true" || "$cli_changed" == "true" || "$mcp_changed" == "true" ]]; then
-    # shellcheck disable=SC2068
-    run_step "nextest integration (-p ${pkgs[*]} --tests, all features)" cargo nextest run $(printf -- '-p %s ' ${pkgs[@]}) --all-features --tests
+    run_step "nextest integration (-p ${pkgs[*]} --tests, all features)" cargo nextest run "${pkg_args[@]}" --all-features --tests
   else
     skip_step "nextest integration" "no runtime-area flags (crawler/downloader/cli/mcp/tests)"
   fi

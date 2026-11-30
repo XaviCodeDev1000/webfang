@@ -151,3 +151,98 @@ mise.toml task`. Three completions were offered — a baseline line, a `ci.yml` 
 So the work is committed locally and **not pushed** until #3191 merges; then this branch rebases on the merged
 `main` and adds the `ci.yml` step in the same leg, so the guard lands wired in one move. Nothing red is exposed, and
 no exception is registered.
+
+L6 (T1, S1 — the spec's premise is factually false, so the task was re-scoped to the measured tree).
+S1 says "Quote the variables behind the 30 shellcheck findings". Measured with the same invocation CI uses
+(`shellcheck -x -f gcc scripts/*.sh scripts/tests/*.sh scripts/githooks/*.sh`, shellcheck 0.11.0), the 30 findings are:
+
+| code | before | what it actually is | after |
+|---|---|---|---|
+| SC2034 | 18 | assigned-but-never-read variable — **not** a quoting defect | 10 |
+| SC2046 | 4 | "quote this to prevent word splitting" — the only quoting findings | 0 |
+| SC2012 | 4 | "use find instead of ls" | 4 |
+| SC2010 | 4 | "don't use `ls \| grep`" | 0 |
+| **total** | **30** | | **14** |
+
+Three further arithmetic facts the spec gets wrong: the per-file breakdown it gives sums to **28**, not 30 (there are
+**10** single-finding files, not 8); `test_artifact_llm_bundle.sh` — named by the spec — is **outside this leg's
+allowed edit surfaces** (as are `breaking_surface_lib.sh`, `check_miri_lane_invariants.sh`, `seed_recover.sh`), which
+is 5 findings; and the repo's live gate lints **`scripts/*.sh` only** (`ci.yml`'s "Lint GitHub Actions workflows and
+shell scripts" step), never `scripts/tests/` or `scripts/githooks/` — that is why this leg's wider invocation is safe
+here: those two directories hold **0** of the 30 findings today.
+
+Worse than the arithmetic: **all four codes are already ignored wholesale** by the gate
+(`SHELLCHECK_IGNORE=(SC2010 SC2012 SC2027 SC2034 SC2046 SC2086 SC2126 SC2129)`, declared in `ci.yml`, mirrored in
+`ci_fast_gate.sh` twice and in `.pre-commit-config.yaml`). A "quoted" or "unquoted" SC2046 therefore changes **no gate
+verdict** until the ignore list shrinks. That is what the new baseline file is for, and it is why the entries are
+per-finding instead of per-code.
+
+Fixed (16). SC2046 4 (`ci_fast_gate.sh`, `targeted_cargo`): the four call sites spelled
+`cargo … $(printf -- '-p %s ' ${pkgs[@]})` and relied on word splitting to fan the substitution back out into
+`-p <pkg>` pairs — the fan-out lived in the string, not at the call site. Replaced by ONE explicit `pkg_args=()`
+array built with `for pkg in "${pkgs[@]}"; do pkg_args+=(-p "$pkg"); done` (the semantically identical fix, stated
+instead of implied), which also made the four `# shellcheck disable=SC2068` guards unnecessary and they are gone.
+SC2010 4 (`test_seed_publish_atomicity.sh`): `ls -A <dir> | grep -qv '^\.'` and `| grep -c '^\.retired'` replaced by
+one `count_entries <dir> <prefix>` helper that counts what a glob sees (`for entry in "$dir/$prefix"*`, rejecting the
+literal pattern via `-e`/`-L`, so no `nullglob` state is touched). An empty prefix is exactly the "not a dotfile" set
+a bash glob can reach. Equivalent by construction on the fixture names, and measured beyond the harness: on a scratch
+tree holding dotfiles, a real seed, `.retired` ×2, `.retiredfoo`, names with spaces and a **broken symlink**, the
+helper and the old idiom agree at every step (0, 0, 0/1, 1, 4, 5/2, 6/6). SC2034 8: dead variables deleted (below).
+
+Baselined (14) in `scripts/shellcheck_baseline.txt`, one entry per finding, keyed `path:SCxxxx:symbol` (never a line
+number — line citations rot), in the pattern of `check_intra_crate_direction_allowlist.txt`. Two camps:
+**consumed indirectly** (6): the five `SEED_RECIPE_*` values `seed_recipe.sh` parses and `seed_publish.sh` /
+`seed_target.sh` read after sourcing it (not exported on purpose: they must not leak into the build environment), and
+`SUPPORT_JSON` in `test_support_drift.sh`, which the `declared_minors` function extracted from `check_support_drift.sh`
+and `eval`'d by `run_producer` reads (that gate cannot be sourced as a whole, it *runs* when sourced). **Correct but
+unfixable in this leg** (4): `subject`, `end`, `SCRIPT_DIR`, `out` are genuinely dead, in four files outside the
+allowed edit surfaces; each reason names its one-line removal so the entry is removable. SC2012 4 are deliberately
+left: the `seed_target.sh` pair is a `LC_ALL=C sort`-normalised comparison whose only `find` equivalent needs **GNU
+`find -printf '%f\n'`** (absent on BSD/macOS — the replacement would cost portability, not gain it), and the two test
+sites count entries in fixtures the test itself created, where the number is the assertion. Verified no uncovered and
+no stale entry: 14 findings, 14 entries, per-`path:code` counts equal (`seed_recipe.sh:SC2034` 5/5,
+`seed_target.sh:SC2012` 2/2, the rest 1/1).
+
+Deletions, each with the evidence nothing reads it: `ai_changed` and `lock_changed` from the 14-key pre-initialisation
+in `ci_fast_gate.sh` (`grep '\${*ai_changed\|\${*lock_changed'` on the file → none); both stay in `CLASS_KEYS`, so the
+MISSING_KEYS assertion still proves the classifier emits the whole contract — only the dead assignments went.
+`local h` in `seed_recipe_resolve_homes` (`h` appears nowhere in the function). `n1` in `test_breaking_surface.sh`
+(`grep -rn '\bn1\b'` → none; the case uses `many`). `t2` in `test_ci_metrics.sh` (`grep -rn '\bt2\b'` → none; the
+control row uses `t1` twice). `header` from `check_ci_wiring`'s `local` list in `test_release_pins_wiring.sh`
+(`grep '\$header\b'` → none; `script` is the one read). `CARGO_INCREMENTAL=0` in `test_seed_clone_modes.sh` and
+`test_seed_partial_clone.sh` (`grep -n CARGO_INCREMENTAL` → none afterwards): a bare, **unexported** assignment on the
+line after `KEY=...`, read by nothing in the script and invisible to every child process — while the sibling
+harnesses (`test_seed_publish_atomicity.sh`, `test_seed_contamination.sh`) spell it `export CARGO_INCREMENTAL=0`, and
+`seed_compat_key.sh` states the recipe pins the value for the build it runs. So the intent was probably a lost
+`export`; making it one is a real behaviour change (a child env that has none today), so this leg deletes the dead
+assignment and records the divergence instead of choosing for it.
+
+Inline suppressions: **0 added**. 4 removed (`# shellcheck disable=SC2068` ×4 in `ci_fast_gate.sh`, obsolete once the
+array replaced the unquoted expansion). Suppression count in that file: 5 → 1.
+
+Baseline-file contract, stated in its header: every entry is REMOVABLE (a finding that is gone must take its entry
+with it) and a **NEW finding not listed must fail the gate** — no line may be added merely to restate the message.
+The wire-in is NOT in this leg: it means dropping SC2010/SC2012/SC2034/SC2046 from `SHELLCHECK_IGNORE`, which is
+declared in `.github/workflows/ci.yml` (forbidden here) and `.pre-commit-config.yaml`; it belongs to S3, which is why
+the header names it as the replacement for those four codes rather than pretending the file gates anything today.
+
+Verification (all foreground, absolute worktree):
+- `shellcheck -x -f gcc scripts/*.sh scripts/tests/*.sh scripts/githooks/*.sh` → rc 1, **30 → 14 findings**, drop = the
+  16 fixed above, 0 new; the 14 remaining are exactly the 14 baseline entries.
+- `bash -n` on all 8 edited scripts → rc 0 each.
+- `bash scripts/test_ci_gate_structure.sh` → rc 0 (28 assertions, 10 self-tests).
+- `bash scripts/githooks/static-guards.sh` → rc 0 (8 guards).
+- `bash scripts/ci_fast_gate.sh --dry-run` → rc 0, GREEN, PASS=0 FAIL=0 SKIP=3. It classified this change as
+  `code changed outside known crates -> workspace scope`, so it never reached `targeted_cargo`; the harness does.
+- `bash scripts/test_ci_fast_gate.sh` → rc 0, **98 ok / 0 fail**, and its stub log records the argv under test
+  (`cargo check -p webfang_core --all-targets --all-features`, `clippy -p webfang_core …`, `nextest run -p
+  webfang_core --all-features --lib`). Differential check outside the tree, never committed: the HEAD expression and
+  the new array produce the SAME argv for 1, 2 and 3 packages.
+- `bash scripts/test_seed_publish_atomicity.sh` → rc 0, PASS=31 FAIL=0 (includes the three rewritten assertions).
+- `bash scripts/test_seed_clone_modes.sh` → rc 0, 8/0. `bash scripts/test_seed_partial_clone.sh` → rc 0, PASS=6 FAIL=0.
+- `bash scripts/test_seed_recipe_coherence.sh` (the harness of `seed_recipe.sh`) → rc 0, 46 ok / 0 fail.
+- `bash scripts/test_breaking_surface.sh` → rc 0, PASS=63 FAIL=0. `bash scripts/test_ci_metrics.sh` → rc 0, PASS=20
+  FAIL=0. `bash scripts/test_release_pins_wiring.sh` → rc 0, 7/7. `bash scripts/test_support_drift.sh` → rc 0, 69/0.
+- Not run: `scripts/test_seed_contamination.sh` — a second harness of `seed_recipe.sh`, but it performs a real
+  `cargo build --workspace` inside a clone of the repo; the edit it would exercise is a deleted unused local.
+  `scripts/test_split_tests.sh` — the file is unchanged (its one SC2012 is baselined).
