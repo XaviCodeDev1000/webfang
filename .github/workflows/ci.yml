@@ -242,15 +242,21 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # The composite cannot own the checkout: the runner resolves a local
+      # action's files before any step runs, so a composite that starts with
+      # actions/checkout dies with "Can't find 'action.yml' … Did you forget to
+      # run actions/checkout before running your local action?".
+      - uses: ./.github/actions/setup-rust-env
+        with:
+          toolchain: stable
       # The intra-crate lint tool (tools/intra-crate-lint) is a STANDALONE
       # cargo project — excluded from the workspace, so it never touches the
       # product's build graph — but it must be BUILT and TESTED here, or its
       # 23 tests would be inert (the very shape that let the gate's four
       # fail-open defects survive: nothing in CI asserted what the gate
-      # decides). The toolchain is the same pinned action the other jobs use.
+      # decides).
       # --locked: the tool commits its own Cargo.lock, and a build that
       # re-resolves would make CI depend on the registry's current state.
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
       - name: Build the intra-crate lint tool
         run: cargo build --manifest-path tools/intra-crate-lint/Cargo.toml --locked
       - name: Intra-crate lint tool tests
@@ -1041,13 +1047,45 @@ jobs:
       # workflow YAML, so `scripts/*.sh` had zero static shell coverage anywhere.
       - name: Lint GitHub Actions workflows and shell scripts (actionlint + shellcheck)
         run: |
+          set -euo pipefail
           AL_VERSION=1.7.12
           SC_VERSION=0.11.0
           DIR=$(mktemp -d)
-          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${AL_VERSION}/actionlint_${AL_VERSION}_linux_amd64.tar.gz" -o "${DIR}/actionlint.tar.gz"
-          EXPECTED=$(grep "actionlint_${AL_VERSION}_linux_amd64.tar.gz\$" <(curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${AL_VERSION}/actionlint_${AL_VERSION}_checksums.txt") | awk '{print $1}')
+
+          # Every download in this step goes through `fetch`: it retries the
+          # network (#3119 S5) and, once the retries are spent, fails the step
+          # with a message that names the tool and the network (#3119 S6/S8).
+          # A download failure must never read like a lint finding, or the next
+          # operator debugs the wrong artefact. Flag shape copied from the
+          # obscura install step (`curl -fsSL --retry 3 ...`), widened to
+          # `--retry 5 --retry-all-errors` because a release download is the
+          # single point of failure for this whole gate: `--retry 5` alone does
+          # not retry a connection that dies mid-transfer.
+          fetch() { # <label> <url> <dest>
+            local label="$1" url="$2" dest="$3"
+            if ! curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 \
+                --connect-timeout 20 -o "$dest" "$url"; then
+              printf '::error title=Download failed::%s could not be fetched from %s after 5 retries.\n' "$label" "$url" >&2
+              printf '::error::NETWORK/DEPENDENCY FAILURE at %s — NOT a lint finding: actionlint and shellcheck never ran, so no workflow or script was checked.\n' "$label" >&2
+              return 1
+            fi
+          }
+
+          fetch "actionlint v${AL_VERSION}" "https://github.com/rhysd/actionlint/releases/download/v${AL_VERSION}/actionlint_${AL_VERSION}_linux_amd64.tar.gz" "${DIR}/actionlint.tar.gz"
+          # The checksums asset used to be fetched inside a process substitution,
+          # where a failed download was swallowed and the emptiness surfaced one
+          # command later as a bare `grep` exit. Fetch it like any other download,
+          # then keep "the download failed" and "the asset was renamed" separate
+          # from "a lint finding" — three verdicts, three messages.
+          fetch "the actionlint v${AL_VERSION} checksums asset" "https://github.com/rhysd/actionlint/releases/download/v${AL_VERSION}/actionlint_${AL_VERSION}_checksums.txt" "${DIR}/actionlint_checksums.txt"
+          EXPECTED=$(grep "actionlint_${AL_VERSION}_linux_amd64.tar.gz\$" "${DIR}/actionlint_checksums.txt" | awk '{print $1}' || true)
+          if [ -z "${EXPECTED}" ]; then
+            printf '::error title=Release asset changed::actionlint_%s_linux_amd64.tar.gz is absent from the checksums asset of v%s.\n' "$AL_VERSION" "$AL_VERSION" >&2
+            printf '::error::The checksums DOWNLOAD succeeded, so this is a RELEASE ASSET rename, not a network failure and NOT a lint finding. Update the asset name in this step.\n' >&2
+            exit 1
+          fi
           echo "${EXPECTED}  ${DIR}/actionlint.tar.gz" | sha256sum -c -
-          curl -fsSL "https://github.com/koalaman/shellcheck/releases/download/v${SC_VERSION}/shellcheck-v${SC_VERSION}.linux.x86_64.tar.xz" -o "${DIR}/shellcheck.tar.xz"
+          fetch "shellcheck v${SC_VERSION}" "https://github.com/koalaman/shellcheck/releases/download/v${SC_VERSION}/shellcheck-v${SC_VERSION}.linux.x86_64.tar.xz" "${DIR}/shellcheck.tar.xz"
           SC_SHA256=8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
           echo "${SC_SHA256}  ${DIR}/shellcheck.tar.xz" | sha256sum -c -
           tar -xzf "${DIR}/actionlint.tar.gz" -C "$DIR" actionlint
@@ -1069,16 +1107,29 @@ jobs:
           # finding (file:line:col: severity: message [SCnnnn]) in the job log.
           SC_EXCLUDE="$(IFS=,; echo "${SHELLCHECK_IGNORE[*]}")"
           "$DIR/shellcheck" -x --exclude="$SC_EXCLUDE" --format=gcc scripts/*.sh
-
       # Static analysis security testing for GitHub Actions workflows (zizmor).
       # Catches template injection, credential persistence (artipacked),
       # excessive permissions, and dangerous workflow triggers.
       - name: Security audit GitHub Actions workflows (zizmor)
         run: |
+          set -euo pipefail
           ZM_VERSION=1.30.1
           ZM_SHA256=e65324f4430c2717591937edcec90ccbefaf14c174f8ec9415e03ca875b46e1a
           DIR=$(mktemp -d)
-          curl -fsSL "https://github.com/zizmorcore/zizmor/releases/download/v${ZM_VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz" -o "${DIR}/zizmor.tar.gz"
+          # Same retry + legibility contract as the actionlint step above
+          # (#3119 S5/S6/S8): a network failure here says so and says the
+          # security audit never ran, so it is never mistaken for a finding
+          # zizmor printed.
+          fetch() { # <label> <url> <dest>
+            local label="$1" url="$2" dest="$3"
+            if ! curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 \
+                --connect-timeout 20 -o "$dest" "$url"; then
+              printf '::error title=Download failed::%s could not be fetched from %s after 5 retries.\n' "$label" "$url" >&2
+              printf '::error::NETWORK/DEPENDENCY FAILURE at %s — NOT a security finding: zizmor never ran, so no workflow was audited.\n' "$label" >&2
+              return 1
+            fi
+          }
+          fetch "zizmor v${ZM_VERSION}" "https://github.com/zizmorcore/zizmor/releases/download/v${ZM_VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz" "${DIR}/zizmor.tar.gz"
           echo "${ZM_SHA256}  ${DIR}/zizmor.tar.gz" | sha256sum -c -
           tar -xzf "${DIR}/zizmor.tar.gz" -C "$DIR" zizmor
           "$DIR/zizmor" --version
@@ -1150,6 +1201,17 @@ jobs:
       # `rustup target add x86_64-pc-windows-msvc`.
       - name: Windows platform type-check guard semantics harness
         run: bash scripts/tests/test_check_windows_platform.sh
+      # The producer's own bootstrap harness (T20c, #3125). It runs the real
+      # producer against a scratch worktree and then judges the ARTEFACT —
+      # .envrc and .worktree-identity — through the two guards that decide
+      # whether a tree may be built and committed. Case 6 asks the isolation
+      # guard with the ambient CARGO_TARGET_DIR a direnv-less build would carry
+      # (a hazard with no file to read), and the last case requires BOTH guards
+      # to refuse the historical literal-$TREE form, so the assertions above
+      # cannot pass by being unable to fail. Hermetic: mktemp worktrees only,
+      # no network, no cargo.
+      - name: Batch branch bootstrap semantics harness
+        run: bash scripts/tests/test_batch_branch_bootstrap.sh
       # Meta-guard for the whole guard layer (#2056). The audit
       # AUDIT-SCRIPTS-FAIL-OPEN-20261018-222141 found 12 CRITICAL defects and
       # every one of them lived in a branch no test exercised: a `|| true` over
@@ -1239,6 +1301,18 @@ jobs:
         run: bash scripts/test_topology.sh
       - name: Intra-crate allowlist semantics harness
         run: bash scripts/test_intra_crate_allowlist.sh
+
+      # Semantics harness for the #3133 S3 pre-commit guard, which fails when an
+      # untracked derived artefact of a known class (`*.profraw`, `lcov.info`)
+      # sits in the tree. A guard that cannot go red is the defect this slice
+      # exists to close, so the harness proves BOTH directions against the REAL
+      # guard: a clean fixture tree (with a legitimately untracked new source
+      # file) passes, an untracked `*.profraw` fails and is named, and an
+      # untracked `lcov.info` fails even where no ignore rule exists. Hermetic:
+      # mktemp git repositories, bash + git only, no cargo, no network, and it
+      # never touches this tree.
+      - name: Untracked-artefact guard semantics harness
+        run: bash scripts/tests/test_artifact_ignore_guard.sh
 
   # ============================================================================
   # TIER 1: FORMAT GATE (30-60 seconds)
@@ -1365,10 +1439,11 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c
+      - uses: ./.github/actions/setup-rust-env
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          toolchain: stable
+          cache: "true"
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install stable toolchain for jscpd v5 (MSRV 1.96)
         run: rustup toolchain install stable --no-self-update --profile minimal
       - name: Remove jscpd-rs binary (name collision)
@@ -1443,7 +1518,7 @@ jobs:
       # repository's pin (mise.toml): the first version with `flaky-result`
       # (#2306). Building it needs Rust >= 1.91 (its MSRV since 0.9.129),
       # exactly what rust-toolchain.toml pins.
-      - uses: taiki-e/install-action@e88e69ecdb9658bd172693dcdc2c84e7f0ab6a11
+      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
         with:
           tool: nextest@0.9.131
       - name: Pre-build test binary
@@ -1518,7 +1593,7 @@ jobs:
       # repository's pin (mise.toml): the first version with `flaky-result`
       # (#2306). Building it needs Rust >= 1.91 (its MSRV since 0.9.129),
       # exactly what rust-toolchain.toml pins.
-      - uses: taiki-e/install-action@e88e69ecdb9658bd172693dcdc2c84e7f0ab6a11
+      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
         with:
           tool: nextest@0.9.131
       # NOTE: no model download here. test-full runs zero AI inference (all
@@ -1650,7 +1725,7 @@ jobs:
       # repository's pin (mise.toml): the first version with `flaky-result`
       # (#2306). Building it needs Rust >= 1.91 (its MSRV since 0.9.129),
       # exactly what rust-toolchain.toml pins.
-      - uses: taiki-e/install-action@e88e69ecdb9658bd172693dcdc2c84e7f0ab6a11
+      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
         with:
           tool: nextest@0.9.131
       - name: Pre-build test binary
@@ -1870,7 +1945,7 @@ jobs:
       # repository's pin (mise.toml): the first version with `flaky-result`
       # (#2306). Building it needs Rust >= 1.91 (its MSRV since 0.9.129),
       # exactly what rust-toolchain.toml pins.
-      - uses: taiki-e/install-action@e88e69ecdb9658bd172693dcdc2c84e7f0ab6a11
+      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
         with:
           tool: nextest@0.9.131
       - name: Compile proof (webfang_cli with console under unstable cfg)
@@ -1903,10 +1978,10 @@ jobs:
       # non-zero on a denied warning — without `-D warnings` that exit code is 0,
       # which is the SC-01/SC-07 defect itself. A silent bump of either binary
       # changes the verdict of the gate, so the version is stated here.
-      - uses: taiki-e/install-action@347438fa49c6c030ac9a8f98ea84f0e151483e84
+      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
         with:
           tool: cargo-deny@0.20.2
-      - uses: taiki-e/install-action@fd94a048c157f8a2d1975d01ffb26bd0de4f192e
+      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
         with:
           tool: cargo-audit@0.22.2
       - name: Advisories + licenses + bans + sources
@@ -2241,7 +2316,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # The compatibility harness runs `cargo nextest` per combo; `cargo hack`
       # comes from the same install step. Both are version-pinned (SC-11).
-      - uses: taiki-e/install-action@4787a8cb96c211ae024644db52123a03bf511c68
+      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
         with:
           # SC-11: both entries pinned. `tool:` accepts a comma-separated
           # `name@version` list, so a single install step still covers both
@@ -2457,7 +2532,7 @@ jobs:
       # commands against the new nightly on a representative commit and
       # update all three `dtolnay/rust-toolchain` toolchain inputs
       # below + the sysroot cache key (`miri-sysroot-...-YYYY-MM-DD`).
-      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
         with:
           toolchain: nightly-2026-08-27
           components: miri
@@ -2527,7 +2602,7 @@ jobs:
         with:
           persist-credentials: false
       # See the Miri nightly pin rationale in the `miri` job above (#991).
-      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
         with:
           toolchain: nightly-2026-08-27
           components: miri
@@ -2640,7 +2715,7 @@ jobs:
         with:
           persist-credentials: false
       # See the Miri nightly pin rationale in the `miri` job above (#991).
-      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
         with:
           toolchain: nightly-2026-08-27
           components: miri
@@ -2708,17 +2783,62 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-        with:
-          # Official nextest coverage setup: llvm-cov needs the LLVM tools.
-          components: llvm-tools-preview
+      # Official nextest coverage setup: llvm-cov needs the LLVM tools.
       # no rust-cache (#1171): non-gate job, compiles cold — cache pool budget, benches.yml:55-60 precedent
       # SC-11: both tools pinned; `tool:` accepts a comma-separated
       # `name@version` list (same pattern as feature-matrix). 0.9.131 is the
       # repository's nextest pin; `cargo llvm-cov nextest` needs it installed.
-      - uses: taiki-e/install-action@166cdddc0349c6f3c1da17f66a8fc88ec3bc4dd5
+      - uses: ./.github/actions/setup-rust-env
         with:
-          tool: cargo-llvm-cov@0.9.1,nextest@0.9.131
+          toolchain: stable
+          components: llvm-tools-preview
+          tools: cargo-llvm-cov@0.9.1,nextest@0.9.131
+      # Coverage is informational: nextest parallelizes the test binaries. The
+      # `coverage` profile in .config/nextest.toml preserves the old `cargo
+      # test` test set (default-filter = "all()") and treats a retry-passed
+      # test as pass; the ci profile would otherwise exclude ai_integration and
+      # fail on flaky.
+      # WHERE THE PROFILE FILES GO (#3133 S1/S4). `cargo llvm-cov` OWNS the
+      # profile variable: it sets `LLVM_PROFILE_FILE` itself on the child
+      # command to `<coverage target dir>/<workspace>-%p-%<N>m.profraw`
+      # (cargo-llvm-cov 0.9.1, `set_env`), so a hand-set LLVM_PROFILE_FILE in
+      # this workflow would be silently overwritten — dead config pretending to
+      # be a fix. The supported lever is the coverage TARGET dir, and the
+      # profile file follows it (measured: `CARGO_LLVM_COV_TARGET_DIR=/tmp/x
+      # cargo llvm-cov show-env` prints `LLVM_PROFILE_FILE=/tmp/x/<name>-%p-
+      # %<N>m.profraw`). It is absolute and outside $GITHUB_WORKSPACE on
+      # purpose: the value reaches the instrumented binaries that nextest
+      # launches from their PACKAGE ROOT (crates/webfang_core/, ...), and an
+      # absolute path makes the landing zone CWD-independent. The 427
+      # `default_<pid>_<n>.profraw` files that appeared under
+      # crates/webfang_core/ during T3 came from an instrumented run with NO
+      # LLVM_PROFILE_FILE at all: exactly the shape this step removes.
+      # Fail-closed (S4): if the directory cannot be placed outside the tree,
+      # the job stops and says so instead of writing profiles next to sources.
+      - name: Point coverage profile output outside the tree
+        run: |
+          set -euo pipefail
+          target="${RUNNER_TEMP:?RUNNER_TEMP must be set by the runner}/llvm-cov-target"
+          case "$target" in
+            /*) ;;
+            *)
+              printf '::error title=Profile output not placed::CARGO_LLVM_COV_TARGET_DIR would be relative (%s), so profile output could resolve next to the sources. Refusing to run.\n' "$target" >&2
+              exit 1
+              ;;
+          esac
+          case "$target/" in
+            "${GITHUB_WORKSPACE:?GITHUB_WORKSPACE must be set by the runner}"/*)
+              printf '::error title=Profile output not placed::%s is inside the checkout. Refusing to write profile output into the tree.\n' "$target" >&2
+              exit 1
+              ;;
+          esac
+          if ! mkdir -p "$target" || [ ! -w "$target" ]; then
+            printf '::error title=Profile output not placed::cannot create a writable profile directory at %s. Refusing to run: the alternative is profile files next to the sources.\n' "$target" >&2
+            exit 1
+          fi
+          printf 'CARGO_LLVM_COV_TARGET_DIR=%s\n' "$target" >> "$GITHUB_ENV"
+          printf 'coverage profile output: %s\n' "$target"
+
       # Coverage is informational: nextest parallelizes the test binaries. The
       # `coverage` profile in .config/nextest.toml preserves the old `cargo
       # test` test set (default-filter = "all()") and treats a retry-passed
@@ -2726,6 +2846,22 @@ jobs:
       # fail on flaky.
       - name: Generate coverage
         run: cargo llvm-cov nextest --all-features --workspace --lcov --output-path lcov.info --profile coverage -E 'not test(test_mcp)'
+      # PROOF, not promise (#3133 S1/S4): the profile files must NOT be in the
+      # tree. This is the assertion that would have caught the 427-file
+      # accident, and it reds the job loudly instead of leaving an ignored
+      # artefact behind for a later `git add` (which .gitignore would have
+      # hidden, not prevented). `--others` and not `--exclude-standard`: the
+      # ignore rule makes a stray profile file INVISIBLE, and an invisible
+      # defect is the one nobody fixes.
+      - name: Assert no profile output landed in the tree
+        run: |
+          set -euo pipefail
+          stray="$(git ls-files --others -- '*.profraw')"
+          if [ -n "$stray" ]; then
+            printf '::error title=Profile output in the tree::instrumented binaries wrote profile output INSIDE the checkout (intended location: %s):\n%s\n' "${CARGO_LLVM_COV_TARGET_DIR:-unset}" "$stray" >&2
+            exit 1
+          fi
+          printf 'OK: no *.profraw under the checkout; profile output is in %s\n' "${CARGO_LLVM_COV_TARGET_DIR:-unset}"
       # The floor is a NUMBER, not a comparison to the previous upload (#3105,
       # Guard 3). Codecov keeps reporting; this step makes a drop a RED job by
       # re-deriving the figure from the lcov just produced and printing the
@@ -2784,7 +2920,7 @@ jobs:
       - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c
         with:
           save-if: false # nightly-only, always cold; never evicts the PR/main cache pool
-      - uses: taiki-e/install-action@e88e69ecdb9658bd172693dcdc2c84e7f0ab6a11
+      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
         with:
           tool: nextest@0.9.131
       # #2337: same contract and same spec as test-full (full rationale in

@@ -1,4 +1,7 @@
 use super::*;
+use crate::cli::shutdown::{
+    record_termination_event, TerminationEvent, EXIT_INTERRUPTED_SIGINT, EXIT_INTERRUPTED_SIGTERM,
+};
 use crate::error::ErrorClass;
 use std::process::Termination;
 
@@ -147,15 +150,91 @@ fn cli_exit_for_class_variant_dependent_classes_return_none() {
     assert_eq!(cli_exit_for_class(ErrorClass::DomainRecoverable, "x"), None);
 }
 
-// ---- Special cell — Cancelled ----
+// ---- Special cell — Cancelled / Interrupted (#840, #3162) ----
+//
+// The recorder these tests drive is process-wide, because the signal it records
+// is process-wide. nextest gives every test its own process; `cargo test` shares
+// one, so every test that records or reads the recorder holds `recorder_guard()`
+// and every test that records CONSUMES what it wrote (`cancelled_exit` is
+// read-once). No test can hand a stale signal code to another one.
 
+/// Serializes the tests that touch the process-wide termination recorder.
+static RECORDER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Hold the recorder for the duration of one test; a panicking test poisons it,
+/// and the poison is recovered into exclusive access (a test bug, not state).
+fn recorder_guard() -> std::sync::MutexGuard<'static, ()> {
+    RECORDER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// #840, restated for #3162 (S4): the interruption cell is still intercepted
+/// BEFORE classification-based routing, but it is no longer a success. A SIGINT
+/// that stopped the run exits 130 — POSIX 128+2 — and still wins over every
+/// classification arm below it.
 #[test]
-fn cancelled_maps_to_success_exit_0_before_classification() {
+fn cancelled_maps_to_interrupted_exit_before_classification() {
+    let _guard = recorder_guard();
+    record_termination_event("SIGINT");
+    let exit = cancelled_exit(true).expect("an operator interruption must yield an exit");
+    assert_eq!(exit, CliExit::Interrupted(TerminationEvent::SigInt));
+    assert_eq!(exit.report(), ExitCode::from(EXIT_INTERRUPTED_SIGINT));
+}
+
+/// The other half of D3: SIGTERM exits 143 (POSIX 128+15). A service manager
+/// stopping the run must not look like the operator pressing Ctrl+C.
+#[test]
+fn sigterm_maps_to_exit_143_after_the_drain() {
+    let _guard = recorder_guard();
+    record_termination_event("SIGTERM");
+    let exit = cancelled_exit(true).expect("an operator interruption must yield an exit");
+    assert_eq!(exit, CliExit::Interrupted(TerminationEvent::SigTerm));
+    assert_eq!(exit.report(), ExitCode::from(EXIT_INTERRUPTED_SIGTERM));
+}
+
+/// S5: SIGHUP drains like SIGINT/SIGTERM but carries NO distinct code. D3 named
+/// only 130 and 143, so no 129 is invented and the run keeps exit 0.
+#[test]
+fn sighup_records_no_distinct_code_and_keeps_exit_0() {
+    let _guard = recorder_guard();
+    record_termination_event("SIGHUP");
+    assert_eq!(TerminationEvent::from_event_name("SIGHUP"), None);
     let exit = cancelled_exit(true).expect("cancellation must yield an exit");
-    assert!(matches!(exit, CliExit::Success));
+    assert_eq!(exit, CliExit::Success);
     assert_eq!(exit.report(), ExitCode::from(EXIT_SUCCESS));
 }
 
+/// L3 constraint: the mapping fires ONLY for a real observed termination
+/// signal. A programmatic cancel (MCP, a nested engine token, any
+/// `token.cancel()`) records no event, so it keeps #509's exit 0 — the
+/// behaviour every non-operator caller already depends on.
+#[test]
+fn a_programmatic_cancellation_without_a_signal_still_exits_0() {
+    let _guard = recorder_guard();
+    // Nothing is recorded here: every recording test above consumed its own
+    // event, so an empty recorder is the deterministic precondition.
+    let exit = cancelled_exit(true).expect("cancellation must yield an exit");
+    assert_eq!(exit, CliExit::Success);
+    assert_eq!(exit.report(), ExitCode::from(EXIT_SUCCESS));
+}
+
+/// The record must not leak between runs inside one process: `cancelled_exit`
+/// is READ-ONCE, so a second cancelled run reports the programmatic exit 0
+/// instead of replaying the first run's signal code.
+#[test]
+fn the_recorded_signal_is_read_once_so_runs_do_not_leak_into_each_other() {
+    let _guard = recorder_guard();
+    record_termination_event("SIGINT");
+    let first = cancelled_exit(true).expect("an operator interruption must yield an exit");
+    assert_eq!(first.report(), ExitCode::from(EXIT_INTERRUPTED_SIGINT));
+    let second = cancelled_exit(true).expect("cancellation must yield an exit");
+    assert_eq!(second, CliExit::Success);
+    assert_eq!(second.report(), ExitCode::from(EXIT_SUCCESS));
+}
+
+/// PRESERVE: a run that was never cancelled keeps no interception at all, and
+/// reading nothing leaves the recorder untouched for the next run.
 #[test]
 fn non_cancelled_run_yields_no_cancelled_interception() {
     assert_eq!(cancelled_exit(false), None);

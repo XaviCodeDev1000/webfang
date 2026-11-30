@@ -44,6 +44,13 @@ impl ScraperError {
             Self::GlobalTimeout => ErrorClass::TransientBackoff,
             Self::SlowlorisTimeout => ErrorClass::TransientBackoff,
             Self::RateLimited(_) => ErrorClass::TransientBackoff,
+            // D4 (#3137): an unreachable robots.txt is a service-side
+            // transient — the origin could not answer the robots.txt probe.
+            // TransientBackoff keeps the class default (exit 69,
+            // EX_UNAVAILABLE) and the retry window travels in the variant.
+            // The dedicated matrix row is owed (docs/ frozen for the
+            // remediation program); no existing row is inverted.
+            Self::RobotsUnreachable { .. } => ErrorClass::TransientBackoff,
             Self::InvalidUrl(_) => ErrorClass::PermanentFatal,
             Self::WafBlocked { .. } => ErrorClass::PermanentFatal,
             Self::Readability(_) => ErrorClass::PermanentFatal,

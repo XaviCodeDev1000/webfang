@@ -52,6 +52,15 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
+# Serialize the whole workflow, not just the PR job (#3149, H-06). Two merges in
+# quick succession used to start run B's release job while run A was still in
+# release-plz-pr — the race `await_release_tag.sh` mitigates, reintroduced one
+# level up. Group by ref so `main` runs queue; never cancel: a release run that
+# stops halfway is worse than a slow one.
+concurrency:
+  group: release-plz-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   # Publish already-merged release commits: pushes the v* tag.
   # That tag push fires release.yml's `push: tags` trigger natively — the tag
@@ -60,6 +69,7 @@ jobs:
   release-plz-release:
     name: Release-plz release
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     if: ${{ github.repository == 'XaviCodeDev1000/webfang' }}
     permissions:
       contents: write
@@ -171,9 +181,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    concurrency:
-      group: release-plz-${{ github.ref }}
-      cancel-in-progress: false
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09

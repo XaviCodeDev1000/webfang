@@ -67,6 +67,7 @@ impl Engine {
         let error_breakdown = Arc::new(std::array::from_fn(|_| AtomicUsize::new(0)));
         let transport_cause = Arc::new(std::sync::OnceLock::new());
         let resolution_failures = Arc::new(AtomicUsize::new(0));
+        let robots_unreachable = Arc::new(AtomicUsize::new(0));
         let pages_crawled = Arc::new(AtomicU64::new(0));
         let shutdown = Arc::new(AtomicBool::new(false));
 
@@ -92,6 +93,7 @@ impl Engine {
             error_breakdown,
             transport_cause,
             resolution_failures,
+            robots_unreachable,
             checkpoint_store: BincodeCheckpoint::new(),
             checkpoint_state: None,
             checkpoint_path: None,

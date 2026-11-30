@@ -91,6 +91,9 @@ impl WreqDownloader {
             backoff_base_ms,
             backoff_max_ms,
             ignore_waf: false,
+            // Retry-accounting tests drive the ladder directly; no token is
+            // needed (the wait elapses like the historical behaviour).
+            cancel: None,
         }
     }
 }
