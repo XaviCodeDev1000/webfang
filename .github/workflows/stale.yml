@@ -6,8 +6,10 @@
 # Tuning knobs live in `env` below so thresholds change without touching
 # the job logic.
 #
-# Convention: repo pins actions by tag (e.g. actions/checkout@v5), so this
-# file follows tags, not SHAs.
+# Convention: the one action below is pinned by 40-hex commit SHA, like every
+# other action in the repository; a bump is an explicit SHA change, never a
+# floating tag. (The two lines here used to claim the opposite — "we follow
+# tags, not SHAs" — and the `uses:` further down is a SHA.)
 
 name: Stale
 
@@ -18,7 +20,10 @@ env:
 
 on:
   schedule:
-    - cron: "0 6 * * 1" # Weekly, Monday 06:00 UTC
+    # Weekly, Monday 06:45 UTC: 06:00 belongs to the DAILY bug discovery run
+    # and 06:23 to release-reconcile, so the weekly sweep lands in a minute
+    # neither of them uses.
+    - cron: "45 6 * * 1"
   workflow_dispatch:
 
 permissions:

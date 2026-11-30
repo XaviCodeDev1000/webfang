@@ -1968,7 +1968,7 @@ jobs:
           # This was the FOURTH failure of this job (87 s, run 43294902742), after
           # the missing C++ driver (78 s) and the cargo-flags error (28 s) — each
           # one invisible until the job actually ran.
-          sudo apt-get install -y gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 nasm nasm
+          sudo apt-get install -y gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 nasm
       - name: Type-check the test surface under cfg(windows)
         env:
           CC_x86_64_pc_windows_gnu: x86_64-w64-mingw32-gcc
@@ -2371,22 +2371,25 @@ jobs:
             exit 0
           fi
           echo "miri_red=true" >> "$GITHUB_OUTPUT"
-          COUNT="$(gh issue list --state open --search "${TITLE} in:title" --json number --jq 'length')"
+          # --limit 100, never the CLI default of 30: this lookup decides whether a
+          # tracker issue exists, and truncating the window opens a DUPLICATE
+          # instead of commenting on the one that fell out of it.
+          COUNT="$(gh issue list --state open --limit 100 --search "${TITLE} in:title" --json number --jq 'length')"
           if [ "${COUNT}" -eq 0 ]; then
             gh issue create --title "${TITLE}" --label "ci-health" --label "automated" --body "$(printf 'Scheduled ci.yml run: advisory Miri jobs red (core producers green).\n\nRun: %s\n\nRed Miri jobs: %s\n\nThese jobs are continue-on-error by design (structural Miri limits: BoringSSL FFI, inline asm, syscalls). The scheduled run itself is green when the core producers pass; this issue closes itself when a scheduled run goes fully green.' "${RUN_URL}" "${RED_MIRI}")"
           else
-            NUMBER="$(gh issue list --state open --search "${TITLE} in:title" --json number --jq '.[0].number')"
+            NUMBER="$(gh issue list --state open --limit 100 --search "${TITLE} in:title" --json number --jq '.[0].number')"
             gh issue comment "${NUMBER}" --body "Advisory Miri still red (${RED_MIRI}): ${RUN_URL}"
           fi
 
       - name: Open or update tracking issue on failure
         if: failure()
         run: |
-          COUNT="$(gh issue list --state open --search "${TITLE} in:title" --json number --jq 'length')"
+          COUNT="$(gh issue list --state open --limit 100 --search "${TITLE} in:title" --json number --jq 'length')"
           if [ "${COUNT}" -eq 0 ]; then
             gh issue create --title "${TITLE}" --label "ci-health" --label "automated" --body "$(printf 'Scheduled ci.yml run failed.\n\nRun: %s\n\nThis issue is opened automatically by the notify job when a scheduled run fails. It closes itself as soon as a scheduled run is green again; each failing run appends a comment below.' "${RUN_URL}")"
           else
-            NUMBER="$(gh issue list --state open --search "${TITLE} in:title" --json number --jq '.[0].number')"
+            NUMBER="$(gh issue list --state open --limit 100 --search "${TITLE} in:title" --json number --jq '.[0].number')"
             gh issue comment "${NUMBER}" --body "Still failing: ${RUN_URL}"
           fi
       - name: Close tracking issue when green again
@@ -2396,7 +2399,7 @@ jobs:
         # be created and closed within the same job (#1510).
         if: success() && steps.miri-report.outputs.miri_red != 'true'
         run: |
-          gh issue list --state open --search "${TITLE} in:title" --json number --jq '.[].number' |
+          gh issue list --state open --limit 100 --search "${TITLE} in:title" --json number --jq '.[].number' |
             while read -r number; do
               [ -n "${number}" ] && gh issue close "${number}" --comment "Scheduled CI is green again: ${RUN_URL}"
             done

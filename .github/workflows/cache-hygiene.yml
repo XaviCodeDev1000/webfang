@@ -6,13 +6,16 @@
 # This job deletes them on a schedule so the pool stays within the #1171
 # recut budget (<= 9.5 GB, zero merge-ref entries for closed PRs).
 #
-# Convention: repo pins actions by tag, so this file follows tags, not SHAs.
+# Convention note, corrected: this file contains no `uses:` at all — it drives
+# the cache API through `gh` — so the repository's SHA-pinning rule for actions
+# has nothing here to apply to. The previous line claimed the file "follows
+# tags, not SHAs", which described a choice it never had to make.
 
 name: Cache hygiene
 
 on:
   schedule:
-    - cron: "0 5 * * 1" # Weekly, Monday 05:00 UTC (before stale at 06:00)
+    - cron: "0 5 * * 1" # Weekly, Monday 05:00 UTC (before stale at 06:45)
   workflow_dispatch:
 
 # Serialize the sweep: two concurrent runs can list the same cache id and both

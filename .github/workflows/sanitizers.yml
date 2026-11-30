@@ -1,7 +1,10 @@
 name: Sanitizers
 on:
   schedule:
-    - cron: "0 3 * * 1"  # Lunes 3AM (no bloquea PRs)
+    # Monday 03:30 UTC. It shared 03:00 with `mutants.yml` (96 shards, the
+    # heavier of the two) and with the daily `fuzz.yml`; the weekly schedule
+    # is advisory and never blocks a PR.
+    - cron: "30 3 * * 1"
   workflow_dispatch: {}
 
 permissions:
@@ -80,7 +83,13 @@ jobs:
       - name: Install nightly + rust-src
         run: rustup toolchain install nightly --component rust-src
       - name: Install cmake
-        run: sudo apt-get install -y cmake
+        # `apt-get update` first: the runner image's package index is a
+        # snapshot, and an install against a stale index dies with
+        # "Unable to locate package" (or a 404 on the .deb) before cmake is
+        # ever reached — BoringSSL cannot be built without it.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake
       - name: Run TSan on concurrency modules
         # #515: include the ResourceGovernor semaphore path under TSan.
         run: |

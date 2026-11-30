@@ -15,8 +15,11 @@ name: External Link Report
 
 on:
   schedule:
-    # Weekly, Monday 07:00 UTC — low-traffic window, easy to spot in history.
-    - cron: "0 7 * * 1"
+    # Weekly, Monday 07:30 UTC — low-traffic window, easy to spot in history.
+    # 07:00 is the DAILY ci-health sweep; half an hour later the two reports
+    # no longer start together (and the link checker never contends with the
+    # observer for the same API quota).
+    - cron: "30 7 * * 1"
   workflow_dispatch:
 
 permissions:

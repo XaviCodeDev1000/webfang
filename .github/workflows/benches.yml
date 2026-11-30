@@ -20,8 +20,9 @@ name: Benches
 
 on:
   schedule:
-    # Nightly 04:30 UTC. Offset from mutants/sanitizers (both Mon 03:00 UTC)
-    # and from top-of-the-hour scheduler congestion (review finding, PR #959).
+    # Nightly 04:30 UTC. Offset from mutants (Mon 03:00 UTC), sanitizers
+    # (Mon 03:30) and fuzz (daily 02:30), and from top-of-the-hour scheduler
+    # congestion (review finding, PR #959).
     - cron: "30 4 * * *"
   workflow_dispatch:
 

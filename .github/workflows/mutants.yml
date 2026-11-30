@@ -271,7 +271,13 @@ jobs:
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
 
       - name: Install cmake
-        run: sudo apt-get install -y cmake
+        # `apt-get update` first: the runner image's package index is a
+        # snapshot, and an install against a stale index dies with
+        # "Unable to locate package" (or a 404 on the .deb) before cmake is
+        # ever reached — BoringSSL cannot be built without it.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake
 
       - name: Install cargo-mutants
         uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
@@ -405,7 +411,13 @@ jobs:
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
 
       - name: Install cmake
-        run: sudo apt-get install -y cmake
+        # `apt-get update` first: the runner image's package index is a
+        # snapshot, and an install against a stale index dies with
+        # "Unable to locate package" (or a 404 on the .deb) before cmake is
+        # ever reached — BoringSSL cannot be built without it.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake
 
       - name: Install cargo-mutants
         uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73

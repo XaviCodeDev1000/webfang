@@ -66,7 +66,10 @@
 #   - Labels: `ci-health` + `automated`. It never touches issues without
 #     `ci-health`.
 #
-# Convention: repo pins actions by tag, so this file follows tags, not SHAs.
+# Convention: every action in this file is pinned by 40-hex commit SHA, like
+# the rest of the repository. The note that used to sit here ("repo pins
+# actions by tag, so this file follows tags") described a convention this very
+# file has never followed: both `uses:` below are SHA pins.
 
 name: CI Health Observer
 
@@ -422,7 +425,10 @@ jobs:
           #   xlabel  = optional extra label.
           open_or_comment() {
             title="$1"; context="$2"; extra="$3"; xlabel="$4"
-            count="$(gh issue list --state open --search "${title} in:title" --json number --jq 'length')"
+            # --limit 100, never the CLI default of 30: this lookup decides
+            # whether a tracker exists, and a truncated window opens a
+            # DUPLICATE instead of commenting on the issue it did not see.
+            count="$(gh issue list --state open --limit 100 --search "${title} in:title" --json number --jq 'length')"
             if [ "$count" -eq 0 ]; then
               body="$(printf '%s\n\n%s\n\nRun: %s\n\n%s\n\nAuto-managed by CI Health Observer.' "$title" "$context" "$RUN_URL" "$extra")"
               if [ -n "$xlabel" ]; then
@@ -431,7 +437,7 @@ jobs:
                 gh issue create --title "$title" --body "$body" --label "$LABEL" --label "$LABEL_AUTO"
               fi
             else
-              number="$(gh issue list --state open --search "${title} in:title" --json number --jq '.[0].number')"
+              number="$(gh issue list --state open --limit 100 --search "${title} in:title" --json number --jq '.[0].number')"
               gh issue comment "$number" --body "$(printf 'Still failing: %s\n\n%s\n\n%s' "$RUN_URL" "$context" "$extra")"
               if [ -n "$xlabel" ]; then
                 gh issue edit "$number" --add-label "$xlabel"
@@ -539,7 +545,7 @@ jobs:
               # it is the same key they open under. One implementation.
               close_mine "$close_key" "$url"
             elif [ "$concl" = "failure" ]; then
-              count="$(gh issue list --state open --search "${open_key} in:title" --json number --jq 'length')"
+              count="$(gh issue list --state open --limit 100 --search "${open_key} in:title" --json number --jq 'length')"
               if [ "$count" -eq 0 ]; then
                 gh issue create --title "$open_key" --body "$(printf '%s\n\n%s\n\nRun: %s\n\nReconciled latest %s on %s.\n\nAuto-managed by CI Health Observer.' "$open_key" "$context" "$url" "$wname" "$BRANCH")" --label "$LABEL" --label "$LABEL_AUTO"
               fi
@@ -566,7 +572,7 @@ jobs:
           # next green CI run retires those trackers with the same close
           # implementation. What this reports is trackers that are still
           # open, i.e. no green CI run has happened since they were opened.
-          RETIRED_OPEN="$(gh issue list --state open --search "${RETIRED_TITLE_CI} in:title" --json number --jq '.[].number' 2>/dev/null || true)"
+          RETIRED_OPEN="$(gh issue list --state open --limit 100 --search "${RETIRED_TITLE_CI} in:title" --json number --jq '.[].number' 2>/dev/null || true)"
           if [ -n "$RETIRED_OPEN" ]; then
             echo "WARNING: open issue(s) under the RETIRED title (${RETIRED_TITLE_CI}): ${RETIRED_OPEN//$'\n'/, }"
             echo "  The observer no longer opens that key, but the CI close key covers it:"
