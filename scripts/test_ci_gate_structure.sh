@@ -420,7 +420,13 @@ fi
 # One level of self-tests is the contract; deeper levels skip them.
 expect_fail() {
   local case_name="$1"
-  if bash "$0" > /dev/null 2>&1; then
+  # One level of self-tests is the contract for EVERY case, not only the intact
+  # one. Without this, a mutation whose anchor has rotted yields a GREEN nested
+  # run that reaches its own self-tests and recurses: measured on a branch that
+  # had rewritten `coverage.if`, the suite stalled 44 minutes spawning one
+  # process every ~3.7 s. `timeout` turns any future hang into a FAIL in
+  # seconds instead of a stalled CI job.
+  if timeout 120 env CI_GATE_STRUCTURE_SELFTEST_DEPTH=1 bash "$0" > /dev/null 2>&1; then
     bad "self-test '$case_name': the harness stayed GREEN on a broken input"
   else
     ok "self-test '$case_name': the harness fails closed"
@@ -504,6 +510,15 @@ export CI_GATE_STRUCTURE_YML="$SELF/ci.yml" CI_FAST_GATE_COVERAGE="$COVERAGE"
 expect_fail "note-named script only wired on a commented-out line"
 
 unset CI_GATE_STRUCTURE_YML CI_PLAN CI_FAST_GATE_COVERAGE CI_FAST_GATE
+
+# `bad()` sets `fail=1`. This tail used to print "All ... passed" and `exit 0`
+# regardless, so a red assertion or a red self-test was MASKED: every consumer
+# (repo-guards, the local fast gate, pre-commit) read it as green. Demonstrated
+# on `origin/main` by forcing one `bad()`: 27 assertions, "All ... passed", rc 0.
+if [ "$fail" -ne 0 ]; then
+  echo "FAILED: at least one check or self-test went red; see the FAIL lines above." >&2
+  exit 1
+fi
 
 echo "All ci_gate_structure checks passed ($PASSED assertions, 10 self-tests)."
 exit 0
