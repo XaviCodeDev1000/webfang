@@ -233,6 +233,40 @@ jobs:
   repo-guards:
     name: Repo guards
     runs-on: ubuntu-latest
+    # It needs the PLAN (#3207): the scope condition on the Cargo steps below
+    # reads `needs.change-scope.outputs.docs_only`, and the dependency is cheap
+    # — `change-scope` compiles one std-only file in <1 s and already fans out
+    # to every other code job.
+    needs: [change-scope]
+    # NO CARGO ON A DOCS-ONLY DIFF (#3207). Nothing in this job was scoped, so a
+    # documentation-only PR paid the whole Cargo bill: measured 350 s on run
+    # 46452578177 while EVERY code job was `skipped`. Guarded with
+    # `!= 'true'`, NOT `== 'false'`: a missing or unreadable output RUNS the
+    # steps, the fail-safe direction, matching the gate's own
+    # `[ "${DOCS_ONLY:-false}" = "true" ]` (#3191). Every cheap shell guard
+    # below keeps running unconditionally.
+    #
+    # PRECONDITION, CHECKED AND NOT ASSUMED (it decides per-step `if:` over a
+    # job-level gate, which would also remove this narrow-scope producer):
+    #   * NOTHING here assumes `cargo fetch --locked` already ran. That fetch
+    #     exists for `cargo tree --offline` and lives in the SAME step as its
+    #     only consumer (`Build graph hygiene harness`); the lint tool is a
+    #     standalone cargo project that resolves its own three crates.
+    #   * the other two cargo users in this job need no registry AND no
+    #     network: `scripts/check_dead_tests.sh` and
+    #     `scripts/check_dependency_direction.sh` run `cargo metadata
+    #     --no-deps`, verified green with an EMPTY CARGO_HOME and
+    #     CARGO_NET_OFFLINE=true, so they stay unconditional and cost ~0.04 s.
+    #   * the three intra-crate steps DO depend on a build — the extractor
+    #     binary `scripts/check_intra_crate_direction.sh` resolves from
+    #     `tools/intra-crate-lint/target/` — so they carry the SAME condition
+    #     instead of being left to fail on `prerequisite-missing:` (they fail
+    #     closed, not skip, when the binary is absent). Their only inputs are
+    #     `crates/webfang_core/src` and its allowlist, and neither can change in
+    #     a docs-only diff: the classifier treats `crates/*`, `scripts/*`,
+    #     `*.rs`, `Cargo.toml` and `Cargo.lock` as NON-docs paths. The verdict
+    #     is therefore unchanged on the diffs where they are skipped, exactly
+    #     like `doc-quality`'s rustdoc on the same diff.
     # fetch-depth: 0 en el checkout de abajo: `check_migration_evidence.sh`
     # verifies that F0's SHA is still an ancestor of HEAD. With the default
     # depth-1 that object does not exist in a PR and the gate would fail on the
@@ -292,9 +326,15 @@ jobs:
       # decides).
       # --locked: the tool commits its own Cargo.lock, and a build that
       # re-resolves would make CI depend on the registry's current state.
+      # Docs-only skip (#3207): a docs-only diff cannot touch a `.rs` file or a
+      # `Cargo.toml` (the classifier's docs predicate excludes both), so this
+      # build would be paid for a tree it cannot describe. The two consumers of
+      # the binary below carry the same condition.
       - name: Build the intra-crate lint tool
+        if: needs.change-scope.outputs.docs_only != 'true'
         run: cargo build --manifest-path tools/intra-crate-lint/Cargo.toml --locked
       - name: Intra-crate lint tool tests
+        if: needs.change-scope.outputs.docs_only != 'true'
         run: cargo test --manifest-path tools/intra-crate-lint/Cargo.toml --locked
       # Regression guard for Wave 3 (#402): all tests must be crate-local.
       # Fails if anyone re-adds a .rs file under root tests/ (dead test).
@@ -426,6 +466,12 @@ jobs:
       # registry packages of this lockfile. It is a DOWNLOAD, not a build, and
       # `--locked` fails loudly if the lockfile has drifted from the manifests.
       - name: Build graph hygiene harness
+        # Docs-only skip (#3207): this is the job's only registry download
+        # (~100 MiB of .crate archives for the 658 registry packages of this
+        # lockfile). Nothing else in the job consumes the fetched sources — the
+        # consumer `cargo tree --offline` is the next line of THIS step, so the
+        # fetch and its only reader skip together.
+        if: needs.change-scope.outputs.docs_only != 'true'
         run: |
           cargo fetch --locked
           bash scripts/test_build_graph.sh
@@ -445,7 +491,14 @@ jobs:
       - name: Seed recipe coherence semantics harness
         run: bash scripts/test_seed_recipe_coherence.sh
 
+      # Docs-only skip (#3207): the gate resolves the extractor binary built
+      # above and fails CLOSED (`prerequisite-missing:`) when it is absent — it
+      # never falls back to a weaker scanner. So it cannot outlive the build;
+      # it moves with it. Safe by construction on that diff: the gate reads
+      # `crates/webfang_core/src` plus its allowlist, and a docs-only diff can
+      # change neither.
       - name: Intra-crate direction gate (strict)
+        if: needs.change-scope.outputs.docs_only != 'true'
         run: INTRA_CRATE_MODE=strict bash scripts/check_intra_crate_direction.sh
       # The SEMANTICS of the gate above, executed. Before this step existed the
       # gate's own behaviour was pinned by nothing in CI: the four fail-open
@@ -456,6 +509,7 @@ jobs:
       # rows, the lateral blind spot that is deliberately preserved). Offline,
       # no repo state touched.
       - name: Intra-crate direction gate semantics harness
+        if: needs.change-scope.outputs.docs_only != 'true'
         run: bash scripts/test_intra_crate_direction.sh
       # The golden set that real_tree.rs asserts is paired with the tree BY
       # CONTRACT: refreshed in the same commit that changes
@@ -1376,6 +1430,11 @@ jobs:
       - name: Branch topology semantics harness
         run: bash scripts/test_topology.sh
       - name: Intra-crate allowlist semantics harness
+        # Same extractor dependency as the two steps above (it drives the real
+        # gate over fixture trees): measured `prerequisite-missing:` with
+        # `tools/intra-crate-lint/target/` absent, i.e. it cannot run without
+        # the build step (#3207).
+        if: needs.change-scope.outputs.docs_only != 'true'
         run: bash scripts/test_intra_crate_allowlist.sh
 
       # Semantics harness for the #3133 S3 pre-commit guard, which fails when an
