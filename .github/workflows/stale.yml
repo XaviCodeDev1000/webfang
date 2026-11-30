@@ -29,6 +29,10 @@ jobs:
   stale:
     name: Mark and close stale issues/PRs
     runs-on: ubuntu-latest
+    # 10 min, matching the `cache-hygiene` sweep: both page the whole tracker
+    # through the API (this one over every open issue AND pull request) and
+    # then write to it, so neither has a second of cheap work to budget.
+    timeout-minutes: 10
     steps:
       - uses: actions/stale@5bef64f19d7facfb25b37b414482c7164d639639
         with:

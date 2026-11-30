@@ -459,6 +459,10 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     needs: mutants-weekly
     runs-on: ubuntu-latest
+    # 15 min, matching the `mutants-pr` aggregator: the same work (download
+    # the shard artifacts, grep MISSED, write a summary), with 96 artifacts
+    # instead of a PR's shards and no matrix to produce them first.
+    timeout-minutes: 15
     steps:
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
         with:

@@ -1416,6 +1416,12 @@ jobs:
     needs: [change-scope]
     if: ${{ needs.change-scope.outputs.run_code_jobs == 'true' }}
     runs-on: ubuntu-latest
+    # 20 min, matching `test-full`: this job is the other COLD all-features
+    # compile of the workspace (this one with `--all-targets`), and the budget
+    # has to fit that cold path, not the ~2-3 min warm lint the tier header
+    # above quotes. Per #1512 a job timeout CANCELS THE WHOLE RUN, so
+    # underbudgeting here costs the run, not just the job.
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:

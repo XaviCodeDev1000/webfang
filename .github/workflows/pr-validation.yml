@@ -60,6 +60,11 @@ jobs:
     # a new push (the PR would sit on "Expected" forever).
     if: ${{ github.event_name == 'pull_request' && (github.event.action == 'opened' || github.event.action == 'edited') }}
     runs-on: ubuntu-latest
+    # 5 min: a depth-1 checkout of the BASE commit plus two API round trips
+    # (`pr view`, the additive label POST). The repo's floor for a
+    # checkout-plus-`gh` job is 5 (`cut-patch-tag.yml` tag/dispatch,
+    # `support-drift.yml`), and nothing here compiles.
+    timeout-minutes: 5
     permissions:
       # Minimal, exactly as #2126 asks: `contents: read` for the checkout
       # and `pull-requests: write` — the documented permission for "add a
@@ -97,6 +102,11 @@ jobs:
   auto-label-semantics:
     name: Auto-label harness (offline)
     runs-on: ubuntu-latest
+    # 5 min: a depth-1 checkout plus two hermetic bash harnesses that run
+    # offline in ~7 s each (measured: `time bash
+    # scripts/test_auto_label_type.sh`). Same floor as the sibling labeler
+    # above; the budget is a hang detector, not a throughput target.
+    timeout-minutes: 5
     permissions:
       contents: read
     steps:
@@ -129,6 +139,12 @@ jobs:
     # Dependabot entry (#3199).
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    # 15 min: the dominant cost is the `fetch-depth: 0` checkout (full
+    # history, required by the support-drift step) followed by eight `gh`
+    # round trips and the bash guards. It has the same full-history checkout
+    # as `ci.yml:repo-guards` (20) but pays none of that job's cold Rust tool
+    # build (measured at 10.2 min), so it sits below it.
+    timeout-minutes: 15
     permissions:
       contents: read
       pull-requests: read
@@ -361,6 +377,10 @@ jobs:
   breaking-surface:
     name: breaking-surface
     runs-on: ubuntu-latest
+    # 5 min: one depth-1 checkout, two `gh` reads (the PR state, the queue
+    # configuration the decision matrix consumes) and one bash guard. Same
+    # floor as the labeler above and as `change-scope`/`gate` in ci.yml.
+    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read

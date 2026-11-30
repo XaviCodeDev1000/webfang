@@ -14,6 +14,11 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-latest
+    # 20 min, matching `test-full` in ci.yml: that sibling runs the same
+    # `--profile ci` workspace all-features suite, and the poisoned variables
+    # can only turn assertions red — a red test spends the same retry budget
+    # the healthy sibling already lives inside.
+    timeout-minutes: 20
     # No continue-on-error: a failing job is a FINDING, not tolerated noise.
     # Honesty is enforced end-to-end by the `discovery-gate` job below.
     env:
@@ -125,6 +130,9 @@ jobs:
     runs-on: ubuntu-latest
     needs: [poisoned-env, ignored-tests]
     if: always()
+    # 5 min, the budget `CI Gate` carries in ci.yml: an aggregation job with no
+    # checkout and no toolchain — it formats two job results and exits.
+    timeout-minutes: 5
     permissions:
       contents: read
     steps:

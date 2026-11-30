@@ -13,6 +13,12 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-latest
+    # 120 min: the sibling `miri-infra-fast`/`miri-infra-slow` budget, which
+    # this job mirrors in scope — a FILTERED subset of the Miri universe, not
+    # the 691-test core lane that needs 240 in ci.yml. Unlike ci.yml this
+    # workflow caches no Miri sysroot, so the cold `cargo miri setup` measured
+    # at ~15 min there is inside the budget.
+    timeout-minutes: 120
     env:
       # rust-toolchain.toml pins 1.100.0 and would override nightly for
       # `cargo miri` (miri is nightly-only). RUSTUP_TOOLCHAIN (env var) has
@@ -103,6 +109,11 @@ jobs:
 
   lsan:
     runs-on: ubuntu-latest
+    # 45 min, matching the `tsan` sibling above: same nightly toolchain plus
+    # the BoringSSL C++ compile, minus that job's `-Zbuild-std` (~15 min) —
+    # which instead pays for the WIDER surface this one runs (the whole
+    # webfang_core test set, not three filtered modules).
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
