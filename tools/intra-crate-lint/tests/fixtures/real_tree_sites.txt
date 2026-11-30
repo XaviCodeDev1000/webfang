@@ -2134,8 +2134,8 @@ infrastructure/downloader/mod.rs	27	use	crate::domain::downloader_port::Download
 infrastructure/downloader/mod.rs	27	use	crate::domain::downloader_port::Downloader
 infrastructure/downloader/mod.rs	27	use	crate::domain::downloader_port::FetchedPage
 infrastructure/downloader/mod.rs	117	use	crate::domain::error::cause::DnsResolutionError
-infrastructure/downloader/obscura_downloader/mod.rs	77	use	crate::domain::downloader_factory::DEFAULT_OBSCURA_BINARY
-infrastructure/downloader/obscura_downloader/mod.rs	79	use	crate::domain::downloader_factory::DEFAULT_MAX_PAGE_BYTES
+infrastructure/downloader/obscura_downloader/mod.rs	80	use	crate::domain::downloader_factory::DEFAULT_OBSCURA_BINARY
+infrastructure/downloader/obscura_downloader/mod.rs	82	use	crate::domain::downloader_factory::DEFAULT_MAX_PAGE_BYTES
 infrastructure/downloader/obscura_downloader/sandbox.rs	4	use	crate::infrastructure::downloader::obscura_downloader::sandbox::REAL_BINARY_ENV
 infrastructure/downloader/obscura_downloader/sandbox.rs	4	use	crate::infrastructure::downloader::obscura_downloader::sandbox::SandboxLaunch
 infrastructure/downloader/resource_governor.rs	49	inline	crate::domain::budget::derivation::RamThresholds::DEFAULT_WARNING_PERCENT
