@@ -124,27 +124,66 @@ async fn connect_registers_a_provider_that_answers_the_probe() {
     assert_eq!(loaded.providers[0].id, "connect-a1b2");
 }
 
+/// #3179: RFC 5737 TEST-NET-1 is a documentation range, so the SSRF guard
+/// now refuses it at the gate — before the adapter is built, before any
+/// socket opens and before anything is written. The fixture stays, because
+/// "a reserved range never leaves the machine" is exactly what a test should
+/// prove; what it can no longer prove is the dead-endpoint verdict, which
+/// `connect_reports_a_dead_allowed_endpoint_as_a_network_error` covers with
+/// a loopback port that cannot answer.
 #[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
 #[tokio::test]
-async fn connect_rejects_a_dead_endpoint_and_writes_nothing() {
-    // RFC 5737 TEST-NET-1, port 1: nothing listens there.
+async fn connect_refuses_a_documentation_range_endpoint_and_writes_nothing() {
     let (_dir, path) = temp_config();
 
     let exit = run(
         &url::Url::parse("http://192.0.2.1:1/").expect("url"),
-        "connect-dead",
+        "connect-doc-range",
         "nomic-embed-text",
         &path,
     )
     .await;
 
-    assert!(matches!(exit, CliExit::NetworkError(_)), "got {exit:?}");
+    assert!(
+        matches!(&exit, CliExit::SsrfBlocked(_)),
+        "a documentation range must be refused at the SSRF gate, got: {exit:?}"
+    );
     assert!(
         !path.exists()
             || std::fs::read_to_string(&path)
                 .unwrap_or_default()
                 .is_empty(),
-        "no provider record may be written when the endpoint does not answer"
+        "no provider record may be written when the endpoint is refused"
+    );
+}
+
+/// The dead-endpoint verdict the TEST-NET-1 fixture used to carry (#3179):
+/// an endpoint that is ALLOWED by the guard but has no listener still leaves
+/// with `NetworkError`. The port is bound and released before the probe, so
+/// it cannot answer, and the dial stays on loopback through the provider's
+/// own `allow_loopback` opt-in — no external egress enters the test.
+#[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
+#[test]
+fn connect_reports_a_dead_allowed_endpoint_as_a_network_error() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("ephemeral bind");
+    let dead = listener.local_addr().expect("local addr");
+    drop(listener);
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    let mut provider = test_provider("connect-dead-port");
+    provider.base_url = url::Url::parse(&format!("http://{dead}/v1")).expect("url");
+    provider.allow_loopback = true;
+
+    let exit = runtime
+        .block_on(validate_endpoint(&provider))
+        .expect_err("a closed port must fail the startup probe");
+
+    assert!(
+        matches!(&exit, CliExit::NetworkError(_)),
+        "an allowed but dead endpoint must be a NetworkError (69), got: {exit:?}"
     );
 }
 
