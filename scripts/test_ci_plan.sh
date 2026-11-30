@@ -121,10 +121,15 @@ DOCS_HEAD="$(commit_case docs-case README.md "# docs only" "docs")"
 run_plan pull_request "$BASE" "$DOCS_HEAD"
 expect_kv run_code_jobs false "PR docs-only skips code jobs"
 expect_kv needs_crossplatform false "PR docs-only skips crossplatform"
-expect_kv required_producers "toolchain,repo-guards,artifact-guards,merge-metrics-guards,security,doc-quality" "PR docs-only emits narrow producers"
+expect_kv required_producers "repo-guards,artifact-guards,merge-metrics-guards,security,doc-quality" "PR docs-only emits narrow producers"
 expect_contains scope_reason "mode=path-aware" "PR docs-only is path-aware"
 expect_kv base_sha "$BASE" "PR docs-only reports base sha"
 expect_kv head_sha "$DOCS_HEAD" "PR docs-only reports head sha"
+# `docs_only` is the ONLY output that distinguishes a docs-only diff from a
+# CI-only one: both set run_code_jobs=false. It is what `doc-quality` gates on
+# (#3154 S2), so a planner that stopped publishing it would silently re-enable
+# a rustdoc build nothing can read.
+expect_kv docs_only true "PR docs-only reports docs_only=true"
 
 merge_group_docs() {
   run_plan merge_group "" "" "$BASE" "$DOCS_HEAD" "" ""
@@ -136,6 +141,7 @@ expect_kv needs_crossplatform false "merge_group docs-only skips crossplatform"
 RUST_HEAD="$(commit_case rust-case crates/webfang_core/src/plain.rs 'pub fn plain_two() {}' "plain rust")"
 run_plan pull_request "$BASE" "$RUST_HEAD"
 expect_kv run_code_jobs true "Rust-only PR runs code jobs"
+expect_kv docs_only false "Rust-only PR reports docs_only=false"
 expect_kv needs_crossplatform false "Rust-only PR without markers skips crossplatform"
 expect_contains required_producers "test-core" "Rust-only PR emits full producers"
 
@@ -231,6 +237,17 @@ CLASSIFIER_OVERRIDE=""
 expect_kv run_code_jobs true "classifier failure is full scope"
 expect_kv needs_crossplatform true "classifier failure needs crossplatform"
 expect_contains scope_reason "reason=classifier-failed" "classifier failure is explained"
+
+# Fail-closed default for `docs_only` (#3154 S2): a classifier that answers with
+# a usable plan but WITHOUT the key must not leave the output empty — `gate`
+# reads a non-'true' value as "build the docs", and an empty output would make
+# `doc-quality`'s `if:` true only by accident of string comparison.
+printf '#!/usr/bin/env bash\necho "run_code_jobs=false"\necho "ci_only=true"\n' > "$T/no-docs-only-classifier.sh"
+chmod +x "$T/no-docs-only-classifier.sh"
+CLASSIFIER_OVERRIDE="$T/no-docs-only-classifier.sh"
+run_plan pull_request "$BASE" "$DOCS_HEAD"
+CLASSIFIER_OVERRIDE=""
+expect_kv docs_only false "an absent docs_only key fails closed to false"
 
 if [[ "$fail" -ne 0 ]]; then
   echo "FAILED: $PASSED assertion(s) passed, at least one failed"

@@ -268,7 +268,14 @@ finish_case "negative control: repo-guards made conditional"
 
 # Case 5: negative control — `gate` stops waiting on the job. This is the
 # silently-green shape: the step runs, fails, and nothing required ever looks.
-sed 's/^    needs: \[change-scope, toolchain, repo-guards,/    needs: [change-scope, toolchain,/' "$CI_YML" > "$tmp/ci-unneeded.yml"
+# The injection is SEMANTIC, not textual — it drops `repo-guards` from the gate's
+# `needs:` line wherever it sits. The previous literal ('change-scope, toolchain,
+# repo-guards,') stopped matching the moment the `toolchain` producer was retired
+# into `change-scope` (#3154 S1), and this case then failed loudly with "fixture
+# injection did not apply" rather than passing vacuously. Same lesson case 6
+# records below: an anchor that names the neighbours of what it edits breaks the
+# next time a neighbour moves.
+sed -E '/^    needs: \[/ { s/repo-guards,[[:space:]]*//; s/,[[:space:]]*repo-guards\]/]/ }' "$CI_YML" > "$tmp/ci-unneeded.yml"
 if cmp -s "$CI_YML" "$tmp/ci-unneeded.yml"; then
   echo "  FAIL: fixture injection did not apply — this case proved nothing"
   case_fail=1

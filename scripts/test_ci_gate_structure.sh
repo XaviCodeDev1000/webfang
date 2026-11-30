@@ -37,7 +37,7 @@ set -euo pipefail
 # per claim: a spaced lane list, `security` partial, `test-core` partial in the
 # code lane and covered in the full lane, notes on every line). A wrong lane
 # column in the REAL table would therefore pass both harnesses. That residual
-# gap is accepted knowingly: the table is 13 hand-written rows that every
+# gap is accepted knowingly: the table is 14 hand-written rows that every
 # developer reads on every run, so a wrong column is visible, not buried.
 #
 # Hermetic: no cargo, no network, no fixture repos — it reads the three files
@@ -199,6 +199,14 @@ fi
 # `continue-on-error` at all, which is not a tolerant guard but a red nobody's
 # gate sees.
 #
+# DELETING a job deletes its entry here: an entry whose job no longer exists is
+# caught by 3b as `job-not-found`, so this table cannot keep a tombstone.
+# `release` left this way (#3154 S5). No assertion was dropped with it: a gate
+# producer that disappears silently still reds this harness — removing it from
+# `gate.needs` while the planner still requires it fails assertion 1, and
+# deleting the job from ci.yml fails assertion 2 ("planner names jobs that do
+# not exist"). Both are the exact detection this table never provided.
+#
 # LIMIT, declared rather than implied away: conditions are syntactic (a text
 # pattern inside the job block). They can prove "carries continue-on-error" or
 # "is planner-gated". They cannot prove a job is *truly* advisory.
@@ -208,7 +216,6 @@ tokio-console-smoke|conditional:event_name == 'schedule'|main and nightly only; 
 notify|conditional:event_name == 'schedule'|scheduled-run reporting, not a producer
 feature-matrix|visible-red|advisory compile matrix: no if:, no continue-on-error, not a producer — its red reaches the run, not the gate
 mcp|conditional:needs_mcp == 'true'|planner-gated handshake
-release|conditional:refs/heads/main|push-to-main artifact build
 miri|conditional:continue-on-error: true|nightly FFI lane, job-level continue-on-error
 miri-infra-fast|conditional:continue-on-error: true|nightly FFI lane, job-level continue-on-error
 miri-infra-slow|conditional:continue-on-error: true|nightly FFI lane, job-level continue-on-error
