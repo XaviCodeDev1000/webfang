@@ -544,7 +544,15 @@ expect_fail "note-named script only wired on a commented-out line"
 # the exact shape #3206 was written about. `coverage` keeps its event-shaped
 # condition and loses the scope half, so on a docs-only diff it RUNS while the
 # gate's narrow branch requires it to be skipped.
-sed "s/ && needs.change-scope.outputs.run_code_jobs == 'true'//" "$CI_YML" > "$SELF/ci.yml"
+# Anchor on COVERAGE's own `if:` (its first clause is `push ||`). The bare
+# ` && needs...run_code_jobs == 'true'` fragment does not occur in that line;
+# it only matches `test-crossplatform`, `cfg-windows-lint` and `mcp`, so using
+# it would mutate those jobs and leave `coverage` untouched.
+sed "/^    if: github.event_name == 'push' || (needs.change-scope.outputs.run_code_jobs == 'true'/ s/needs.change-scope.outputs.run_code_jobs == 'true'/true/" "$CI_YML" > "$SELF/ci.yml"
+if cmp -s "$SELF/ci.yml" "$CI_YML"; then
+  bad "self-test 'narrow-scope skip that never reads the plan': the mutation did not apply"
+  exit 1
+fi
 export CI_GATE_STRUCTURE_YML="$SELF/ci.yml" CI_PLAN="$PLAN" \
   CI_FAST_GATE_COVERAGE="$COVERAGE" CI_FAST_GATE="$FAST_GATE"
 expect_fail "narrow-scope skip that never reads the plan"

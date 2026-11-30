@@ -2352,6 +2352,10 @@ jobs:
           # Beside RUN_CODE_JOBS on purpose: doc-quality's narrow-scope verdict
           # is the one that depends on the PLAN and not on the code partition.
           DOCS_ONLY: ${{ needs.change-scope.outputs.docs_only }}
+          # `coverage` is the ONE code producer that runs in narrow scope, and
+          # only on a push: its `if:` starts with `event_name == 'push' ||` so
+          # the next PR has a base report to compare against.
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           # Path-aware gate semantics: full scope requires every producer to
           # succeed; narrow scope (run_code_jobs=false) requires only the
@@ -2362,9 +2366,12 @@ jobs:
           # the skipped
           # code producers
           # (fmt, clippy, code-quality, test-core, test-full,
-          # test-release-provenance, obscura-hybrid, coverage) must be `skipped`
+          # test-release-provenance, obscura-hybrid) must be `skipped`
           # — skipped non-applicable producers are explicitly allowed only from
           # change-scope, and any failure/cancelled result still fails.
+          # `coverage` is the exception on a push: it is expected to SUCCEED
+          # there, because its own `if:` keeps it running so the next PR has a
+          # base report (see the job's comment). Everywhere else it must skip.
           echo "$RESULTS"
           SCOPE_RESULT="$(echo "$RESULTS" | jq -r '."change-scope".result')"
           if [ "$SCOPE_RESULT" != "success" ]; then
@@ -2401,8 +2408,12 @@ jobs:
             done
             for job in fmt clippy code-quality test-core test-full test-release-provenance obscura-hybrid coverage; do
               r="$(echo "$RESULTS" | jq -r --arg j "$job" '.[$j].result')"
-              if [ "$r" != "skipped" ]; then
-                echo "::error::Non-applicable code producer '$job' must be skipped in narrow scope (result=$r)."
+              expected=skipped
+              if [ "$job" = "coverage" ] && [ "${EVENT_NAME:-}" = "push" ]; then
+                expected=success
+              fi
+              if [ "$r" != "$expected" ]; then
+                echo "::error::Non-applicable code producer '$job' must be $expected in narrow scope (result=$r)."
                 exit 1
               fi
               done
@@ -2954,16 +2965,32 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # Coverage IS a gate producer now (`gate.needs`): a floor miss must red CI
-    # Gate. The gate fails on an UNEXPECTED `skipped`, so a producer listed in
-    # `needs:` that does not run for an event reddens that event — `merge_group`
-    # would red every queue entry and `schedule` the nightly. Both events are
-    # therefore included deliberately, and the nightly pays one instrumented
-    # workspace run as the price of a floor that actually blocks (#3105).
-    # INVARIANT: a gate producer must run for EVERY event this workflow
-    # triggers. `on.push.branches` lists main AND develop, so a ref-filtered
-    # push branch would leave `coverage` skipped on the other one — and the
-    # gate fails on an unexpected `skipped`, which would turn that branch's CI
-    # Gate permanently red. The push condition is therefore unfiltered.
+    # Gate. The gate fails on an UNEXPECTED `skipped`, so this job must be
+    # EVALUATED for every event the workflow triggers, and it may skip ONLY
+    # where the gate's narrow branch expects exactly `skipped` (#3105).
+    #
+    # A PUSH IS UNCONDITIONAL — THE ONE EXEMPTION. This job also runs on push
+    # "so the base commit always has a coverage report for PR comparisons"
+    # (see the header above: docs.codecov.com/docs/error-reference#
+    # missing-base-report). That report is consumed by the NEXT pull request, so
+    # a skipped push leaves a hole no later run fills: the next PR compares
+    # against a commit that has no report at all. MEASURED, not assumed — a
+    # docs-only push yields `docs_only=true` and `run_code_jobs=false`, so the
+    # plan condition alone WOULD skip it. Hence `event_name == 'push' ||` below.
+    # The push clause is also unfiltered by branch: `on.push.branches` lists
+    # main AND develop, so filtering would leave the other branch's CI Gate
+    # permanently red on an unexpected `skipped`.
+    #
+    # EVERY OTHER EVENT FOLLOWS THE PLAN. A docs-only pull_request — and a
+    # docs-only `merge_group` batch, whose diff is the UNION of the batched PRs
+    # — measures `docs_only=true` and `run_code_jobs=false`, so the job SKIPS
+    # and the gate's narrow branch requires exactly that. The wording this
+    # comment used to carry ("`merge_group` would red every queue entry" /
+    # "both events are therefore included deliberately" in full scope) was an
+    # unverified claim: no planner line resolves `merge_group` to FULL scope,
+    # and the measurement says a docs-only queue batch skips coverage BY DESIGN.
+    # The nightly is what keeps the floor blocking — `schedule` is a non-diff
+    # event, so it always yields `run_code_jobs=true`.
     #
     # PARALLEL, NOT BEHIND `test-full` (#3206). This job consumed NOTHING from
     # `test-full` — no `actions/download-artifact`, no artifact reference, no
@@ -2980,10 +3007,10 @@ jobs:
     # `needs: [change-scope]` removes the inheritance source, so the condition
     # has to say it. An event list WITHOUT the plan condition would RUN the job
     # on every docs-only PR and red a required check.
-    # scripts/test_ci_gate_structure.sh (assertion 8) pins this shape, because
-    # the failure mode is one edit away and arrives as a red required check,
-    # not as a log line.
-    if: (github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule' || github.event_name == 'push') && needs.change-scope.outputs.run_code_jobs == 'true'
+    # scripts/test_ci_gate_structure.sh (assertion 8) pins the plan half of
+    # that shape, because the failure mode is one edit away and arrives as a
+    # red required check, not as a log line.
+    if: github.event_name == 'push' || (needs.change-scope.outputs.run_code_jobs == 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule'))
     needs: [change-scope]
     env:
       # Same rationale as mutants.yml:53-54 (which already sets this): coverage is a
