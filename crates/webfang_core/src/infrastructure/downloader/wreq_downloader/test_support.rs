@@ -2,6 +2,31 @@ use super::*;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+impl WreqDownloader {
+    /// Create a WreqDownloader from an existing `wreq::Client`.
+    ///
+    /// Useful when you need custom client configuration beyond the defaults.
+    /// Only tests call it (moved here from the grandfathered downloader file —
+    /// every caller was a test), so it lives with the other test constructors.
+    pub(super) fn from_client(
+        client: Client,
+        timeout_secs: u64,
+        _connect_timeout_secs: u64,
+    ) -> Self {
+        Self {
+            client: Arc::new(client),
+            timeout_secs,
+            pinned_ua: None,
+            max_page_bytes: crate::domain::downloader_factory::DEFAULT_MAX_PAGE_BYTES,
+            max_retries: 3,
+            backoff_base_ms: 1000,
+            backoff_max_ms: 10000,
+            ignore_waf: false,
+            cancel: None,
+        }
+    }
+}
+
 /// Default test downloader: short timeouts, Chrome145 fingerprint, no
 /// operator overrides, 3 retries with 1s→10s backoff, default page cap.
 /// Covers the majority of wiremock tests; variants below exist only for

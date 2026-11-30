@@ -133,6 +133,7 @@ pub(super) fn loop_harness(
         pages_crawled: Arc::clone(&engine.pages_crawled),
         error_count: Arc::clone(&engine.error_count),
         error_breakdown: Arc::clone(&engine.error_breakdown),
+        robots_unreachable: Arc::clone(&engine.robots_unreachable),
         collector: engine.collector.clone(),
         cookie_bridge: Arc::clone(&engine.cookie_bridge),
         banned_domains: Arc::clone(&engine.banned_domains),

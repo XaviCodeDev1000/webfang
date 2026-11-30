@@ -5,15 +5,18 @@
     allow(clippy::unwrap_used, clippy::expect_used, clippy::disallowed_methods)
 )]
 
-//! Robots.txt failure caching against a live HTTP wire (#794).
+//! Robots.txt failure caching against a live HTTP wire (#794, re-keyed and
+//! split by D4 #3137).
 //!
-//! `RobotsFetcher` must fetch robots.txt at most once per domain even when the
-//! fetch fails: a 404 / non-2xx / network error stores a cached fail-open
-//! decision, so later `is_allowed` calls for the same domain never re-fetch.
-//! Every test asserts the request count on the wire (wiremock's
-//! `received_requests`), which is the exact behavior the issue measured
-//! (459 robots fetches for a 5-page crawl → 1).
+//! `RobotsFetcher` fetches robots.txt at most once per ORIGIN per cell
+//! generation, whatever the outcome: a definitive 4xx caches "no robots.txt"
+//! (allowed, RFC 9309 §2.3.1.3); a 5xx / network failure caches an
+//! `Unreachable` verdict that fails CLOSED (§2.3.1.4) behind a restartable
+//! failure window. Every test asserts the request count on the wire
+//! (wiremock's `received_requests`), which is the exact behavior the issue
+//! measured (459 robots fetches for a 5-page crawl → 1).
 
+use webfang_core::domain::crawler_port::RobotsDecision;
 use webfang_core::infrastructure::crawler::robots_utils::RobotsFetcher;
 use webfang_test_utils::EnvGuard;
 use wiremock::matchers::{method, path};
@@ -84,34 +87,6 @@ async fn negative_result_cached_after_first_missing_robots() {
         "a 404 robots.txt must be fetched exactly once and cached (fail-open remembered) — \
          got {robots_fetches} fetches on the wire; any count above 1 reproduces the \
          459-fetch regression"
-    );
-}
-
-/// A non-404 non-2xx response (503) follows the same negative-caching path.
-#[cfg_attr(miri, ignore)] // real network stack via wreq — unsupported by Miri
-#[tokio::test]
-async fn non_success_status_is_cached_as_allow_all() {
-    let server = MockServer::start().await;
-    mount_robots(&server, 503, "Service Unavailable").await;
-
-    let (_guard, fetcher) = fetcher_for_server();
-    let base = server.uri();
-    let domain = format!("127.0.0.1:{}", server.address().port());
-
-    for page in 0..10 {
-        assert!(
-            fetcher
-                .is_allowed(&format!("{base}/page/{page}"), &domain)
-                .await
-                .allows(),
-            "a 503 robots.txt must fail open as allowed"
-        );
-    }
-
-    assert_eq!(
-        count_robots_requests(&server).await,
-        1,
-        "a non-2xx robots.txt must be fetched exactly once and cached"
     );
 }
 
@@ -260,28 +235,291 @@ async fn cached_rules_are_not_downgraded_by_later_failures() {
     );
 }
 
-/// A robots.txt body larger than the 1 MiB robots cap must not balloon memory:
-/// the read aborts and the domain is cached as fail-open (AllowAll), matching
-/// the #794 structured-failure contract. Closes audit finding F-R3-5.
+// ============================================================================
+// D4 (issue #3137, slice T11): robots.txt UNREACHABLE fails closed.
+//
+// RFC 9309 §2.3.1.4: a 5xx / network failure makes robots.txt *unreachable*
+// and the crawler MUST complete-disallow. The three tests below reproduce the
+// fail-open defects this slice replaces; each fails on the current tree for
+// the reason its name states, and turns green when the typed
+// `RobotsDecision::Unreachable` verdict, the truncating prefix read and the
+// origin-keyed cache land.
+// ============================================================================
+
+/// RED (D4): a 503 robots.txt must fail CLOSED, not open. Today every
+/// non-2xx status lands in `RobotsCacheEntry::AllowAll`, so the URL is
+/// allowed in silence — a direct RFC 9309 §2.3.1.4 violation.
 #[cfg_attr(miri, ignore)] // real network stack via wreq — unsupported by Miri
 #[tokio::test]
-async fn oversized_robots_body_fails_open_without_reading_unbounded() {
+async fn issue_3137_unreachable_robots_fails_closed_not_open() {
     let server = MockServer::start().await;
-    // 2 MiB body: twice the ROBOTS_MAX_BODY_BYTES cap (1 MiB).
-    let oversized = "a".repeat(2 * 1024 * 1024);
+    mount_robots(&server, 503, "Service Unavailable").await;
+
+    let (_guard, fetcher) = fetcher_for_server();
+    let base = server.uri();
+    let domain = format!("127.0.0.1:{}", server.address().port());
+
+    let decision = fetcher.is_allowed(&format!("{base}/page"), &domain).await;
+    assert!(
+        !decision.allows(),
+        "a 503 robots.txt is UNREACHABLE (RFC 9309 §2.3.1.4) and must fail closed, \
+         got: {decision:?}"
+    );
+    // The unreachable verdict is still a cached state: the origin is probed
+    // through ONE ladder (three attempts, two backoffs) while the failure
+    // window is fresh, and the verdict is then remembered — the TTL restart
+    // is a separate, clock-driven test.
+    assert_eq!(
+        count_robots_requests(&server).await,
+        3,
+        "one unreachable probe = one bounded ladder (3 attempts), then the \
+         verdict is cached — not one request per check"
+    );
+}
+
+/// RED (D4): an oversized robots.txt must TRUNCATE to the cap and parse the
+/// prefix (RFC 9309 §2.5: parse at least 500 KiB; Google ignores content
+/// past the limit). Today the read aborts with `BodyTooLarge`, the error is
+/// mapped to fail-open, and the `Disallow` rules inside the first 1 MiB —
+/// which the RFC obliges us to honor — are lost for the whole crawl.
+#[cfg_attr(miri, ignore)] // real network stack via wreq — unsupported by Miri
+#[tokio::test]
+async fn issue_3137_oversized_robots_prefix_rules_still_apply() {
+    let server = MockServer::start().await;
+    // Real rules in the first bytes, filler to push the body past the cap.
+    let oversized = format!(
+        "User-agent: *\nDisallow: /private/\n{}",
+        "a".repeat(2 * 1024 * 1024)
+    );
     mount_robots(&server, 200, &oversized).await;
     let (_guard, fetcher) = fetcher_for_server();
     let base = server.uri();
     let domain = format!("127.0.0.1:{}", server.address().port());
 
-    // Fail-open: an unreadable robots.txt must not block the site.
     assert!(
-        fetcher
-            .is_allowed(&format!("{base}/page"), &domain)
+        !fetcher
+            .is_allowed(&format!("{base}/private/x"), &domain)
             .await
             .allows(),
-        "oversized robots.txt must fail open as allowed"
+        "a Disallow inside the parsed prefix must be enforced even when the \
+         body exceeds the 1 MiB cap"
     );
-    // The failure is cached: exactly one fetch for the domain (#794).
-    assert_eq!(count_robots_requests(&server).await, 1);
+    assert!(
+        fetcher
+            .is_allowed(&format!("{base}/public/x"), &domain)
+            .await
+            .allows(),
+        "paths outside the prefix rules stay allowed"
+    );
+    assert_eq!(
+        count_robots_requests(&server).await,
+        1,
+        "a truncated-but-parsed robots.txt is a successful fetch, cached as rules"
+    );
+}
+
+/// RED (D4): the cache key must be the ORIGIN (scheme + host + port), not the
+/// bare host the production caller passes (`scraper_service::enforce_robots_policy`
+/// hands `url.host_str()` down). Today two ports of the same host share one
+/// cache cell: the first origin's failure poisons the second — here a 503 on
+/// server A silences server B's real `Disallow` rules.
+#[cfg_attr(miri, ignore)] // real network stack via wreq — unsupported by Miri
+#[tokio::test]
+async fn issue_3137_different_ports_do_not_share_the_robots_cache() {
+    let server_a = MockServer::start().await;
+    let server_b = MockServer::start().await;
+    mount_robots(&server_a, 503, "Service Unavailable").await;
+    mount_robots(&server_b, 200, "User-agent: *\nDisallow: /private/\n").await;
+
+    let (_guard, fetcher) = fetcher_for_server();
+    // The bare host is what `url.host_str()` yields in production: both
+    // servers collapse onto ONE cache key today.
+    let bare_host = "127.0.0.1";
+
+    // Prime the shared key with server A's unreachable robots.
+    let _ = fetcher
+        .is_allowed(&format!("{}/page", server_a.uri()), bare_host)
+        .await;
+
+    // Server B's robots must be its OWN cache cell, keyed by its origin.
+    assert!(
+        !fetcher
+            .is_allowed(&format!("{}/private/x", server_b.uri()), bare_host)
+            .await
+            .allows(),
+        "server B's Disallow must be enforced: its origin differs from server A's, \
+         so A's unreachable robots must not silence B"
+    );
+    assert_eq!(
+        count_robots_requests(&server_b).await,
+        1,
+        "server B's robots.txt must actually be fetched — a zero count means the \
+         bare-host cache key served A's failure for B's origin"
+    );
+}
+
+/// SHAPE (b), D4 (#3137): a 200 with an EMPTY body is a DEFINITIVE answer —
+/// "no rules" means allow — and must never be swept into the fail-closed
+/// `Unreachable` verdict. The body read now splits three ways: truncation
+/// parses the prefix, a read ERROR is transient, and an empty read is neither
+/// — it is a successfully fetched, empty ruleset. Pinned so the failure split
+/// cannot swallow the empty case into fail-closed and break every origin that
+/// serves a zero-byte robots.txt.
+#[cfg_attr(miri, ignore)] // real network stack via wreq — unsupported by Miri
+#[tokio::test]
+async fn issue_3137_empty_robots_body_is_permissive_not_unreachable() {
+    let server = MockServer::start().await;
+    mount_robots(&server, 200, "").await;
+
+    let (_guard, fetcher) = fetcher_for_server();
+    let base = server.uri();
+    let domain = format!("127.0.0.1:{}", server.address().port());
+
+    let decision = fetcher.is_allowed(&format!("{base}/page"), &domain).await;
+    assert!(
+        decision.allows(),
+        "an empty 200 robots.txt carries no rules, so it must ALLOW — a denial \
+         here means the empty body was classified as transient and failed closed, \
+         got: {decision:?}"
+    );
+
+    // Empty rules are a successful fetch, so they are cached like real rules.
+    for page in 0..5 {
+        assert!(
+            fetcher
+                .is_allowed(&format!("{base}/page/{page}"), &domain)
+                .await
+                .allows(),
+            "every URL stays allowed under an empty ruleset"
+        );
+    }
+
+    assert_eq!(
+        count_robots_requests(&server).await,
+        1,
+        "an empty 200 is a SUCCESSFUL fetch cached as empty rules — a count above \
+         1 means the empty body was retried as a transient failure"
+    );
+}
+
+/// RED (D4): on the scrape path, an unreachable robots.txt must surface as an
+/// ERROR (its own cause, transient class), never as a silent allow. Today
+/// `enforce_robots_policy` sees `Allowed` and returns `Ok(())`.
+#[cfg_attr(miri, ignore)] // real network stack via wreq — unsupported by Miri
+#[tokio::test]
+async fn issue_3137_enforce_robots_policy_errors_on_unreachable_robots() {
+    use url::Url;
+    use webfang_core::application::scraper_service::enforce_robots_policy;
+
+    let server = MockServer::start().await;
+    mount_robots(&server, 503, "Service Unavailable").await;
+
+    let (_guard, fetcher) = fetcher_for_server();
+    let page: Url = format!("{}/page", server.uri()).parse().expect("valid url");
+
+    let result = enforce_robots_policy(&page, Some(&fetcher), false).await;
+    let err = result.expect_err(
+        "an unreachable robots.txt must stop the scrape with a typed error — got Ok(()) (silent fail-open)",
+    );
+    assert!(
+        matches!(
+            err,
+            webfang_core::error::ScraperError::RobotsUnreachable { ref origin, retry_in_secs }
+                if origin.starts_with("http://127.0.0.1:")
+                    && retry_in_secs > 0
+                    && retry_in_secs <= 300
+        ),
+        "the error must be the typed RobotsUnreachable naming the origin with the \
+         failure window (up to the 5-minute TTL), got: {err}"
+    );
+}
+
+/// D4: an `Unreachable` cell restarts after the failure window (5 minutes):
+/// the next check after TTL expiry RE-PROBES the origin instead of serving a
+/// stale verdict forever. The clock is injected, so the restart is
+/// deterministic instead of wall-clock-flaky.
+#[cfg_attr(miri, ignore)] // real network stack via wreq — unsupported by Miri
+#[tokio::test]
+async fn issue_3137_unreachable_cell_restarts_after_the_failure_window() {
+    use std::time::Duration;
+    use webfang_core::domain::clock::MockClock;
+
+    let server = MockServer::start().await;
+    mount_robots(&server, 503, "Service Unavailable").await;
+
+    // Arms BOTH SSRF hatches for the wiremock loopback literal (see
+    // `fetcher_for_server`); the guard must stay alive for the whole test.
+    let _guard = webfang_test_utils::EnvGuard::wiremock_robots();
+    let clock = MockClock::new(std::time::Instant::now());
+    let fetcher = RobotsFetcher::with_default_profile(5)
+        .expect("construction is offline")
+        .with_clock(clock.handle());
+    let base = server.uri();
+    let domain = format!("127.0.0.1:{}", server.address().port());
+    let before = count_robots_requests(&server).await;
+
+    let first = fetcher.is_allowed(&format!("{base}/page"), &domain).await;
+    assert!(
+        matches!(first, RobotsDecision::Unreachable { .. }),
+        "first probe on a 503 origin must be Unreachable, got {first:?}"
+    );
+    let first_ladder = count_robots_requests(&server).await - before;
+
+    // Still inside the window: the verdict is served from the cell — no new
+    // probes on the wire — and carries the EXACT remaining window.
+    clock.advance(Duration::from_secs(60));
+    let second = fetcher.is_allowed(&format!("{base}/page"), &domain).await;
+    assert!(
+        matches!(second, RobotsDecision::Unreachable { retry_in } if retry_in == Duration::from_secs(240)),
+        "inside the window the verdict must carry the exact remaining time, got {second:?}"
+    );
+    assert_eq!(
+        count_robots_requests(&server).await - before,
+        first_ladder,
+        "no new probe may happen while the failure window is open"
+    );
+
+    // Window elapsed: the cell restarts and the origin is re-probed (a fresh
+    // ladder). The origin never recovered in this test, so the verdict is
+    // `Unreachable` again — but freshly measured, not stale.
+    clock.advance(Duration::from_secs(300));
+    let third = fetcher.is_allowed(&format!("{base}/page"), &domain).await;
+    assert!(
+        matches!(third, RobotsDecision::Unreachable { retry_in } if retry_in == Duration::from_secs(300)),
+        "after the window the origin is re-probed and the window resets, got {third:?}"
+    );
+    assert_eq!(
+        count_robots_requests(&server).await - before,
+        first_ladder * 2,
+        "the restart is a fresh probe cycle, not a served cache hit"
+    );
+}
+
+/// D4: a 429 on the robots.txt probe is TRANSIENT (never "no robots.txt"):
+/// it goes through the ladder and ends as `Unreachable`, never as the
+/// allowed `NoRobots` verdict a bare 4xx earns.
+#[cfg_attr(miri, ignore)] // real network stack via wreq — unsupported by Miri
+#[tokio::test]
+async fn issue_3137_robots_429_is_transient_and_never_no_robots() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/robots.txt"))
+        .respond_with(ResponseTemplate::new(429).set_body_string("slow down"))
+        .mount(&server)
+        .await;
+
+    let (_guard, fetcher) = fetcher_for_server();
+    let base = server.uri();
+    let domain = format!("127.0.0.1:{}", server.address().port());
+
+    let verdict = fetcher.is_allowed(&format!("{base}/page"), &domain).await;
+    assert!(
+        matches!(verdict, RobotsDecision::Unreachable { .. }),
+        "a 429 robots.txt is transient and must fail closed as Unreachable, got {verdict:?}"
+    );
+    assert_eq!(
+        count_robots_requests(&server).await,
+        3,
+        "a 429 runs the bounded ladder before the verdict is cached"
+    );
 }

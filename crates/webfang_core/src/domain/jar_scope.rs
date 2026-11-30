@@ -5,8 +5,7 @@
 //!
 //! - [`JarScope::Shared`] — one jar for the whole process. This is the
 //!   historical behavior: a cookie set by any response is offered to every
-//!   later request. It is the default so that adding the option changes
-//!   nothing observable.
+//!   later request.
 //! - [`JarScope::Operation`] — a fresh jar per operation. A cookie set while
 //!   serving one operation is offered to the remaining hops of that same
 //!   operation (redirects, retries, follow-up requests) and to nothing else.
@@ -14,7 +13,9 @@
 //!   `Mcp-Session-Id` header. Cookies set while serving one session are offered
 //!   to every later request of THAT session and to no other, so two agents
 //!   driving the same server never see each other's cookies and one agent's
-//!   login survives between its own calls.
+//!   login survives between its own calls. The default since T2b (#3141):
+//!   without a bound session the facade forwards no request-level jar, so the
+//!   process jar applies exactly as `shared` always did.
 //!
 //! The scope is server-level configuration, never a per-request parameter.
 
@@ -29,11 +30,11 @@ use serde::{Deserialize, Serialize};
 #[value(rename_all = "kebab-case")]
 pub enum JarScope {
     /// One jar for the whole process: cookies survive across operations.
-    #[default]
     Shared,
     /// One fresh jar per operation: cookies never survive past the operation.
     Operation,
     /// One jar per caller session: cookies survive across that session's calls.
+    #[default]
     Session,
 }
 
@@ -81,9 +82,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_scope_is_shared() {
-        assert_eq!(JarScope::default(), JarScope::Shared);
-        assert!(JarScope::default().is_shared());
+    fn default_scope_is_session() {
+        assert_eq!(JarScope::default(), JarScope::Session);
+        assert!(JarScope::default().is_session());
     }
 
     #[test]

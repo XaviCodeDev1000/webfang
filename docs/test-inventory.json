@@ -428,7 +428,7 @@
       "path": "crates/webfang_core/tests/behavioral/cli/signal_lifecycle_test.rs",
       "crate": "webfang_core",
       "area": "cli",
-      "test_count": 5,
+      "test_count": 8,
       "ignored_count": 0,
       "snapshot_usage": true,
       "tier": "integration_mock"
@@ -752,7 +752,7 @@
       "path": "crates/webfang_core/tests/cookie_jar_scope_test.rs",
       "crate": "webfang_core",
       "area": "core",
-      "test_count": 6,
+      "test_count": 7,
       "ignored_count": 0,
       "snapshot_usage": true,
       "tier": "integration_mock"
@@ -1238,7 +1238,7 @@
       "path": "crates/webfang_core/tests/robots_cache_integration.rs",
       "crate": "webfang_core",
       "area": "core",
-      "test_count": 6,
+      "test_count": 11,
       "ignored_count": 0,
       "snapshot_usage": true,
       "tier": "integration_mock"
