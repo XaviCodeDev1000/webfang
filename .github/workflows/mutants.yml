@@ -102,8 +102,14 @@ env:
 jobs:
   # ---------------------------------------------------------------------------
   # PR GATE — mutates only the diff. Any surviving mutant fails the job.
-  # Runs on pull_request AND merge_group: the required check must be reported
-  # on the merge group too, or the queue blocks. Never on schedule (no base_ref).
+  # Runs on pull_request ONLY. The `merge_group` trigger stays (see `on:`), but
+  # this job steps aside there: the queue entry re-measures a diff that
+  # `pull_request` already measured, and a 60-minute shard inside the queue
+  # blocks every entry behind it. The required context still reports —
+  # `mutants-pr` has `if: always()` and its own `PREPARE == "skipped"` branch —
+  # measured on run 46477141260 (#3198). Removing the *trigger* instead would
+  # be the bug: no check run means a required context pending forever.
+  # Never on schedule (no base_ref).
   #
   # The diff's mutant count is MEASURED (scripts/ci_mutant_shards.sh) and the
   # matrix is sized from it (#2285): a docs-only PR worth of hunks gives 0
@@ -113,7 +119,7 @@ jobs:
   # 60-minute per-shard timeout below.
   # ---------------------------------------------------------------------------
   mutants-pr-prepare:
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    if: github.event_name == 'pull_request'
     name: "cargo-mutants (PR diff) prepare"
     runs-on: ubuntu-latest
     timeout-minutes: 15
