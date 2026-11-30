@@ -6,7 +6,11 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-GATE="$ROOT/scripts/githooks/identity-gate.sh"
+# The gate under test. Overridable so the message assertions below can be
+# driven against a COPY of an older gate (the RED half of a message change),
+# the same hook scripts/test_auto_label_type.sh exposes as
+# WEBFANG_AUTO_LABEL_SCRIPT. CI never sets it.
+GATE="${WEBFANG_IDENTITY_GATE:-$ROOT/scripts/githooks/identity-gate.sh}"
 POST_COMMIT="$ROOT/scripts/githooks/post-commit"
 ISSUER="$ROOT/scripts/githooks/identity-attestation.sh"
 HELPER="$ROOT/scripts/worktree_identity.sh"
@@ -65,6 +69,36 @@ assert_file_present() {
     fi
 }
 
+# assert_deny_names_declaration <dir> <expected-line> [env args...]
+#
+# A DENY that says "write the env file" leaves the reader to invent the value,
+# and a value copied from another tree points at THAT tree's target — which
+# the ownership check refuses two steps later (#1770 made the same argument
+# about the `sed` recipe this guard used to hand out). So the message must
+# name the exact line, derived from this tree's own name. Exit-code-only
+# assertions cannot see that, which is why this one reads stderr.
+assert_deny_names_declaration() {
+    local dir="$1" expected="$2"
+    shift 2
+    local err="$TMP/deny-stderr.txt" rc=0
+    (cd "$dir" && env "$@" "$GATE" >/dev/null 2>"$err") || rc=$?
+    if [[ "$rc" -eq 0 ]]; then
+        echo "FAIL: expected a DENY naming the declaration line, got exit 0 in $dir" >&2
+        exit 1
+    fi
+    if ! grep -qF -- 'export CARGO_TARGET_DIR=' "$err"; then
+        echo "FAIL: DENY text does not name an 'export CARGO_TARGET_DIR=' line:" >&2
+        sed 's/^/    /' "$err" >&2
+        exit 1
+    fi
+    if ! grep -qF -- "$expected" "$err"; then
+        echo "FAIL: DENY text does not name the exact line [$expected]:" >&2
+        sed 's/^/    /' "$err" >&2
+        exit 1
+    fi
+    printf '  ok: DENY names the exact declaration line for %s\n' "$(basename "$dir")"
+}
+
 MAIN_TARGET="$HOME/.cache/cargo-target/main"
 expect_code 0 run_gate "$REPO" CARGO_TARGET_DIR="$MAIN_TARGET"
 expect_code 0 run_gate "$WT" CARGO_TARGET_DIR="$TARGET"
@@ -80,6 +114,11 @@ if (cd "$WT" && env -u CARGO_TARGET_DIR "$GATE" >/dev/null 2>&1); then
     echo "FAIL: unset CARGO_TARGET_DIR was accepted" >&2
     exit 1
 fi
+# ...and the refusal must name the exact line THIS tree's env file needs.
+# shellcheck disable=SC2016 # the literal $HOME is the text the guard must print
+assert_deny_names_declaration "$WT" \
+    'export CARGO_TARGET_DIR=$HOME/.cache/cargo-target/test-branch' \
+    -u CARGO_TARGET_DIR
 
 # Silent inheritance of main's target must be denied in a feature worktree.
 expect_code 1 run_gate "$WT" CARGO_TARGET_DIR="$MAIN_TARGET"
@@ -164,6 +203,12 @@ expect_code 1 run_gate "$MISMATCH_WT" CARGO_TARGET_DIR="$MISMATCH_TARGET"
 valid_attestation
 mv "$MISMATCH_WT/.envrc" "$TMP/mismatch.envrc"
 expect_code 1 run_gate "$MISMATCH_WT" CARGO_TARGET_DIR="$MISMATCH_TARGET"
+# The missing-declaration refusal names the line too, derived from THIS tree's
+# directory name rather than from the branch.
+# shellcheck disable=SC2016 # the literal $HOME is the text the guard must print
+assert_deny_names_declaration "$MISMATCH_WT" \
+    'export CARGO_TARGET_DIR=$HOME/.cache/cargo-target/mismatch-tree' \
+    CARGO_TARGET_DIR="$MISMATCH_TARGET"
 mv "$TMP/mismatch.envrc" "$MISMATCH_WT/.envrc"
 
 valid_attestation

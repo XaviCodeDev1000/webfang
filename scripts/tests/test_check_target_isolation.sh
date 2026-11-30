@@ -71,7 +71,11 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-ISOLATION_SCRIPT="$ROOT/scripts/check_target_isolation.sh"
+# The guard under test. Overridable so the message assertion below can be
+# driven against a COPY of an older guard (the RED half of a message change),
+# the same hook scripts/test_auto_label_type.sh exposes as
+# WEBFANG_AUTO_LABEL_SCRIPT. CI never sets it.
+ISOLATION_SCRIPT="${WEBFANG_TARGET_ISOLATION_GUARD:-$ROOT/scripts/check_target_isolation.sh}"
 
 FAILED=0
 LAST_OUT=""
@@ -287,6 +291,11 @@ write_envrc "$WT6B" "export CARGO_TARGET_DIR=$B6" "export CARGO_INCREMENTAL=0"
 echo "A: unset and canonicalisation"
 run_case "case 1: unset CARGO_TARGET_DIR is rejected" \
   2 target-unset "$FX1" "__UNSET__"
+# ...and the refusal must name the exact line, derived from THIS tree's own
+# directory name: "write the env file" leaves the reader to invent the value,
+# and a value copied from another tree points at that tree's target.
+assert_contains "case 1: names the exact declaration line" \
+  "$LAST_OUT" "export CARGO_TARGET_DIR=\$HOME/.cache/cargo-target/$(basename "$FX1")"
 run_case "case 16: target that cannot be canonicalised is rejected" \
   2 uncanonicalizable-target "$FX1" ""
 
