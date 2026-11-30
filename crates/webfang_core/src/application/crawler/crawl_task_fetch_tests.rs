@@ -1,15 +1,14 @@
+use super::tests_fixtures::*;
 use super::tests_support::*;
 use super::*;
 
 use crate::application::crawler::crawl_delay::{CrawlDelayPolicy, CRAWL_DELAY_SCOPE};
 use crate::application::crawler::origin_floor::{Origin, PerOriginFloor, ORIGIN_FLOOR_SCOPE};
 use crate::application::rate_limiter::PacingContext;
-use crate::domain::clock::MockClock;
 use crate::domain::session_port::SessionId;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
@@ -79,17 +78,7 @@ async fn issue_3138_cancelled_origin_wait_never_dials_the_fetcher() {
 /// declared delay before anything is dialed.
 #[tokio::test]
 async fn issue_3138_crawl_delay_spacing_applies_when_opted_in() {
-    let clock = MockClock::new(Instant::now());
-    let policy = CrawlDelayPolicy::new(
-        true,
-        clock.handle(),
-        Arc::new(MockCrawlDelaySource {
-            secs: Some(60.0),
-            reads: Arc::new(AtomicUsize::new(0)),
-        }),
-    );
-    let (collector, _sent) = mock_collector();
-    let ctx = TestCtxBuilder::new(collector).crawl_delay(policy).build();
+    let ctx = spaced_crawl_delay().0.build();
 
     run_crawl_task(
         Arc::clone(&ctx),
@@ -158,19 +147,10 @@ async fn issue_3138_crawl_delay_is_never_applied_when_the_opt_in_is_off() {
 /// dials nothing, and the page counts as a skip — not a blocked fetch.
 #[tokio::test]
 async fn issue_3138_cancelling_the_crawl_delay_wait_consumes_no_window() {
-    let clock = MockClock::new(Instant::now());
-    let policy = CrawlDelayPolicy::new(
-        true,
-        clock.handle(),
-        Arc::new(MockCrawlDelaySource {
-            secs: Some(60.0),
-            reads: Arc::new(AtomicUsize::new(0)),
-        }),
-    );
+    let (builder, clock, policy, sent) = spaced_crawl_delay();
     let dials = Arc::new(AtomicUsize::new(0));
     let cancel = CancellationToken::new();
-    let (collector, sent) = mock_collector();
-    let ctx = TestCtxBuilder::new(collector)
+    let ctx = builder
         .fetcher(Arc::new(CountingPageFetcher {
             dials: Arc::clone(&dials),
         }))
@@ -299,13 +279,7 @@ async fn test_fetch_success_increments_pages_crawled() {
 
 #[tokio::test]
 async fn test_fetch_waf_error_bans_domain() {
-    let (collector, _) = mock_collector();
-    let ctx = TestCtxBuilder::new(collector)
-        .fetcher(Arc::new(MockPageFetcher {
-            behavior: FetchBehavior::WafError("Cloudflare".to_string()),
-            final_url: None,
-        }))
-        .build();
+    let ctx = fetching(FetchBehavior::WafError("Cloudflare".to_string())).build();
     let banned = Arc::clone(&ctx.banned_domains);
 
     let result = run_crawl_task(ctx, test_url("https://protected.com/page", 0)).await;
@@ -317,13 +291,7 @@ async fn test_fetch_waf_error_bans_domain() {
 
 #[tokio::test]
 async fn test_fetch_waf_error_returns_err() {
-    let (collector, _) = mock_collector();
-    let ctx = TestCtxBuilder::new(collector)
-        .fetcher(Arc::new(MockPageFetcher {
-            behavior: FetchBehavior::WafError("Cloudflare".to_string()),
-            final_url: None,
-        }))
-        .build();
+    let ctx = fetching(FetchBehavior::WafError("Cloudflare".to_string())).build();
 
     let result = run_crawl_task(ctx, test_url("https://protected.com/", 0)).await;
     assert!(result.is_err());
@@ -331,13 +299,10 @@ async fn test_fetch_waf_error_returns_err() {
 
 #[tokio::test]
 async fn test_fetch_generic_error_returns_err_no_ban() {
-    let (collector, _) = mock_collector();
-    let ctx = TestCtxBuilder::new(collector)
-        .fetcher(Arc::new(MockPageFetcher {
-            behavior: FetchBehavior::NetworkError("connection refused".to_string()),
-            final_url: None,
-        }))
-        .build();
+    let ctx = fetching(FetchBehavior::NetworkError(
+        "connection refused".to_string(),
+    ))
+    .build();
     let banned = Arc::clone(&ctx.banned_domains);
 
     let result = run_crawl_task(ctx, test_url("https://example.com/", 0)).await;
@@ -350,13 +315,7 @@ async fn test_fetch_generic_error_returns_err_no_ban() {
 
 #[tokio::test]
 async fn test_session_pool_acquire_none_skips_url() {
-    let (collector, sent) = mock_collector();
-    let ctx = TestCtxBuilder::new(collector)
-        .session_pool(Arc::new(MockSessionPool {
-            acquire_result: None,
-            success_calls: Arc::new(Mutex::new(Vec::new())),
-        }))
-        .build();
+    let (ctx, _success_calls, sent) = ctx_with_session_pool(None);
 
     let result = run_crawl_task(ctx, test_url("https://example.com/", 0)).await;
     assert!(result.is_ok());
@@ -366,13 +325,7 @@ async fn test_session_pool_acquire_none_skips_url() {
 
 #[tokio::test]
 async fn test_session_pool_acquire_some_continues() {
-    let (collector, sent) = mock_collector();
-    let ctx = TestCtxBuilder::new(collector)
-        .session_pool(Arc::new(MockSessionPool {
-            acquire_result: Some(SessionId(0)),
-            success_calls: Arc::new(Mutex::new(Vec::new())),
-        }))
-        .build();
+    let (ctx, _success_calls, sent) = ctx_with_session_pool(Some(SessionId(0)));
 
     let result = run_crawl_task(ctx, test_url("https://example.com/", 0)).await;
     assert!(result.is_ok());
@@ -388,14 +341,9 @@ async fn test_session_pool_acquire_some_continues() {
 /// against a fix that miscounts rejections.
 #[tokio::test]
 async fn test_pipeline_rejection_consumes_neither_budget_nor_errors() {
-    let (collector, sent) = mock_collector();
-    let ctx = TestCtxBuilder::new(collector)
-        .pipeline(Arc::new(MockPipeline {
-            behavior: PipelineBehavior::Rejected(
-                crate::domain::pipeline_item::RejectReason::EmptyContent,
-            ),
-        }))
-        .build();
+    let (ctx, sent) = ctx_with_pipeline(PipelineBehavior::Rejected(
+        crate::domain::pipeline_item::RejectReason::EmptyContent,
+    ));
 
     let result = run_crawl_task(Arc::clone(&ctx), test_url("https://example.com/", 0)).await;
     assert!(result.is_ok());
@@ -415,14 +363,7 @@ async fn test_pipeline_rejection_consumes_neither_budget_nor_errors() {
 
 #[tokio::test]
 async fn test_session_pool_report_success_called() {
-    let (collector, _) = mock_collector();
-    let success_calls = Arc::new(Mutex::new(Vec::new()));
-    let ctx = TestCtxBuilder::new(collector)
-        .session_pool(Arc::new(MockSessionPool {
-            acquire_result: Some(SessionId(0)),
-            success_calls: Arc::clone(&success_calls),
-        }))
-        .build();
+    let (ctx, success_calls, _sent) = ctx_with_session_pool(Some(SessionId(0)));
 
     run_crawl_task(ctx, test_url("https://example.com/", 0))
         .await

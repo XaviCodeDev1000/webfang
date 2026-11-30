@@ -61,7 +61,7 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use crate::application::rate_limiter::{
-    record_pacing_wait, CrawlRateLimiter, GovernorClock, PacingContext, RateLimitCancelled,
+    observe_pacing_wait, CrawlRateLimiter, GovernorClock, PacingContext, RateLimitCancelled,
 };
 
 /// `scope` of every wait this floor publishes (#3138).
@@ -198,24 +198,16 @@ impl PerOriginFloor {
         ctx: &PacingContext<'_>,
         cancel: &CancellationToken,
     ) -> Result<Duration, RateLimitCancelled> {
-        let started = std::time::Instant::now();
         // Synchronous critical section: the DashMap guard is released HERE, and
-        // only the `Arc` handle travels into the await below.
+        // only the `Arc` handle travels into the wait below.
         let bucket = self.shared.bucket_for(origin);
-        let result = tokio::select! {
-            () = bucket.limiter.until_ready() => Ok(()),
-            () = cancel.cancelled() => Err(RateLimitCancelled),
-        };
-        let waited = started.elapsed();
-        record_pacing_wait(
-            ctx,
-            waited,
-            match result {
-                Ok(()) => "granted",
-                Err(_) => "cancelled",
-            },
-        );
-        result.map(|()| waited)
+        observe_pacing_wait(ctx, async move {
+            tokio::select! {
+                () = bucket.limiter.until_ready() => Ok(()),
+                () = cancel.cancelled() => Err(RateLimitCancelled),
+            }
+        })
+        .await
     }
 }
 
