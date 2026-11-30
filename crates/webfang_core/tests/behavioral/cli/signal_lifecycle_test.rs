@@ -27,8 +27,14 @@
 //! (#1608), not with a cfg here.
 
 use crate::common::{
-    count_page_fetches, send_signal, spawn_webfang, wait_exit, wait_for_page_fetches, PAGE_DELAY,
+    count_page_fetches, send_signal, spawn_webfang, wait_exit, wait_for_page_fetches, KillOnDrop,
+    PAGE_DELAY,
 };
+// Poll interval read only by the signal-delivery tests, all `#[cfg(unix)]`: leaving
+// it in the unconditional import above is an unused import under the windows target,
+// which `-D warnings` turns into a hard error — invisible to every Linux gate.
+#[cfg(unix)]
+use crate::common::POLL;
 use crate::BehavioralTest;
 use std::collections::BTreeMap;
 use tempfile::TempDir;
@@ -491,4 +497,187 @@ async fn mount_delayed_pages_alt(server: &MockServer) {
             .mount(server)
             .await;
     }
+}
+
+// ── T7A (#3140): the cancellation token must reach the retry sleep ──────────
+//
+// Per the mission record's RED-gate rule (commit 1 fails for the defect's
+// reason, commit 2 fixes it):
+//
+// 1. `sigint_during_429_backoff_concludes_promptly` — the record's HEAD
+//    measurement: signal at 1.4 s, process alive 24.2 s more, four 8 s
+//    attempts. The token never reached `sleep_before_retry`, so the ladder
+//    kept its full budget after the operator asked to stop.
+// 2. `single_sigint_drains_instead_of_dying_instantly` — the assertion people
+//    forget: a single signal must NOT exit immediately (the process keeps
+//    draining). Without it, the forced second-signal exit below is compatible
+//    with a process that kills itself on any signal.
+// 3. `second_sigint_forces_exit_with_the_interruption_line` — the second
+//    signal forces a fast exit and prints the structured interruption line.
+//
+// Exit-code contracts (130/143) belong to T7B (owner decision D3) and are
+// deliberately not asserted here. Windows and SIGHUP are declared limits in
+// the PR body, not pending work.
+
+/// Always-429 with `Retry-After: 8`: the header sets the delay and the 10 s
+/// default `backoff_max_ms` caps it, so every backoff in the ladder is a
+/// deterministic 8 s regardless of the exponential base.
+#[cfg_attr(not(unix), allow(dead_code))]
+async fn mount_always_429(server: &MockServer) {
+    Mock::given(method("GET"))
+        .respond_with(
+            ResponseTemplate::new(429)
+                .set_body_string("rate limited")
+                .insert_header("Retry-After", "8"),
+        )
+        .mount(server)
+        .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn sigint_during_429_backoff_concludes_promptly() {
+    let t = BehavioralTest::new().await;
+    mount_always_429(&t.server).await;
+    let cache = TempDir::new().unwrap();
+    let args = vec![
+        "--url".to_string(),
+        format!("{}/", t.server.uri()),
+        "--single-page".to_string(),
+        "--ignore-robots".to_string(),
+        "--output".to_string(),
+        t.out.path().display().to_string(),
+        "--max-retries".to_string(),
+        "3".to_string(),
+        "--quiet".to_string(),
+    ];
+    let mut child = spawn_webfang(&args, cache.path(), "backoff run");
+    // Signal while the ladder sits inside its first 8 s backoff: the 429 has
+    // been served and the next attempt is behind the sleep.
+    wait_for_page_fetches(&t.server, 1).await;
+    let signalled_at = std::time::Instant::now();
+    send_signal(&child, "INT", "SIGINT during 429 backoff");
+    // Fails while the token never reaches `sleep_before_retry`: three 8 s
+    // backoffs keep the process alive ~24 s after the signal. Passes once the
+    // cancelled backoff concludes the ladder.
+    let bound = std::time::Duration::from_secs(12);
+    loop {
+        if child.try_wait().expect("try_wait backoff run").is_some() {
+            break;
+        }
+        assert!(
+            signalled_at.elapsed() < bound,
+            "SIGINT during the 429 backoff did not conclude the run within \
+             {bound:?} (elapsed {:?}): the cancellation token never reached \
+             sleep_before_retry and the ladder kept its full budget",
+            signalled_at.elapsed()
+        );
+        std::thread::sleep(POLL);
+    }
+    assert!(
+        signalled_at.elapsed() < bound,
+        "backoff run concluded {:?} after SIGINT — above the {bound:?} bound",
+        signalled_at.elapsed()
+    );
+}
+
+/// Shared arrange for the T7A signal tests: a sitemap run over a state dir
+/// with a spawned child. The dirs must outlive the assertions, so they come
+/// back alongside the child.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn spawn_signalled_sitemap_run(
+    t: &BehavioralTest,
+    sitemap_url: &str,
+    what: &'static str,
+) -> (KillOnDrop, TempDir, TempDir) {
+    let state_dir = TempDir::new().unwrap();
+    let cache = TempDir::new().unwrap();
+    let args = sitemap_args(state_dir.path(), t.out.path(), &t.server.uri(), sitemap_url);
+    let child = spawn_webfang(&args, cache.path(), what);
+    (child, state_dir, cache)
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn single_sigint_drains_instead_of_dying_instantly() {
+    let t = BehavioralTest::new().await;
+    let pages = mount_delayed_pages(&t.server, 2).await;
+    let sitemap_url = mount_sitemap(&t.server, &pages).await;
+    let (mut child, _state_dir, _cache) =
+        spawn_signalled_sitemap_run(&t, &sitemap_url, "single-signal drain run");
+    // The request for page 0 has JUST arrived — well inside its 200 ms delay —
+    // so the drain still owns real work: finishing that page.
+    wait_for_page_fetches(&t.server, 1).await;
+    send_signal(&child, "INT", "single SIGINT");
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(
+        child.try_wait().expect("try_wait drain run").is_none(),
+        "a single SIGINT must not kill the process immediately — the in-flight \
+         page was still draining (kill-on-any-signal would fail here)"
+    );
+    let (status, stderr) = wait_exit(child, "single-signal drain run");
+    assert!(
+        status.success(),
+        "the drain must conclude gracefully, got {status:?}; child stderr: {stderr}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn second_sigint_forces_exit_with_the_interruption_line() {
+    use std::io::Read as _;
+
+    let t = BehavioralTest::new().await;
+    // Pages slow enough that the second signal lands DEEP inside the drain:
+    // with the default 200 ms the drain could conclude before the second
+    // signal arrived and the guard's drop would disarm the listener.
+    let pages: Vec<String> = (0..8).map(|i| format!("/page-{i}")).collect();
+    for p in &pages {
+        Mock::given(method("GET"))
+            .and(path(p))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_string(article_body("Second-signal page"))
+                    .set_delay(std::time::Duration::from_secs(1)),
+            )
+            .mount(&t.server)
+            .await;
+    }
+    let sitemap_url = mount_sitemap(&t.server, &pages).await;
+    let (mut child, _state_dir, _cache) =
+        spawn_signalled_sitemap_run(&t, &sitemap_url, "two-signal run");
+    wait_for_page_fetches(&t.server, 1).await;
+    send_signal(&child, "INT", "first SIGINT");
+    // Land the second signal while the drain is still running.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let second_at = std::time::Instant::now();
+    send_signal(&child, "INT", "second SIGINT");
+    // Fast-exit bound (loose: the natural drain also finishes inside it); the
+    // LINE is the discriminator — today the second signal is observed by
+    // nobody and the interruption line never appears.
+    let bound = std::time::Duration::from_secs(5);
+    loop {
+        if child.try_wait().expect("try_wait two-signal run").is_some() {
+            break;
+        }
+        assert!(
+            second_at.elapsed() < bound,
+            "the second SIGINT did not force an exit within {bound:?} \
+             (elapsed {:?})",
+            second_at.elapsed()
+        );
+        std::thread::sleep(POLL);
+    }
+    let mut stderr = String::new();
+    child
+        .stderr
+        .take()
+        .expect("stderr pipe")
+        .read_to_string(&mut stderr)
+        .unwrap_or_default();
+    assert!(
+        stderr.contains("second termination signal"),
+        "the structured interruption line must name the second signal on \
+         stderr; child stderr: {stderr}"
+    );
 }

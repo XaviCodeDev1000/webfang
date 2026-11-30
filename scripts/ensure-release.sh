@@ -196,11 +196,16 @@ if release_id="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" \
   # a corrupt upload, not a complete release). A response that jq cannot
   # parse is an unreadable API state, fail-closed like any other.
   assets_json=""
-  if ! assets_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases/${release_id}/assets" 2>"$API_ERR")"; then
+  # --paginate + per_page: the asset list defaults to 30 items and the current-era
+  # inventory IS 30 (15 files + 15 .sigstore.json), so the next artifact added
+  # would truncate silently and this sweep would call a complete Release
+  # incomplete (#3149, H-03). Slurped with `jq -s` because pagination yields one
+  # JSON array per page, not one array overall.
+  if ! assets_json="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases/${release_id}/assets?per_page=100" 2>"$API_ERR")"; then
     echo "::error::release $TAG exists (id $release_id) but its assets could not be read ($(tr '\n' ' ' <"$API_ERR")) - failing closed instead of guessing: calling it 'incomplete' is the spurious dispatch of run 35844323775, calling it 'complete' would hide missing binaries." >&2
     exit 1
   fi
-  if ! present_sizes="$(printf '%s' "$assets_json" | jq -e -r 'map("\(.name)\t\(.size)") | join("\n")' 2>"$API_ERR")"; then
+  if ! present_sizes="$(printf '%s' "$assets_json" | jq -e -s -r 'if length == 0 then "" else (add | map("\(.name)\t\(.size)") | join("\n")) end' 2>"$API_ERR")"; then
     echo "::error::release $TAG exists (id $release_id) but its asset payload is not parseable JSON (jq: $(tr '\n' ' ' <"$API_ERR")) - failing closed instead of guessing whether the inventory is complete." >&2
     exit 1
   fi
@@ -239,6 +244,26 @@ fi
 # counts this line as a permanent gap, never as a dispatch and never as success.
 if ! tag_at_or_after "$TAG" "$REBUILDABLE_FROM_TAG"; then
   echo "Release $TAG cannot be rebuilt by the current pipeline: its tree predates $REBUILDABLE_FROM_TAG and pins its own toolchain, so this is a permanent gap, not a pending dispatch. Backfill it by hand if those artifacts are needed."
+  exit 0
+fi
+
+# The static floor above is a cheap pre-filter carrying history; THIS is the
+# authoritative test (#3149, H-04). rustup reads the tree's own
+# rust-toolchain.toml, which outranks the toolchain the workflow installs, so a
+# tag pinning a different channel builds its cross targets where they never
+# were and dies with E0463 — dispatched three times a day, forever. Compare the
+# two channels instead of trusting a constant that recorded 1.91.1 while the
+# tree pins 1.100.0.
+# `|| true` inside each substitution: this script runs under `set -euo pipefail`, and a
+# tag without the file (or a missing tag) would abort it instead of skipping the check.
+# The tree this script lives in — NOT `$REPO_ROOT`, which this script never
+# defines: the first version of this guard referenced it and silently compared
+# nothing at all (caught by test 12, which is why that test exists).
+script_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+pipeline_toolchain="$(sed -n 's/^[[:space:]]*toolchain:[[:space:]]*\([^[:space:]]*\).*/\1/p' "$script_root/.github/workflows/release.yml" 2>/dev/null | head -1 || true)"
+tag_toolchain="$(git -C "$script_root" show "$TAG:rust-toolchain.toml" 2>/dev/null | sed -n 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' | head -1 || true)"
+if [[ -n "$pipeline_toolchain" && -n "$tag_toolchain" && "$pipeline_toolchain" != "$tag_toolchain" ]]; then
+  echo "Release $TAG cannot be rebuilt by the current pipeline: the tag pins channel=$tag_toolchain in its own rust-toolchain.toml, which outranks the toolchain release.yml installs ($pipeline_toolchain) — the build would fail with E0463. Permanent gap, not a pending dispatch."
   exit 0
 fi
 
