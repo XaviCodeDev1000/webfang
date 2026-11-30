@@ -8,6 +8,13 @@ on:
   # causes mergeStateStatus=UNSTABLE while required checks are green (GitHub
   # evaluates ALL checks, not just required).
 
+# Workflow-level floor, not a duplicate: all three jobs below still declare
+# their own `contents: read` (a job-level block replaces this one rather than
+# merging with it). This is what a future job inherits, so nothing added here
+# starts with the repository's default token scopes.
+permissions:
+  contents: read
+
 # Queue, never cancel: this is the EVIDENCE run of the whole repo — a killed
 # night leaves no record of which probes are non-hermetic, and the report is
 # the only output. Dispatchable too, so cancellation must stay off for
