@@ -184,6 +184,8 @@ pub struct CrawlLimits {
     pub no_checkpoint: bool,
     /// Skip robots.txt enforcement.
     pub ignore_robots: bool,
+    /// Honor robots.txt `Crawl-delay`, spacing requests per origin (#3138 T2).
+    pub honor_crawl_delay: bool,
     /// Bypass WAF/CAPTCHA detection entirely (REQ-WAF-07).
     pub ignore_waf: bool,
     /// Disable session pool health checks.
@@ -382,6 +384,7 @@ impl Default for CrawlLimits {
             checkpoint_interval: 100,
             no_checkpoint: false,
             ignore_robots: false,
+            honor_crawl_delay: false,
             ignore_waf: false,
             no_session_health: false,
             autoscale_enabled: false,

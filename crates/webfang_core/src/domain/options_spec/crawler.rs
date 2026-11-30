@@ -7,12 +7,11 @@
 //! [`OptionSpec::active`], mirroring the derive's `cfg` duplication in the
 //! SSOT.
 //!
-//! Still deferred (structurally unsuitable, recorded in the PR):
-//! `concurrency` (custom `ConcurrencyConfig` FromStr with auto detection),
-//! `rate_limit_burst` (raw-string staging validated in preflight,
-//! warn-and-default semantics — not a clap bound), and `include_patterns`,
-//! `exclude_patterns`, `headers`, `cookies` (`Vec` args with value
-//! delimiters).
+//! Still deferred (structurally unsuitable, recorded in the PR): `concurrency`
+//! (custom `ConcurrencyConfig` FromStr with auto detection), `rate_limit_burst`
+//! (raw-string staging validated in preflight, warn-and-default semantics — not
+//! a clap bound), and `include_patterns`, `exclude_patterns`, `headers`,
+//! `cookies` (`Vec` args with value delimiters).
 use super::{DefaultValue, NumericPolicy, OptionSpec, ValueKind};
 
 /// `--url <URL>` (short `-u`)
@@ -872,6 +871,7 @@ pub const GROUP: &[OptionSpec] = &[
     CHECKPOINT_INTERVAL,
     NO_CHECKPOINT,
     IGNORE_ROBOTS,
+    super::crawl_delay::HONOR_CRAWL_DELAY,
     IGNORE_WAF,
     AUTOSCALE,
     NO_SESSION_HEALTH,

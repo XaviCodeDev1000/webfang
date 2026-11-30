@@ -29,6 +29,10 @@ pub mod export;
 /// Crawler flag group (ADR-002 slice 2): mirrors `cli::args::CrawlerArgs`.
 pub mod crawler;
 
+/// `Crawl-delay` opt-in (#3138 T2): its own module keeps the crawler group
+/// file within its ratchet.
+pub mod crawl_delay;
+
 /// AI flag group (ADR-002 slice 5a): mirrors `cli::args::AiArgs`.
 pub mod ai;
 
