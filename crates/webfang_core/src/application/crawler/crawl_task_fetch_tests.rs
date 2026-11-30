@@ -1,10 +1,73 @@
 use super::tests_support::*;
 use super::*;
 
+use crate::application::crawler::origin_floor::{Origin, PerOriginFloor, ORIGIN_FLOOR_SCOPE};
+use crate::application::rate_limiter::PacingContext;
 use crate::domain::session_port::SessionId;
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
+use tokio_util::sync::CancellationToken;
 use url::Url;
+
+// ── Tests: per-origin politeness floor (#3138) ──
+
+/// #3138 / S8c: pacing happens BEFORE the dial on the crawl fetch path.
+///
+/// A wait cancelled by shutdown is a SKIP: the worker reports
+/// `CrawlError::Cancelled`, records no page, and NEVER calls the fetcher — a
+/// shutdown is not a failed fetch, and no request may leave the process while
+/// its origin is still being paced.
+#[tokio::test]
+async fn issue_3138_cancelled_origin_wait_never_dials_the_fetcher() {
+    let (collector, sent) = mock_collector();
+    let dials = Arc::new(AtomicUsize::new(0));
+    let cancel = CancellationToken::new();
+    let url = test_url("https://example.com/page1", 0);
+    let origin = Origin::of(&url.url).expect("tuple origin");
+
+    // Spend the origin's single burst permit: the worker's wait is then a real,
+    // blocking one — the state a shutdown interrupts.
+    let floor = PerOriginFloor::with_capacity(60_000, 8);
+    floor
+        .until_ready_or_cancel_observed(
+            &origin,
+            &PacingContext::bare(ORIGIN_FLOOR_SCOPE),
+            &CancellationToken::new(),
+        )
+        .await
+        .expect("the first call on a fresh origin is never paced");
+
+    let ctx = TestCtxBuilder::new(collector)
+        .fetcher(Arc::new(CountingPageFetcher {
+            dials: Arc::clone(&dials),
+        }))
+        .origin_floor(floor)
+        .cancel_token(cancel.clone())
+        .build();
+
+    let worker = tokio::spawn(async move { run_crawl_task(ctx, url).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    cancel.cancel();
+
+    let result = tokio::time::timeout(Duration::from_secs(1), worker)
+        .await
+        .expect("a cancelled wait must end the worker")
+        .expect("the worker task must not panic");
+    assert!(
+        matches!(result, Err(CrawlError::Cancelled)),
+        "a cancelled wait is a skip, not a fetch failure, got {result:?}"
+    );
+    assert_eq!(
+        dials.load(Ordering::SeqCst),
+        0,
+        "the per-origin floor must be waited on BEFORE the fetcher dials"
+    );
+    assert!(
+        sent.lock().expect("lock not poisoned").is_empty(),
+        "a skipped page must not reach the collector"
+    );
+}
 
 // ── Tests: fetch success path ──
 

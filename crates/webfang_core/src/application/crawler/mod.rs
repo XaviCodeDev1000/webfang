@@ -12,6 +12,7 @@ pub(crate) mod crawl_task;
 pub mod crawl_task_ctx;
 pub mod discovery;
 pub mod engine;
+pub(crate) mod origin_floor;
 pub(crate) mod ports;
 pub mod progress;
 pub(crate) mod session;

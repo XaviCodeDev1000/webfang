@@ -13,6 +13,7 @@ use tracing::{debug, instrument, warn};
 use url::Url;
 
 use super::crawl_task_ctx::CrawlTaskCtx;
+use super::origin_floor::{Origin, ORIGIN_FLOOR_SCOPE};
 use crate::application::pipeline::{ScrapedItem, StageOutcome};
 use crate::application::rate_limiter::PacingContext;
 use crate::application::url_filter::is_allowed;
@@ -51,8 +52,39 @@ pub(crate) async fn run_crawl_task(
     // the wait attributable AND lets the `crawl_page` span carry the wait it
     // absorbed (`rate_limit_wait_ms`).
     let page_correlation = ctx.correlation_id.child();
+    let url_str = discovered_url.url.as_str();
+
+    // #3138: the PER-ORIGIN floor is waited on FIRST, before the run's global
+    // bucket and before anything is dialed. Order matters twice over: the
+    // fetch guard chain requires pacing before the network is touched, and a
+    // worker parked on its host's floor must not hold a global permit the rest
+    // of the crawl could have spent meanwhile.
+    let floor_wait = match Origin::of(&discovered_url.url) {
+        Some(origin) => {
+            let floor_ctx = PacingContext::bare(ORIGIN_FLOOR_SCOPE)
+                .with_url(url_str)
+                .with_correlation(&page_correlation);
+            match ctx
+                .origin_floor
+                .until_ready_or_cancel_observed(&origin, &floor_ctx, &ctx.cancel_token)
+                .await
+            {
+                Ok(waited) => waited,
+                Err(_cancelled) => {
+                    debug!(
+                        origin = %origin,
+                        "Per-origin politeness wait cancelled by engine shutdown — page skipped, nothing dialed"
+                    );
+                    return Err(CrawlError::Cancelled);
+                },
+            }
+        },
+        // No tuple origin (an opaque scheme such as `file:`): nothing to pace.
+        None => Duration::ZERO,
+    };
+
     let wait_ctx = PacingContext::bare("crawl_discovery")
-        .with_url(discovered_url.url.as_str())
+        .with_url(url_str)
         .with_correlation(&page_correlation);
     let wait = match ctx
         .rate_limiter
@@ -66,7 +98,14 @@ pub(crate) async fn run_crawl_task(
         },
     };
 
-    run_crawl_task_inner(ctx, discovered_url, page_correlation, wait).await
+    // The span reports what this page REALLY paid in pacing: both waits.
+    run_crawl_task_inner(
+        ctx,
+        discovered_url,
+        page_correlation,
+        floor_wait.saturating_add(wait),
+    )
+    .await
 }
 
 /// Inner implementation of [`run_crawl_task`] — carries the per-page
