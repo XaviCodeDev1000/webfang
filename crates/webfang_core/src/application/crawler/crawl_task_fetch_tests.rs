@@ -1,12 +1,15 @@
 use super::tests_support::*;
 use super::*;
 
+use crate::application::crawler::crawl_delay::{CrawlDelayPolicy, CRAWL_DELAY_SCOPE};
 use crate::application::crawler::origin_floor::{Origin, PerOriginFloor, ORIGIN_FLOOR_SCOPE};
 use crate::application::rate_limiter::PacingContext;
+use crate::domain::clock::MockClock;
 use crate::domain::session_port::SessionId;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
@@ -66,6 +69,173 @@ async fn issue_3138_cancelled_origin_wait_never_dials_the_fetcher() {
     assert!(
         sent.lock().expect("lock not poisoned").is_empty(),
         "a skipped page must not reach the collector"
+    );
+}
+
+// ── Tests: opt-in Crawl-delay spacing (#3138 T2) ──
+
+/// #3138 / S7: the site's `Crawl-delay` is honored ONLY when the operator
+/// opted in — with the opt-in ON, the second page of one origin waits the
+/// declared delay before anything is dialed.
+#[tokio::test]
+async fn issue_3138_crawl_delay_spacing_applies_when_opted_in() {
+    let clock = MockClock::new(Instant::now());
+    let policy = CrawlDelayPolicy::new(
+        true,
+        clock.handle(),
+        Arc::new(MockCrawlDelaySource {
+            secs: Some(60.0),
+            reads: Arc::new(AtomicUsize::new(0)),
+        }),
+    );
+    let (collector, _sent) = mock_collector();
+    let ctx = TestCtxBuilder::new(collector).crawl_delay(policy).build();
+
+    run_crawl_task(
+        Arc::clone(&ctx),
+        test_url("https://slow.example.com/one", 0),
+    )
+    .await
+    .expect("the first page on a fresh origin is never paced");
+
+    let second = tokio::time::timeout(
+        Duration::from_millis(200),
+        run_crawl_task(
+            Arc::clone(&ctx),
+            test_url("https://slow.example.com/two", 0),
+        ),
+    )
+    .await;
+    assert!(
+        second.is_err(),
+        "the second page of the same origin must wait the declared Crawl-delay, got {second:?}"
+    );
+}
+
+/// #3138 / S7 + wiring proof: with the opt-in OFF there is no crawl-delay wait
+/// at all — and the directive is not even read, so no pacing decision can
+/// depend on it.
+#[tokio::test]
+async fn issue_3138_crawl_delay_is_never_applied_when_the_opt_in_is_off() {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let policy = CrawlDelayPolicy::new(
+        false,
+        Arc::new(crate::domain::clock::SystemClock),
+        Arc::new(MockCrawlDelaySource {
+            secs: Some(60.0),
+            reads: Arc::clone(&reads),
+        }),
+    );
+    let (collector, sent) = mock_collector();
+    let ctx = TestCtxBuilder::new(collector).crawl_delay(policy).build();
+
+    for path in ["one", "two"] {
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            run_crawl_task(
+                Arc::clone(&ctx),
+                test_url(&format!("https://slow.example.com/{path}"), 0),
+            ),
+        )
+        .await
+        .expect("with the opt-in off no page waits for a Crawl-delay")
+        .expect("the page is fetched");
+    }
+
+    assert_eq!(
+        reads.load(Ordering::SeqCst),
+        0,
+        "with the opt-in off the Crawl-delay directive must not even be read"
+    );
+    assert_eq!(
+        sent.lock().expect("lock not poisoned").len(),
+        2,
+        "both pages are fetched, in order, with no crawl-delay pacing"
+    );
+}
+
+/// #3138 / S8d: cancelling during the crawl-delay wait consumes NO window,
+/// dials nothing, and the page counts as a skip — not a blocked fetch.
+#[tokio::test]
+async fn issue_3138_cancelling_the_crawl_delay_wait_consumes_no_window() {
+    let clock = MockClock::new(Instant::now());
+    let policy = CrawlDelayPolicy::new(
+        true,
+        clock.handle(),
+        Arc::new(MockCrawlDelaySource {
+            secs: Some(60.0),
+            reads: Arc::new(AtomicUsize::new(0)),
+        }),
+    );
+    let dials = Arc::new(AtomicUsize::new(0));
+    let cancel = CancellationToken::new();
+    let (collector, sent) = mock_collector();
+    let ctx = TestCtxBuilder::new(collector)
+        .fetcher(Arc::new(CountingPageFetcher {
+            dials: Arc::clone(&dials),
+        }))
+        .crawl_delay(policy.clone())
+        .cancel_token(cancel.clone())
+        .build();
+
+    // First page of the origin: released at t0, one dial.
+    run_crawl_task(
+        Arc::clone(&ctx),
+        test_url("https://slow.example.com/one", 0),
+    )
+    .await
+    .expect("the first page on a fresh origin is never paced");
+    assert_eq!(dials.load(Ordering::SeqCst), 1);
+
+    // Half the declared window passes on the injected clock, then shutdown.
+    clock.advance(Duration::from_secs(30));
+    let worker = {
+        let ctx = Arc::clone(&ctx);
+        tokio::spawn(async move {
+            run_crawl_task(ctx, test_url("https://slow.example.com/two", 0)).await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    cancel.cancel();
+
+    let result = tokio::time::timeout(Duration::from_secs(1), worker)
+        .await
+        .expect("a cancelled wait must end the worker")
+        .expect("the worker task must not panic");
+    assert!(
+        matches!(result, Err(CrawlError::Cancelled)),
+        "a cancelled Crawl-delay wait is a skip, not a fetch failure, got {result:?}"
+    );
+    assert_eq!(
+        dials.load(Ordering::SeqCst),
+        1,
+        "nothing may be dialed while its origin is still being paced"
+    );
+
+    assert_eq!(
+        sent.lock().expect("lock not poisoned").len(),
+        1,
+        "a skipped page must not reach the collector"
+    );
+
+    // The run's shared spacing state is untouched: exactly the ORIGINAL
+    // release + the declared delay, so the next worker is granted at once. A
+    // leaked window would still be 60s away from here.
+    clock.advance(Duration::from_secs(30));
+    let origin = Origin::of(&Url::parse("https://slow.example.com/three").expect("valid URL"))
+        .expect("tuple origin");
+    let granted = tokio::time::timeout(
+        Duration::from_millis(200),
+        policy.wait(
+            &origin,
+            &PacingContext::bare(CRAWL_DELAY_SCOPE),
+            &CancellationToken::new(),
+        ),
+    )
+    .await;
+    assert!(
+        matches!(granted, Ok(Ok(_))),
+        "the cancelled wait leaked a window: the origin is still paced, got {granted:?}"
     );
 }
 

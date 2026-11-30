@@ -7,6 +7,7 @@ pub mod checkpoint;
 pub mod collector;
 pub mod concurrency_level;
 pub mod content_sink;
+pub(crate) mod crawl_delay;
 pub(crate) mod crawl_scheduler;
 pub(crate) mod crawl_task;
 pub mod crawl_task_ctx;

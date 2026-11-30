@@ -12,6 +12,7 @@ use std::time::Duration;
 use tracing::{debug, instrument, warn};
 use url::Url;
 
+use super::crawl_delay::CRAWL_DELAY_SCOPE;
 use super::crawl_task_ctx::CrawlTaskCtx;
 use super::origin_floor::{Origin, ORIGIN_FLOOR_SCOPE};
 use crate::application::pipeline::{ScrapedItem, StageOutcome};
@@ -83,6 +84,12 @@ pub(crate) async fn run_crawl_task(
         None => Duration::ZERO,
     };
 
+    // #3138 T2: the SITE's own `Crawl-delay`, honored only when the operator
+    // opted in. Same ordering rule as the floor: per-origin politeness is paid
+    // BEFORE the run's global permit is taken, and a cancelled wait is a skip.
+    let crawl_delay_wait =
+        wait_for_crawl_delay(&ctx, &discovered_url.url, &page_correlation).await?;
+
     let wait_ctx = PacingContext::bare("crawl_discovery")
         .with_url(url_str)
         .with_correlation(&page_correlation);
@@ -103,9 +110,45 @@ pub(crate) async fn run_crawl_task(
         ctx,
         discovered_url,
         page_correlation,
-        floor_wait.saturating_add(wait),
+        floor_wait
+            .saturating_add(crawl_delay_wait)
+            .saturating_add(wait),
     )
     .await
+}
+
+/// The opt-in `Crawl-delay` wait for one page (#3138 T2).
+///
+/// A wait abandoned by engine shutdown is a SKIP, not a failed fetch: the
+/// worker reports [`CrawlError::Cancelled`], nothing is dialed, and the
+/// origin's spacing window is left unconsumed (the fetch guard chain's rule —
+/// pacing happens BEFORE the network is touched).
+async fn wait_for_crawl_delay(
+    ctx: &CrawlTaskCtx,
+    url: &Url,
+    correlation: &CorrelationId,
+) -> Result<Duration, CrawlError> {
+    let Some(origin) = Origin::of(url) else {
+        // No tuple origin (an opaque scheme): the site declares nothing.
+        return Ok(Duration::ZERO);
+    };
+    let pacing = PacingContext::bare(CRAWL_DELAY_SCOPE)
+        .with_url(url.as_str())
+        .with_correlation(correlation);
+    match ctx
+        .crawl_delay
+        .wait(&origin, &pacing, &ctx.cancel_token)
+        .await
+    {
+        Ok(waited) => Ok(waited),
+        Err(_cancelled) => {
+            debug!(
+                origin = %origin,
+                "Crawl-delay wait cancelled by engine shutdown — page skipped, nothing dialed"
+            );
+            Err(CrawlError::Cancelled)
+        },
+    }
 }
 
 /// Inner implementation of [`run_crawl_task`] — carries the per-page

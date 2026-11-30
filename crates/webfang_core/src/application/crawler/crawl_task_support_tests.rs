@@ -1,5 +1,6 @@
 use super::*;
 
+use crate::application::crawler::crawl_delay::{CrawlDelayPolicy, CrawlDelaySource};
 use crate::application::crawler::origin_floor::PerOriginFloor;
 use crate::application::crawler::ports::{
     ContentPipeline, CrawlResultCollector, FetchOutcome, LinkExtractorPort, PageFetcher,
@@ -145,6 +146,21 @@ impl PageFetcher for CountingPageFetcher {
     }
 }
 
+/// A declared `Crawl-delay` source whose reads are counted (#3138 T2), so
+/// "the opt-in is off, so the directive is never read" is observable instead of
+/// promised.
+pub(super) struct MockCrawlDelaySource {
+    pub(super) secs: Option<f64>,
+    pub(super) reads: Arc<AtomicUsize>,
+}
+
+impl CrawlDelaySource for MockCrawlDelaySource {
+    fn crawl_delay_secs(&self, _origin: &str) -> Option<f64> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        self.secs
+    }
+}
+
 pub(super) struct MockRobotsChecker {
     /// The verdict every check returns (D4 #3137: typed, not a bool).
     pub(super) verdict: RobotsDecision,
@@ -258,6 +274,7 @@ pub(super) struct TestCtxBuilder {
     session_pool: Option<Arc<dyn SessionPort>>,
     rate_limiter: Option<SharedRateLimiter>,
     origin_floor: Option<PerOriginFloor>,
+    crawl_delay: Option<CrawlDelayPolicy>,
     cancel_token: CancellationToken,
     ignore_robots: bool,
     max_depth: u8,
@@ -285,6 +302,7 @@ impl TestCtxBuilder {
             session_pool: None,
             rate_limiter: None,
             origin_floor: None,
+            crawl_delay: None,
             cancel_token: CancellationToken::new(),
             ignore_robots: false,
             max_depth: 3,
@@ -321,6 +339,12 @@ impl TestCtxBuilder {
         self.origin_floor = Some(floor);
         self
     }
+    /// The run's opt-in `Crawl-delay` policy (#3138 T2). Defaults to OFF, with
+    /// a source that declares 60s — so a test only switches the opt-in on.
+    pub(super) fn crawl_delay(mut self, policy: CrawlDelayPolicy) -> Self {
+        self.crawl_delay = Some(policy);
+        self
+    }
     pub(super) fn cancel_token(mut self, token: CancellationToken) -> Self {
         self.cancel_token = token;
         self
@@ -344,6 +368,16 @@ impl TestCtxBuilder {
                 .expect("valid rate limiter config")
         });
         let origin_floor = self.origin_floor.unwrap_or_else(|| PerOriginFloor::new(1));
+        let crawl_delay = self.crawl_delay.unwrap_or_else(|| {
+            CrawlDelayPolicy::new(
+                false,
+                Arc::new(crate::domain::clock::SystemClock),
+                Arc::new(MockCrawlDelaySource {
+                    secs: Some(60.0),
+                    reads: Arc::new(AtomicUsize::new(0)),
+                }),
+            )
+        });
 
         Arc::new(CrawlTaskCtx {
             config: Arc::new(config),
@@ -351,6 +385,7 @@ impl TestCtxBuilder {
             queue: Arc::new(UrlQueue::new()),
             rate_limiter,
             origin_floor,
+            crawl_delay,
             cancel_token: self.cancel_token,
             session_pool: self.session_pool,
             ignore_robots: self.ignore_robots,
