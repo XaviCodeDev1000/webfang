@@ -1407,11 +1407,12 @@ cli/orchestrator/mod.rs	18	use	crate::domain::semantic_cleaner::SemanticCleaner
 cli/orchestrator/mod.rs	60	inline	crate::application::container::VaultAiPorts
 cli/orchestrator/mod.rs	61	inline	crate::domain::llm_port::LlmPort
 cli/orchestrator/mod.rs	70	inline	crate::cli::ssrf_hatch_notice::emit_entry_hatch_notice
-cli/orchestrator/mod.rs	113	inline	crate::cli::preflight::check_export_format_vector
-cli/orchestrator/mod.rs	121	inline	crate::cli::shutdown::ShutdownGuard::install
-cli/orchestrator/mod.rs	172	inline	crate::cli::error::ingestion_exit_for
-cli/orchestrator/mod.rs	200	inline	crate::cli::retention::apply_retention
-cli/orchestrator/mod.rs	208	inline	crate::cli::error::cancelled_exit
+cli/orchestrator/mod.rs	73	inline	crate::cli::crash_points::emit_crash_spec_notice
+cli/orchestrator/mod.rs	116	inline	crate::cli::preflight::check_export_format_vector
+cli/orchestrator/mod.rs	124	inline	crate::cli::shutdown::ShutdownGuard::install
+cli/orchestrator/mod.rs	175	inline	crate::cli::error::ingestion_exit_for
+cli/orchestrator/mod.rs	203	inline	crate::cli::retention::apply_retention
+cli/orchestrator/mod.rs	211	inline	crate::cli::error::cancelled_exit
 cli/orchestrator/persistence.rs	6	use	crate::application::crawl_options::CrawlOptions
 cli/orchestrator/persistence.rs	7	use	crate::domain::persistence::PersistenceMode
 cli/orchestrator/persistence.rs	69	inline	crate::cli::scrape_flow::resolve_default_state_dir
