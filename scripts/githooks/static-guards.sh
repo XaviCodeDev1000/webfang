@@ -25,6 +25,12 @@ GUARDS=(
   scripts/check_docs_claims.sh
   scripts/check_nextest_invocation_lint.sh
   scripts/check_concurrency_lints.sh
+  # Untracked derived artefacts (#3133 S3). Lives BESIDE this runner instead of
+  # scripts/check_*.sh on purpose: it exists only as a pre-commit gate (its CI
+  # evidence is scripts/tests/test_artifact_ignore_guard.sh), so it stays out of
+  # the guard-coverage meta-guard's `wired check_*.sh` enumeration rather than
+  # posing as a CI-reachable guard that no lane runs.
+  scripts/githooks/artifact-ignore-guard.sh
 )
 
 FAILED=0

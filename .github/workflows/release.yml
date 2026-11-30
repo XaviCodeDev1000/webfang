@@ -88,6 +88,14 @@ defaults:
   run:
     shell: bash
 
+# One release per tag at a time (#3149, H-03). A `push: tags` run and a manual or
+# `release-reconcile` dispatch used to race for the same Release, competing to
+# create it and issuing duplicate attestations. Queue, never cancel: a release
+# killed mid-publish leaves a half-populated Release that nothing repairs.
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   # ============================================================================
   # PREFLIGHT: L1 Provenance Gate + Release Channel + Version Match
@@ -103,6 +111,7 @@ jobs:
   # ============================================================================
   preflight:
     name: L1 Provenance Preflight
+    timeout-minutes: 10
     permissions:
       # GITHUB_TOKEN has no `administration` scope (docs.github.com workflow-syntax
       # #permissions table; actionlint rejects it). Ruleset reads are
@@ -195,6 +204,7 @@ jobs:
   build:
     needs: [preflight]
     name: Build ${{ matrix.target }}
+    timeout-minutes: 90
     permissions:
       contents: read
     runs-on: ${{ matrix.os }}
@@ -490,6 +500,7 @@ jobs:
   # because "smoke tested" must not be read as "all four targets executed".
   mcp-smoke:
     name: Smoke the published MCP binary
+    timeout-minutes: 15
     needs: [preflight, build]
     runs-on: ubuntu-latest
     permissions:
@@ -545,6 +556,7 @@ jobs:
   # ============================================================================
   checksums:
     name: Generate checksums
+    timeout-minutes: 10
     needs: [build]
     runs-on: ubuntu-latest
     permissions:
@@ -586,6 +598,7 @@ jobs:
   # ============================================================================
   attest:
     name: Attest provenance + SBOM
+    timeout-minutes: 20
     needs: [build, checksums, mcp-smoke, preflight]
     runs-on: ubuntu-latest
     permissions:
@@ -730,6 +743,7 @@ jobs:
   # ============================================================================
   sign:
     name: Sign every published asset (keyless)
+    timeout-minutes: 15
     needs: [attest]
     runs-on: ubuntu-latest
     permissions:
@@ -810,6 +824,7 @@ jobs:
   # ============================================================================
   publish:
     name: L1 Publish + Release
+    timeout-minutes: 20
     needs: [build, checksums, mcp-smoke, preflight, sign]
     runs-on: ubuntu-latest
     permissions:
@@ -1094,11 +1109,25 @@ jobs:
           if [ "$PRERELEASE" = "true" ]; then
             prerelease_args+=(--prerelease)
           fi
-          gh release create "$TAG" \
-            --title "WebFang $TAG" \
-            --notes-file /tmp/release-notes.md \
-            "${upload[@]}" \
-            "${prerelease_args[@]}"
+          # Idempotent publish (#3149, H-03). `scripts/ensure-release.sh` detects a
+          # Release that exists but is incomplete and re-dispatches this workflow;
+          # before this branch existed the repair path died here with HTTP 422
+          # (already_exists) after rebuilding all four targets. Create once, then
+          # edit + upload --clobber on every later attempt.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists — editing and re-uploading instead of creating."
+            gh release edit "$TAG" \
+              --title "WebFang $TAG" \
+              --notes-file /tmp/release-notes.md \
+              "${prerelease_args[@]}"
+            gh release upload "$TAG" "${upload[@]}" --clobber
+          else
+            gh release create "$TAG" \
+              --title "WebFang $TAG" \
+              --notes-file /tmp/release-notes.md \
+              "${upload[@]}" \
+              "${prerelease_args[@]}"
+          fi
           # Bundles last, and separately, so the asset list `gh` receives for
           # the release body is exactly the list that was verified above.
           gh release upload "$TAG" artifacts/*.sigstore.json --clobber
