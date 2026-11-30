@@ -313,6 +313,13 @@ The count is therefore: **18 merged, 4 in flight, 9 to start.**
 
 **L28** — Mission split by owner instruction (2026-11-30): the coordinator orchestrates implementation up to an open, green pull request; a separate agent owns the merge mission and the queue. The handoff record is `odd/tasks/merge-handoff.md`, and the merge agent runs in its own pane. The coordinator does not enqueue, does not track the queue and does not perform post-merge cleanup.
 
+**L30** — Two owner decisions that make `T15` and `T16` writable, both taken 2026-11-30 after an evidence inventory:
+
+- **D5 means "no new resume surface", not "remove resume".** The plan recorded "no MCP resume", but MCP already resumes and the behaviour is documented (`params.rs:505-507`) and green-tested (`mcp_crawl_checkpoint_resume_roundtrip`). Removing it would be a breaking change colliding with T4B, which owns what counts as pending. So `checkpoint_dir` stays exactly as it is, and the rule is testable instead of rhetorical: no tool input schema gains a `resume` field and the 36-tool count does not move. Issue #3196.
+- **`T16` pins the four S19 behaviours, not five.** The plan asks to "pin P40 cases", but no P40 enumeration exists in `docs/`, `odd/`, `.atl/` or `scripts/`, and S19 names four behaviours, not five: no token → 401, foreign Host → 403, preflight → 401 without CORS headers, startup without a token on a non-loopback bind → exit 1. The fifth is not invented. Issue #3195.
+
+Both issues carry their own evidence: the cancellation token arrives on `RequestContext.ct` and is ignored today; `McpState.cancel_token` feeds only axum's graceful shutdown; the existing `TimeoutLayer` cannot bound a streaming body and its own comment says so; HTTP MCP reads its token from the flag or the env and has no file source anywhere. Cooperative cancellation is chosen for both, because T7A's S7 records that wrapping the whole future loses the drain of the item in flight.
+
 **L29** — Scope rule, owner instruction (2026-11-30): anything that is not in the plan and is not related to the plan is declared OUT of the plan; anything related to implementing the plan is declared INSIDE it. Applied:
 
 - **INSIDE, already merged (18):** `T0`, `T1A`, `T2a-1`, `T2a-2`, `T2b`, `T3`, `T3B`, `T4`, `T4B`, `T6`, `T7A`, `T7B`, `T8`, `T11`, `T14`, `T20a`, `T20b`, `T20c`.
