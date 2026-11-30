@@ -75,6 +75,22 @@ fn issue_3138_the_crawl_delay_of_a_multi_agent_group_is_applied() {
     assert_eq!(parse_crawl_delay(body), Some(2.0));
 }
 
+/// #3138: a `Crawl-delay` written before ANY `User-agent` header belongs to no
+/// named group, i.e. the default (wildcard) group, so it applies to webfang.
+/// Only a foreign group's directive is somebody else's budget.
+#[test]
+fn issue_3138_a_crawl_delay_outside_any_group_is_the_default_groups() {
+    assert_eq!(parse_crawl_delay("Crawl-delay: 0\n"), Some(0.0));
+    assert_eq!(parse_crawl_delay("Crawl-delay: 3"), Some(3.0));
+
+    // A foreign group declared BEFORE it must still be the one that owns the
+    // directive: the default group ends at the first `User-agent` header.
+    assert_eq!(
+        parse_crawl_delay("User-agent: Bingbot\nCrawl-delay: 30\n"),
+        None
+    );
+}
+
 #[cfg_attr(miri, ignore)] // btls/wreq FFI (BoringSSL TLS_method) not supported by Miri
 #[test]
 fn test_fetcher_new_builds_client_for_profiles() {

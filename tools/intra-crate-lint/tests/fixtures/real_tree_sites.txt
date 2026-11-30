@@ -2096,8 +2096,8 @@ infrastructure/crawler/robots_utils.rs	33	use	crate::domain::crawler_port::Robot
 infrastructure/crawler/robots_utils.rs	33	use	crate::domain::crawler_port::RobotsPort
 infrastructure/crawler/robots_utils.rs	33	use	crate::domain::crawler_port::origin_key
 infrastructure/crawler/robots_utils.rs	34	use	crate::infrastructure::error::InfraError
-infrastructure/crawler/robots_utils.rs	198	inline	crate::domain::ssrf_guard::ssrf_guard
-infrastructure/crawler/robots_utils.rs	349	inline	crate::domain::ssrf_guard::reject_forbidden_literal_url
+infrastructure/crawler/robots_utils.rs	204	inline	crate::domain::ssrf_guard::ssrf_guard
+infrastructure/crawler/robots_utils.rs	355	inline	crate::domain::ssrf_guard::reject_forbidden_literal_url
 infrastructure/crawler/robots_utils/robots_fetch.rs	15	use	crate::domain::body_cap::read_body_prefix
 infrastructure/crawler/sitemap_parser.rs	45	use	crate::domain::crawler_port::sitemap::SitemapParserPort
 infrastructure/crawler/sitemap_parser.rs	46	use	crate::domain::crawler_port::SitemapConfig

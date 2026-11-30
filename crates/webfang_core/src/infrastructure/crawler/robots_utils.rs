@@ -74,7 +74,8 @@ pub struct RobotsRules {
 /// # Returns
 ///
 /// The first valid numeric `Crawl-delay` of the `*` group, in seconds, or
-/// `None` when that group declares none.
+/// `None` when that group declares none. A directive written outside any group
+/// (no preceding `User-agent` header) is the default group's, so it applies.
 ///
 /// # Examples
 ///
@@ -83,6 +84,8 @@ pub struct RobotsRules {
 ///
 /// assert_eq!(parse_crawl_delay("User-agent: *\nCrawl-delay: 5\n"), Some(5.0));
 /// assert_eq!(parse_crawl_delay("User-agent: *\n"), None);
+/// // No group at all: the default group applies.
+/// assert_eq!(parse_crawl_delay("Crawl-delay: 0\n"), Some(0.0));
 /// // A foreign group's directive never leaks into ours.
 /// assert_eq!(
 ///     parse_crawl_delay("User-agent: Bingbot\nCrawl-delay: 30\n\nUser-agent: *\nDisallow: /\n"),
@@ -90,7 +93,10 @@ pub struct RobotsRules {
 /// );
 /// ```
 pub fn parse_crawl_delay(content: &str) -> Option<f64> {
-    let mut in_star_group = false;
+    // A directive written before the first `User-agent` header belongs to no
+    // named group, so it is the default (wildcard) group's: it applies. Only a
+    // directive under an explicitly named FOREIGN group is somebody else's.
+    let mut in_star_group = true;
     let mut agent_block_open = false;
     for line in content.lines() {
         let trimmed = line.trim();
