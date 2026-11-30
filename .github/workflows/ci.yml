@@ -238,19 +238,18 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: ./.github/actions/setup-rust-env
         with:
+          toolchain: stable
           fetch-depth: 0
-          persist-credentials: false
       # The intra-crate lint tool (tools/intra-crate-lint) is a STANDALONE
       # cargo project — excluded from the workspace, so it never touches the
       # product's build graph — but it must be BUILT and TESTED here, or its
       # 23 tests would be inert (the very shape that let the gate's four
       # fail-open defects survive: nothing in CI asserted what the gate
-      # decides). The toolchain is the same pinned action the other jobs use.
+      # decides).
       # --locked: the tool commits its own Cargo.lock, and a build that
       # re-resolves would make CI depend on the registry's current state.
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
       - name: Build the intra-crate lint tool
         run: cargo build --manifest-path tools/intra-crate-lint/Cargo.toml --locked
       - name: Intra-crate lint tool tests
@@ -1430,13 +1429,11 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: ./.github/actions/setup-rust-env
         with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          toolchain: stable
+          cache: "true"
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install stable toolchain for jscpd v5 (MSRV 1.96)
         run: rustup toolchain install stable --no-self-update --profile minimal
       - name: Remove jscpd-rs binary (name collision)
@@ -2773,20 +2770,16 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-        with:
-          # Official nextest coverage setup: llvm-cov needs the LLVM tools.
-          components: llvm-tools-preview
+      # Official nextest coverage setup: llvm-cov needs the LLVM tools.
       # no rust-cache (#1171): non-gate job, compiles cold — cache pool budget, benches.yml:55-60 precedent
       # SC-11: both tools pinned; `tool:` accepts a comma-separated
       # `name@version` list (same pattern as feature-matrix). 0.9.131 is the
       # repository's nextest pin; `cargo llvm-cov nextest` needs it installed.
-      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
+      - uses: ./.github/actions/setup-rust-env
         with:
-          tool: cargo-llvm-cov@0.9.1,nextest@0.9.131
+          toolchain: stable
+          components: llvm-tools-preview
+          tools: cargo-llvm-cov@0.9.1,nextest@0.9.131
       # Coverage is informational: nextest parallelizes the test binaries. The
       # `coverage` profile in .config/nextest.toml preserves the old `cargo
       # test` test set (default-filter = "all()") and treats a retry-passed

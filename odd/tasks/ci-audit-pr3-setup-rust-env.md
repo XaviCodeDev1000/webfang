@@ -59,3 +59,20 @@ L4 (evidence — taiki refs): `git ls-remote https://github.com/taiki-e/install-
 L5 (evidence — prologue duplication): 60 `actions/checkout`, 39 `dtolnay/rust-toolchain`, 15 `taiki-e/install-action`, 15 `Swatinem/rust-cache` leaves across 18 workflow files. No `.github/actions/` and no `.github/dependabot.yml` exist at `76c15ccb`.
 
 L6 (decision): PR 5 owns R3-02 (fail closed when `.github/support.json` is missing, naming the real derivation source). Measured cost of the fatal path in `scripts/test_release_provenance.sh`: PASS=89 FAIL=0 → PASS=83 FAIL=6 (rows I.1, I.2, I.7 lack the inventory). Owner approved fail-closed; it is out of this slice's surface, so it lands in PR 5.
+
+L7 (evidence — the PR's Step 0 ancestry premise is unsound; owner approved the content check as the accepted
+proof). `merge-base --is-ancestor` cannot certify a pinned SHA: after
+`git clone --bare --filter=blob:none https://github.com/dtolnay/rust-toolchain /tmp/rtc.git`, the loop
+`for ref in stable nightly beta; do git -C /tmp/rtc.git merge-base --is-ancestor 6bed0761… refs/heads/$ref; done`
+prints `no`, `no`, `no` (rc=1 each) — with both the refs and the commit object present locally, so this is not a
+filtered-clone artifact. Cause: the channel branches are synthetic tips. Each release pushes one commit onto the
+current `master` tip whose only change is injecting the channel default, orphaning the previous channel commit
+(`git log -1 6bed0761` → parent `d103106`, subject `toolchain: stable`; today's `stable` tip `3900882` has the
+same parent-shape). So ancestry can only ever certify the CURRENT tip, never a historical pin.
+
+The channel is provable from the commit's own content: `git diff 6bed0761 d103106` → `-required: false`,
+`-default: stable`, `+required: true`, i.e. `6bed0761`'s `action.yml` declares `default: stable`; the same test on
+`be39649a` yields `default: nightly`, independently confirming L3. Owner confirmation:
+`gh api "repos/dtolnay/rust-toolchain/contents/action.yml?ref=<sha>" --jq .content | base64 -d | grep -A1 '^  toolchain:'`.
+Consequence: T2's conversions of `6bed0761` are safe on `default: stable`, and T3's "do not unify `be39649a…`"
+note rests on `default: nightly`, not on any branch head.

@@ -1,0 +1,90 @@
+name: setup-rust-env
+description: >
+  The one checkout + Rust toolchain + build cache + cargo-tool prologue.
+  Every job that needs Rust used to repeat these four steps with its own
+  action SHAs; the audit found them drifted six ways across 18 workflow files
+  (#3149, S1/S3). Adopt this instead of copying the prologue again, so a pin
+  bump is one edit here and Dependabot moves it in a single PR.
+
+  Deliberately NOT carried yet: the Linux GTK/OpenSSL/NASM block and
+  `targets:`. No current adopter installs either, and an input nobody passes is
+  a code path nothing exercises. They land together with the first job that
+  needs them, with the pin already centralised here.
+
+inputs:
+  toolchain:
+    description: >
+      Toolchain to install, e.g. `stable` or `1.100.0`. Required on purpose:
+      when the channel comes from the action ref instead, the SHA silently
+      decides it — `.github/workflows/fuzz.yml` and `sanitizers.yml` rely on
+      that and cannot be collapsed until they say `nightly` out loud (#3149).
+    required: true
+  components:
+    description: Comma-separated rustup components, e.g. `llvm-tools-preview`.
+    required: false
+    default: ""
+  tools:
+    description: >
+      Comma-separated `name@version` list for taiki-e/install-action, e.g.
+      `cargo-llvm-cov@0.9.1,nextest@0.9.131`.
+    required: false
+    default: ""
+  cache:
+    description: >
+      Install Swatinem/rust-cache. OFF by default: the Actions cache pool has a
+      10 GB budget (#1171) and several jobs compile cold on purpose.
+    required: false
+    default: "false"
+  cache-save-if:
+    description: >
+      Expression controlling when the cache is saved. Pass `false` for a
+      nightly-only lane so it never evicts the PR/main pool.
+    required: false
+    default: "true"
+  fetch-depth:
+    description: >
+      Checkout depth. Pass `0` only for the jobs that need tags or full history
+      (`repo-guards` reads `git tag --list 'v*'`).
+    required: false
+    default: "1"
+  persist-credentials:
+    description: Keep the checkout token in the git config. Off by default.
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Checkout
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      with:
+        fetch-depth: ${{ inputs.fetch-depth }}
+        persist-credentials: ${{ inputs.persist-credentials }}
+
+    # Two steps instead of one: an empty `components:` input cannot be passed
+    # conditionally from a composite, and an empty component name makes rustup
+    # try to install nothing by that name.
+    - name: Install Rust toolchain ${{ inputs.toolchain }}
+      if: inputs.components == ''
+      uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
+      with:
+        toolchain: ${{ inputs.toolchain }}
+
+    - name: Install Rust toolchain ${{ inputs.toolchain }} with components
+      if: inputs.components != ''
+      uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
+      with:
+        toolchain: ${{ inputs.toolchain }}
+        components: ${{ inputs.components }}
+
+    - name: Cache Rust build artefacts
+      if: inputs.cache == 'true'
+      uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c
+      with:
+        save-if: ${{ inputs.cache-save-if }}
+
+    - name: Install cargo tools
+      if: inputs.tools != ''
+      uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
+      with:
+        tool: ${{ inputs.tools }}
