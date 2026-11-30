@@ -138,6 +138,8 @@ fn build_crawl_session(
     content_sink: Option<Arc<dyn CrawlContentSink>>,
     downloader_factory: Option<Arc<dyn DownloaderFactory>>,
     correlation_id: CorrelationId,
+    // T15 (#3196): the caller's cancellation authority, `None` = mint one.
+    cancel_token: Option<tokio_util::sync::CancellationToken>,
 ) -> Result<CrawlSession, CrawlError> {
     let run_label = config.seed_url.host_str().unwrap_or("seed").to_string();
     let seed_url = config.seed_url.as_str().to_string();
@@ -159,6 +161,7 @@ fn build_crawl_session(
             root: correlation_id.clone(),
             run_label,
         })
+        .cancel_token(cancel_token)
         .build()
         .map_err(|err| {
             log_scrape_error_with_cause(
@@ -226,6 +229,8 @@ async fn crawl_site_inner(
         content_sink,
         None,
         correlation_id,
+        // No caller-owned authority on this legacy entry: the run mints one.
+        None,
     )?;
     session.begin();
     let mut engine = Engine::from_session(session)?;
@@ -368,6 +373,9 @@ async fn crawl_site_with_options_inner(
         options.content_sink.clone(),
         options.downloader_factory.clone(),
         correlation_id,
+        // T15 (#3196): a caller that owns a cancellation authority (the MCP
+        // dispatch) hands it in, so the fetch path can observe it.
+        options.cancel_token.clone(),
     )?;
 
     session.begin();

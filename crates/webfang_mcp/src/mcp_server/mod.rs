@@ -343,6 +343,10 @@ impl ServerHandler for McpHandler {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
         let tool_name = request.name.clone();
+        // T15 (#3196): the request's own cancellation token. rmcp fires it when
+        // the client sends `notifications/cancelled`; until this slice nothing
+        // read it, so a dropped call kept crawling.
+        let call_cancel = context.ct.clone();
         // Bind this call to the MCP session it arrived on, once per handler.
         // The transport put the HTTP request's parts in the extensions, which is
         // the only place the `Mcp-Session-Id` header is visible from a tool. A
@@ -352,10 +356,11 @@ impl ServerHandler for McpHandler {
             .bind(&context.extensions, &self.state.container)
             .await;
         let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
-        match AssertUnwindSafe(self.tool_router.call(tcc))
-            .catch_unwind()
-            .await
-        {
+        // The dispatch runs INSIDE the call's cancellation scope: a tool that
+        // starts a run reads the token there and stops before its next fetch
+        // (cooperative, never an abort — #3145 S7).
+        let dispatch = AssertUnwindSafe(self.tool_router.call(tcc)).catch_unwind();
+        match handlers::call_cancel::scope_dispatch(call_cancel, &tool_name, dispatch).await {
             Ok(result) => result,
             Err(payload) => {
                 tracing::error!(
