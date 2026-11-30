@@ -193,22 +193,31 @@ jobs:
             echo "::error::No se pudo resolver el PR (evento: $EVENT_NAME, ref: ${MERGE_GROUP_REF:-})."
             exit 1
           fi
-          # state AND author in one call: the author is what decides the bot
-          # exemption, and it must come from the PR rather than the event
-          # payload (a merge_group payload has no `pull_request` at all, #3199).
-          meta="$(gh pr view "$PR" --repo "$REPO" --json state,author)"
-          state="$(printf '%s' "$meta" | jq -r '.state')"
+          # state AND author in ONE REST call, and the author compared against
+          # both spellings of the bot login.
+          #
+          # Why REST and not `gh pr view --json author`: the two surfaces disagree
+          # for GitHub Apps. Measured on a real Dependabot PR (#3204):
+          #   gh pr view --json author --jq .author.login  ->  app/dependabot
+          #   gh api repos/…/pulls/N    --jq .user.login  ->  dependabot[bot]
+          # #3199 compared the first with the second, so `bot` was never true and
+          # every Dependabot PR kept running these gates. REST is the identity the
+          # rest of this repository already speaks (check_no_ai_attribution.sh,
+          # check-topology.sh).
+          meta="$(gh api "repos/${REPO}/pulls/${PR}")"
+          state="$(printf '%s' "$meta" | jq -r '.state' | tr '[:lower:]' '[:upper:]')"
           if [ "$state" != "OPEN" ]; then
             echo "::error::PR #$PR is not open (state=$state)."
             exit 1
           fi
-          author="$(printf '%s' "$meta" | jq -r '.author.login // ""')"
+          author="$(printf '%s' "$meta" | jq -r '.user.login // ""')"
           # Fail closed: an unreadable author buys no exemption; the gates run.
-          if [ "$author" = "dependabot[bot]" ]; then
-            echo "bot=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "bot=false" >> "$GITHUB_OUTPUT"
-          fi
+          # Both spellings are listed so a future API divergence cannot silently
+          # turn the exemption off again. `case` with quoted patterns is exact.
+          case "$author" in
+            "dependabot[bot]"|"app/dependabot") echo "bot=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "bot=false" >> "$GITHUB_OUTPUT" ;;
+          esac
           echo "pr=$PR" >> "$GITHUB_OUTPUT"
           echo "Resolved PR #$PR (event: $EVENT_NAME, author=$author)"
 
