@@ -403,6 +403,37 @@ else
   fi
 fi
 
+# --- 8. A narrow-scope skip is the job's OWN decision -------------------------
+# The gate's narrow branch requires every code producer to be EXACTLY `skipped`
+# on a docs-only diff. A producer that carries its own `if:` can only reach that
+# `skipped` if the condition reads the PLAN's `run_code_jobs`: an event-shaped
+# condition (or a condition that ignores the plan) runs the job regardless of
+# the diff, and a producer with no `if:` at all inherits the skip from another
+# `needs:` entry — the serialization #3206 removed (`coverage` sat behind
+# `needs: [test-full]` and consumed nothing, so its docs-only `skipped` was
+# inherited; once that `needs:` became `[change-scope]`, the inherited skip was
+# gone and every docs-only PR would have gone red on a REQUIRED check).
+#
+# `code-quality` is the accepted remaining inheritance shape: no `if:`, skipped
+# with its own `needs: [clippy]`. What this assertion forbids is the trap shape:
+# a narrow-scope producer that has an `if:` and never reads `run_code_jobs`.
+NARROW_SKIP_UNSCOPED=""
+for job in $(to_set "$SKIP_LIST"); do
+  block="$(awk -v j="  $job:" '
+    $0 == j { inside = 1; next }
+    inside && /^  [a-z][a-z0-9_-]*:/ { exit }
+    inside { print }
+  ' "$CI_YML" | sed 's/[[:space:]]*#.*$//')"
+  if grep -qE '^[[:space:]]*if:' <<<"$block" && ! grep -q 'run_code_jobs' <<<"$block"; then
+    NARROW_SKIP_UNSCOPED="$NARROW_SKIP_UNSCOPED $job"
+  fi
+done
+if [[ -z "$NARROW_SKIP_UNSCOPED" ]]; then
+  ok "every narrow-scope skipped producer with its own if: gates on run_code_jobs"
+else
+  bad "narrow-scope producer(s) with an if: that never reads the plan's run_code_jobs (they can never be 'skipped' on a docs-only diff, so the narrow branch reds):$NARROW_SKIP_UNSCOPED"
+fi
+
 echo
 if [[ "$fail" -ne 0 ]]; then
   echo "ci_gate_structure: $PASSED passed, at least one assertion FAILED."
@@ -509,6 +540,23 @@ sed 's|^\( *run: bash scripts/test_file_size_preflight.sh\)$|#MUT \1|' "$CI_YML"
 export CI_GATE_STRUCTURE_YML="$SELF/ci.yml" CI_FAST_GATE_COVERAGE="$COVERAGE"
 expect_fail "note-named script only wired on a commented-out line"
 
+# Case 11: a narrow-scope producer whose own `if:` stops reading the plan —
+# the exact shape #3206 was written about. `coverage` keeps its event-shaped
+# condition and loses the scope half, so on a docs-only diff it RUNS while the
+# gate's narrow branch requires it to be skipped.
+# Anchor on COVERAGE's own `if:` (its first clause is `push ||`). The bare
+# ` && needs...run_code_jobs == 'true'` fragment does not occur in that line;
+# it only matches `test-crossplatform`, `cfg-windows-lint` and `mcp`, so using
+# it would mutate those jobs and leave `coverage` untouched.
+sed "/^    if: github.event_name == 'push' || (needs.change-scope.outputs.run_code_jobs == 'true'/ s/needs.change-scope.outputs.run_code_jobs == 'true'/true/" "$CI_YML" > "$SELF/ci.yml"
+if cmp -s "$SELF/ci.yml" "$CI_YML"; then
+  bad "self-test 'narrow-scope skip that never reads the plan': the mutation did not apply"
+  exit 1
+fi
+export CI_GATE_STRUCTURE_YML="$SELF/ci.yml" CI_PLAN="$PLAN" \
+  CI_FAST_GATE_COVERAGE="$COVERAGE" CI_FAST_GATE="$FAST_GATE"
+expect_fail "narrow-scope skip that never reads the plan"
+
 unset CI_GATE_STRUCTURE_YML CI_PLAN CI_FAST_GATE_COVERAGE CI_FAST_GATE
 
 # `bad()` sets `fail=1`. This tail used to print "All ... passed" and `exit 0`
@@ -520,5 +568,5 @@ if [ "$fail" -ne 0 ]; then
   exit 1
 fi
 
-echo "All ci_gate_structure checks passed ($PASSED assertions, 10 self-tests)."
+echo "All ci_gate_structure checks passed ($PASSED assertions, 11 self-tests)."
 exit 0

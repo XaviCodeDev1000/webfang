@@ -233,6 +233,40 @@ jobs:
   repo-guards:
     name: Repo guards
     runs-on: ubuntu-latest
+    # It needs the PLAN (#3207): the scope condition on the Cargo steps below
+    # reads `needs.change-scope.outputs.docs_only`, and the dependency is cheap
+    # — `change-scope` compiles one std-only file in <1 s and already fans out
+    # to every other code job.
+    needs: [change-scope]
+    # NO CARGO ON A DOCS-ONLY DIFF (#3207). Nothing in this job was scoped, so a
+    # documentation-only PR paid the whole Cargo bill: measured 350 s on run
+    # 46452578177 while EVERY code job was `skipped`. Guarded with
+    # `!= 'true'`, NOT `== 'false'`: a missing or unreadable output RUNS the
+    # steps, the fail-safe direction, matching the gate's own
+    # `[ "${DOCS_ONLY:-false}" = "true" ]` (#3191). Every cheap shell guard
+    # below keeps running unconditionally.
+    #
+    # PRECONDITION, CHECKED AND NOT ASSUMED (it decides per-step `if:` over a
+    # job-level gate, which would also remove this narrow-scope producer):
+    #   * NOTHING here assumes `cargo fetch --locked` already ran. That fetch
+    #     exists for `cargo tree --offline` and lives in the SAME step as its
+    #     only consumer (`Build graph hygiene harness`); the lint tool is a
+    #     standalone cargo project that resolves its own three crates.
+    #   * the other two cargo users in this job need no registry AND no
+    #     network: `scripts/check_dead_tests.sh` and
+    #     `scripts/check_dependency_direction.sh` run `cargo metadata
+    #     --no-deps`, verified green with an EMPTY CARGO_HOME and
+    #     CARGO_NET_OFFLINE=true, so they stay unconditional and cost ~0.04 s.
+    #   * the three intra-crate steps DO depend on a build — the extractor
+    #     binary `scripts/check_intra_crate_direction.sh` resolves from
+    #     `tools/intra-crate-lint/target/` — so they carry the SAME condition
+    #     instead of being left to fail on `prerequisite-missing:` (they fail
+    #     closed, not skip, when the binary is absent). Their only inputs are
+    #     `crates/webfang_core/src` and its allowlist, and neither can change in
+    #     a docs-only diff: the classifier treats `crates/*`, `scripts/*`,
+    #     `*.rs`, `Cargo.toml` and `Cargo.lock` as NON-docs paths. The verdict
+    #     is therefore unchanged on the diffs where they are skipped, exactly
+    #     like `doc-quality`'s rustdoc on the same diff.
     # fetch-depth: 0 en el checkout de abajo: `check_migration_evidence.sh`
     # verifies that F0's SHA is still an ancestor of HEAD. With the default
     # depth-1 that object does not exist in a PR and the gate would fail on the
@@ -260,25 +294,51 @@ jobs:
           # The cache this job lacked (#3154 S4): the composite the other Rust
           # jobs already use carries it, and this job was left compiling cold —
           # measured at 10.2 min on a stale cache (see the timeout note above).
-          # Saves are main-only, like every other rust-cache in this file: PRs
+          # This is the composite's `Swatinem/rust-cache`, driven by the
+          # `cache-save-if` input below — NOT the tool-binary cache further
+          # down, which is an `actions/cache` pair this job owns itself. Here
+          # saves are main-only, like every other rust-cache in this file: PRs
           # restore main's lineage and never write, so the pool does not scale
           # with open PRs (#1171).
           cache: "true"
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Tool-binary cache (#3154 S4). `tools/intra-crate-lint` is a STANDALONE
-      # cargo project (built with --manifest-path ... --locked), so it compiles
-      # into its OWN `target/` that the workspace-scoped rust-cache above cannot
-      # cover. Deliberately `actions/cache` and NOT a new composite input: the
-      # composite is the prologue every Rust job shares, and this path belongs
-      # to exactly one job. SHA pinned to the same `actions/cache` rev the Miri
-      # sysroot caches in this file use.
-      # Key = the tool's own lockfile + the workspace toolchain pin: either one
-      # moving invalidates the artifacts. restore-keys keeps the previous
-      # generation warm across a lock bump instead of a cold rebuild.
-      # Budget (#1171 RULE above): justified by the 10.2 min cold path, and the
-      # tool's Cargo.lock is 895 bytes — no heavy dependency tree to cache.
-      - name: Cache the intra-crate lint tool build
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+      # Tool-binary cache (#3154 S4, split into restore/save in #3208).
+      # `tools/intra-crate-lint` is a STANDALONE cargo project (built with
+      # --manifest-path ... --locked), so it compiles into its OWN `target/`
+      # that the workspace-scoped rust-cache above cannot cover. Deliberately
+      # this pair and NOT a new composite input: the composite is the prologue
+      # every Rust job shares, and this path belongs to exactly one job.
+      #
+      # WHY THE PLAIN ACTION IS NOT ENOUGH. `actions/cache@<sha>` re-runs a
+      # RESTORE as its main step, so calling it again after the build restores
+      # archive bytes nobody reads. `restore` + `save` are paired instead:
+      # restore before the build, save after it, and `save` only uploads. Both
+      # are subactions of the SAME repository, so the 40-hex SHA already pinned
+      # here for `actions/cache` (the Miri sysroot caches in this file use it)
+      # serves all three — no new pin family, no new digest to verify.
+      #
+      # KEY EXISTS IS NOT A FAILURE. `actions/cache` does not fail on a key that
+      # is already stored: it logs "Unable to reserve cache" and its post step
+      # still succeeds. So the `cache-hit` guard on the save step is NOT there
+      # to prevent a red job — it skips a pointless upload of bytes that are
+      # already stored (same key = same content by construction, the key IS the
+      # lockfile + toolchain hash).
+      #
+      # KEY AND REFS. Key = the tool's own lockfile + the workspace toolchain
+      # pin: either one moving invalidates the artifacts. restore-keys keeps the
+      # previous generation warm across a lock bump instead of a cold rebuild.
+      # The RESTORE is unconditional across refs, main included — main is the
+      # only branch that writes, so if it did not also read it would compile
+      # cold forever. Only the SAVE is main-only (#1171 RULE above: PRs never
+      # write, so the pool does not scale with open PRs).
+      # Budget: justified by the 10.2 min cold path, and the tool's Cargo.lock
+      # is 895 bytes — no heavy dependency tree to cache.
+      # Docs-only skip (#3207): caching a build that will not happen is pure
+      # restore/save overhead, so both halves carry the build's own condition.
+      - name: Restore intra-crate-lint cache
+        id: lint-cache
+        if: needs.change-scope.outputs.docs_only != 'true'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: tools/intra-crate-lint/target
           key: intra-crate-lint-${{ runner.os }}-${{ hashFiles('tools/intra-crate-lint/Cargo.lock') }}-${{ hashFiles('rust-toolchain.toml') }}
@@ -292,10 +352,27 @@ jobs:
       # decides).
       # --locked: the tool commits its own Cargo.lock, and a build that
       # re-resolves would make CI depend on the registry's current state.
+      # Docs-only skip (#3207): a docs-only diff cannot touch a `.rs` file or a
+      # `Cargo.toml` (the classifier's docs predicate excludes both), so this
+      # build would be paid for a tree it cannot describe. The two consumers of
+      # the binary below carry the same condition.
       - name: Build the intra-crate lint tool
+        if: needs.change-scope.outputs.docs_only != 'true'
         run: cargo build --manifest-path tools/intra-crate-lint/Cargo.toml --locked
       - name: Intra-crate lint tool tests
+        if: needs.change-scope.outputs.docs_only != 'true'
         run: cargo test --manifest-path tools/intra-crate-lint/Cargo.toml --locked
+      # AFTER the build, because that is what populates `target/`: a save placed
+      # before it would upload the pre-build tree (or nothing) and keep the
+      # cache cold forever. `cache-hit != 'true'` is an upload-skip, not an
+      # error guard (see the note on the restore step): a key that is already
+      # stored is not a failure, it is a no-op upload.
+      - name: Save intra-crate-lint cache
+        if: needs.change-scope.outputs.docs_only != 'true' && github.ref == 'refs/heads/main' && steps.lint-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: tools/intra-crate-lint/target
+          key: intra-crate-lint-${{ runner.os }}-${{ hashFiles('tools/intra-crate-lint/Cargo.lock') }}-${{ hashFiles('rust-toolchain.toml') }}
       # Regression guard for Wave 3 (#402): all tests must be crate-local.
       # Fails if anyone re-adds a .rs file under root tests/ (dead test).
       - name: Dead test detection
@@ -426,6 +503,12 @@ jobs:
       # registry packages of this lockfile. It is a DOWNLOAD, not a build, and
       # `--locked` fails loudly if the lockfile has drifted from the manifests.
       - name: Build graph hygiene harness
+        # Docs-only skip (#3207): this is the job's only registry download
+        # (~100 MiB of .crate archives for the 658 registry packages of this
+        # lockfile). Nothing else in the job consumes the fetched sources — the
+        # consumer `cargo tree --offline` is the next line of THIS step, so the
+        # fetch and its only reader skip together.
+        if: needs.change-scope.outputs.docs_only != 'true'
         run: |
           cargo fetch --locked
           bash scripts/test_build_graph.sh
@@ -445,7 +528,14 @@ jobs:
       - name: Seed recipe coherence semantics harness
         run: bash scripts/test_seed_recipe_coherence.sh
 
+      # Docs-only skip (#3207): the gate resolves the extractor binary built
+      # above and fails CLOSED (`prerequisite-missing:`) when it is absent — it
+      # never falls back to a weaker scanner. So it cannot outlive the build;
+      # it moves with it. Safe by construction on that diff: the gate reads
+      # `crates/webfang_core/src` plus its allowlist, and a docs-only diff can
+      # change neither.
       - name: Intra-crate direction gate (strict)
+        if: needs.change-scope.outputs.docs_only != 'true'
         run: INTRA_CRATE_MODE=strict bash scripts/check_intra_crate_direction.sh
       # The SEMANTICS of the gate above, executed. Before this step existed the
       # gate's own behaviour was pinned by nothing in CI: the four fail-open
@@ -456,6 +546,7 @@ jobs:
       # rows, the lateral blind spot that is deliberately preserved). Offline,
       # no repo state touched.
       - name: Intra-crate direction gate semantics harness
+        if: needs.change-scope.outputs.docs_only != 'true'
         run: bash scripts/test_intra_crate_direction.sh
       # The golden set that real_tree.rs asserts is paired with the tree BY
       # CONTRACT: refreshed in the same commit that changes
@@ -1376,6 +1467,11 @@ jobs:
       - name: Branch topology semantics harness
         run: bash scripts/test_topology.sh
       - name: Intra-crate allowlist semantics harness
+        # Same extractor dependency as the two steps above (it drives the real
+        # gate over fixture trees): measured `prerequisite-missing:` with
+        # `tools/intra-crate-lint/target/` absent, i.e. it cannot run without
+        # the build step (#3207).
+        if: needs.change-scope.outputs.docs_only != 'true'
         run: bash scripts/test_intra_crate_allowlist.sh
 
       # Semantics harness for the #3133 S3 pre-commit guard, which fails when an
@@ -2256,6 +2352,10 @@ jobs:
           # Beside RUN_CODE_JOBS on purpose: doc-quality's narrow-scope verdict
           # is the one that depends on the PLAN and not on the code partition.
           DOCS_ONLY: ${{ needs.change-scope.outputs.docs_only }}
+          # `coverage` is the ONE code producer that runs in narrow scope, and
+          # only on a push: its `if:` starts with `event_name == 'push' ||` so
+          # the next PR has a base report to compare against.
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           # Path-aware gate semantics: full scope requires every producer to
           # succeed; narrow scope (run_code_jobs=false) requires only the
@@ -2266,9 +2366,12 @@ jobs:
           # the skipped
           # code producers
           # (fmt, clippy, code-quality, test-core, test-full,
-          # test-release-provenance, obscura-hybrid, coverage) must be `skipped`
+          # test-release-provenance, obscura-hybrid) must be `skipped`
           # — skipped non-applicable producers are explicitly allowed only from
           # change-scope, and any failure/cancelled result still fails.
+          # `coverage` is the exception on a push: it is expected to SUCCEED
+          # there, because its own `if:` keeps it running so the next PR has a
+          # base report (see the job's comment). Everywhere else it must skip.
           echo "$RESULTS"
           SCOPE_RESULT="$(echo "$RESULTS" | jq -r '."change-scope".result')"
           if [ "$SCOPE_RESULT" != "success" ]; then
@@ -2305,8 +2408,12 @@ jobs:
             done
             for job in fmt clippy code-quality test-core test-full test-release-provenance obscura-hybrid coverage; do
               r="$(echo "$RESULTS" | jq -r --arg j "$job" '.[$j].result')"
-              if [ "$r" != "skipped" ]; then
-                echo "::error::Non-applicable code producer '$job' must be skipped in narrow scope (result=$r)."
+              expected=skipped
+              if [ "$job" = "coverage" ] && [ "${EVENT_NAME:-}" = "push" ]; then
+                expected=success
+              fi
+              if [ "$r" != "$expected" ]; then
+                echo "::error::Non-applicable code producer '$job' must be $expected in narrow scope (result=$r)."
                 exit 1
               fi
               done
@@ -2858,18 +2965,53 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # Coverage IS a gate producer now (`gate.needs`): a floor miss must red CI
-    # Gate. The gate fails on an UNEXPECTED `skipped`, so a producer listed in
-    # `needs:` that does not run for an event reddens that event — `merge_group`
-    # would red every queue entry and `schedule` the nightly. Both events are
-    # therefore included deliberately, and the nightly pays one instrumented
-    # workspace run as the price of a floor that actually blocks (#3105).
-    # INVARIANT: a gate producer must run for EVERY event this workflow
-    # triggers. `on.push.branches` lists main AND develop, so a ref-filtered
-    # push branch would leave `coverage` skipped on the other one — and the
-    # gate fails on an unexpected `skipped`, which would turn that branch's CI
-    # Gate permanently red. The push condition is therefore unfiltered.
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule' || github.event_name == 'push'
-    needs: [test-full]
+    # Gate. The gate fails on an UNEXPECTED `skipped`, so this job must be
+    # EVALUATED for every event the workflow triggers, and it may skip ONLY
+    # where the gate's narrow branch expects exactly `skipped` (#3105).
+    #
+    # A PUSH IS UNCONDITIONAL — THE ONE EXEMPTION. This job also runs on push
+    # "so the base commit always has a coverage report for PR comparisons"
+    # (see the header above: docs.codecov.com/docs/error-reference#
+    # missing-base-report). That report is consumed by the NEXT pull request, so
+    # a skipped push leaves a hole no later run fills: the next PR compares
+    # against a commit that has no report at all. MEASURED, not assumed — a
+    # docs-only push yields `docs_only=true` and `run_code_jobs=false`, so the
+    # plan condition alone WOULD skip it. Hence `event_name == 'push' ||` below.
+    # The push clause is also unfiltered by branch: `on.push.branches` lists
+    # main AND develop, so filtering would leave the other branch's CI Gate
+    # permanently red on an unexpected `skipped`.
+    #
+    # EVERY OTHER EVENT FOLLOWS THE PLAN. A docs-only pull_request — and a
+    # docs-only `merge_group` batch, whose diff is the UNION of the batched PRs
+    # — measures `docs_only=true` and `run_code_jobs=false`, so the job SKIPS
+    # and the gate's narrow branch requires exactly that. The wording this
+    # comment used to carry ("`merge_group` would red every queue entry" /
+    # "both events are therefore included deliberately" in full scope) was an
+    # unverified claim: no planner line resolves `merge_group` to FULL scope,
+    # and the measurement says a docs-only queue batch skips coverage BY DESIGN.
+    # The nightly is what keeps the floor blocking — `schedule` is a non-diff
+    # event, so it always yields `run_code_jobs=true`.
+    #
+    # PARALLEL, NOT BEHIND `test-full` (#3206). This job consumed NOTHING from
+    # `test-full` — no `actions/download-artifact`, no artifact reference, no
+    # shared file — so `needs: [test-full]` bought pure serialization: on run
+    # 46442634172 `coverage` (1163 s) started only after the last code test job
+    # ended, so a whole instrumented workspace run sat on the critical path
+    # instead of overlapping it. It needs the PLAN, not the tests: the scope
+    # condition below is what keeps it skippable in a docs-only PR.
+    #
+    # THE `if:` IS MANDATORY, NOT COSMETIC. `coverage` is a `gate.needs`
+    # producer, and the gate's NARROW branch requires it to be exactly
+    # `skipped` on a docs-only diff (the gate lists the skipped code producers
+    # by name). Behind `needs: [test-full]` that `skipped` was INHERITED;
+    # `needs: [change-scope]` removes the inheritance source, so the condition
+    # has to say it. An event list WITHOUT the plan condition would RUN the job
+    # on every docs-only PR and red a required check.
+    # scripts/test_ci_gate_structure.sh (assertion 8) pins the plan half of
+    # that shape, because the failure mode is one edit away and arrives as a
+    # red required check, not as a log line.
+    if: github.event_name == 'push' || (needs.change-scope.outputs.run_code_jobs == 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule'))
+    needs: [change-scope]
     env:
       # Same rationale as mutants.yml:53-54 (which already sets this): coverage is a
       # single-use build, so rustc's incremental bookkeeping is pure overhead - and
