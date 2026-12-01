@@ -460,7 +460,11 @@ GATE_BLOCK="$(awk '
   inside && /^  [a-z][a-z0-9_-]*:/ { exit }
   inside { print }
 ' "$CI_YML")"
-if grep -qF '[ "$job" = "coverage" ] && [ "${EVENT_NAME:-}" = "push" ]' <<<"$GATE_BLOCK"; then
+# The needle is assembled from a $ literal so no `$` sits inside single quotes
+# (SC2016): the gate's text is data here, not something to expand.
+DOLLAR='$'
+GATE_EXEMPT="[ \"${DOLLAR}job\" = \"coverage\" ] && [ \"${DOLLAR}{EVENT_NAME:-}\" = \"push\" ]"
+if grep -qF "$GATE_EXEMPT" <<<"$GATE_BLOCK"; then
   ok "the gate expects coverage to succeed on a push and to skip on every other event"
 else
   bad "the gate's narrow branch does not exempt coverage on a push, so a docs-only push reds CI Gate on a REQUIRED check"
