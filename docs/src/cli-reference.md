@@ -308,6 +308,16 @@ Crawler Settings:
           
           [env: WEBFANG_EXCLUDE=]
 
+      --dedup-query-policy <POLICY>
+          Which query policy the RUN's single dedup identity uses.
+          
+          `drop` (default) removes the query string, so /list?page=1 and /list?page=2 are the same document: one is fetched, the other is reported as collapsed. This is the pre-existing behaviour and its keys are byte-identical to earlier releases.
+          
+          `keep` leaves the query string in the identity, so each variant is its own page. It changes the keys written to the record store, so a resumed run reports the policy change (and how many stored records can no longer match) before it drives anything.
+          
+          [default: drop]
+          [possible values: drop, keep]
+
 Download Settings:
       --asset-naming <ASSET_NAMING>
           Filename strategy for downloaded assets: hash (default), slug, content-disposition
