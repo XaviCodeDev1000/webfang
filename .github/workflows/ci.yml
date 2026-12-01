@@ -1459,6 +1459,16 @@ jobs:
         run: bash scripts/check_migration_evidence.sh
       - name: Migration evidence semantics harness
         run: bash scripts/test_migration_evidence.sh
+      # release-plz resolves each package's tag against the tree of the last `v*` tag.
+      # A crate that joined the workspace after that tag is absent from the
+      # reconstructed tree and the run dies in `workspace_package` before
+      # `release = false` is consulted (#3222). The guard accepts a per-package
+      # `git_tag_name` or a tag that already contains the crate, and fails closed
+      # otherwise. Wired in the same PR as its harness.
+      - name: release-plz coherence
+        run: python3 scripts/check_release_plz_coherence.py .
+      - name: release-plz coherence semantics harness
+        run: bash scripts/test_release_plz_coherence.sh
       # Semantic harnesses for two policy guards. `check-topology.sh` decides
       # the branch topology of every PR (an enforcing required check), and
       # `check_intra_crate_direction.sh` decides the intra-crate layering:
