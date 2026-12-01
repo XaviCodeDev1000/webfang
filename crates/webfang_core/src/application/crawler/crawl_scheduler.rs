@@ -48,6 +48,7 @@ use crate::application::deduplicator::UrlDeduplicator;
 use crate::domain::budget::CrawlConcurrency;
 use crate::domain::crawler_port::UrlQueuePort;
 use crate::domain::crawler_port::UrlSource;
+use crate::domain::url_validation::DedupQueryPolicy;
 use crate::domain::DiscoveredUrl;
 
 /// Scheduling policy for a crawl: visited dedup, pending-work buffer, and
@@ -88,12 +89,30 @@ impl CrawlScheduler {
     /// Builds the visited set, its checkpoint string mirror, and the shared
     /// discovery queue internally; these are `Arc`-shared with the per-page
     /// tasks via the accessors below.
+    ///
+    /// Test-only convenience for the default dedup identity: every production
+    /// construction goes through [`Self::with_dedup_query_policy`] and passes
+    /// the run's ONE policy value (#3185/S2).
+    #[cfg(test)]
     pub(crate) fn new(base_concurrency: CrawlConcurrency) -> Self {
+        Self::with_dedup_query_policy(base_concurrency, DedupQueryPolicy::default())
+    }
+
+    /// Create a scheduler whose visited set AND discovery queue are built for
+    /// the run's ONE dedup identity value (#3185, S2).
+    ///
+    /// Both members receive the same [`DedupQueryPolicy`] here, from the same
+    /// argument: the scheduler is not a place where the identity is decided,
+    /// only a place where it travels.
+    pub(crate) fn with_dedup_query_policy(
+        base_concurrency: CrawlConcurrency,
+        dedup_query_policy: DedupQueryPolicy,
+    ) -> Self {
         Self {
-            visited: Arc::new(UrlDeduplicator::new()),
+            visited: Arc::new(UrlDeduplicator::with_dedup_query_policy(dedup_query_policy)),
             visited_urls: Arc::new(RwLock::new(Vec::new())),
             settled: HashSet::new(),
-            queue: crate::application::container::build_url_queue(),
+            queue: crate::application::container::build_url_queue(dedup_query_policy),
             pending: VecDeque::new(),
             base_concurrency,
             autoscale_level: None,

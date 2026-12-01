@@ -192,6 +192,9 @@ pub struct CrawlLimits {
     pub autoscale_enabled: bool,
     /// Enable DOM pre-pruning before Readability (removes invisible/empty elements).
     pub dom_preprune: bool,
+    /// The dedup identity query policy for this run (#3185, S2): carried from
+    /// the argv boundary to `CrawlerConfig::dedup_query_policy`, never re-derived.
+    pub dedup_query_policy: crate::domain::url_validation::DedupQueryPolicy,
 }
 
 /// HTTP client and network behavior settings.
@@ -386,6 +389,7 @@ impl Default for CrawlLimits {
             no_session_health: false,
             autoscale_enabled: false,
             dom_preprune: true,
+            dedup_query_policy: crate::domain::url_validation::DedupQueryPolicy::default(),
         }
     }
 }

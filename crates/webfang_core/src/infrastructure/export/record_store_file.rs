@@ -9,12 +9,14 @@ use std::path::PathBuf;
 
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
+use tracing::warn;
 
 use crate::domain::exporter::{DomainRecords, RawRecord, RecordStoreError};
 use crate::domain::page_state::{PageStatus, MIGRATED_V1_RUN_ID};
 use crate::domain::record_transition;
+use crate::domain::url_validation::DedupQueryPolicy;
 
-use super::{now_millis, unique_suffix, RecordStore};
+use super::RecordStore;
 
 /// Versioned on-disk envelope (D2, frozen).
 #[derive(Debug, Serialize, Deserialize)]
@@ -23,6 +25,16 @@ pub(super) struct StoreFile {
     pub(super) domain_key: String,
     pub(super) created_at: i64,
     pub(super) updated_at: i64,
+    /// The dedup identity policy that produced the `records` keys (#3185, S4).
+    ///
+    /// `#[serde(default)]` IS the migration story, and it is sound because the
+    /// default is what every pre-slice file meant: nothing was ever written
+    /// under any other policy, so a file with no field was keyed under `drop`.
+    /// Deliberately NOT a version bump — an unknown version is a hard read
+    /// failure (exit 74), and refusing the operator's own opt-in is exactly the
+    /// story S4 rejects. The field makes an old key recognisably old instead.
+    #[serde(default)]
+    pub(super) dedup_query_policy: DedupQueryPolicy,
     pub(super) records: DomainRecords,
 }
 
@@ -168,7 +180,87 @@ impl Drop for StoreLock {
     }
 }
 
+/// Wall-clock milliseconds (the envelope's `created_at` / `updated_at`).
+pub(super) fn now_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or_default()
+}
+
+/// Monotonic per-process suffix for crash-sensitive sibling filenames.
+///
+/// A clock reading can repeat and a PID is not unique inside one process, so
+/// both the temp file and the v1 backup name use this counter instead.
+pub(super) fn unique_suffix() -> String {
+    static NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nonce = NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("{}-{}", std::process::id(), nonce)
+}
+
 impl RecordStore {
+    /// Declare the dedup identity this store's keys are produced under
+    /// (#3185, S2/S4). The composition root passes the run's ONE
+    /// [`DedupQueryPolicy`] value, so the keys this store records and the keys
+    /// the resume gate looks up come from the same value.
+    #[must_use]
+    pub fn with_dedup_query_policy(mut self, dedup_query_policy: DedupQueryPolicy) -> Self {
+        self.dedup_query_policy = dedup_query_policy;
+        self
+    }
+
+    /// The dedup identity this store's keys are produced under.
+    #[must_use]
+    pub fn dedup_query_policy(&self) -> DedupQueryPolicy {
+        self.dedup_query_policy
+    }
+
+    /// S4 (#3185): tell the operator when this store's keys were produced by a
+    /// DIFFERENT dedup identity policy than the one this run computes.
+    ///
+    /// Fires from [`Self::load_under_lock`], so it lands BEFORE any record is
+    /// handed to the resume gate or the driver: the run may re-drive work it
+    /// already has, and a silent re-drive is the outcome S4 forbids. No new
+    /// exit code — the facts (both policies, how many stored records can no
+    /// longer match, the file) go to the structured log and the run continues;
+    /// the next save records the active policy, so the report fires once, on
+    /// the run that pays for the switch.
+    ///
+    /// `unmatchable` is recomputed from each record's OWN `url`, never from the
+    /// stored key: the stored key has already lost the query string the old
+    /// policy dropped, so re-normalizing it would just return itself.
+    pub(super) fn report_dedup_policy_change(
+        &self,
+        stored: DedupQueryPolicy,
+        records: &DomainRecords,
+        path: &std::path::Path,
+    ) {
+        if stored == self.dedup_query_policy {
+            return;
+        }
+        let unmatchable = records
+            .iter()
+            .filter(|(key, record)| {
+                crate::application::resume::canonical_key_with(&record.url, self.dedup_query_policy)
+                    != **key
+            })
+            .count();
+        warn!(
+            path = %path.display(),
+            stored_dedup_query_policy = stored.as_str(),
+            active_dedup_query_policy = self.dedup_query_policy.as_str(),
+            unmatchable_records = unmatchable,
+            records = records.len(),
+            // Both labels live in the message too: an operator grepping a
+            // plain-text log must find the change without a JSON parser.
+            "record store was written under a different dedup query policy (stored={stored}, active={active}): \
+             {unmatchable} stored record(s) can no longer match, so this run re-drives those pages \
+             (the next save records the active policy)",
+            stored = stored.as_str(),
+            active = self.dedup_query_policy.as_str(),
+        );
+    }
+
     /// Explicit v1→v2 migration (Gate 2/SC5): backup FIRST, map every
     /// `processed_urls[i]` to a Committed record under
     /// [`MIGRATED_V1_RUN_ID`], then save v2 atomically. The original v1
@@ -272,8 +364,13 @@ impl RecordStore {
             backup = %backup_path.display(),
             "v1 state file migrated to v2 record store"
         );
+        let records = Self::validate_and_quarantine(records, path);
+        // A v1 file has no policy field and was written before the query
+        // policy could even be chosen: it means the default identity. If this
+        // run runs under `keep`, its keys cannot match — say so (S4).
+        self.report_dedup_policy_change(DedupQueryPolicy::default(), &records, path);
         Ok(LoadedStore {
-            records: Self::validate_and_quarantine(records, path),
+            records,
             created_at,
         })
     }

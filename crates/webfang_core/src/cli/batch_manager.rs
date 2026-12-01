@@ -137,8 +137,9 @@ async fn filter_committed_batch(
     sink: std::sync::Arc<BoundedFileSink>,
     root_correlation: &domain::CorrelationId,
 ) -> Result<BatchManager, CliExit> {
+    let dedup_query_policy = opts.crawl.dedup_query_policy;
     let store = match build_batch_resume_store(opts) {
-        Ok(Some(s)) => crate::cli::scrape_flow::record_store_bridge(&*s),
+        Ok(Some(s)) => crate::cli::scrape_flow::record_store_bridge(&*s, dedup_query_policy),
         _ => return Ok(manager),
     };
     let urls = manager.urls();
@@ -155,6 +156,7 @@ async fn filter_committed_batch(
             crate::application::resume::filter_committed(
                 parsed,
                 &store as &dyn crate::domain::persistence::RecordStorePort,
+                dedup_query_policy,
             )
         })
         .await

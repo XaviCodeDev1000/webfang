@@ -61,6 +61,7 @@ use crate::domain::repository::{DynVectorRepository, MultiVectorRepository};
 use crate::domain::semantic_cleaner::SemanticCleaner;
 use crate::domain::session_port::{SessionPoolConfig, SessionPort};
 use crate::domain::text_chunker::TextChunker;
+use crate::domain::url_validation::DedupQueryPolicy;
 use crate::domain::JarScope;
 use crate::domain::{repositories::CrawlResultRepository, CrawlerConfig};
 use crate::infrastructure::autotuning::ElasticConfig;
@@ -107,6 +108,10 @@ pub struct Container {
     rate_limiter: Option<Arc<SharedRateLimiter>>,
     /// URL deduplication (lock-free, DashSet-backed)
     deduplicator: Arc<UrlDeduplicator>,
+    /// The run's ONE dedup identity query policy (#3185, S2). Read once here
+    /// from the [`CrawlerConfig`] and threaded into the visited set, the
+    /// frontier and the resume gate — never re-derived downstream.
+    dedup_query_policy: DedupQueryPolicy,
     /// Credential store for API keys and tokens
     credential_store: Arc<CredentialStore>,
 
@@ -325,8 +330,14 @@ pub(crate) fn build_static_fetcher(
 /// Composition-root helper (ADR-0012-B unit 8, mirroring
 /// [`build_static_fetcher`]): the dedup+priority concrete is named only
 /// here; scheduler and per-page tasks share the erased port object.
-pub(crate) fn build_url_queue() -> std::sync::Arc<dyn crate::domain::crawler_port::UrlQueuePort> {
-    std::sync::Arc::new(crate::infrastructure::crawler::url_queue::UrlQueue::new())
+pub(crate) fn build_url_queue(
+    dedup_query_policy: DedupQueryPolicy,
+) -> std::sync::Arc<dyn crate::domain::crawler_port::UrlQueuePort> {
+    std::sync::Arc::new(
+        crate::infrastructure::crawler::url_queue::UrlQueue::with_dedup_query_policy(
+            dedup_query_policy,
+        ),
+    )
 }
 
 /// Build the default filesystem binary writer as the [`BinaryWriterPort`](crate::domain::ports::BinaryWriterPort)
@@ -576,9 +587,14 @@ impl Container {
     ///
     /// A new container instance with all core services initialized.
     pub async fn new(
-        _crawler_config: CrawlerConfig,
+        crawler_config: CrawlerConfig,
         scraper_config: ScraperConfig,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        // THE single read of the run's dedup identity (#3185, S2). Everything
+        // downstream is handed this value: a second read (or a per-caller
+        // literal) is how the frontier and the resume gate start disagreeing
+        // about what "the same page" is.
+        let dedup_query_policy = crawler_config.dedup_query_policy;
         // 1. HTTP client — concrete HttpClient behind port trait
         // The application layer depends on `HttpClientPort`; the production
         // `HttpClient` impl is stored as the trait object. No concrete
@@ -606,8 +622,8 @@ impl Container {
             },
         };
 
-        // 3. URL deduplicator
-        let deduplicator = Arc::new(UrlDeduplicator::new());
+        // 3. URL deduplicator — built for the ONE identity this run reads.
+        let deduplicator = Arc::new(UrlDeduplicator::with_dedup_query_policy(dedup_query_policy));
 
         // 4. Credential store (empty by default)
         let credential_store = Arc::new(CredentialStore::new());
@@ -654,6 +670,7 @@ impl Container {
             http_client,
             rate_limiter,
             deduplicator,
+            dedup_query_policy,
             credential_store,
             state_store: None,
             crawl_result_repo,
@@ -665,96 +682,6 @@ impl Container {
             text_chunker: OnceCell::new(),
             llm_port: OnceCell::new(),
         })
-    }
-
-    // ========================================================================
-    // Accessor methods
-    // ========================================================================
-
-    /// Get the scraper configuration.
-    #[must_use]
-    pub fn config(&self) -> &ScraperConfig {
-        &self.scraper_config
-    }
-
-    /// Get the HTTP client port — application code uses the trait, not wreq.
-    ///
-    /// Returns the shared `Arc` (cheap). [`Container::bind_session_cookies`] is how
-    /// a caller binds a request to its own cookie scope.
-    #[must_use]
-    pub fn http_client(&self) -> Arc<dyn HttpClientPort> {
-        self.http_client.clone()
-    }
-
-    /// Get the rate limiter, if successfully initialized.
-    #[must_use]
-    pub fn rate_limiter(&self) -> Option<&Arc<SharedRateLimiter>> {
-        self.rate_limiter.as_ref()
-    }
-
-    /// Get the URL deduplicator.
-    #[must_use]
-    pub fn deduplicator(&self) -> &Arc<UrlDeduplicator> {
-        &self.deduplicator
-    }
-
-    /// Get the credential store.
-    #[must_use]
-    pub fn credential_store(&self) -> &Arc<CredentialStore> {
-        &self.credential_store
-    }
-
-    /// Get a repository for crawl results (backed by append-only log).
-    pub fn crawl_result_repository(&self) -> Option<Arc<dyn CrawlResultRepository>> {
-        self.crawl_result_repo.clone()
-    }
-
-    /// Get the semantic cleaner port, if one was injected.
-    ///
-    /// Clones the `Arc` (cheap) so callers can hold the cleaner across an
-    /// `.await` without borrowing the container (`async-clone-before-await`).
-    pub fn cleaner(&self) -> Option<Arc<dyn SemanticCleaner>> {
-        self.cleaner.get().cloned()
-    }
-
-    /// Get the embedding port, if one was injected (#386).
-    ///
-    /// Clones the `Arc` (cheap) so callers can hold the port across an
-    /// `.await` without borrowing the container.
-    pub fn embedding_port(&self) -> Option<Arc<dyn EmbeddingPort>> {
-        self.embedding_port.get().cloned()
-    }
-
-    /// Get the note repository, if one was injected (#386).
-    pub fn note_repository(&self) -> Option<Arc<dyn NoteRepository>> {
-        self.note_repository.get().cloned()
-    }
-
-    /// Get the vault note reader port, if one was injected (#1071).
-    ///
-    /// Clones the `Arc` (cheap) so callers can hold the port across an
-    /// `.await` without borrowing the container (`async-clone-before-await`).
-    pub fn vault_note_reader(&self) -> Option<Arc<dyn VaultNoteReader>> {
-        self.vault_note_reader.get().cloned()
-    }
-
-    /// Get the text chunker, if one was injected (#386).
-    pub fn text_chunker(&self) -> Option<Arc<dyn TextChunker>> {
-        self.text_chunker.get().cloned()
-    }
-
-    /// Get the LLM completion port, if one was injected (#789).
-    ///
-    /// Clones the `Arc` (cheap) so callers can hold the port across an
-    /// `.await` without borrowing the container (`async-clone-before-await`).
-    pub fn llm_port(&self) -> Option<Arc<dyn LlmPort>> {
-        self.llm_port.get().cloned()
-    }
-
-    /// Access the elastic ingestion pipeline, if activated.
-    #[must_use]
-    pub fn elastic_ingestion(&self) -> Option<&ElasticIngestion<DynVectorRepository>> {
-        self.elastic_ingestion.as_deref()
     }
 
     // ========================================================================
@@ -1035,6 +962,7 @@ impl Container {
 #[cfg(test)]
 use crate::infrastructure::autotuning::ElasticOverrides;
 
+mod accessors;
 mod cookies;
 
 #[cfg(test)]

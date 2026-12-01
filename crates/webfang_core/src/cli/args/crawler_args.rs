@@ -6,6 +6,9 @@
 //! it unchanged.
 
 use crate::domain::config::ConcurrencyConfig;
+
+#[path = "dedup_policy_arg.rs"]
+mod dedup_policy_arg;
 use crate::domain::post_load_wait::PostLoadWait;
 use crate::domain::JarScope;
 use crate::domain::JsStrategy;
@@ -68,6 +71,10 @@ pub struct CrawlerArgs {
 
     /// Custom state directory for resume mode
     pub state_dir: Option<std::path::PathBuf>,
+
+    /// Dedup identity query policy: `drop` (default) treats `/list?page=1` and
+    /// `/list?page=2` as one document; `keep` treats them as two.
+    pub dedup_query_policy: crate::domain::url_validation::DedupQueryPolicy,
 
     /// Download images from the page
     pub download_images: bool,
@@ -245,6 +252,11 @@ impl clap::FromArgMatches for CrawlerArgs {
             single_page: m.get_flag("single_page"),
             resume: m.get_flag("resume"),
             state_dir: extract::opt(m, "state_dir"),
+            dedup_query_policy: extract::value::<String>(m, "dedup_query_policy")?
+                .parse()
+                .map_err(|err: String| {
+                    clap::Error::raw(clap::error::ErrorKind::InvalidValue, err)
+                })?,
             download_images: m.get_flag("download_images"),
             download_documents: m.get_flag("download_documents"),
             download_assets: m.get_flag("download_assets"),
@@ -298,6 +310,7 @@ impl clap::Args for CrawlerArgs {
         cmd.args(crate::cli::spec_command::crawler_args(
             crate::cli::spec_command::Headings::Applied,
         ))
+        .arg(dedup_policy_arg::dedup_query_policy_arg())
     }
 
     fn augment_args_for_update(cmd: clap::Command) -> clap::Command {

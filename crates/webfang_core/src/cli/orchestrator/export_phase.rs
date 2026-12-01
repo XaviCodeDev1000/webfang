@@ -112,6 +112,9 @@ pub(crate) async fn export_phase_with_resume(
         obsidian_options,
         state_store,
         resume: resume_gate,
+        // #3185/S2: the ONE dedup identity value, carried into the export so
+        // the record keys match the resume gate's lookups.
+        dedup_query_policy: opts.crawl.dedup_query_policy,
         cancel: Some(cancel.clone()),
         ai_threshold: opts.ai_config.threshold,
         ai_max_chars: opts.ai_config.max_chars,

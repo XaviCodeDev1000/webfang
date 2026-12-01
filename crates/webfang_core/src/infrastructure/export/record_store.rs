@@ -22,10 +22,13 @@ use tracing::debug;
 
 use crate::domain::exporter::DomainRecords;
 use crate::domain::record_transition;
+use crate::domain::url_validation::DedupQueryPolicy;
 
 #[path = "record_store_file.rs"]
 mod record_store_file;
-use record_store_file::{LoadedStore, RealFs, StoreFile, StoreFs, StoreLock};
+use record_store_file::{
+    now_millis, unique_suffix, LoadedStore, RealFs, StoreFile, StoreFs, StoreLock,
+};
 
 // Backwards-compat shim (ADR-0012-B 3.H): the record DTOs and their error
 // moved to `domain::exporter`; re-export them so `infrastructure::export::*`
@@ -46,23 +49,6 @@ pub use crate::domain::page_state::MIGRATED_V1_RUN_ID;
 /// resolving during the shim window (ADR-0012-B 3.H).
 pub use crate::domain::exporter::RecordStoreError;
 
-fn now_millis() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or_default()
-}
-
-/// Monotonic per-process suffix for crash-sensitive sibling filenames.
-///
-/// A clock reading can repeat and a PID is not unique inside one process, so
-/// both the temp file and the v1 backup name use this counter instead.
-pub(crate) fn unique_suffix() -> String {
-    static NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let nonce = NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    format!("{}-{}", std::process::id(), nonce)
-}
-
 /// JSON-per-domain v2 persistence (D2).
 ///
 /// Construction is deliberately lazy/infallible (#393 contract): strictness
@@ -72,6 +58,12 @@ pub struct RecordStore {
     domain_key: String,
     state_dir: Option<PathBuf>,
     fs: std::sync::Arc<dyn StoreFs>,
+    /// The dedup identity this store's keys are produced under (#3185, S4).
+    ///
+    /// Written into the envelope on every save and compared with the stored
+    /// value on every load: the value that produced a key and the value that
+    /// looks it up must be the same one.
+    dedup_query_policy: DedupQueryPolicy,
 }
 
 impl std::fmt::Debug for RecordStore {
@@ -79,6 +71,7 @@ impl std::fmt::Debug for RecordStore {
         f.debug_struct("RecordStore")
             .field("domain_key", &self.domain_key)
             .field("state_dir", &self.state_dir)
+            .field("dedup_query_policy", &self.dedup_query_policy)
             .finish_non_exhaustive()
     }
 }
@@ -92,6 +85,7 @@ impl RecordStore {
             domain_key: domain_key.into(),
             state_dir: None,
             fs: std::sync::Arc::new(RealFs),
+            dedup_query_policy: DedupQueryPolicy::default(),
         }
     }
 
@@ -109,6 +103,7 @@ impl RecordStore {
             domain_key: domain_key.to_string(),
             state_dir: Some(dir),
             fs,
+            dedup_query_policy: DedupQueryPolicy::default(),
         }
     }
 
@@ -127,6 +122,23 @@ impl RecordStore {
         };
         path.push(format!("{}.json", self.domain_key));
         path
+    }
+
+    /// Create the state directory and take the store's exclusive lock.
+    ///
+    /// The one preamble of every write path (D2): the directory must exist
+    /// before the lock file can be created in it, and the lock must be held
+    /// before the file is read or renamed.
+    fn lock_state_file(&self) -> Result<(PathBuf, StoreLock), RecordStoreError> {
+        let path = self.state_path();
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|source| RecordStoreError::Io {
+                path: parent.to_path_buf(),
+                source,
+            })?;
+        }
+        let lock = StoreLock::acquire(&path)?;
+        Ok((path, lock))
     }
 
     fn tmp_path(&self, final_path: &std::path::Path) -> PathBuf {
@@ -170,14 +182,7 @@ impl RecordStore {
     /// writing, or the final rename fails. The previous state file (if any)
     /// is never partially modified.
     pub fn save(&self, records: &DomainRecords) -> Result<(), RecordStoreError> {
-        let path = self.state_path();
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|source| RecordStoreError::Io {
-                path: parent.to_path_buf(),
-                source,
-            })?;
-        }
-        let _lock = StoreLock::acquire(&path)?;
+        let (path, _lock) = self.lock_state_file()?;
         crate::cli::crash_points::hit(crate::cli::crash_points::WHILE_HOLDING_LOCK);
         // `save` carries no loaded records, so this is the one write path that
         // still reads the envelope back for `created_at`.
@@ -198,6 +203,7 @@ impl RecordStore {
             domain_key: self.domain_key.clone(),
             created_at: created_at.unwrap_or_else(now_millis),
             updated_at,
+            dedup_query_policy: self.dedup_query_policy,
             records: records.clone(),
         };
         let bytes = serde_json::to_vec_pretty(&envelope)
@@ -319,8 +325,10 @@ impl RecordStore {
                         });
                     },
                 };
+                let records = Self::validate_and_quarantine(file.records, path);
+                self.report_dedup_policy_change(file.dedup_query_policy, &records, path);
                 Ok(LoadedStore {
-                    records: Self::validate_and_quarantine(file.records, path),
+                    records,
                     created_at: Some(file.created_at),
                 })
             },
@@ -371,14 +379,7 @@ impl RecordStore {
         &self,
         mutate: &mut dyn FnMut(&mut DomainRecords) -> Result<(), RecordStoreError>,
     ) -> Result<(), RecordStoreError> {
-        let path = self.state_path();
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|source| RecordStoreError::Io {
-                path: parent.to_path_buf(),
-                source,
-            })?;
-        }
-        let _lock = StoreLock::acquire(&path)?;
+        let (path, _lock) = self.lock_state_file()?;
         // Same crash point `save` uses, and it must stay here: `update` is now
         // the live write path, so a crash point that only `save` hits is a
         // guard off the critical path — the RC-3 defect class this sprint

@@ -64,7 +64,8 @@ pub(crate) fn base_crawler_config_builder(
         .timeout_secs_explicit(opts.network.timeout_secs_explicit)
         .delay_ms(opts.network.delay_ms)
         .jitter_ms(opts.network.jitter_ms)
-        .budget_overrides(opts.budget_overrides))
+        .budget_overrides(opts.budget_overrides)
+        .dedup_query_policy(opts.crawl.dedup_query_policy))
 }
 
 /// Build a `CrawlerConfig` for URL discovery (shared by dry-run, prepare, and batch).
