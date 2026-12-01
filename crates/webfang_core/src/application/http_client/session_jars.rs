@@ -8,8 +8,10 @@
 //!
 //! That lifetime is what this module exists for. A process-wide jar is
 //! unbounded in practice (it lives as long as the server) and a per-request jar
-//! forgets everything, so the store keeps one jar per session with three
-//! bounds that mirror how the MCP transport itself reaps sessions:
+//! forgets everything, so the store keeps one jar per session, and everything it
+//! keeps for that session is bounded. Two of those bounds mirror how the MCP
+//! transport itself reaps sessions, and two state the rule that makes the size
+//! bound reachable at all:
 //!
 //! - **Live jars.** [`SessionJarStore`] never holds more than
 //!   `limits.max_jars` jars: inserting past the cap evicts the
@@ -20,6 +22,21 @@
 //!   until both `max_cookies_per_jar` and `max_cookie_bytes_per_jar` hold. A
 //!   site that answers with an unbounded `Set-Cookie` stream therefore cannot
 //!   grow the process without bound.
+//! - **The parent-domain rule.** Trimming removes a cookie at the scope that
+//!   STORES it, and a cookie's own effective domain names that scope: a cookie
+//!   for `.example.com` is evictable from a session that only ever visited
+//!   `api.example.com`, because RFC 6265 domain-match — not string equality
+//!   between a visited host and a cookie's domain — decides the scope. A
+//!   host-only cookie carries no domain, so the session's host index names it.
+//! - **The bound is a guarantee, not a claim.** Removing the cookies it can name
+//!   is not always enough (a redirect hop stores cookies under a host the store
+//!   never saw), so a trim that still leaves the jar above its bounds rebuilds
+//!   it into a NEW jar, published under the store's mutex so no reader sees it
+//!   emptied; `session_jars/trim.rs` documents what that costs.
+//! - **Host index.** A jar may hold host-only cookies, and naming their scope
+//!   needs the hosts the session requested: one entry per host, most recently
+//!   used last, never more than `max_hosts_per_jar`. A session that crawls
+//!   without end grows cookies, not bookkeeping.
 //! - **Idle expiry.** A jar untouched for `idle_ttl` is dropped. The default is
 //!   rmcp's own session keep-alive (`SessionConfig::DEFAULT_KEEP_ALIVE`, 300 s),
 //!   the same window `DEFAULT_SESSION_CAP_WINDOW_SECS` mirrors: a session that
@@ -37,6 +54,11 @@ use std::time::{Duration, Instant};
 use wreq::cookie::Jar;
 
 use crate::domain::clock::{Clock, SystemClock};
+
+// Sizing a jar (which cookies a bound drops, and where each one lives) is its
+// own seam: it never reads the store's map or its clock.
+#[path = "session_jars/trim.rs"]
+mod trim;
 
 /// Maximum number of live session jars.
 ///
@@ -59,6 +81,16 @@ pub const DEFAULT_MAX_COOKIES_PER_JAR: usize = 128;
 /// next to a normal cookie (< 4 KiB).
 pub const DEFAULT_MAX_COOKIE_BYTES_PER_JAR: usize = 64 * 1024;
 
+/// Maximum number of distinct hosts one session's index remembers.
+///
+/// The index exists to name the scope of a host-only cookie while trimming, so
+/// it must be bounded like every other per-session structure: a session that
+/// crawls indefinitely would otherwise grow memory no cap covers. 64 hosts is
+/// roughly 3 KiB of index — far more hosts than a session-collected cookie jar
+/// can usefully describe, and small enough that forgetting the oldest host
+/// costs reach, never correctness (see the module docs).
+pub const DEFAULT_MAX_HOSTS_PER_JAR: usize = 64;
+
 /// Idle lifetime of one session jar, in seconds.
 ///
 /// 300 is rmcp's `SessionConfig::DEFAULT_KEEP_ALIVE`: a session with no traffic
@@ -75,6 +107,8 @@ pub struct SessionJarLimits {
     pub max_cookies_per_jar: usize,
     /// Maximum total `name + value` bytes kept in one jar.
     pub max_cookie_bytes_per_jar: usize,
+    /// Maximum number of distinct hosts one session's index remembers.
+    pub max_hosts_per_jar: usize,
     /// How long a jar may stay untouched before it is dropped.
     pub idle_ttl: Duration,
 }
@@ -85,6 +119,7 @@ impl Default for SessionJarLimits {
             max_jars: DEFAULT_MAX_SESSION_JARS,
             max_cookies_per_jar: DEFAULT_MAX_COOKIES_PER_JAR,
             max_cookie_bytes_per_jar: DEFAULT_MAX_COOKIE_BYTES_PER_JAR,
+            max_hosts_per_jar: DEFAULT_MAX_HOSTS_PER_JAR,
             idle_ttl: Duration::from_secs(DEFAULT_SESSION_JAR_IDLE_TTL_SECS),
         }
     }
@@ -94,9 +129,11 @@ impl Default for SessionJarLimits {
 struct Entry {
     jar: Arc<Jar>,
     last_used: Instant,
-    /// Hosts this session has requested, newest last. Trimming needs a host to
-    /// name the exact RFC 6265 scope of a cookie it wants to drop, and a
-    /// host-only cookie snapshot does not carry one.
+    /// Hosts this session has requested, least recently used first. Trimming
+    /// needs a host to name the exact RFC 6265 scope of a cookie it wants to
+    /// drop, and a host-only cookie snapshot does not carry one. Bounded by
+    /// `max_hosts_per_jar`: forgetting a host costs trim its reach, never the
+    /// bound itself (see the module docs).
     hosts: Vec<String>,
 }
 
@@ -168,9 +205,7 @@ impl SessionJarStore {
         });
         entry.last_used = now;
         if let Some(host) = host_of(url) {
-            if !entry.hosts.iter().any(|known| known == &host) {
-                entry.hosts.push(host);
-            }
+            entry.remember_host(host, self.limits.max_hosts_per_jar);
         }
         let jar = Arc::clone(&entry.jar);
         state.evict_to_cap(self.limits.max_jars);
@@ -198,40 +233,48 @@ impl SessionJarStore {
             .map(|entry| entry.jar.len())
     }
 
+    /// Number of distinct hosts `session`'s index remembers, or `None` when the
+    /// store holds no jar for it.
+    pub fn host_count(&self, session: &str) -> Option<usize> {
+        self.lock()
+            .entries
+            .get(session)
+            .map(|entry| entry.hosts.len())
+    }
+
     /// Trim `session`'s jar to the size bounds, keeping the newest cookies.
     ///
     /// Called after a request, because that is when the jar has grown: the
     /// cookies a response set are only visible once `wreq` has stored them.
+    ///
+    /// The bounds hold when this returns: cookies the store can name are removed
+    /// one by one at their exact scope, and a jar whose unnameable cookies keep
+    /// it over its bounds is replaced by a new one rebuilt from the newest
+    /// cookies that fit. The replacement is published here, under the store's
+    /// own mutex, so no reader of this session's jar can observe it emptied:
+    /// `wreq`'s jar locks per operation, so clearing the live jar and re-adding
+    /// its survivors would open exactly that window.
     pub fn trim(&self, session: &str) {
         let mut state = self.lock();
         let Some(entry) = state.entries.get_mut(session) else {
             return;
         };
-        let cookies: Vec<wreq::cookie::Cookie<'static>> = entry.jar.get_all().collect();
-        let drop = how_many_to_drop(&cookies, self.limits);
-        if drop == 0 {
+        let trimmed = trim::trim_to_bounds(&entry.jar, &entry.hosts, self.limits);
+        if trimmed.outcome.is_empty() {
             return;
         }
-        for cookie in &cookies[..drop] {
-            // `Jar::remove` scopes by host + path, which a host-only snapshot
-            // does not carry: try every host this session has talked to, plus
-            // the cookie's own domain when it has one.
-            for host in entry
-                .hosts
-                .iter()
-                .map(String::as_str)
-                .chain(cookie.domain())
-            {
-                let path = cookie.path().unwrap_or("/");
-                entry
-                    .jar
-                    .remove(cookie.clone(), format!("https://{host}{path}"));
-            }
+        // The swap: a request that already took the previous `Arc` keeps adding
+        // to a jar the store no longer tracks (accepted, session-transient loss),
+        // which is strictly better than handing out a jar with no cookies in it.
+        if let Some(rebuilt) = trimmed.rebuilt {
+            entry.jar = rebuilt;
         }
         tracing::debug!(
             session,
-            dropped = drop,
-            kept = cookies.len().saturating_sub(drop),
+            removed = trimmed.outcome.removed,
+            rebuilt = trimmed.outcome.rebuilt,
+            unaddressed = trimmed.outcome.unaddressed,
+            kept = entry.jar.len(),
             "session_cookie_jar_trimmed"
         );
     }
@@ -251,6 +294,31 @@ impl SessionJarStore {
         self.state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+impl Entry {
+    /// Record `host` as the most recently used one, keeping the index bounded.
+    ///
+    /// Recency, not insertion order, decides which host is forgotten: a session
+    /// that keeps talking to one host must not lose it because it once talked to
+    /// many others.
+    fn remember_host(&mut self, host: String, max_hosts: usize) {
+        if let Some(position) = self.hosts.iter().position(|known| known == &host) {
+            self.hosts.remove(position);
+        }
+        self.hosts.push(host);
+        let excess = self.hosts.len().saturating_sub(max_hosts);
+        if excess == 0 {
+            return;
+        }
+        for evicted in self.hosts.drain(..excess) {
+            tracing::debug!(
+                host = %evicted,
+                max_hosts,
+                "session_cookie_jar_host_index_evicted"
+            );
+        }
     }
 }
 
@@ -295,26 +363,6 @@ fn seed_into(jar: &Jar, seed: &Jar, url: &str) {
     for cookie in seed.matches(url) {
         jar.add(cookie, url);
     }
-}
-
-/// How many of the OLDEST cookies to drop so both size bounds hold.
-///
-/// Keeps from the newest backwards: trimming a jar must never discard the cookie
-/// a site just set in favor of one it set earlier.
-fn how_many_to_drop(cookies: &[wreq::cookie::Cookie<'static>], limits: SessionJarLimits) -> usize {
-    let mut bytes = 0usize;
-    let mut drop = cookies.len();
-    for (kept, cookie) in cookies.iter().rev().enumerate() {
-        let size = cookie.name().len() + cookie.value().len();
-        if kept + 1 > limits.max_cookies_per_jar
-            || bytes.saturating_add(size) > limits.max_cookie_bytes_per_jar
-        {
-            break;
-        }
-        bytes += size;
-        drop -= 1;
-    }
-    drop
 }
 
 /// A session's claim on its jar: dropping it releases the jar.

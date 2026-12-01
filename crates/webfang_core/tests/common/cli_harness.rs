@@ -154,6 +154,15 @@ fn resolve_webfang_path() -> std::path::PathBuf {
     if cfg!(feature = "chromium") {
         active_features.push("chromium");
     }
+    // T1B (#3148): the crash-injection harness compiles only behind its
+    // feature, so the child must match the test's own state exactly: the
+    // crash matrix needs a mechanism-carrying child, the inertness contract
+    // an inert one. Mirrors the `chromium` arm above — the runner pre-build
+    // specs that mirror this derivation must carry `crash-injection` exactly
+    // when the matrix can run.
+    if cfg!(feature = "crash-injection") {
+        active_features.push("crash-injection");
+    }
     let features_arg;
     if !active_features.is_empty() {
         features_arg = active_features.join(",");
@@ -1001,6 +1010,22 @@ pub(crate) fn spawn_webfang(args: &[String], cache_dir: &Path, what: &str) -> Ki
 /// the child falls back to the developer's `~/.config/webfang/config.toml`,
 /// and a real file enabling `clean-ai` would route the export through the AI
 /// drain, a path these tests must not depend on.
+/// Args for a single-page scrape of the mounted fixture: the url, one page, no
+/// robots, and the test's own output directory. Callers append what their case
+/// needs (`--quiet`, `--max-retries`, ...) instead of repeating the prefix: the
+/// prefix is shared by the signal and crash-injection suites, and an inline
+/// copy is an exact jscpd clone that fails the duplication ratchet.
+pub(crate) fn single_page_scrape_args(t: &BehavioralTest) -> Vec<String> {
+    vec![
+        "--url".to_string(),
+        format!("{}/", t.server.uri()),
+        "--single-page".to_string(),
+        "--ignore-robots".to_string(),
+        "--output".to_string(),
+        t.out.path().display().to_string(),
+    ]
+}
+
 pub(crate) fn spawn_webfang_with(
     args: &[String],
     cache_dir: &Path,

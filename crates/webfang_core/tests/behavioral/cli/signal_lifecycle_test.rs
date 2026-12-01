@@ -37,6 +37,10 @@ use crate::common::{
 // which `-D warnings` turns into a hard error — invisible to every Linux gate.
 #[cfg(unix)]
 use crate::common::POLL;
+// Only the `#[cfg(unix)]` 429-backoff test builds scrape args through it; an
+// unconditional import would be orphaned under the windows target.
+#[cfg(unix)]
+use crate::common::single_page_scrape_args;
 use crate::BehavioralTest;
 use std::collections::BTreeMap;
 use tempfile::TempDir;
@@ -550,17 +554,12 @@ async fn sigint_during_429_backoff_concludes_promptly() {
     let t = BehavioralTest::new().await;
     mount_always_429(&t.server).await;
     let cache = TempDir::new().unwrap();
-    let args = vec![
-        "--url".to_string(),
-        format!("{}/", t.server.uri()),
-        "--single-page".to_string(),
-        "--ignore-robots".to_string(),
-        "--output".to_string(),
-        t.out.path().display().to_string(),
+    let mut args = single_page_scrape_args(&t);
+    args.extend([
         "--max-retries".to_string(),
         "3".to_string(),
         "--quiet".to_string(),
-    ];
+    ]);
     let mut child = spawn_webfang(&args, cache.path(), "backoff run");
     // Signal while the ladder sits inside its first 8 s backoff: the 429 has
     // been served and the next attempt is behind the sleep.
