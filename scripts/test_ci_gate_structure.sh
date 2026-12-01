@@ -434,6 +434,42 @@ else
   bad "narrow-scope producer(s) with an if: that never reads the plan's run_code_jobs (they can never be 'skipped' on a docs-only diff, so the narrow branch reds):$NARROW_SKIP_UNSCOPED"
 fi
 
+# --- 9. `coverage` keeps running on a push -----------------------------------
+# On `main` a docs-only push skipped `coverage`: its `skipped` was INHERITED from
+# `needs: [test-full]`, which the plan skips. That leaves the next pull request
+# without a base report (codecov's missing-base-report). `coverage.if:` therefore
+# opens with an unconditional push arm, before the plan condition.
+COVERAGE_IF="$(awk -v j="  coverage:" '
+  $0 == j { inside = 1; next }
+  inside && /^  [a-z][a-z0-9_-]*:/ { exit }
+  inside && /^[[:space:]]*if:/ { print; exit }
+' "$CI_YML")"
+if grep -qF "github.event_name == 'push' ||" <<<"$COVERAGE_IF"; then
+  ok "coverage runs on a push without consulting the plan (base report for the next PR)"
+else
+  bad "coverage.if: has no unconditional push arm, so a docs-only push skips it and the next PR has no base report: ${COVERAGE_IF:-<no if: found>}"
+fi
+
+# --- 10. The gate's narrow branch expects that exemption ---------------------
+# `coverage` is a `gate.needs` producer and the gate's narrow branch requires
+# every other code producer to be exactly `skipped`. Without the push exemption
+# the gate would red a REQUIRED check on every docs-only push, which is the
+# combination this branch had to teach the gate about.
+GATE_BLOCK="$(awk '
+  $0 == "  gate:" { inside = 1; next }
+  inside && /^  [a-z][a-z0-9_-]*:/ { exit }
+  inside { print }
+' "$CI_YML")"
+# The needle is assembled from a $ literal so no `$` sits inside single quotes
+# (SC2016): the gate's text is data here, not something to expand.
+DOLLAR='$'
+GATE_EXEMPT="[ \"${DOLLAR}job\" = \"coverage\" ] && [ \"${DOLLAR}{EVENT_NAME:-}\" = \"push\" ]"
+if grep -qF "$GATE_EXEMPT" <<<"$GATE_BLOCK"; then
+  ok "the gate expects coverage to succeed on a push and to skip on every other event"
+else
+  bad "the gate's narrow branch does not exempt coverage on a push, so a docs-only push reds CI Gate on a REQUIRED check"
+fi
+
 echo
 if [[ "$fail" -ne 0 ]]; then
   echo "ci_gate_structure: $PASSED passed, at least one assertion FAILED."
