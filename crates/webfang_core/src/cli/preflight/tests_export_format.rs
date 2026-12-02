@@ -18,10 +18,10 @@ fn export_format_vector_opts(ai: bool) -> CrawlOptions {
 /// (exit 65) with the Spanish message — mirrors the output-vectors gate
 /// (#796).
 ///
-/// The build-capability half of this gate disappeared with the `ai`
-/// feature (ADR-0004 paso 6): there is no configuration left that cannot
-/// produce embeddings, so the ONE remaining question is whether the
-/// operator asked for vectors without asking for `--clean-ai`.
+/// The build-capability half of this gate disappeared with the `ai` feature,
+/// which no longer exists: every configuration can produce embeddings, so the
+/// ONE remaining question is whether the operator asked for vectors without
+/// asking for `--clean-ai`.
 #[test]
 fn export_format_vector_without_clean_ai_errors() {
     let opts = export_format_vector_opts(false);

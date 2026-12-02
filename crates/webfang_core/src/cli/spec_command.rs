@@ -1,4 +1,4 @@
-//! Spec-driven clap assembly for migrated flag groups (ADR-002 slice 3, #924).
+//! Spec-driven clap assembly for migrated flag groups (#924).
 //!
 //! The export and crawler `Command` args are built FROM the `OptionsSpec`
 //! data ([`OptionSpec`]) instead of from clap's derive attributes. The spec
@@ -14,7 +14,7 @@
 //! ([`Headings::Applied`]) wires it onto every arg so `--help` renders
 //! grouped sections (`Target:`, `Discovery:`, `Crawler Settings:`,
 //! `Competitive Features:`, …) instead of one flat `Options:` block (#932,
-//! post-ADR-002). The parity suite builds the same specs through the same
+//! post-migration). The parity suite builds the same specs through the same
 //! `Headings::Applied` and pins `get_help_heading() == spec.heading` on
 //! every entry as the construction-time correctness oracle.
 //!
@@ -166,7 +166,7 @@ fn build_arg(spec: &'static OptionSpec, headings: Headings) -> clap::Arg {
     // network I/O), and it can only see the request because this arg still
     // parses it.
     //
-    // ADR-0004 slice C removed `clean_ai` from the gated set, so
+    // `clean_ai` is no longer gated, so
     // `adaptive_selectors` is now the only entry that reaches here. The
     // `clean_ai` arm below is gone with its gate, and its panic branch is
     // what keeps a future re-gating honest: an entry gated without a
@@ -298,7 +298,7 @@ enum AiSlot {
 /// `threshold` is NOT here: it is hand-built (`AiSlot::Manual`) and pushed
 /// first by [`ai_args`], mirroring its field position.
 ///
-/// There is deliberately no "gated" counterpart any more (ADR-0004, slice C):
+/// There is deliberately no "gated" counterpart any more (no AI flag is gated):
 /// two `cfg` arms rendered a subset behind the cargo feature, so a build
 /// without it advertised a DIFFERENT CLI and answered `--threshold` /
 /// `--offline` with clap's "unexpected argument" (exit 64) instead of naming
@@ -327,7 +327,7 @@ fn build_ai_slot(slot: &AiSlot, headings: Headings) -> clap::Arg {
 /// hand-built `threshold` first (it is a field of `AiArgs`), then the spec
 /// slots in [`AI_SPEC_LAYOUT`] order.
 ///
-/// Ungated by decision (ADR-0004). Every flag here describes behavior every
+/// Ungated: every flag here describes behavior every
 /// build can still honor — the cleaner runs over whatever
 /// [`EmbeddingPort`](crate::domain::embedding_port::EmbeddingPort) the
 /// run built, remote included — so hiding any of them behind a cargo feature
