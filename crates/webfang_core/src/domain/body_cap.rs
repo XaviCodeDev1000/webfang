@@ -3,10 +3,12 @@
 //! Provides helpers to read HTTP response bodies with a maximum size limit
 //! to prevent memory exhaustion from large or gzip-bomb responses.
 //!
-//! This domain-owned helper mirrors the implementation in
-//! `infrastructure::downloader::wreq_downloader::read_body_capped` but
-//! returns `HttpError` instead of `DownloadError` for use by the
-//! application HTTP client.
+//! This domain-owned helper is the twin of
+//! `infrastructure::downloader::wreq_downloader::read_body_capped` but returns
+//! `HttpError` instead of `DownloadError` for use by the application HTTP
+//! client. The two no longer mirror each other's charset parse: they share
+//! `decode_by_content_type`, the ONE `Content-Type` charset decoder of the
+//! crate, so they can never disagree about how a label is written (#3183).
 
 use std::time::Instant;
 
@@ -14,29 +16,55 @@ use bytes::BytesMut;
 use encoding_rs::{Encoding, UTF_8};
 use futures::StreamExt;
 use tracing::warn;
+use wreq::header::HeaderMap;
 use wreq::Response;
 
 use crate::domain::error::cause::FetchPhase;
 use crate::domain::error::mapping::http_failure;
 use crate::domain::http_error::HttpError;
 
-/// Charset label from the `Content-Type` header, UTF-8 as fallback.
+/// Decodes `body` with the charset label its `Content-Type` header carries,
+/// falling back to UTF-8 (#3183).
 ///
-/// MUST be called BEFORE the body stream is taken: headers stay readable
-/// until `bytes_stream()` consumes the response.
-fn content_type_charset(response: &Response) -> String {
-    response
-        .headers()
+/// The ONE charset decoder of the crate: both bounded body readers call it, so
+/// neither can silently keep a private parse. A server writes the parameter the
+/// way it likes — `charset=utf-8`, `Charset=Windows-1252`,
+/// `charset = windows-1252`, `charset="windows-1252"` — and every one of those
+/// shapes resolves instead of falling back to UTF-8 and exporting mojibake.
+///
+/// `headers` MUST be read BEFORE the body stream is taken: a consumed response
+/// no longer exposes them.
+pub(crate) fn decode_by_content_type(headers: &HeaderMap, body: &[u8]) -> String {
+    let (text, _, _) = charset_label(headers)
+        .and_then(|label| Encoding::for_label(label.as_bytes()))
+        .unwrap_or(UTF_8)
+        .decode(body);
+    text.into_owned()
+}
+
+/// The first non-empty `charset` parameter of the `Content-Type` header,
+/// lowercased.
+///
+/// Parameter names match case-insensitively, the value may be quoted and may
+/// carry spaces around the `=`; the first match wins, so a later parameter
+/// never overrides an earlier one.
+fn charset_label(headers: &HeaderMap) -> Option<String> {
+    headers
         .get(wreq::header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| {
-            value.split(';').find_map(|part| {
-                let part = part.trim();
-                part.strip_prefix("charset=")
-                    .map(|c| c.trim_matches('"').trim().to_ascii_lowercase())
+            value.split(';').find_map(|parameter| {
+                let (name, value) = parameter.split_once('=')?;
+                if !name.trim().eq_ignore_ascii_case("charset") {
+                    return None;
+                }
+                let label = value.trim().trim_matches('"').trim();
+                if label.is_empty() {
+                    return None;
+                }
+                Some(label.to_ascii_lowercase())
             })
         })
-        .unwrap_or_else(|| "utf-8".to_string())
 }
 
 /// Reads the response body as a string with a size cap.
@@ -46,8 +74,8 @@ fn content_type_charset(response: &Response) -> String {
 /// - The accumulated size exceeds `limit`, at which point reading is
 ///   aborted and an `HttpError::BodyTooLarge` is returned.
 ///
-/// Charset is extracted from the `Content-Type` header before consuming
-/// the body, with UTF-8 as fallback.
+/// The charset comes from the `Content-Type` header, resolved by the
+/// crate's one `decode_by_content_type` helper, with UTF-8 as fallback.
 ///
 /// # Arguments
 ///
@@ -59,7 +87,9 @@ fn content_type_charset(response: &Response) -> String {
 /// The response body as a string, or an `HttpError` if the body is too
 /// large or if there was an error reading the stream or decoding the bytes.
 pub async fn read_body_capped(response: Response, limit: u64) -> Result<String, HttpError> {
-    let content_type = content_type_charset(&response);
+    // Headers are only reachable until `bytes_stream()` consumes the response,
+    // so the map is kept and handed to the shared decoder afterwards.
+    let headers = response.headers().clone();
 
     // #2859: a body-stream failure is transport, not request construction.
     // The host is read before the response is consumed; the phase decides that
@@ -84,10 +114,7 @@ pub async fn read_body_capped(response: Response, limit: u64) -> Result<String, 
         buf.extend_from_slice(&chunk);
     }
 
-    let (text, _, _) = Encoding::for_label(content_type.as_bytes())
-        .unwrap_or(UTF_8)
-        .decode(&buf);
-    Ok(text.into_owned())
+    Ok(decode_by_content_type(&headers, &buf))
 }
 
 /// Reads the response body as a string, TRUNCATING to `limit` bytes.
@@ -114,7 +141,8 @@ pub async fn read_body_capped(response: Response, limit: u64) -> Result<String, 
 /// The (possibly truncated) body as a string plus whether the body was cut
 /// at the cap, or an `HttpError` if reading the stream or decoding failed.
 pub async fn read_body_prefix(response: Response, limit: u64) -> Result<(String, bool), HttpError> {
-    let content_type = content_type_charset(&response);
+    // Same reason as `read_body_capped`: keep the headers for the decoder.
+    let headers = response.headers().clone();
 
     // Same transport classification as `read_body_capped` (#2859): a
     // body-stream failure is transport, and the host is read before the
@@ -134,8 +162,5 @@ pub async fn read_body_prefix(response: Response, limit: u64) -> Result<(String,
         buf.extend_from_slice(&chunk);
     }
 
-    let (text, _, _) = Encoding::for_label(content_type.as_bytes())
-        .unwrap_or(UTF_8)
-        .decode(&buf);
-    Ok((text.into_owned(), truncated))
+    Ok((decode_by_content_type(&headers, &buf), truncated))
 }
