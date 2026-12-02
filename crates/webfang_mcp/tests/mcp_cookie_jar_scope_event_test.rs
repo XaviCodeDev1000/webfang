@@ -16,6 +16,7 @@
 mod common;
 
 use std::sync::{Arc, Mutex};
+use webfang_core::domain::JarScope;
 
 use tracing::Subscriber;
 use tracing_subscriber::layer::SubscriberExt;
@@ -134,7 +135,9 @@ fn a_rejected_scope_value_is_reported_at_warn() {
         rejected.text
     );
     assert!(
-        rejected.text.contains("fallback=shared"),
+        rejected
+            .text
+            .contains(&format!("fallback={}", JarScope::default())),
         "the rejection must name the fallback scope, got: {}",
         rejected.text
     );
@@ -162,7 +165,9 @@ fn the_resolved_event_is_info_and_a_clean_env_rejects_nothing() {
         "the resolution naming the effective scope is an info event"
     );
     assert!(
-        resolved.text.contains("cookie_jar_scope=shared"),
+        resolved
+            .text
+            .contains(&format!("cookie_jar_scope={}", JarScope::default())),
         "the default resolution must name the shared scope, got: {}",
         resolved.text
     );
