@@ -515,6 +515,15 @@
       "tier": "integration_mock"
     },
     {
+      "path": "crates/webfang_core/tests/charset_content_type_test.rs",
+      "crate": "webfang_core",
+      "area": "core",
+      "test_count": 2,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "integration_mock"
+    },
+    {
       "path": "crates/webfang_core/tests/checkpoint_resume_crash_test.rs",
       "crate": "webfang_core",
       "area": "core",
@@ -776,10 +785,19 @@
       "tier": "integration_mock"
     },
     {
+      "path": "crates/webfang_core/tests/crash_injection_inertness_test.rs",
+      "crate": "webfang_core",
+      "area": "core",
+      "test_count": 2,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "integration_mock"
+    },
+    {
       "path": "crates/webfang_core/tests/crash_matrix_test.rs",
       "crate": "webfang_core",
       "area": "core",
-      "test_count": 14,
+      "test_count": 15,
       "ignored_count": 0,
       "snapshot_usage": true,
       "tier": "ai_model_semantic"
@@ -1298,6 +1316,15 @@
       "tier": "integration_mock"
     },
     {
+      "path": "crates/webfang_core/tests/session_jar_store_test.rs",
+      "crate": "webfang_core",
+      "area": "core",
+      "test_count": 6,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "integration_mock"
+    },
+    {
       "path": "crates/webfang_core/tests/session_pool_integration.rs",
       "crate": "webfang_core",
       "area": "core",
@@ -1607,7 +1634,7 @@
       "path": "crates/webfang_mcp/tests/mcp_auth_fail_closed_test.rs",
       "crate": "webfang_mcp",
       "area": "mcp",
-      "test_count": 4,
+      "test_count": 9,
       "ignored_count": 0,
       "snapshot_usage": true,
       "tier": "mcp_contract"

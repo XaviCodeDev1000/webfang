@@ -1,6 +1,14 @@
 use super::tests_support::*;
 use super::*;
 
+/// The IPv6 spelling of a probe literal, for the predicate-level assertions.
+fn v6(literal: &str) -> Ipv6Addr {
+    match addr(literal) {
+        IpAddr::V6(v6) => v6,
+        IpAddr::V4(_) => panic!("{literal} is not an IPv6 literal"),
+    }
+}
+
 #[test]
 fn metadata_169_254_stays_denied_even_when_allowlisted() {
     let policy = hand_built_policy(&["169.254.0.0/16"]);
@@ -371,12 +379,112 @@ fn public_addresses_near_translation_prefixes_stay_allowed() {
     assert!(is_forbidden_ip(&addr("64:ff9b:1::1")));
 }
 
+/// T10 (#3179): 224.0.0.0/4, IPv4 multicast (RFC 5771 §2). A group address is
+/// never a fetch target — the only host a dial reaches through one is a local
+/// listener that joined the group, the same SSRF class as loopback.
+#[test]
+fn ipv4_multicast_range_is_forbidden() {
+    assert!(is_forbidden_ip(&addr("224.0.0.1")));
+}
+
+/// T10 (#3179): the three RFC 5737 documentation ranges — TEST-NET-1
+/// 192.0.2.0/24, TEST-NET-2 198.51.100.0/24 and TEST-NET-3 203.0.113.0/24 —
+/// are reserved for documentation and never globally routed: the only host a
+/// dial reaches there is one whose operator mis-numbered its own network.
+#[test]
+fn rfc5737_documentation_ranges_are_forbidden() {
+    assert!(is_forbidden_ip(&addr("192.0.2.1")));
+    assert!(is_forbidden_ip(&addr("198.51.100.1")));
+    assert!(is_forbidden_ip(&addr("203.0.113.1")));
+}
+
+/// T10 (#3179): 198.18.0.0/15, the inter-network benchmarking range
+/// (RFC 2544 §3), never deployed on the public Internet.
+#[test]
+fn rfc2544_benchmark_range_is_forbidden() {
+    assert!(is_forbidden_ip(&addr("198.18.0.1")));
+}
+
+/// T10 (#3179): fec0::/10, the deprecated site-local prefix (RFC 3879). Not
+/// globally routable, and OUTSIDE fc00::/7 — the unique-local mask cannot see
+/// it, so the whole /10 used to fall through to the public verdict.
+#[test]
+fn deprecated_site_local_range_is_forbidden() {
+    assert!(is_forbidden_ip(&addr("fec0::1")));
+}
+
+/// T10 (#3179): 100::/64, the discard-only prefix (RFC 6666) — packets are
+/// dropped by design, so a dial to it never reaches a peer.
+#[test]
+fn rfc6666_discard_only_prefix_is_forbidden() {
+    assert!(is_forbidden_ip(&addr("100::1")));
+}
+
+/// T10 (#3179): the address on each side of every added range keeps its old
+/// verdict — a /23 instead of a /24, a /16 instead of a /15 or a /9 instead of
+/// a /10 would deny real traffic, and this is where the boundary shows.
+#[test]
+fn added_range_boundaries_keep_their_verdict() {
+    for (literal, forbidden) in [
+        // 224.0.0.0/4 (RFC 5771): just below is global unicast.
+        ("223.255.255.255", false),
+        ("239.255.255.255", true),
+        // The three /24s (RFC 5737), each with both neighbouring /24s.
+        ("192.0.1.255", false),
+        ("192.0.2.255", true),
+        ("192.0.3.0", false),
+        ("198.51.100.0", true),
+        ("198.51.99.255", false),
+        ("198.51.101.0", false),
+        ("203.0.113.0", true),
+        ("203.0.112.255", false),
+        ("203.0.114.0", false),
+        // 198.18.0.0/15 (RFC 2544): both /16 halves, one /16 on each side.
+        ("198.17.255.255", false),
+        ("198.18.0.0", true),
+        ("198.19.255.255", true),
+        ("198.20.0.0", false),
+        // fec0::/10 (RFC 3879): its own ends, then the link-local block that
+        // ends one address earlier and is denied by its own rule.
+        ("fec0::", true),
+        ("feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", true),
+        ("febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff", true),
+        // 100::/64 (RFC 6666): the neighbouring /64 on each side.
+        ("ff:ffff:ffff:ffff::", false),
+        ("100::ffff:ffff:ffff:ffff", true),
+        ("100:0:0:1::", false),
+    ] {
+        assert_eq!(
+            is_forbidden_ip(&addr(literal)),
+            forbidden,
+            "{literal} sits on a boundary of an added range"
+        );
+    }
+}
+
+/// T10 (#3179): the fec0::/10 mask itself. Its numeric neighbours are special
+/// ranges of their own (febf:.. unicast link-local, ff00:: multicast) and the
+/// block below is ULA, so a /9 or /11 mask would hide from
+/// [`is_forbidden_ip`]; the predicate is where it shows.
+#[test]
+fn site_local_mask_excludes_its_neighbours() {
+    let site_local = super::classification::is_ipv6_site_local;
+    assert!(site_local(&v6("fec0::")));
+    assert!(site_local(&v6("feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")));
+    assert!(!site_local(&v6("febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff")));
+    assert!(!site_local(&v6("ff00::")));
+    assert!(!site_local(&v6("fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")));
+}
+
 #[test]
 fn ipv6_unicast_link_local_is_forbidden() {
     // fe80::/10 spans fe80:: .. febf:ffff:... — symmetric with the
     // IPv4 link-local denial (169.254/16).
     assert!(is_forbidden_ip(&addr("fe80::1")));
     assert!(is_forbidden_ip(&addr("febf::ffff")));
-    // fec0::/10 (deprecated site-local) is NOT link-local; outside scope.
-    assert!(!is_forbidden_ip(&addr("fec0::1")));
+    // fec0::/10 (deprecated site-local, RFC 3879) is NOT link-local, and it
+    // used to pass this guard. It is denied for its own reason: it is not
+    // globally routable either, and fc00::/7 does not contain it — see
+    // `deprecated_site_local_range_is_forbidden`.
+    assert!(is_forbidden_ip(&addr("fec0::1")));
 }

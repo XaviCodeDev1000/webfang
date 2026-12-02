@@ -17,7 +17,7 @@
 //!   not four.
 //! - **Never a second authority.** [`console_event`] only *fires*; the
 //!   `CancellationToken`/atomic of the awaiting site stays the single
-//!   decision (ADR-0016).
+//!   decision.
 //! - **No double-fire.** [`console_event_name`] maps ONLY 2/5/6. The
 //!   handler returns 0 for Ctrl+C/Ctrl+Break, so the event keeps flowing to
 //!   tokio's own handler.

@@ -68,6 +68,9 @@ pub async fn run(
     // contract: they never consult the hatch and hold no subscriber. See
     // `cli::ssrf_hatch_notice` for the full boundary.
     crate::cli::ssrf_hatch_notice::emit_entry_hatch_notice();
+    // T1B (#3148): same post-subscriber boundary for a rejected
+    // `WEBFANG_CRASH_AT` spec — recorded at the entrypoint, announced here.
+    crate::cli::crash_points::emit_crash_spec_notice();
 
     // Run-root correlation identity (#501, #1439): the whole operation owns
     // ONE root, minted HERE at the orchestration entry and propagated into

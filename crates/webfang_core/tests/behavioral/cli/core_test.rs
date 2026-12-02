@@ -220,8 +220,8 @@ fn removed_tui_flag_is_rejected_with_usage_error() {
 // `--features adaptive-selectors`).
 //
 // The AI flags (--clean-ai, --threshold, --max-chars, --max-tokens,
-// --ai-model, --offline) render in EVERY configuration since ADR-0004 removed
-// the `ai` Cargo feature, so they no longer discriminate the snapshot between
+// --ai-model, --offline) render in EVERY configuration: the `ai` feature is
+// gone, so they no longer discriminate the snapshot between
 // two builds.
 // ---------------------------------------------------------------------------
 

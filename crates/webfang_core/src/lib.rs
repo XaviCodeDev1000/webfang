@@ -145,7 +145,7 @@ pub use cli::{
 // Observability - includes LogGuard for RAII logging
 pub use infrastructure::observability::LogGuard;
 
-// Config types (domain-owned; see ADR-0010 + ADR-0012 sub-slice 1)
+// Config types (domain-owned; scripts/check_intra_crate_direction.sh enforces it)
 pub use domain::config::{
     AssetNamingStrategy, AutotuningConfig, ConcurrencyConfig, ElasticOverrides, ExportFormat,
     OutputFormat, PipelineOutputFormat, ScraperConfig,
