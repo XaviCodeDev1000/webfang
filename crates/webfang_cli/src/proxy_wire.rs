@@ -1,6 +1,6 @@
-//! ADR-0021 `[[proxies]]` catalog loading for the binary (exit 78 on a
-//! malformed catalog or an unusable config file — never a silent partial
-//! list, #3129).
+//! `[[proxies]]` catalog loading for the binary. `ProxyRegistry::try_new`
+//! answers a malformed catalog or an unusable config file with exit 78 —
+//! never a silent partial list, #3129.
 
 use webfang_core::cli::config::{load_run_defaults_or_exit, ConfigDefaults};
 use webfang_core::cli::error::CliExit;

@@ -369,10 +369,8 @@ async fn scrape_one_url(
     observer.on_page_started(url_str).await;
 
     // Robots.txt enforcement — skip disallowed URLs unless --ignore-robots.
-    // #1329: the typed verdict names the cause; the entry guard above already
-    // rejected literal-IP seeds with the CLI's `invalid_url` error, so a
-    // `PolicyRefused` here is defensive — surface the guard's real cause
-    // instead of a phantom robots skip.
+    // #1329 names the cause; the entry guard already rejected literal-IP
+    // seeds above, so a `PolicyRefused` here is defensive, not a robots skip.
     if !opts.crawl.ignore_robots {
         let domain = url.host_str().unwrap_or("unknown");
         match ctx.robots_fetcher.is_allowed(url_str, domain).await {
@@ -381,6 +379,14 @@ async fn scrape_one_url(
                 info!("Blocked by robots.txt: {}", url_str);
                 observer.on_robots_blocked(url_str).await;
                 return Ok(None);
+            },
+            RobotsDecision::Unreachable { retry_in } => {
+                // D4 (#3137): a transient service failure with its OWN error — never a WAF label, never a silent skip. The window rides the error's Display.
+                warn!(url = %url_str, "robots_txt_unreachable_failing_closed");
+                return Err(crate::error::ScraperError::robots_unreachable(
+                    crate::domain::crawler_port::origin_key(url_str, domain),
+                    retry_in.as_secs(),
+                ));
             },
             RobotsDecision::PolicyRefused(forbidden) => {
                 return Err(crate::error::ScraperError::Network(Box::new(forbidden)));

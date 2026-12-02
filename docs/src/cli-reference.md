@@ -455,7 +455,7 @@ Cleanup:
 
 Cookies:
       --cookie-jar-scope <COOKIE_JAR_SCOPE>
-          Cookie jar scope: shared (one jar for the process, current behavior), operation (one fresh jar per operation) or session (one jar per MCP session)
+          Cookie jar scope: session (one jar per MCP session, the default), shared (one jar for the whole process) or operation (one fresh jar per operation)
 
           Possible values:
           - shared:    One jar for the whole process: cookies survive across operations
@@ -463,7 +463,7 @@ Cookies:
           - session:   One jar per caller session: cookies survive across that session's calls
           
           [env: WEBFANG_COOKIE_JAR_SCOPE=]
-          [default: shared]
+          [default: session]
 
 Output:
   -o, --output <OUTPUT>

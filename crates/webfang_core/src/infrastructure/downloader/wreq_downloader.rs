@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::future::BoxFuture;
+use tokio_util::sync::CancellationToken;
 use tracing::{debug, instrument, warn};
 use url::Url;
 use wreq::cookie::Jar;
@@ -18,7 +19,7 @@ use wreq::Client;
 use wreq_util::Profile;
 
 use self::cookies::{extract_cookies, lowercase_headers, parse_retry_after_ms};
-use self::wreq_body::BoundedRead;
+use self::retry::BackoffWait;
 use super::cause::FetchPhase;
 use super::{Cookie, DownloadError, Downloader, FetchedPage};
 use crate::domain::waf::{is_t2_blocking_status, waf_inspector, InspectionContext};
@@ -72,6 +73,9 @@ pub struct WreqDownloader {
     /// Bypass WAF/CAPTCHA classification entirely (`--ignore-waf`, REQ-WAF-07).
     /// Set through [`WreqDownloader::with_ignore_waf`]; `false` enforces detection.
     ignore_waf: bool,
+    /// The run's cancellation token (T7A, #3140); `retry.rs` cuts the backoff
+    /// wait on it. `None` keeps the historical unbounded wait.
+    cancel: Option<CancellationToken>,
 }
 
 impl WreqDownloader {
@@ -223,6 +227,7 @@ impl WreqDownloader {
             // WAF enforcement is ON by default; `--ignore-waf` opts out through
             // [`WreqDownloader::with_ignore_waf`] at construction time.
             ignore_waf: false,
+            cancel: None,
         })
     }
 
@@ -240,22 +245,6 @@ impl WreqDownloader {
     pub fn with_ignore_waf(mut self, ignore_waf: bool) -> Self {
         self.ignore_waf = ignore_waf;
         self
-    }
-
-    /// Create a WreqDownloader from an existing `wreq::Client`.
-    ///
-    /// Useful when you need custom client configuration beyond the defaults.
-    pub fn from_client(client: Client, timeout_secs: u64, _connect_timeout_secs: u64) -> Self {
-        Self {
-            client: Arc::new(client),
-            timeout_secs,
-            pinned_ua: None,
-            max_page_bytes: crate::domain::downloader_factory::DEFAULT_MAX_PAGE_BYTES,
-            max_retries: 3,
-            backoff_base_ms: 1000,
-            backoff_max_ms: 10000,
-            ignore_waf: false,
-        }
     }
 }
 
@@ -337,68 +326,6 @@ impl WreqDownloader {
         })
     }
 
-    /// Shared bounded body reader — the one place that streams, caps, decodes and
-    /// consumes a `wreq::Response`. Both the page path and the WAF sniff path route
-    /// through it so a fix to one cannot silently miss the other (F-11).
-    ///
-    /// `on_overflow` selects the only behavioural difference between them.
-    async fn read_body_bounded(
-        &self,
-        response: wreq::Response,
-        limit: u64,
-        on_overflow: BoundedRead,
-    ) -> Result<String, DownloadError> {
-        use futures::StreamExt;
-
-        // Charset from Content-Type BEFORE the body is consumed (headers stay
-        // readable until the body stream is taken).
-        let content_type = response
-            .headers()
-            .get(wreq::header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| {
-                value.split(';').find_map(|part| {
-                    let part = part.trim();
-                    part.strip_prefix("charset=")
-                        .map(|c| c.trim_matches('"').trim().to_ascii_lowercase())
-                })
-            })
-            .unwrap_or_else(|| "utf-8".to_string());
-
-        let limit_len = usize::try_from(limit).unwrap_or(usize::MAX);
-        let mut stream = response.bytes_stream();
-        let mut buf = bytes::BytesMut::new();
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(DownloadError::from)?;
-            if buf.len().saturating_add(chunk.len()) > limit_len {
-                match on_overflow {
-                    BoundedRead::Abort => {
-                        // The outer fetch span already carries the URL; the event only
-                        // needs the machine-readable cap facts.
-                        warn!(
-                            limit = limit,
-                            "response body exceeded the page size cap; aborting read"
-                        );
-                        return Err(DownloadError::BodyTooLarge { limit });
-                    },
-                    BoundedRead::Truncate => {
-                        // Keep the prefix that fits and stop pulling the stream: the rest
-                        // of the body is never read, so an oversized error page costs at
-                        // most the sniff budget.
-                        buf.extend_from_slice(&chunk[..limit_len.saturating_sub(buf.len())]);
-                        break;
-                    },
-                }
-            }
-            buf.extend_from_slice(&chunk);
-        }
-
-        let (text, _, _) = encoding_rs::Encoding::for_label(content_type.as_bytes())
-            .unwrap_or(encoding_rs::UTF_8)
-            .decode(&buf);
-        Ok(text.into_owned())
-    }
-
     #[instrument(
         skip(self),
         fields(
@@ -414,6 +341,12 @@ impl WreqDownloader {
     // already ~90-line flow; splitting it would hide that order.
     #[allow(clippy::too_many_lines)]
     async fn fetch_inner(&self, url: &Url) -> Result<FetchedPage, DownloadError> {
+        // T15 (#3196): the last gate before a socket exists. A fetch whose
+        // caller cancelled (an MCP `notifications/cancelled`) starts no
+        // request at all; the one already in flight is the one that drains.
+        if self.cancel_observed() {
+            return Err(DownloadError::Cancelled);
+        }
         debug!("Fetching URL: {}", url);
 
         let mut last_status: u16 = 0;
@@ -449,9 +382,19 @@ impl WreqDownloader {
                     }
                     // The "retrying" event only fires when a retry will
                     // actually happen: on the last attempt the loop ends and
-                    // the stored error surfaces without a wasted backoff.
+                    // the stored error surfaces without a wasted backoff, and
+                    // a cancelled wait (T7A, #3140) breaks the ladder before
+                    // the event claims a retry that never runs.
                     let will_retry = attempt < self.max_retries;
                     if will_retry {
+                        if matches!(
+                            self.sleep_before_retry(attempt, self.backoff_delay_ms(attempt))
+                                .await,
+                            BackoffWait::Cancelled
+                        ) {
+                            last_error = Some(dl_err);
+                            break;
+                        }
                         warn!(
                             url = %url,
                             attempt = attempt,
@@ -461,10 +404,6 @@ impl WreqDownloader {
                         );
                     }
                     last_error = Some(dl_err);
-                    if will_retry {
-                        self.sleep_before_retry(attempt, self.backoff_delay_ms(attempt))
-                            .await;
-                    }
                     continue;
                 },
             };
@@ -579,6 +518,17 @@ impl WreqDownloader {
                 } else {
                     self.backoff_delay_ms(attempt) // 5xx already correct
                 };
+                // The wait is cut when the run is shutting down (T7A, #3140):
+                // break the ladder and conclude with the last observed status
+                // (`last_error` is None here, so the post-loop mapping reports
+                // `Http{last_status}`). The warn moves after the wait so it
+                // never claims a retry the cancellation prevented.
+                if matches!(
+                    self.sleep_before_retry(attempt, delay_ms).await,
+                    BackoffWait::Cancelled
+                ) {
+                    break;
+                }
                 warn!(
                     url = %url,
                     attempt = attempt,
@@ -587,7 +537,6 @@ impl WreqDownloader {
                     delay_ms = delay_ms,
                     "retrying after HTTP status"
                 );
-                self.sleep_before_retry(attempt, delay_ms).await;
                 continue;
             }
 

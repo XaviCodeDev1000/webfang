@@ -1,13 +1,55 @@
-//! Retry-policy arithmetic for the attempt ladder.
+//! Retry-policy arithmetic for the attempt ladder, plus the run's
+//! cancellation token that cuts it (T7A, #3140).
 //!
 //! Extracted from `wreq_downloader.rs` to keep that grandfathered file from
 //! growing: a pure move, no behaviour change.
 
 use std::time::Duration;
 
+use tokio_util::sync::CancellationToken;
+
 use super::WreqDownloader;
 
+/// Outcome of the pre-retry wait.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BackoffWait {
+    /// The full delay elapsed — the next attempt runs as usual.
+    Elapsed,
+    /// The run's cancellation token fired first (T7A, #3140): the caller
+    /// breaks the ladder, the item concludes with the last observed status,
+    /// and no further request is started. Same semantics as a cancelled
+    /// pacing wait: the wait is abandoned, the work is not begun.
+    Cancelled,
+}
+
 impl WreqDownloader {
+    /// Share the run's cancellation token with the retry ladder (T7A, #3140).
+    ///
+    /// [`Self::sleep_before_retry`] cuts the backoff wait once the token
+    /// fires, so a SIGINT during a 429/5xx backoff concludes the run instead
+    /// of burning the remaining retry budget. The `Downloader` trait stays
+    /// untouched: the token rides the concrete type, wired by
+    /// `build_fetch_router`, which already receives it for the governors.
+    /// Lives in this module because it exists to feed [`Self::sleep_before_retry`].
+    #[must_use]
+    pub(crate) fn with_cancel_token(mut self, cancel: CancellationToken) -> Self {
+        self.cancel = Some(cancel);
+        self
+    }
+
+    /// Has the run's cancellation token already fired? (T15, #3196)
+    ///
+    /// The ladder asks this before it dials, so a call cancelled by its caller
+    /// — an MCP `notifications/cancelled` reaching this downloader — opens no
+    /// socket at all. That is the cheap half of the same policy as
+    /// [`Self::sleep_before_retry`]: the wait is abandoned AND the work the
+    /// wait would have preceded is never begun.
+    pub(crate) fn cancel_observed(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .is_some_and(CancellationToken::is_cancelled)
+    }
+
     /// Calculate the exponential backoff delay for a given attempt, capped at
     /// `backoff_max_ms`.
     pub(super) fn backoff_delay_ms(&self, attempt: u32) -> u64 {
@@ -18,9 +60,84 @@ impl WreqDownloader {
 
     /// Sleep before the next attempt — skipped on the final one, where the
     /// loop is about to exit and the delay would only add dead latency.
-    pub(crate) async fn sleep_before_retry(&self, attempt: u32, delay_ms: u64) {
-        if attempt < self.max_retries {
-            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+    ///
+    /// The run's cancellation token (T7A, #3140) cuts the wait short: without
+    /// it a SIGINT landing inside a 429/5xx backoff was observed and ignored,
+    /// and the ladder kept its full budget after the operator asked to stop.
+    pub(crate) async fn sleep_before_retry(&self, attempt: u32, delay_ms: u64) -> BackoffWait {
+        if attempt >= self.max_retries {
+            return BackoffWait::Elapsed;
         }
+        match &self.cancel {
+            None => {
+                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                BackoffWait::Elapsed
+            },
+            Some(cancel) => {
+                tokio::select! {
+                    () = tokio::time::sleep(Duration::from_millis(delay_ms)) => BackoffWait::Elapsed,
+                    () = cancel.cancelled() => BackoffWait::Cancelled,
+                }
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    /// A downloader whose token never fires waits the full delay: the
+    /// historical behaviour, byte for byte.
+    #[tokio::test]
+    async fn uncancelled_wait_elapses() {
+        let dl = WreqDownloader::from_client(new_test_client(), 5, 5);
+        let started = std::time::Instant::now();
+        assert_eq!(
+            dl.sleep_before_retry(0, 40).await,
+            BackoffWait::Elapsed,
+            "no token: the wait must elapse"
+        );
+        assert!(started.elapsed() >= Duration::from_millis(40));
+    }
+
+    /// A fired token cuts the wait immediately instead of letting the ladder
+    /// keep its budget after the operator asked to stop.
+    #[tokio::test]
+    async fn fired_token_cuts_the_wait() {
+        let dl = WreqDownloader::from_client(new_test_client(), 5, 5);
+        let cancel = CancellationToken::new();
+        let dl = dl.with_cancel_token(cancel.clone());
+        cancel.cancel();
+        let started = std::time::Instant::now();
+        assert_eq!(
+            dl.sleep_before_retry(0, 40_000).await,
+            BackoffWait::Cancelled,
+            "a fired token must cut the backoff instead of sleeping 40 s"
+        );
+        assert!(started.elapsed() < Duration::from_millis(5_000));
+    }
+
+    /// The final attempt never waits: the loop is about to exit and the delay
+    /// would only add dead latency.
+    #[tokio::test]
+    async fn final_attempt_skips_the_wait() {
+        let dl = WreqDownloader::from_client(new_test_client(), 5, 5);
+        let cancel = CancellationToken::new();
+        let dl = dl.with_cancel_token(cancel.clone());
+        assert_eq!(
+            dl.sleep_before_retry(3, 40).await,
+            BackoffWait::Elapsed,
+            "attempt == max_retries must skip the wait even with a live token"
+        );
+        cancel.cancel();
+    }
+
+    /// Minimal client for the wait-policy unit tests: the client is never
+    /// dialled here, only held.
+    fn new_test_client() -> wreq::Client {
+        wreq::Client::builder().build().expect("test client")
     }
 }

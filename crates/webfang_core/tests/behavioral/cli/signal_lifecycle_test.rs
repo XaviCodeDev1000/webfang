@@ -1,4 +1,4 @@
-//! Interruption/resume lifecycle E2E evidence (issue #1292, ADR-0016 §5).
+//! Interruption/resume lifecycle E2E evidence (issue #1292).
 //!
 //! One named test per finding, driven through the REAL `webfang` binary:
 //!
@@ -6,9 +6,11 @@
 //!   followed by `--resume` re-fetches ZERO pages and exits 0.
 //! - **P8-5** — `sigint_shutdown_is_resumable` / `sigterm_shutdown_is_resumable`:
 //!   a real signal delivered at a DETERMINISTIC moment (after the k-th request
-//!   observed by wiremock — the crash-matrix pattern) exits 0 gracefully
-//!   (#509 semantics), persists state, and the resumed run completes every
-//!   remaining page without re-fetching anything already committed.
+//!   observed by wiremock — the crash-matrix pattern) drains in-flight work,
+//!   persists state, exits with the code D3 assigns that signal (#3162:
+//!   SIGINT 130, SIGTERM 143; SIGHUP has no distinct code and keeps 0), and the
+//!   resumed run completes every remaining page without re-fetching anything
+//!   already committed.
 //! - **F-39** — `sigint_checkpoint_frontier_is_bounded`: SIGINT during a
 //!   link-dense DOM crawl persists a checkpoint whose queued frontier is
 //!   bounded by the run's OWN `max_pages`, never the whole discovered set,
@@ -27,8 +29,18 @@
 //! (#1608), not with a cfg here.
 
 use crate::common::{
-    count_page_fetches, send_signal, spawn_webfang, wait_exit, wait_for_page_fetches, PAGE_DELAY,
+    count_page_fetches, send_signal, spawn_webfang, wait_exit, wait_for_page_fetches, KillOnDrop,
+    PAGE_DELAY,
 };
+// Poll interval read only by the signal-delivery tests, all `#[cfg(unix)]`: leaving
+// it in the unconditional import above is an unused import under the windows target,
+// which `-D warnings` turns into a hard error — invisible to every Linux gate.
+#[cfg(unix)]
+use crate::common::POLL;
+// Only the `#[cfg(unix)]` 429-backoff test builds scrape args through it; an
+// unconditional import would be orphaned under the windows target.
+#[cfg(unix)]
+use crate::common::single_page_scrape_args;
 use crate::BehavioralTest;
 use std::collections::BTreeMap;
 use tempfile::TempDir;
@@ -124,8 +136,7 @@ fn sitemap_args(
 
 /// A crawl that ran to completion, followed by `--resume` over the same state
 /// dir, re-fetches ZERO pages, exits 0, and leaves the output untouched —
-/// the completed state is the fixed point of the resume cycle (ADR-0016 §3,
-/// "After completion" row).
+/// the completed state is the fixed point of the resume cycle.
 #[tokio::test]
 async fn p84_resume_after_completion_is_idempotent() {
     let t = BehavioralTest::new().await;
@@ -178,8 +189,9 @@ async fn p84_resume_after_completion_is_idempotent() {
 // ---------------------------------------------------------------------------
 
 /// One signal case for the graceful-shutdown evidence: run the sitemap scrape,
-/// deliver `signal` after the 3rd page fetch, and prove (1) exit 0 (cooperative
-/// cancellation, #509 semantics), (2) the cancelled export DRAINS instead of
+/// deliver `signal` after the 3rd page fetch, and prove (1) the drain concludes
+/// on `expected_code` — the interruption code D3 assigns that signal (#3162:
+/// 130 SIGINT, 143 SIGTERM, 0 SIGHUP), (2) the cancelled export DRAINS instead of
 /// running to completion (#2244 decision A): every item whose D3 sequence
 /// finished before the token was observed is COMMITTED and persisted, while
 /// pages that had not reached their export turn have NO record — nothing
@@ -198,7 +210,7 @@ async fn p84_resume_after_completion_is_idempotent() {
 /// export ignored the token and committed EVERY fetched page of the signalled
 /// run, which is exactly what made this case red under the new wiring.
 #[cfg_attr(not(unix), allow(dead_code))]
-async fn p85_signal_case(signal: &str, label: &'static str) {
+async fn p85_signal_case(signal: &str, label: &'static str, expected_code: i32) {
     let t = BehavioralTest::new().await;
     let base = t.server.uri();
     let pages = mount_delayed_pages(&t.server, 8).await;
@@ -215,9 +227,10 @@ async fn p85_signal_case(signal: &str, label: &'static str) {
     wait_for_page_fetches(&t.server, 3).await;
     send_signal(&child, signal, label);
     let (status, stderr) = wait_exit(child, label);
-    assert!(
-        status.success(),
-        "{label}: graceful shutdown must exit 0 (cooperative cancellation), got {status:?}; \
+    assert_eq!(
+        status.code(),
+        Some(expected_code),
+        "{label}: the drain must conclude with exit {expected_code} (#3162/D3), got {status:?}; \
          child stderr: {stderr}"
     );
 
@@ -320,8 +333,9 @@ async fn p85_signal_case(signal: &str, label: &'static str) {
     );
 }
 
-/// P8-5 — SIGINT mid-scrape shuts down gracefully and the state is resumable
-/// with zero duplicate fetches (ADR-0016 §3 "After signal" row).
+/// P8-5 — SIGINT mid-scrape drains in-flight work, persists state, exits 130
+/// (POSIX 128+2, D3/#3162), and the state is resumable with zero duplicate
+/// fetches.
 ///
 /// Unix-only: see the module header — the signal cannot be delivered to a
 /// child process on Windows, so the run would assert on the harness, not on
@@ -329,11 +343,12 @@ async fn p85_signal_case(signal: &str, label: &'static str) {
 #[cfg(unix)]
 #[tokio::test]
 async fn p85_sigint_shutdown_is_resumable() {
-    p85_signal_case("INT", "SIGINT run").await;
+    p85_signal_case("INT", "SIGINT run", 130).await;
 }
 
-/// P8-5 — SIGTERM behaves exactly like SIGINT: graceful drain, persisted
-/// state, idempotent resume.
+/// P8-5 — SIGTERM drains exactly like SIGINT and persists the same state, but
+/// exits 143 (POSIX 128+15, D3/#3162): a service manager stopping the run is
+/// not the operator pressing Ctrl+C, so the code tells them apart.
 ///
 /// Unix-only (SIGTERM does not exist on Windows): the product registers only
 /// `tokio::signal::ctrl_c()` there (`cli/shutdown.rs`), so a SIGTERM case can
@@ -341,16 +356,19 @@ async fn p85_sigint_shutdown_is_resumable() {
 #[cfg(unix)]
 #[tokio::test]
 async fn p85_sigterm_shutdown_is_resumable() {
-    p85_signal_case("TERM", "SIGTERM run").await;
+    p85_signal_case("TERM", "SIGTERM run", 143).await;
 }
 
 /// XP-S-03 (#1608) — SIGHUP behaves exactly like SIGINT/SIGTERM: closing the
 /// terminal no longer kills the run abruptly; it drains, persists state and
 /// resumes idempotently. Unix-only (SIGHUP does not exist on Windows).
+///
+/// It has NO distinct exit code: D3/#3162 named only 130 (SIGINT) and 143
+/// (SIGTERM), so no 129 is invented and the run keeps #509's exit 0.
 #[cfg(unix)]
 #[tokio::test]
 async fn p85_sighup_shutdown_is_resumable() {
-    p85_signal_case("HUP", "SIGHUP run").await;
+    p85_signal_case("HUP", "SIGHUP run", 0).await;
 }
 
 // ---------------------------------------------------------------------------
@@ -362,7 +380,7 @@ async fn p85_sighup_shutdown_is_resumable() {
 /// discovered set — the pathological 4955-queued-vs-49-visited shape), and
 /// the resumed run does not replay a foreign frontier: every page is fetched
 /// at most twice (once per run) and the resumed crawl stays inside its own
-/// budget (ADR-0016 §3, checkpoint-as-scheduling-state).
+/// budget (the checkpoint IS the scheduling state).
 ///
 /// Unix-only: the SIGINT delivery is the same non-portable step as P8-5
 /// (#1631), and the checkpoint frontier is only reachable through it.
@@ -417,9 +435,10 @@ async fn f39_sigint_checkpoint_frontier_is_bounded() {
     wait_for_page_fetches(&t.server, 4).await;
     send_signal(&child, "INT", "signalled crawl");
     let (status, stderr) = wait_exit(child, "signalled crawl");
-    assert!(
-        status.success(),
-        "signalled crawl must exit 0 (cooperative cancellation), got {status:?}; \
+    assert_eq!(
+        status.code(),
+        Some(130),
+        "the SIGINT-interrupted crawl must exit 130 (#3162/D3), got {status:?}; \
          child stderr: {stderr}"
     );
 
@@ -491,4 +510,190 @@ async fn mount_delayed_pages_alt(server: &MockServer) {
             .mount(server)
             .await;
     }
+}
+
+// ── T7A (#3140): the cancellation token must reach the retry sleep ──────────
+//
+// Per the mission record's RED-gate rule (commit 1 fails for the defect's
+// reason, commit 2 fixes it):
+//
+// 1. `sigint_during_429_backoff_concludes_promptly` — the record's HEAD
+//    measurement: signal at 1.4 s, process alive 24.2 s more, four 8 s
+//    attempts. The token never reached `sleep_before_retry`, so the ladder
+//    kept its full budget after the operator asked to stop.
+// 2. `single_sigint_drains_instead_of_dying_instantly` — the assertion people
+//    forget: a single signal must NOT exit immediately (the process keeps
+//    draining). Without it, the forced second-signal exit below is compatible
+//    with a process that kills itself on any signal.
+// 3. `second_sigint_forces_exit_with_the_interruption_line` — the second
+//    signal forces a fast exit and prints the structured interruption line.
+//
+// Exit-code contracts (130/143) belong to T7B (owner decision D3) and are
+// deliberately not asserted here. Windows and SIGHUP are declared limits in
+// the PR body, not pending work.
+
+/// Always-429 with `Retry-After: 8`: the header sets the delay and the 10 s
+/// default `backoff_max_ms` caps it, so every backoff in the ladder is a
+/// deterministic 8 s regardless of the exponential base.
+#[cfg_attr(not(unix), allow(dead_code))]
+async fn mount_always_429(server: &MockServer) {
+    Mock::given(method("GET"))
+        .respond_with(
+            ResponseTemplate::new(429)
+                .set_body_string("rate limited")
+                .insert_header("Retry-After", "8"),
+        )
+        .mount(server)
+        .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn sigint_during_429_backoff_concludes_promptly() {
+    let t = BehavioralTest::new().await;
+    mount_always_429(&t.server).await;
+    let cache = TempDir::new().unwrap();
+    let mut args = single_page_scrape_args(&t);
+    args.extend([
+        "--max-retries".to_string(),
+        "3".to_string(),
+        "--quiet".to_string(),
+    ]);
+    let mut child = spawn_webfang(&args, cache.path(), "backoff run");
+    // Signal while the ladder sits inside its first 8 s backoff: the 429 has
+    // been served and the next attempt is behind the sleep.
+    wait_for_page_fetches(&t.server, 1).await;
+    let signalled_at = std::time::Instant::now();
+    send_signal(&child, "INT", "SIGINT during 429 backoff");
+    // Fails while the token never reaches `sleep_before_retry`: three 8 s
+    // backoffs keep the process alive ~24 s after the signal. Passes once the
+    // cancelled backoff concludes the ladder.
+    let bound = std::time::Duration::from_secs(12);
+    loop {
+        if child.try_wait().expect("try_wait backoff run").is_some() {
+            break;
+        }
+        assert!(
+            signalled_at.elapsed() < bound,
+            "SIGINT during the 429 backoff did not conclude the run within \
+             {bound:?} (elapsed {:?}): the cancellation token never reached \
+             sleep_before_retry and the ladder kept its full budget",
+            signalled_at.elapsed()
+        );
+        std::thread::sleep(POLL);
+    }
+    assert!(
+        signalled_at.elapsed() < bound,
+        "backoff run concluded {:?} after SIGINT — above the {bound:?} bound",
+        signalled_at.elapsed()
+    );
+}
+
+/// Shared arrange for the T7A signal tests: a sitemap run over a state dir
+/// with a spawned child. The dirs must outlive the assertions, so they come
+/// back alongside the child.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn spawn_signalled_sitemap_run(
+    t: &BehavioralTest,
+    sitemap_url: &str,
+    what: &'static str,
+) -> (KillOnDrop, TempDir, TempDir) {
+    let state_dir = TempDir::new().unwrap();
+    let cache = TempDir::new().unwrap();
+    let args = sitemap_args(state_dir.path(), t.out.path(), &t.server.uri(), sitemap_url);
+    let child = spawn_webfang(&args, cache.path(), what);
+    (child, state_dir, cache)
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn single_sigint_drains_instead_of_dying_instantly() {
+    let t = BehavioralTest::new().await;
+    let pages = mount_delayed_pages(&t.server, 2).await;
+    let sitemap_url = mount_sitemap(&t.server, &pages).await;
+    let (mut child, _state_dir, _cache) =
+        spawn_signalled_sitemap_run(&t, &sitemap_url, "single-signal drain run");
+    // The request for page 0 has JUST arrived — well inside its 200 ms delay —
+    // so the drain still owns real work: finishing that page.
+    wait_for_page_fetches(&t.server, 1).await;
+    send_signal(&child, "INT", "single SIGINT");
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(
+        child.try_wait().expect("try_wait drain run").is_none(),
+        "a single SIGINT must not kill the process immediately — the in-flight \
+         page was still draining (kill-on-any-signal would fail here)"
+    );
+    let (status, stderr) = wait_exit(child, "single-signal drain run");
+    // The drain above proves T7A's half. The exit CODE belongs to T7B (owner
+    // decision D3/#3162): a SIGINT-interrupted run concludes with 130, never 0.
+    // Asserting `status.success()` here would re-encode the exit-0 contract D3
+    // replaced. `status.code()` is also the stronger assertion the original
+    // wanted: it is `None` when the child died of the signal, so a signal death
+    // can never satisfy this.
+    assert_eq!(
+        status.code(),
+        Some(130),
+        "the drain must conclude with the SIGINT code (D3/#3162), got {status:?}; \
+         child stderr: {stderr}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn second_sigint_forces_exit_with_the_interruption_line() {
+    use std::io::Read as _;
+
+    let t = BehavioralTest::new().await;
+    // Pages slow enough that the second signal lands DEEP inside the drain:
+    // with the default 200 ms the drain could conclude before the second
+    // signal arrived and the guard's drop would disarm the listener.
+    let pages: Vec<String> = (0..8).map(|i| format!("/page-{i}")).collect();
+    for p in &pages {
+        Mock::given(method("GET"))
+            .and(path(p))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_string(article_body("Second-signal page"))
+                    .set_delay(std::time::Duration::from_secs(1)),
+            )
+            .mount(&t.server)
+            .await;
+    }
+    let sitemap_url = mount_sitemap(&t.server, &pages).await;
+    let (mut child, _state_dir, _cache) =
+        spawn_signalled_sitemap_run(&t, &sitemap_url, "two-signal run");
+    wait_for_page_fetches(&t.server, 1).await;
+    send_signal(&child, "INT", "first SIGINT");
+    // Land the second signal while the drain is still running.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let second_at = std::time::Instant::now();
+    send_signal(&child, "INT", "second SIGINT");
+    // Fast-exit bound (loose: the natural drain also finishes inside it); the
+    // LINE is the discriminator — today the second signal is observed by
+    // nobody and the interruption line never appears.
+    let bound = std::time::Duration::from_secs(5);
+    loop {
+        if child.try_wait().expect("try_wait two-signal run").is_some() {
+            break;
+        }
+        assert!(
+            second_at.elapsed() < bound,
+            "the second SIGINT did not force an exit within {bound:?} \
+             (elapsed {:?})",
+            second_at.elapsed()
+        );
+        std::thread::sleep(POLL);
+    }
+    let mut stderr = String::new();
+    child
+        .stderr
+        .take()
+        .expect("stderr pipe")
+        .read_to_string(&mut stderr)
+        .unwrap_or_default();
+    assert!(
+        stderr.contains("second termination signal"),
+        "the structured interruption line must name the second signal on \
+         stderr; child stderr: {stderr}"
+    );
 }

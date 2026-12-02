@@ -269,14 +269,14 @@ async fn test_valid_sitemap_returns_exit_0() {
 }
 
 // ============================================================================
-// Tests: --clean-ai without a resolvable embedding provider (#761, ADR-0004)
+// Tests: --clean-ai without a resolvable embedding provider (#761)
 // ============================================================================
 
 /// `--clean-ai` WITHOUT a resolvable remote embedding provider must fail
 /// with exit 78 BEFORE any network request — previously the CLI scraped the
 /// whole page and only failed at export time (#761).
 ///
-/// ADR-0004 paso 6 changed the CAUSE, not the shape. The `ai` Cargo feature
+/// The local-stack removal changed the CAUSE, not the shape. The `ai` feature
 /// is gone, so "this build has no cleaner" is no longer a question about the
 /// binary: `--clean-ai` is un-gated, and what it needs is an embedding
 /// provider (`--embedding-provider` / `WEBFANG_EMBEDDING_PROVIDER`). With
@@ -322,7 +322,7 @@ async fn test_clean_ai_without_embedding_provider_fails_before_fetch() {
 }
 
 // ============================================================================
-// Tests: --clean-ai --offline with a CONFIGURED provider (ADR-0004 S10)
+// Tests: --clean-ai --offline with a CONFIGURED provider (S10)
 // ============================================================================
 
 /// Stable head of the offline guard's user-facing message.
@@ -363,7 +363,7 @@ model = "text-embedding-test"
 }
 
 /// `--clean-ai --offline` with a CONFIGURED REMOTE embedding provider must
-/// exit 78 BEFORE any request leaves the process (ADR-0004 S10).
+/// exit 78 BEFORE any request leaves the process (S10).
 ///
 /// S10 — "`--offline` + remote: exit 78 (regression guard, not a criterion
 /// nuevo; `cli/error.rs:36`, `llm_wire.rs:138-150`)" (ADR:116).
@@ -444,7 +444,7 @@ async fn test_clean_ai_offline_with_remote_embedding_provider_exits_78() {
 /// The published prose was aligned to this decision in the same change
 /// (#2166): the deprecation notice, the guard's own error message, the
 /// `allow_loopback` line of `webfang doctor`, the migration guide and
-/// ADR-0004 §46 (dated correction) now all state the same rule. Before that,
+/// the dated correction now all state the same rule. Before that,
 /// the texts promised "loopback permitted, public remote -> exit 78" while
 /// the code had rejected both — and this test is the guard for the decision
 /// that replaced that promise, so a future change that exempts loopback

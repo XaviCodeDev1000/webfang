@@ -66,7 +66,7 @@ const OBSCURA_STDERR_CAP: u64 = 64 * 1024;
 
 /// Default binary name, resolved from `PATH` at spawn time.
 ///
-/// ADR-0012 sub-slice 3.B-1b moved the canonical literal to
+/// The canonical literal lives in
 /// [`crate::domain::downloader_factory::DEFAULT_OBSCURA_BINARY`] because
 /// `application::crawler` needs it for [`EngineOptions::default`] and must
 /// not name an infrastructure downloader item. This `pub use` keeps the

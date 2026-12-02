@@ -205,16 +205,64 @@ case "$SUBCOMMAND" in
     # The identity check (L1.1) is what governs.
     # ========================================================================
     # Lineage is DERIVED, never supplied: a caller-selectable line is not a control.
-    # Both channels live on main today (stable -> main, rc -> main); a support/* line
-    # is out of scope until one exists. PRERELEASE was decided by the channel gate above.
+    #
+    # DERIVED FROM THE INVENTORY, not from a literal (#3149, H-01). `.github/support.json`
+    # is the file that already renders SUPPORT.md and that the maintainer manages; a
+    # line that declares a `branch` lives on that branch, and a line that declares
+    # `null` was released from main (which is every line today, including EOL ones —
+    # an old patch tag stays an ancestor of main, so `release-reconcile` keeps working).
+    # The moment a support/* branch is declared for a line, its patch tags no longer
+    # satisfy `ancestor-of-main`, and a hardcoded `main` would fail this gate AFTER
+    # the tag was already pushed.
+    #
+    # `-rc.N` stays on main regardless: the RC channel never ships from a maintenance
+    # branch. Ancestry is SECONDARY: ancestor-of-lineage is necessary, not sufficient.
+    # The identity check (L1.1) is what governs.
+    # LINEAGE_SOURCE names the ROUTE that produced EXPECTED_LINE, never just
+    # "support.json" (#3149 review R3-02): a value that came from a default must
+    # never be reported as an inventory reading. Three routes, and only these:
+    #   support.json:<branch>      the line exists and names a branch
+    #   default:main               no branch declared (or the line is not in the
+    #                              inventory yet — a brand-new line ships from main)
+    #   default:main (rc channel)  -rc.N never ships from a maintenance branch
     EXPECTED_LINE="main"
+    EXPECTED_LINE_SOURCE="default:main"
+    if [[ "$PRERELEASE" == "true" ]]; then
+      EXPECTED_LINE_SOURCE="default:main (rc channel)"
+    else
+      line_minor="$(printf '%s' "${PROV_TAG#v}" | cut -d. -f1,2)"
+      support_inventory="$REPO_ROOT/.github/support.json"
+      # A MISSING inventory is a failure, not a fallback (#3149 review R3-02).
+      # The previous shape validated the inventory only when the file existed:
+      # absent or unreadable, the gate fell back to `main` in silence — the
+      # exact silent fallback the malformed-inventory check below was written to
+      # remove, one branch over. Lineage is derived, never guessed.
+      if [[ ! -f "$support_inventory" || ! -r "$support_inventory" ]]; then
+        echo "::error::L1.3 Lineage: .github/support.json is missing or unreadable, so the lineage for tag $PROV_TAG cannot be derived without the inventory. Fix (or restore) the inventory; refusing to assume main." >&2
+        exit 1
+      fi
+      # Validate BEFORE looking anything up (#3149 review R3-02). A malformed
+      # inventory used to make jq fail silently: line_branch came back empty,
+      # the gate fell back to main, and the error message still claimed the
+      # lineage was derived from support.json. Silent fallback + a message that
+      # lies about its source is worse than failing closed.
+      if ! jq -e '.lines | type == "array"' "$support_inventory" >/dev/null 2>&1; then
+        echo "::error::L1.3 Lineage: .github/support.json has no readable \"lines\" array, so the lineage for tag $PROV_TAG cannot be derived from the inventory. Fix the inventory; refusing to assume main." >&2
+        exit 1
+      fi
+      line_branch="$(jq -r --arg m "$line_minor" '[.lines[]? | select(.minor == $m)][0].branch // empty' "$support_inventory" 2>/dev/null)" || line_branch=""
+      if [[ -n "$line_branch" ]]; then
+        EXPECTED_LINE="$line_branch"
+        EXPECTED_LINE_SOURCE="support.json:$line_branch"
+      fi
+    fi
 
     # PROV_LINE_REF allows a test harness to drive against a synthetic repo with no 'origin'.
     # Defaults to origin/$EXPECTED_LINE (current behaviour).
     # Fail closed when the lineage ref is unresolvable.
     LINEAGE_REF="${PROV_LINE_REF:-origin/$EXPECTED_LINE}"
     if ! git merge-base --is-ancestor "$EXPECTED_SHA" "$LINEAGE_REF" 2>/dev/null; then
-      echo "::error::L1.3 Lineage: EXPECTED_SHA $EXPECTED_SHA is not an ancestor of $LINEAGE_REF — fetch-depth: 0 + fetch-tags: true required" >&2
+      echo "::error::L1.3 Lineage: EXPECTED_SHA $EXPECTED_SHA is not an ancestor of $LINEAGE_REF (expected line $EXPECTED_LINE for tag $PROV_TAG, source: $EXPECTED_LINE_SOURCE) — fetch-depth: 0 + fetch-tags: true required, and a maintainer must declare the line's branch before cutting a patch tag from it" >&2
       exit 1
     fi
 
@@ -223,13 +271,14 @@ case "$SUBCOMMAND" in
       {
         echo "validated_commit=$EXPECTED_SHA"
         echo "expected_line=$EXPECTED_LINE"
+        echo "expected_line_source=$EXPECTED_LINE_SOURCE"
         echo "tag=$PROV_TAG"
         echo "prerelease=$PRERELEASE"
       } >> "$GITHUB_OUTPUT"
     fi
 
     # Also print for visibility.
-    echo "L1 preflight passed: tag=$PROV_TAG validated_commit=$EXPECTED_SHA expected_line=$EXPECTED_LINE prerelease=$PRERELEASE"
+    echo "L1 preflight passed: tag=$PROV_TAG validated_commit=$EXPECTED_SHA expected_line=$EXPECTED_LINE source=$EXPECTED_LINE_SOURCE prerelease=$PRERELEASE"
     ;;
 
   publish)

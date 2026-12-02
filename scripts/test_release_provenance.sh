@@ -373,6 +373,20 @@ reset_state() {
   rm -f "$STATE"/api-fail
 }
 
+# The support inventory is MANDATORY for a non-prerelease tag (#3149 review
+# R3-02): the gate refuses to guess the lineage when the file is absent or
+# unreadable. Every row that asserts the proceed path — or that must REACH the
+# lineage block to assert something else — therefore has to supply the line it
+# validates. `branch: null` means "released from main", which is what those rows
+# expect; a row that needs a declared branch writes its own JSON.
+write_support_inventory() {
+  local minor="$1"
+  local latest="${2:-$minor.0}"
+  mkdir -p "$FIXTURE/.github"
+  printf '%s\n' "{\"schema_version\":1,\"lines\":[{\"minor\":\"$minor\",\"state\":\"EOL\",\"branch\":null,\"latest\":\"$latest\"}]}" \
+    >"$FIXTURE/.github/support.json"
+}
+
 # Write a ruleset state file for the ruleset check
 write_ruleset_state() {
   local id="$1"
@@ -416,6 +430,11 @@ echo "test_release_provenance: behavioral acceptance matrix I.1–I.16 (I.12 liv
 #       push event, PROV_EVENT_SHA = tag's commit -> PROCEED (exit 0)
 # ═══════════════════════════════════════════════════════════════════════════════
 reset_state
+# The inventory is MANDATORY for a non-prerelease tag (#3149 review R3-02):
+# the gate refuses to guess the lineage when it is absent. This row asserts the
+# proceed path, so it supplies the line it validates — 2.1 declares no branch,
+# so the derived lineage stays `main`, the value this row has always pinned.
+write_support_inventory 2.1
 out_rc="$(run_gate_capture preflight \
   PROV_EVENT_NAME=push \
   PROV_EVENT_SHA="$COMMIT_C" \
@@ -438,11 +457,15 @@ else
   check "I.1 GITHUB_OUTPUT written" "yes" "no"
 fi
 rm -f "$GITHUB_OUT"
+rm -f "$FIXTURE/.github/support.json"
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # I.2: same as I.1 but tag points at commit NOT reachable from lineage ref -> BLOCKED L1.3
 # ═══════════════════════════════════════════════════════════════════════════════
 reset_state
+# Same mandatory inventory as I.1, for the version this row validates (2.3):
+# the row is about LINEAGE, so it has to reach the lineage block.
+write_support_inventory 2.3
 # Create a trusted tag at SIDE_SHA (not ancestor of origin/main)
 # For L1.3 to be the blocker, the version MUST match Cargo.toml. Temporarily bump
 # Cargo.toml to 2.3.0 so the channel+version gates pass and we reach lineage.
@@ -462,6 +485,7 @@ check "I.2 tag not ancestor -> L1.3 Lineage clause" "L1.3 Lineage" "$clause"
 sed -i 's/^version = "2.3.0"$/version = "2.1.0"/' "$FIXTURE/Cargo.toml"
 git -C "$FIXTURE" tag -d v2.3.0 >/dev/null 2>&1 || true
 git -C "$FIXTURE" tag -d v2.3.0 >/dev/null 2>&1 || true
+rm -f "$FIXTURE/.github/support.json"
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # I.3: tag is fine but PROV_EVENT_SHA differs from tag resolution -> BLOCKED L1.1 Identity
@@ -529,6 +553,9 @@ if grep -q "lightweight" <<<"$out"; then check "I.6 lightweight tag -> mentions 
 #      with original PROV_VALIDATED_COMMIT -> BLOCKED L1.4 TOCTOU
 # ═══════════════════════════════════════════════════════════════════════════════
 reset_state
+# The preflight half of this row must SUCCEED, so it needs the mandatory
+# inventory too (2.1, no branch declared -> lineage stays `main`).
+write_support_inventory 2.1
 # First run preflight to get validated_commit
 out_rc="$(run_gate_capture preflight \
   PROV_EVENT_NAME=push \
@@ -558,6 +585,7 @@ check "I.7 TOCTOU drift -> exit 1" "1" "$rc"
 clause="$(extract_clause "$out")"
 check "I.7 TOCTOU drift -> L1.4 TOCTOU clause" "L1.4 TOCTOU" "$clause"
 if grep -q "drifted" <<<"$out"; then check "I.7 TOCTOU -> mentions drifted" "yes" "yes"; else check "I.7 TOCTOU -> mentions drifted" "yes" "no"; fi
+rm -f "$FIXTURE/.github/support.json"
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # I.8: trusted tag, correct SHA, but Cargo.toml version differs -> BLOCKED L1.2 Version
@@ -628,6 +656,26 @@ else
   check "I.10 GITHUB_OUTPUT written" "yes" "no"
 fi
 rm -f "$GITHUB_OUT"
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# I.10d: an RC tag stays on main even when its line declares a support branch
+#        (#3149, H-01). The RC channel never ships from a maintenance branch, so
+#        a derivation that honoured the inventory here would fail every RC
+#        preflight the moment a line is cut.
+# ═══════════════════════════════════════════════════════════════════════════════
+mkdir -p "$FIXTURE/.github"
+printf '%s\n' '{"schema_version":1,"lines":[{"minor":"2.2","state":"MAINTENANCE","branch":"support/2.2","latest":"2.2.0"}]}' >"$FIXTURE/.github/support.json"
+reset_state
+out_rc="$(run_gate_capture preflight \
+  PROV_EVENT_NAME=push \
+  PROV_EVENT_SHA="$(git -C "$FIXTURE" rev-parse 'refs/tags/v2.2.0-rc.1^{commit}')" \
+  PROV_LINE_REF= \
+  PROV_TAG=v2.2.0-rc.1)"
+out="$(head -n -1 <<<"$out_rc")"
+rc="$(tail -1 <<<"$out_rc")"
+check "I.10d RC stays on main -> exit 0" "0" "$rc"
+check "I.10d RC ignores the line's declared branch" "main" "$(sed -n 's/^expected_line=//p' "$GITHUB_OUT" | head -1)"
+rm -f "$FIXTURE/.github/support.json"
 # ═════════════════════════════════════════════════════════════════════════
 # I.10c (audit B5, mirror): the STABLE tag v2.2.0 must not certify the RC
 # manifest either — same asymmetry, opposite direction.
@@ -670,6 +718,10 @@ sed -i 's/version = "2.2.0"/version = "2.1.0"/' "$FIXTURE/Cargo.toml"
 #       -> BLOCKED L1.4 TOCTOU
 # ═══════════════════════════════════════════════════════════════════════════════
 reset_state
+# The preflight half of this row must SUCCEED before the publish half can drift:
+# without the now-mandatory inventory the preflight aborts at L1.3 and there is
+# no validated_commit to test TOCTOU against.
+write_support_inventory 2.1
 # Preflight first
 out_rc="$(run_gate_capture preflight \
   PROV_EVENT_NAME=push \
@@ -693,6 +745,7 @@ rc="$(tail -1 <<<"$out_rc")"
 check "I.11 publish drift -> exit 1" "1" "$rc"
 clause="$(extract_clause "$out")"
 check "I.11 publish drift -> L1.4 TOCTOU clause" "L1.4 TOCTOU" "$clause"
+rm -f "$FIXTURE/.github/support.json"
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # I.12: ruleset subcommand - three distinguishable outcomes
@@ -820,6 +873,7 @@ if grep -q "L1.5 Ruleset" <<<"$out"; then check "I.12h L1.5 Ruleset clause" "yes
 #       -> assert I.1 passes with PROV_EXPECTED_SHA unset
 # ═══════════════════════════════════════════════════════════════════════════════
 reset_state
+write_support_inventory 2.1
 # Run without PROV_EXPECTED_SHA (explicitly unset)
 out_rc="$(run_gate_capture preflight \
   PROV_EVENT_NAME=push \
@@ -830,12 +884,14 @@ rc="$(tail -1 <<<"$out_rc")"
 check "I.13 push without PROV_EXPECTED_SHA -> exit 0" "0" "$rc"
 clause="$(extract_clause "$out")"
 check "I.13 push without EXPECTED_SHA -> no error" "" "$clause"
+rm -f "$FIXTURE/.github/support.json"
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # I.14: --ref-pinned dispatch (PROV_REF=refs/tags/<tag>, PROV_REF_TYPE=tag,
 #       PROV_EVENT_SHA = tag commit) -> PROCEEDS (cut-patch-tag.yml shape)
 # ═══════════════════════════════════════════════════════════════════════════════
 reset_state
+write_support_inventory 2.1
 out_rc="$(run_gate_capture preflight \
   PROV_EVENT_NAME=workflow_dispatch \
   PROV_REF="refs/tags/v2.1.0" \
@@ -847,12 +903,14 @@ rc="$(tail -1 <<<"$out_rc")"
 check "I.14 pinned tag dispatch -> exit 0" "0" "$rc"
 clause="$(extract_clause "$out")"
 check "I.14 pinned dispatch -> no error" "" "$clause"
+rm -f "$FIXTURE/.github/support.json"
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # I.15: default-branch dispatch with correct PROV_EXPECTED_SHA -> PROCEEDS
 #       (dispatch-release shape, must never trust github.sha)
 # ═══════════════════════════════════════════════════════════════════════════════
 reset_state
+write_support_inventory 2.1
 out_rc="$(run_gate_capture preflight \
   PROV_EVENT_NAME=workflow_dispatch \
   PROV_REF=refs/heads/main \
@@ -863,6 +921,7 @@ rc="$(tail -1 <<<"$out_rc")"
 check "I.15 dispatch default branch with EXPECTED_SHA -> exit 0" "0" "$rc"
 clause="$(extract_clause "$out")"
 check "I.15 dispatch with EXPECTED_SHA -> no error" "" "$clause"
+rm -f "$FIXTURE/.github/support.json"
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # I.16: fail-closed on unreadable server - ref endpoint returns garbage JSON
@@ -886,6 +945,119 @@ if ! grep -q "not trusted" <<<"$out"; then check "I.16 does NOT claim untrusted"
 if ! grep -q "drifted" <<<"$out"; then check "I.16 does NOT claim drifted" "yes" "yes"; else check "I.16 does NOT claim drifted" "yes" "no"; fi
 # Must say unparseable or failed to resolve
 if grep -qE "unparseable|failed to resolve" <<<"$out"; then check "I.16 mentions unparseable/failed" "yes" "yes"; else check "I.16 mentions unparseable/failed" "yes" "no"; fi
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# I.17: L1.3 lineage is DERIVED from .github/support.json (#3149, H-01).
+#       A line that declares a `branch` is validated against THAT branch, and a
+#       line that declares none keeps `main` — which is every line today,
+#       including EOL ones, so `release-reconcile` keeps rebuilding old tags.
+#       Without this row the derivation is prose: the pre-fix code hardcoded
+#       `main` and every other row here still passed, because they all inject
+#       PROV_LINE_REF (the test override) rather than exercising the default.
+# ═══════════════════════════════════════════════════════════════════════════════
+mkdir -p "$FIXTURE/.github"
+git -C "$FIXTURE" update-ref refs/remotes/origin/support/2.1 "$COMMIT_C"
+
+reset_state
+printf '%s\n' '{"schema_version":1,"lines":[{"minor":"2.1","state":"MAINTENANCE","branch":"support/2.1","latest":"2.1.0"}]}' >"$FIXTURE/.github/support.json"
+out_rc="$(run_gate_capture preflight \
+  PROV_EVENT_NAME=push \
+  PROV_EVENT_SHA="$COMMIT_C" \
+  PROV_LINE_REF= \
+  PROV_TAG=v2.1.0)"
+out="$(head -n -1 <<<"$out_rc")"
+rc="$(tail -1 <<<"$out_rc")"
+check "I.17 declared support branch -> exit 0" "0" "$rc"
+check "I.17 expected_line follows the inventory" "support/2.1" "$(sed -n 's/^expected_line=//p' "$GITHUB_OUT" | head -1)"
+
+# Control: the same tag, the same commit, but the line declares no branch.
+# This is the pre-existing behaviour and it must NOT change.
+reset_state
+printf '%s\n' '{"schema_version":1,"lines":[{"minor":"2.1","state":"EOL","branch":null,"latest":"2.1.0"}]}' >"$FIXTURE/.github/support.json"
+out_rc="$(run_gate_capture preflight \
+  PROV_EVENT_NAME=push \
+  PROV_EVENT_SHA="$COMMIT_C" \
+  PROV_LINE_REF= \
+  PROV_TAG=v2.1.0)"
+out="$(head -n -1 <<<"$out_rc")"
+rc="$(tail -1 <<<"$out_rc")"
+check "I.17 no branch declared -> exit 0" "0" "$rc"
+check "I.17 no branch declared -> expected_line=main" "main" "$(sed -n 's/^expected_line=//p' "$GITHUB_OUT" | head -1)"
+
+# And a line that declares a branch the tag is NOT on must fail closed, naming
+# the derived ref — that is the error a maintainer sees after pushing a tag.
+reset_state
+git -C "$FIXTURE" update-ref refs/remotes/origin/support/9.9 "$COMMIT_A"
+printf '%s\n' '{"schema_version":1,"lines":[{"minor":"2.1","state":"MAINTENANCE","branch":"support/9.9","latest":"2.1.0"}]}' >"$FIXTURE/.github/support.json"
+out_rc="$(run_gate_capture preflight \
+  PROV_EVENT_NAME=push \
+  PROV_EVENT_SHA="$COMMIT_C" \
+  PROV_LINE_REF= \
+  PROV_TAG=v2.1.0)"
+out="$(head -n -1 <<<"$out_rc")"
+rc="$(tail -1 <<<"$out_rc")"
+check "I.17 wrong declared branch -> exit 1" "1" "$rc"
+if grep -q 'origin/support/9.9' <<<"$out"; then check "I.17 error names the derived lineage ref" "yes" "yes"; else check "I.17 error names the derived lineage ref" "yes" "no"; fi
+check "I.17 is L1.3 Lineage, not identity" "L1.3 Lineage" "$(extract_clause "$out")"
+# A minor absent from the inventory (a brand-new line, not rotated in yet) keeps
+# main: refusing it would block the very tag that creates the line.
+reset_state
+printf '%s\n' '{"schema_version":1,"lines":[{"minor":"1.0","state":"EOL","branch":null,"latest":"1.0.0"}]}' >"$FIXTURE/.github/support.json"
+out_rc="$(run_gate_capture preflight \
+  PROV_EVENT_NAME=push \
+  PROV_EVENT_SHA="$COMMIT_C" \
+  PROV_LINE_REF= \
+  PROV_TAG=v2.1.0)"
+out="$(head -n -1 <<<"$out_rc")"
+rc="$(tail -1 <<<"$out_rc")"
+check "I.17 minor absent from the inventory -> exit 0" "0" "$rc"
+check "I.17 minor absent -> expected_line=main" "main" "$(sed -n 's/^expected_line=//p' "$GITHUB_OUT" | head -1)"
+
+# A malformed inventory must fail CLOSED (#3149 review R3-02): silently falling
+# back to main while the message claims "derived from support.json" is the worst
+# of both worlds — no protection and a misleading trail.
+reset_state
+printf '%s\n' '{"schema_version":1,"lines":"not-an-array"}' >"$FIXTURE/.github/support.json"
+out_rc="$(run_gate_capture preflight \
+  PROV_EVENT_NAME=push \
+  PROV_EVENT_SHA="$COMMIT_C" \
+  PROV_LINE_REF= \
+  PROV_TAG=v2.1.0)"
+out="$(head -n -1 <<<"$out_rc")"
+rc="$(tail -1 <<<"$out_rc")"
+check "I.17 malformed inventory -> exit 1" "1" "$rc"
+check "I.17 malformed inventory -> L1.3 Lineage clause" "L1.3 Lineage" "$(extract_clause "$out")"
+if grep -q 'refusing to assume main' <<<"$out"; then check "I.17 malformed inventory -> says it will not assume main" "yes" "yes"; else check "I.17 malformed inventory -> says it will not assume main" "yes" "no"; fi
+rm -f "$FIXTURE/.github/support.json"
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# I.18: a MISSING (or unreadable) inventory fails CLOSED (#3149 review R3-02).
+#       The gate used to validate the inventory only when the file existed, so
+#       an absent `.github/support.json` fell back to `main` in silence — the
+#       exact silent fallback the malformed-inventory case above was written to
+#       remove, one branch over. The failure must happen BEFORE the ancestry
+#       check: no lineage verdict and no `expected_line` output at all, because
+#       a downstream job that consumed one would be acting on a guess.
+# ═══════════════════════════════════════════════════════════════════════════════
+reset_state
+rm -f "$FIXTURE/.github/support.json"
+out_rc="$(run_gate_capture preflight \
+  PROV_EVENT_NAME=push \
+  PROV_EVENT_SHA="$COMMIT_C" \
+  PROV_LINE_REF= \
+  PROV_TAG=v2.1.0)"
+out="$(head -n -1 <<<"$out_rc")"
+rc="$(tail -1 <<<"$out_rc")"
+check "I.18 missing inventory -> exit 1" "1" "$rc"
+check "I.18 missing inventory -> L1.3 Lineage clause" "L1.3 Lineage" "$(extract_clause "$out")"
+if grep -q '\.github/support\.json' <<<"$out" && grep -qiE 'missing|unreadable' <<<"$out"; then
+  check "I.18 missing inventory -> names the missing inventory" "yes" "yes"
+else
+  check "I.18 missing inventory -> names the missing inventory" "yes" "no"
+fi
+if grep -q 'not an ancestor' <<<"$out"; then check "I.18 missing inventory -> no lineage verdict printed" "yes" "no"; else check "I.18 missing inventory -> no lineage verdict printed" "yes" "yes"; fi
+if [[ -s "$GITHUB_OUT" ]]; then check "I.18 missing inventory -> no GITHUB_OUTPUT written" "yes" "no"; else check "I.18 missing inventory -> no GITHUB_OUTPUT written" "yes" "yes"; fi
+if grep -q 'preflight passed' <<<"$out"; then check "I.18 missing inventory -> no proceed banner" "yes" "no"; else check "I.18 missing inventory -> no proceed banner" "yes" "yes"; fi
 
 echo "test_release_provenance: PASS=$PASS FAIL=$FAIL"
 if (( FAIL > 0 )); then

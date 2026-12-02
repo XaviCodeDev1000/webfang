@@ -2,7 +2,7 @@
 source: crates/webfang_core/tests/common/cli_harness.rs
 expression: redacted
 ---
-  <TIMESTAMP>  WARN webfang: The default relevance threshold (0.3) is calibrated for Granite (local ONNX). Without a local model, a remote endpoint retains a different meaning for the same number: choose `--threshold` (or `WEBFANG_THRESHOLD`) based on your model. Reference: ADR-0004, section «Orphaned default threshold»., notice: "orphan_relevance_threshold", threshold_used: 0.3, calibrated_for: "granite", replacement: "--threshold|WEBFANG_THRESHOLD"
+  <TIMESTAMP>  WARN webfang: The default relevance threshold (0.3) is calibrated for Granite (local ONNX). Without a local model, a remote endpoint retains a different meaning for the same number: choose `--threshold` (or `WEBFANG_THRESHOLD`) based on your model., notice: "orphan_relevance_threshold", threshold_used: 0.3, calibrated_for: "granite", replacement: "--threshold|WEBFANG_THRESHOLD"
     at <FILE>.rs:<LINE>
 
   <TIMESTAMP>  WARN webfang: semantic cleaning sends page text to the configured embeddings endpoint: page text leaves this machine. The notice names the host only; pass --offline to refuse every embeddings provider, or drop --clean-ai to keep the raw extracted text., notice: "clean_ai_egress", endpoint_host: 127.0.0.1

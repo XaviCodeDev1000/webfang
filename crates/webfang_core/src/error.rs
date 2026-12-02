@@ -166,6 +166,23 @@ pub enum ScraperError {
     #[error("rate limited, retry after {0}s")]
     RateLimited(u64),
 
+    /// robots.txt could not be obtained for an origin (5xx / network /
+    /// body-read — RFC 9309 §2.3.1.4 "unreachable"; D4, #3137).
+    ///
+    /// Its OWN variant on purpose: a dead origin is neither a WAF block
+    /// (exit 71) nor a robots.txt permission rule (exit 77) — the taxonomy
+    /// does not lie. Classifies as [`ErrorClass::TransientBackoff`]: the
+    /// class default is exit 69 (EX_UNAVAILABLE) and the retry window
+    /// travels in the variant. The dedicated matrix row is owed (docs/ is
+    /// frozen for the remediation program); it inverts no existing row.
+    #[error("robots.txt unreachable for {origin}; retry in ~{retry_in_secs}s")]
+    RobotsUnreachable {
+        /// The origin whose robots.txt could not be obtained.
+        origin: String,
+        /// Seconds until the robots.txt probe is retried.
+        retry_in_secs: u64,
+    },
+
     /// Crawl limit exceeded.
     ///
     /// Groups all crawl-budget configuration limits — max-depth, max-pages,
@@ -205,8 +222,8 @@ pub enum ScraperError {
 /// Semantic cleaning errors
 ///
 /// These errors occur while the semantic cleaner produces embeddings and
-/// filters chunks. Since ADR-0004 step 6 the cleaner talks to a remote
-/// embedding endpoint, so there is no model to load, download or cache — the
+/// filters chunks. The cleaner talks to a remote endpoint over `EmbeddingPort`,
+/// so there is no model to load, download or cache — the
 /// variants that described those failures were removed in 4.0.0 rather than
 /// left behind as dead surface.
 ///
@@ -228,7 +245,7 @@ pub enum SemanticError {
     ///
     /// Raised by the chunker for input it cannot segment — today the only
     /// producer is an empty text. There is no tokenizer to fail: the cleaner
-    /// budgets in characters (ADR-0004).
+    /// budgets in characters (`--max-chars`).
     #[error("Error tokenizing text: {0}")]
     Tokenize(String),
 
@@ -245,7 +262,7 @@ pub enum SemanticError {
     ///
     /// This occurs when a single chunk of content is longer than the
     /// configured `--max-chars` budget. The unit is CHARACTERS, not tokens
-    /// (ADR-0004): the cleaner no longer tokenizes, and the same budget has
+    /// (`--max-chars`): the cleaner no longer tokenizes, and the same budget has
     /// to mean the same thing for every remote embedding adapter — the unit
     /// is characters, never tokens.
     ///
@@ -303,6 +320,16 @@ impl ScraperError {
         Self::WafBlocked {
             url: url.into(),
             provider: provider.into(),
+        }
+    }
+
+    /// Create a RobotsUnreachable error (D4, #3137): the origin's robots.txt
+    /// could not be obtained and the URL is deferred, not allowed.
+    #[must_use]
+    pub fn robots_unreachable(origin: impl Into<String>, retry_in_secs: u64) -> Self {
+        Self::RobotsUnreachable {
+            origin: origin.into(),
+            retry_in_secs,
         }
     }
 

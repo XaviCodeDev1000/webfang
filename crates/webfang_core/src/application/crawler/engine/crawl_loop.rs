@@ -65,13 +65,10 @@ impl Engine {
         let mut tracker = PauseTracker::default();
 
         loop {
-            // Check shutdown signal
-            if self.shutdown.load(std::sync::atomic::Ordering::Relaxed) {
-                info!("Shutdown signal received — saving checkpoint and exiting");
-                // Unblock workers parked on rate-limit/governor waits (#509)
-                // before saving state; cancel() is idempotent.
-                self.cancel_run();
-                self.save_checkpoint().await;
+            // Stop signal: the process/termination authority or the caller's
+            // own cancellation (T15, #3196). Both end the DISPATCH phase; the
+            // workers already in flight always drain.
+            if self.stop_requested().await {
                 break;
             }
 
@@ -148,6 +145,38 @@ impl Engine {
     /// an empty set means every enqueue already happened (#2313).
     fn is_drained(&self, tasks: &tokio::task::JoinSet<CrawlTaskOutcome>) -> bool {
         !self.scheduler.has_pending_work() && tasks.is_empty()
+    }
+
+    /// Should the loop stop DISPATCHING? Saves what the run has and says whether
+    /// to break — it never aborts a worker already in flight.
+    ///
+    /// Two authorities answer yes, in this order:
+    ///
+    /// 1. `shutdown`: the process-level termination event (Ctrl+C, console
+    ///    close, logoff) the signal handler already recorded. Unblocks workers
+    ///    parked on rate-limit/governor waits (#509) before saving state;
+    ///    `cancel()` is idempotent.
+    /// 2. `cancel_token`: the run's cancellation authority fired WITHOUT any
+    ///    local event — the case T15 (#3196) added, where an MCP client sends
+    ///    `notifications/cancelled` and the token is the only signal. Without
+    ///    this branch the loop kept dispatching the whole frontier and every
+    ///    worker paid a pacing check against a dead run.
+    async fn stop_requested(&mut self) -> bool {
+        if self.shutdown.load(std::sync::atomic::Ordering::Relaxed) {
+            info!("Shutdown signal received — saving checkpoint and exiting");
+            self.cancel_run();
+            self.save_checkpoint().await;
+            return true;
+        }
+        if self.cancel_token.is_cancelled() {
+            info!(
+                authority = "caller",
+                "Run cancellation observed — stopping dispatch; in-flight work drains"
+            );
+            self.save_checkpoint().await;
+            return true;
+        }
+        false
     }
 
     /// Advance the loop by one wait (#2313): park on an in-flight worker, sleep

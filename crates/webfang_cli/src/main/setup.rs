@@ -3,7 +3,7 @@
 
 use super::*;
 
-/// Render ADR-0004 step 5's orphan-threshold announcement (spec T5) as a
+/// Render the orphan-threshold announcement (spec T5, `PendingNotices`) as a
 /// `WARN` event, if this run owes it.
 ///
 /// MUST be called after `init_logging_dual`: argv resolution runs before the

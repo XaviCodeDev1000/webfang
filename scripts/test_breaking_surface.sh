@@ -39,10 +39,13 @@ STATE="$WORK/state"
 mkdir -p "$BIN" "$STATE"
 
 # ─── Fake gh ────────────────────────────────────────────────────────────────
-# Serves exactly the two reads the check performs: `gh pr view --json
-# title,headRefOid,baseRefName` and the REST commit list. The queue method
-# comes from the mirror fixture, not from gh (#2412). It applies --jq like the
-# real gh, so the script's projections are exercised verbatim.
+# Serves exactly the three reads the check performs: `gh pr view --json
+# title,headRefOid,baseRefName`, the REST commit list, and — since T20c #3125 (c)
+# — the LIVE merge-queue configuration via `gh api graphql`. The live answer is
+# opt-in: without $state/live-method the read returns null, exactly as an
+# integration token's FORBIDDEN does (#2412), so the mirror cases keep their
+# previous meaning. It applies --jq like the real gh, so the script's
+# projections are exercised verbatim.
 cat > "$BIN/gh" <<'FAKE'
 #!/usr/bin/env bash
 set -uo pipefail
@@ -90,6 +93,32 @@ case "${1:-}" in
           shift
         done
         emit "$(cat "$state/rest-commits.json")" "$jqexpr"
+        ;;
+      graphql)
+        jqexpr=""
+        while [[ $# -gt 0 ]]; do
+          case "$1" in --jq) shift; jqexpr="${1:-}" ;; esac
+          shift
+        done
+        # An integration token answers FORBIDDEN here (#2412); the harness can
+        # reproduce that, or answer with whatever the live queue applies.
+        if [[ -f "$state/live-unavailable" ]]; then
+          echo "gh: FORBIDDEN (Resource not accessible by integration)" >&2
+          exit 1
+        fi
+        # The real gh prints the FORBIDDEN GraphQL body on STDOUT before it
+        # exits (#2412). A reader that captures stdout without validating it
+        # mistakes that JSON for a merge method; this state reproduces it.
+        if [[ -f "$state/live-forbidden-json" ]]; then
+          cat "$state/live-forbidden-json"
+          exit 1
+        fi
+        if [[ -f "$state/live-method" ]]; then
+          emit "$(jq -n --arg m "$(cat "$state/live-method")" \
+            '{data:{repository:{mergeQueue:{configuration:{mergeMethod:$m}}}}}')" "$jqexpr"
+        else
+          emit '{"data":{"repository":{"mergeQueue":{"configuration":{"mergeMethod":null}}}}}' "$jqexpr"
+        fi
         ;;
       *) echo "fake gh: unhandled api path ${1:-}" >&2; exit 99 ;;
     esac
@@ -260,7 +289,6 @@ check "non-string title -> red" "1" "$RUN_RC"
 # `gh pr view --json commits` truncates the GraphQL connection at 100. The
 # check reads REST with --paginate instead, so a marker on commit 101 must
 # change the verdict — here it does, which is the regression pin.
-n1='[{"oid":"07e81f8f0000","messageHeadline":"fix(cli): el aviso describe la retirada","messageBody":""}]'
 many='['
 for i in $(seq 1 100); do
   many+="{\"oid\":\"$(printf 'c%08d' "$i")0000\",\"messageHeadline\":\"chore: fill $i\",\"messageBody\":\"\"},"
@@ -354,6 +382,51 @@ touch "$STATE/pr-meta-fail"
 run_check
 check "unreadable PR metadata -> red (fail closed)" "1" "$RUN_RC"
 rm -f "$STATE/pr-meta-fail"
+
+# ─── 5b. The method is decided on the LIVE queue; the mirror is the fallback ─
+# A mirror is a copy, and a copy rots: deciding on it means judging the surface
+# the queue may no longer keep (T20c #3125, (c)). $STATE/live-method makes the
+# fake gh answer the live configuration; without it the read is unavailable and
+# every case above keeps its previous meaning.
+write_mirror MERGE
+write_pr_meta 'fix(cli)!: marcador solo en el titulo' '1111000000000000000000000000000000000000'
+write_rest "[$(rest_commit '07e81f8f0000' 'fix(cli): el aviso describe la retirada'),$(rest_commit '11aa22bb3300' 'chore(release): preparar la version')]"
+printf 'SQUASH' > "$STATE/live-method"
+run_check
+check "live SQUASH beats a MERGE mirror: title marker with N=2 -> green" "0" "$RUN_RC"
+check_contains "the divergence between mirror and live queue is reported" "live queue applies" "$RUN_OUT"
+
+write_mirror SQUASH
+printf 'MERGE' > "$STATE/live-method"
+write_pr_meta 'chore(release): declarar la ruptura' '1111000000000000000000000000000000000000'
+write_rest "[$(rest_commit '437357e70000' 'chore(release)!: declarar la ruptura'),$(rest_commit '11aa22bb3300' 'chore(release): preparar la version')]"
+run_check
+check "live MERGE beats a SQUASH mirror: N=2 with a subject marker -> green" "0" "$RUN_RC"
+
+rm -f "$STATE/live-method"
+touch "$STATE/live-unavailable"
+write_mirror SQUASH
+write_pr_meta 'fix(cli)!: marcador solo en el titulo' '1111000000000000000000000000000000000000'
+write_rest "[$(rest_commit '07e81f8f0000' 'fix(cli): el aviso describe la retirada'),$(rest_commit '11aa22bb3300' 'chore(release): preparar la version')]"
+run_check
+check "live read FORBIDDEN -> falls back to the mirror (green again)" "0" "$RUN_RC"
+check_contains "the fallback is announced, not silent" "falling back to the tracked mirror" "$RUN_OUT"
+write_mirror MERGE
+run_check
+check "live read FORBIDDEN + a mirror that lies -> red (the mirror still decides)" "1" "$RUN_RC"
+rm -f "$STATE/live-unavailable"
+
+# A FORBIDDEN GraphQL body is printed on stdout by the real gh (#2412), then
+# gh exits non-zero. That body is not a merge method: the reader must discard
+# it and fall back to the mirror, not fail closed on a JSON string.
+write_mirror SQUASH
+write_pr_meta 'fix(cli)!: marcador solo en el titulo' '1111000000000000000000000000000000000000'
+write_rest "[$(rest_commit '07e81f8f0000' 'fix(cli): el aviso describe la retirada'),$(rest_commit '11aa22bb3300' 'chore(release): preparar la version')]"
+printf '%s\n' '{"data":{"repository":{"mergeQueue":{"configuration":null}}},"errors":[{"type":"FORBIDDEN","path":["repository","mergeQueue","configuration"],"message":"Resource not accessible by integration"}]}' > "$STATE/live-forbidden-json"
+run_check
+check "FORBIDDEN GraphQL body on stdout -> falls back to the mirror" "0" "$RUN_RC"
+check_contains "a non-method live answer is announced as a fallback" "falling back to the tracked mirror" "$RUN_OUT"
+rm -f "$STATE/live-forbidden-json"
 
 # ─── 6. The matrix is the SHARED library ────────────────────────────────────
 # Structural equivalence pin: both consumers source the same lib, and the
