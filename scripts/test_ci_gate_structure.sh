@@ -470,6 +470,57 @@ else
   bad "the gate's narrow branch does not exempt coverage on a push, so a docs-only push reds CI Gate on a REQUIRED check"
 fi
 
+# --- 11. The extractor's producer covers every step that needs it ------------
+# `Restore/Build/Save intra-crate-lint` produce
+# `tools/intra-crate-lint/target/debug/intra-crate-lint`. Three steps drive the
+# gate that resolves that binary and fail CLOSED with `prerequisite-missing`
+# when it is absent, and `Guard coverage meta-guard (full mutation run)` starts
+# every wired harness on a push, so it needs the binary too.
+#
+# The scoping (#3207) put the producer and its three consumers behind
+# `docs_only != 'true'` and left the mutation run behind the event condition
+# alone. On a push the plan can resolve `docs_only=true`, so the producer
+# skipped while the mutation run still ran: main went red on 07a917c0 with
+# `prerequisite-missing: intra-crate lint extractor`.
+#
+# What this asserts is the exact contract the job needs, not a general
+# set-inclusion proof: the producer's `if:` keeps the docs-only gate AND carries
+# the mutation run's event window as a disjunct, so the window in which the
+# consumer runs is inside the window in which the producer builds.
+step_if() {
+  awk -v s="      - name: $1" '
+    $0 == s { inside = 1; next }
+    inside && /^      - name: / { exit }
+    inside && /^[[:space:]]*if:/ { sub(/^[[:space:]]*if:[[:space:]]*/, ""); print; exit }
+  ' "$CI_YML"
+}
+MUTATION_WINDOW="github.event_name != 'pull_request' && github.event_name != 'merge_group'"
+PRODUCER_IF="$(step_if 'Build the intra-crate lint tool')"
+MUTATION_IF="$(step_if 'Guard coverage meta-guard (full mutation run)')"
+if grep -qF "docs_only != 'true'" <<<"$PRODUCER_IF" \
+  && grep -qF "|| ($MUTATION_WINDOW)" <<<"$PRODUCER_IF"; then
+  ok "the extractor's producer runs whenever the mutation run executes"
+else
+  bad "the extractor's producer (if: $PRODUCER_IF) does not cover the mutation run's window ($MUTATION_WINDOW): a docs-only push skips the build and the mutation run fails with prerequisite-missing"
+fi
+if [[ "$MUTATION_IF" == "$MUTATION_WINDOW" ]]; then
+  ok "the mutation run keeps its push-only window (not scoped onto docs_only)"
+else
+  bad "the mutation run's if: drifted ($MUTATION_IF): scoping it onto docs_only would stop proving the meta-guard on every docs-only push to main"
+fi
+EXTRACTOR_CONSUMERS_UNSCOPED=""
+for s in 'Intra-crate direction gate (strict)' \
+         'Intra-crate direction gate semantics harness' \
+         'Intra-crate allowlist semantics harness'; do
+  ci="$(step_if "$s")"
+  grep -qF "docs_only != 'true'" <<<"$ci" || EXTRACTOR_CONSUMERS_UNSCOPED="$EXTRACTOR_CONSUMERS_UNSCOPED $s"
+done
+if [[ -z "$EXTRACTOR_CONSUMERS_UNSCOPED" ]]; then
+  ok "every extractor consumer carries the docs-only condition of the build"
+else
+  bad "extractor consumer(s) that do not carry the docs-only condition (they run on a docs-only diff where the producer is allowed to skip):$EXTRACTOR_CONSUMERS_UNSCOPED"
+fi
+
 echo
 if [[ "$fail" -ne 0 ]]; then
   echo "ci_gate_structure: $PASSED passed, at least one assertion FAILED."
