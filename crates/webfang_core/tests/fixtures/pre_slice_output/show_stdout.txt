@@ -23,7 +23,7 @@ max_chars: 98304
 threshold: 0.3
   origin: spec default
 
-=== show: historical model-profile metadata (ADR-0004 step 4) ===
+=== show: historical model-profile metadata (retired with the local runtime) ===
 
 These profiles are not the identity of the run: no endpoint is dialed from them.
 The default profile's character budget now governs the cleaner and the completion guard.
@@ -48,5 +48,5 @@ Note: the character budget above is the one the cleaner enforces when no
 
 Notes:
   - The historical metadata section is all that remains of the model
-    profiles: no run consumes them (ADR-0004 step 6 retired the local runtime).
+    profiles: no run consumes them (the local ONNX runtime was removed).
   - No value comes from models.dev: the numbers come from the repo (profile.citation).
