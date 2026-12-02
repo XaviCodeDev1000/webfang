@@ -30,7 +30,7 @@ pub(super) fn build_adaptive_engine(
     }
 }
 
-/// Build the Tier 2 semantic inspector with an explicit embedding port (ADR-0004).
+/// Build the Tier 2 semantic inspector with an explicit `Tier2EmbeddingPort`.
 ///
 /// The slot holds the provider resolved for the Tier 2 semantic repair — the
 /// remote adapter built when `--tier2-embedding-provider` IS set. Without that
@@ -59,11 +59,11 @@ pub(super) fn semantic_inspector(
     })
 }
 
-/// Build the AI semantic cleaner and the vault-search ports (ADR-0004 step 6).
+/// Build the AI semantic cleaner and the vault-search ports over one `EmbeddingPort`.
 ///
 /// `--clean-ai` carries no local ONNX model: the cleaner is built over
-/// whatever `EmbeddingPort` the run resolved — remote only, since ADR-0004
-/// removed the local stack. The port is the SAME one the vault slot gets
+/// whatever `EmbeddingPort` the run resolved — remote only, because the
+/// local ONNX stack is gone. The port is the SAME one the vault slot gets
 /// (ONE resolution, ONE probe dial per run), resolved with the pattern that
 /// already fills that slot: `--embedding-provider` (flag) >
 /// `WEBFANG_EMBEDDING_PROVIDER` (env) > the configured default embedding
@@ -135,7 +135,7 @@ pub(super) fn load_providers() -> webfang_core::domain::providers::ProvidersConf
     }
 }
 
-/// Resolve the embedding port for the whole run (ADR-0004 step 6).
+/// Resolve the embedding port for the whole run.
 ///
 /// An explicit `--embedding-provider` always resolves (fail fast even
 /// without `--clean-ai`, so vault search works with no local model); with
@@ -169,13 +169,13 @@ pub(super) async fn resolve_remote_embedding(
     })
 }
 
-/// Resolve the remote embedding adapter for the Tier 2 semantic inspector (ADR-0004).
+/// Resolve the remote embedding adapter for the Tier 2 semantic inspector.
 ///
 /// Separate from `resolve_remote_embedding` on purpose: vault search and
 /// Tier 2 repair are distinct privacy domains (issue #1977). An explicit
 /// `--tier2-embedding-provider` always resolves (fail fast even without
 /// `--clean-ai`). Without it, Tier 2 has NO provider at all: the local ONNX
-/// pool that used to serve this slot is gone (ADR-0004 step 6), and the
+/// pool that used to serve this slot is gone (no local adapter), and the
 /// vault slot's default embedding provider is never adopted, so a remote
 /// provider configured for vault search cannot open a Tier 2 egress (#1981).
 /// `None` with no config load and no probe — plain runs never dial an

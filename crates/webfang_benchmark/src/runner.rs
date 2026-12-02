@@ -112,7 +112,7 @@ fn run_strategy(
     let options = EngineOptions {
         js_strategy: strategy,
         ignore_robots: true,
-        // ADR-0012 sub-slice 3.B-1b: the engine no longer builds its own
+        // `downloader_factory` is REQUIRED: the engine no longer builds its own
         // fetch downloader. Without the factory the Hybrid/Full runs would
         // silently degrade to the static fetch path and measure the wrong
         // stack. Single graph (#1149): the production factory comes from

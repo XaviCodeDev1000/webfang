@@ -585,8 +585,8 @@ impl Container {
                 session_pool as Arc<dyn crate::domain::session_port::SessionPort>,
             ),
         );
-        // Default jar scope is `shared`: the facade forwards "no request-level
-        // jar", so the client's own jar applies exactly as before.
+        // Default jar scope is `session` (T2b): an unbound facade still forwards
+        // "no request-level jar", so the client's own jar applies exactly as before.
         let http_client = Arc::new(cookies::facade(
             http_client_concrete,
             JarScope::default(),

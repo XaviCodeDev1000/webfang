@@ -1,7 +1,8 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
-//! ADR-0021: a 407 from the proxy hop is terminal (zero retries) and reports
-//! whether a proxy credential was configured, without ever printing it.
+//! `RemoteEmbeddingAdapter` retry classification: a 407 from the proxy hop is
+//! terminal (zero retries) and reports whether a proxy credential was
+//! configured, without ever printing it.
 //!
 //! These live in an integration test so the grandfathered
 //! `remote_embedding.rs` keeps its net-zero line budget (#file-size ratchet).

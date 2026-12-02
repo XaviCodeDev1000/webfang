@@ -121,11 +121,13 @@ jobs:
     # Dependabot opens the action-bump PR itself (#3149, S3) and can satisfy
     # none of the gates below: it links no issue, cannot carry a protected
     # `status:approved`, and its branch name is `dependabot/github_actions/...`.
-    # Running the gate would make every weekly bump permanently red, so this
-    # job — and only this job — steps aside for that one actor. A merge_group
-    # event carries no `pull_request` payload, so the comparison is false there
-    # and the queue still validates every entry.
-    if: ${{ !cancelled() && github.event.pull_request.user.login != 'dependabot[bot]' }}
+    # The exemption is applied PER STEP, from the author resolved in
+    # `Resolve PR number` — never from the event payload. A `merge_group` event
+    # carries no `pull_request`, so an `if:` written against
+    # `github.event.pull_request.user.login` is silently TRUE there and the
+    # queue validated the one actor it meant to exempt, ejecting every
+    # Dependabot entry (#3199).
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -191,15 +193,36 @@ jobs:
             echo "::error::No se pudo resolver el PR (evento: $EVENT_NAME, ref: ${MERGE_GROUP_REF:-})."
             exit 1
           fi
-          state="$(gh pr view "$PR" --repo "$REPO" --json state --jq '.state')"
+          # state AND author in ONE REST call, and the author compared against
+          # both spellings of the bot login.
+          #
+          # Why REST and not `gh pr view --json author`: the two surfaces disagree
+          # for GitHub Apps. Measured on a real Dependabot PR (#3204):
+          #   gh pr view --json author --jq .author.login  ->  app/dependabot
+          #   gh api repos/…/pulls/N    --jq .user.login  ->  dependabot[bot]
+          # #3199 compared the first with the second, so `bot` was never true and
+          # every Dependabot PR kept running these gates. REST is the identity the
+          # rest of this repository already speaks (check_no_ai_attribution.sh,
+          # check-topology.sh).
+          meta="$(gh api "repos/${REPO}/pulls/${PR}")"
+          state="$(printf '%s' "$meta" | jq -r '.state' | tr '[:lower:]' '[:upper:]')"
           if [ "$state" != "OPEN" ]; then
             echo "::error::PR #$PR is not open (state=$state)."
             exit 1
           fi
+          author="$(printf '%s' "$meta" | jq -r '.user.login // ""')"
+          # Fail closed: an unreadable author buys no exemption; the gates run.
+          # Both spellings are listed so a future API divergence cannot silently
+          # turn the exemption off again. `case` with quoted patterns is exact.
+          case "$author" in
+            "dependabot[bot]"|"app/dependabot") echo "bot=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "bot=false" >> "$GITHUB_OUTPUT" ;;
+          esac
           echo "pr=$PR" >> "$GITHUB_OUTPUT"
-          echo "Resolved PR #$PR (event: $EVENT_NAME)"
+          echo "Resolved PR #$PR (event: $EVENT_NAME, author=$author)"
 
       - name: Require linked issue
+        if: steps.prnum.outputs.bot != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ steps.prnum.outputs.pr }}
@@ -220,6 +243,7 @@ jobs:
           echo "OK: issue vinculada."
 
       - name: Require status:approved on linked issues
+        if: steps.prnum.outputs.bot != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ steps.prnum.outputs.pr }}
@@ -252,6 +276,7 @@ jobs:
           echo "OK: all linked issues have status:approved."
 
       - name: Require exactly one type:* label
+        if: steps.prnum.outputs.bot != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ steps.prnum.outputs.pr }}
@@ -267,6 +292,7 @@ jobs:
           echo "OK: label type:* presente."
 
       - name: Require conventional branch name
+        if: steps.prnum.outputs.bot != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ steps.prnum.outputs.pr }}

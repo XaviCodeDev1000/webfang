@@ -1,8 +1,8 @@
-//! Semantic cleaner implementation — Infrastructure layer (ADR-0004 step 6).
+//! Semantic cleaner implementation — Infrastructure layer.
 //!
 //! Implements the sealed [`SemanticCleaner`] domain trait on top of an erased
 //! [`EmbeddingPort`], replacing the ONNX-tied implementation that lived in
-//! `webfram_ai` (deleted in ADR-0004 step 6). The cleaner itself holds no
+//! `webfram_ai`, deleted with the local ONNX stack. The cleaner itself holds no
 //! inference concerns: it extracts text, chunks by paragraph, embeds through
 //! the port, and filters by relevance — the port decides whether the backend
 //! is a remote OpenAI-compatible endpoint or any future local stack.
@@ -32,7 +32,7 @@ mod text;
 use relevance::{distances_to_centroid, warn_aggressive_filter, z_score_filter};
 use text::{extract_text_content, split_into_chunks};
 
-/// Semantic cleaner over an erased [`EmbeddingPort`] (ADR-0004 step 6).
+/// Semantic cleaner over an erased [`EmbeddingPort`].
 ///
 /// Cloneable: the cloned cleaner shares the same port `Arc`.
 #[derive(Clone)]
@@ -105,7 +105,7 @@ impl SemanticCleanerImpl {
     ///
     /// Scores each chunk's distance to the mean-pooled centroid of all
     /// embeddings and drops statistical outliers (Z-score adaptive
-    /// thresholding, ported verbatim from the pre-ADR-0004 implementation,
+    /// thresholding, ported verbatim from the implementation it replaced,
     /// #648). Emits a `warn!` when more than half of the chunks are
     /// discarded — possible over-aggressive threshold or an off-topic page.
     fn filter_by_relevance(
@@ -518,7 +518,7 @@ mod tests {
         }
     }
 
-    // ADR-0004 S8: one `embed_batch` call batch over total contents (never
+    // One `embed_batch` call batches over total contents (never
     // one `embed` per chunk — `embed` stays untouched by the cleaner).
     #[tokio::test]
     async fn embed_uses_single_embed_batch() {
@@ -533,7 +533,7 @@ mod tests {
         assert_eq!(port.batch_calls(), 1);
     }
 
-    // ADR-0004 bisection: a batch failure (e.g. HTTP 413 from a large payload)
+    // Bisection: a batch failure (e.g. HTTP 413 from a large payload)
     // is recovered by splitting the batch until the offending content is isolated.
     #[tokio::test]
     async fn embed_bisects_batch_on_failure() {

@@ -123,7 +123,7 @@ async fn a_session_scoped_facade_without_a_session_id_uses_the_process_jar() {
         cookie_pairs(&server, 1),
         pairs(&["probe=1"]),
         "without a session id the client's own process jar applies, exactly as \
-         the default `shared` scope does"
+         the `shared` scope does"
     );
 }
 
