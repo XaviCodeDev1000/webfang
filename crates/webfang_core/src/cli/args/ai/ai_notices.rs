@@ -37,7 +37,7 @@ pub fn orphan_threshold_notice(threshold: f32) -> String {
             "The default relevance threshold ({threshold}) is calibrated for Granite ",
             "(local ONNX). Without a local model, a remote endpoint retains a different ",
             "meaning for the same number: choose `--threshold` (or `WEBFANG_THRESHOLD`) ",
-            "based on your model. Reference: ADR-0004, section «Orphaned default threshold»."
+            "based on your model."
         ),
         threshold = threshold
     )

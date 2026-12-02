@@ -1,7 +1,7 @@
 //! Embedding-backed Tier 2 semantic inspector — infrastructure layer.
 //!
 //! Implements [`SemanticInspectorPort`] over the erased [`EmbeddingPort`] seam
-//! (ADR-0004). The target text and every DOM fragment go out in ONE
+//! The target text and every DOM fragment go out in ONE
 //! `embed_batch` call; the returned vectors are ranked locally. Symmetric with
 //! [`DefaultDomInspector`](super::dom_inspector::DefaultDomInspector): Tier 1 is
 //! lexical and CPU-bound, Tier 2 asks the embedding port.

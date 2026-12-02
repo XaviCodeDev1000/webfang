@@ -151,8 +151,10 @@ serialize → append line → FLUSH (ack = durability barrier)
 **Cooperative cancellation (#653/#653-style ShutdownGuard)**: SIGINT/SIGTERM
 stop NEW work; the in-flight item completes its FULL D3 sequence atomically;
 the loop then drains and performs one final persist ("drain-before-final-
-persist"). Cancelled runs exit **0** (cancellation beats error-class
-routing), and every persisted status is honest — no invented states. A
+persist"). Cancelled runs report the operator signal that stopped them —
+SIGINT 130, SIGTERM 143, SIGHUP 0 (D3, #3162; landed in #3176) — and
+cancellation still beats error-class routing, so every persisted status is
+honest: no invented states. A
 following `--resume` re-drives everything not `COMMITTED`, exactly once.
 
 Since #2270 the **cleaning phase** of `--clean-ai` observes the same token: a

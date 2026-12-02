@@ -1,4 +1,4 @@
-//! Relevance scoring for the semantic cleaner (ADR-0004 step 6).
+//! Relevance scoring for the semantic cleaner.
 //!
 //! Mean-pooled centroid distances, Z-score adaptive filtering and the
 //! over-aggressive-filter warning. Extracted from `semantic_cleaner.rs`

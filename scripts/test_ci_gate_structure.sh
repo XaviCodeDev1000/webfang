@@ -403,6 +403,124 @@ else
   fi
 fi
 
+# --- 8. A narrow-scope skip is the job's OWN decision -------------------------
+# The gate's narrow branch requires every code producer to be EXACTLY `skipped`
+# on a docs-only diff. A producer that carries its own `if:` can only reach that
+# `skipped` if the condition reads the PLAN's `run_code_jobs`: an event-shaped
+# condition (or a condition that ignores the plan) runs the job regardless of
+# the diff, and a producer with no `if:` at all inherits the skip from another
+# `needs:` entry — the serialization #3206 removed (`coverage` sat behind
+# `needs: [test-full]` and consumed nothing, so its docs-only `skipped` was
+# inherited; once that `needs:` became `[change-scope]`, the inherited skip was
+# gone and every docs-only PR would have gone red on a REQUIRED check).
+#
+# `code-quality` is the accepted remaining inheritance shape: no `if:`, skipped
+# with its own `needs: [clippy]`. What this assertion forbids is the trap shape:
+# a narrow-scope producer that has an `if:` and never reads `run_code_jobs`.
+NARROW_SKIP_UNSCOPED=""
+for job in $(to_set "$SKIP_LIST"); do
+  block="$(awk -v j="  $job:" '
+    $0 == j { inside = 1; next }
+    inside && /^  [a-z][a-z0-9_-]*:/ { exit }
+    inside { print }
+  ' "$CI_YML" | sed 's/[[:space:]]*#.*$//')"
+  if grep -qE '^[[:space:]]*if:' <<<"$block" && ! grep -q 'run_code_jobs' <<<"$block"; then
+    NARROW_SKIP_UNSCOPED="$NARROW_SKIP_UNSCOPED $job"
+  fi
+done
+if [[ -z "$NARROW_SKIP_UNSCOPED" ]]; then
+  ok "every narrow-scope skipped producer with its own if: gates on run_code_jobs"
+else
+  bad "narrow-scope producer(s) with an if: that never reads the plan's run_code_jobs (they can never be 'skipped' on a docs-only diff, so the narrow branch reds):$NARROW_SKIP_UNSCOPED"
+fi
+
+# --- 9. `coverage` keeps running on a push -----------------------------------
+# On `main` a docs-only push skipped `coverage`: its `skipped` was INHERITED from
+# `needs: [test-full]`, which the plan skips. That leaves the next pull request
+# without a base report (codecov's missing-base-report). `coverage.if:` therefore
+# opens with an unconditional push arm, before the plan condition.
+COVERAGE_IF="$(awk -v j="  coverage:" '
+  $0 == j { inside = 1; next }
+  inside && /^  [a-z][a-z0-9_-]*:/ { exit }
+  inside && /^[[:space:]]*if:/ { print; exit }
+' "$CI_YML")"
+if grep -qF "github.event_name == 'push' ||" <<<"$COVERAGE_IF"; then
+  ok "coverage runs on a push without consulting the plan (base report for the next PR)"
+else
+  bad "coverage.if: has no unconditional push arm, so a docs-only push skips it and the next PR has no base report: ${COVERAGE_IF:-<no if: found>}"
+fi
+
+# --- 10. The gate's narrow branch expects that exemption ---------------------
+# `coverage` is a `gate.needs` producer and the gate's narrow branch requires
+# every other code producer to be exactly `skipped`. Without the push exemption
+# the gate would red a REQUIRED check on every docs-only push, which is the
+# combination this branch had to teach the gate about.
+GATE_BLOCK="$(awk '
+  $0 == "  gate:" { inside = 1; next }
+  inside && /^  [a-z][a-z0-9_-]*:/ { exit }
+  inside { print }
+' "$CI_YML")"
+# The needle is assembled from a $ literal so no `$` sits inside single quotes
+# (SC2016): the gate's text is data here, not something to expand.
+DOLLAR='$'
+GATE_EXEMPT="[ \"${DOLLAR}job\" = \"coverage\" ] && [ \"${DOLLAR}{EVENT_NAME:-}\" = \"push\" ]"
+if grep -qF "$GATE_EXEMPT" <<<"$GATE_BLOCK"; then
+  ok "the gate expects coverage to succeed on a push and to skip on every other event"
+else
+  bad "the gate's narrow branch does not exempt coverage on a push, so a docs-only push reds CI Gate on a REQUIRED check"
+fi
+
+# --- 11. The extractor's producer covers every step that needs it ------------
+# `Restore/Build/Save intra-crate-lint` produce
+# `tools/intra-crate-lint/target/debug/intra-crate-lint`. Three steps drive the
+# gate that resolves that binary and fail CLOSED with `prerequisite-missing`
+# when it is absent, and `Guard coverage meta-guard (full mutation run)` starts
+# every wired harness on a push, so it needs the binary too.
+#
+# The scoping (#3207) put the producer and its three consumers behind
+# `docs_only != 'true'` and left the mutation run behind the event condition
+# alone. On a push the plan can resolve `docs_only=true`, so the producer
+# skipped while the mutation run still ran: main went red on 07a917c0 with
+# `prerequisite-missing: intra-crate lint extractor`.
+#
+# What this asserts is the exact contract the job needs, not a general
+# set-inclusion proof: the producer's `if:` keeps the docs-only gate AND carries
+# the mutation run's event window as a disjunct, so the window in which the
+# consumer runs is inside the window in which the producer builds.
+step_if() {
+  awk -v s="      - name: $1" '
+    $0 == s { inside = 1; next }
+    inside && /^      - name: / { exit }
+    inside && /^[[:space:]]*if:/ { sub(/^[[:space:]]*if:[[:space:]]*/, ""); print; exit }
+  ' "$CI_YML"
+}
+MUTATION_WINDOW="github.event_name != 'pull_request' && github.event_name != 'merge_group'"
+PRODUCER_IF="$(step_if 'Build the intra-crate lint tool')"
+MUTATION_IF="$(step_if 'Guard coverage meta-guard (full mutation run)')"
+if grep -qF "docs_only != 'true'" <<<"$PRODUCER_IF" \
+  && grep -qF "|| ($MUTATION_WINDOW)" <<<"$PRODUCER_IF"; then
+  ok "the extractor's producer runs whenever the mutation run executes"
+else
+  bad "the extractor's producer (if: $PRODUCER_IF) does not cover the mutation run's window ($MUTATION_WINDOW): a docs-only push skips the build and the mutation run fails with prerequisite-missing"
+fi
+if [[ "$MUTATION_IF" == "$MUTATION_WINDOW" ]]; then
+  ok "the mutation run keeps its push-only window (not scoped onto docs_only)"
+else
+  bad "the mutation run's if: drifted ($MUTATION_IF): scoping it onto docs_only would stop proving the meta-guard on every docs-only push to main"
+fi
+EXTRACTOR_CONSUMERS_UNSCOPED=""
+for s in 'Intra-crate direction gate (strict)' \
+         'Intra-crate direction gate semantics harness' \
+         'Intra-crate allowlist semantics harness'; do
+  ci="$(step_if "$s")"
+  grep -qF "docs_only != 'true'" <<<"$ci" || EXTRACTOR_CONSUMERS_UNSCOPED="$EXTRACTOR_CONSUMERS_UNSCOPED $s"
+done
+if [[ -z "$EXTRACTOR_CONSUMERS_UNSCOPED" ]]; then
+  ok "every extractor consumer carries the docs-only condition of the build"
+else
+  bad "extractor consumer(s) that do not carry the docs-only condition (they run on a docs-only diff where the producer is allowed to skip):$EXTRACTOR_CONSUMERS_UNSCOPED"
+fi
+
 echo
 if [[ "$fail" -ne 0 ]]; then
   echo "ci_gate_structure: $PASSED passed, at least one assertion FAILED."
@@ -509,6 +627,23 @@ sed 's|^\( *run: bash scripts/test_file_size_preflight.sh\)$|#MUT \1|' "$CI_YML"
 export CI_GATE_STRUCTURE_YML="$SELF/ci.yml" CI_FAST_GATE_COVERAGE="$COVERAGE"
 expect_fail "note-named script only wired on a commented-out line"
 
+# Case 11: a narrow-scope producer whose own `if:` stops reading the plan —
+# the exact shape #3206 was written about. `coverage` keeps its event-shaped
+# condition and loses the scope half, so on a docs-only diff it RUNS while the
+# gate's narrow branch requires it to be skipped.
+# Anchor on COVERAGE's own `if:` (its first clause is `push ||`). The bare
+# ` && needs...run_code_jobs == 'true'` fragment does not occur in that line;
+# it only matches `test-crossplatform`, `cfg-windows-lint` and `mcp`, so using
+# it would mutate those jobs and leave `coverage` untouched.
+sed "/^    if: github.event_name == 'push' || (needs.change-scope.outputs.run_code_jobs == 'true'/ s/needs.change-scope.outputs.run_code_jobs == 'true'/true/" "$CI_YML" > "$SELF/ci.yml"
+if cmp -s "$SELF/ci.yml" "$CI_YML"; then
+  bad "self-test 'narrow-scope skip that never reads the plan': the mutation did not apply"
+  exit 1
+fi
+export CI_GATE_STRUCTURE_YML="$SELF/ci.yml" CI_PLAN="$PLAN" \
+  CI_FAST_GATE_COVERAGE="$COVERAGE" CI_FAST_GATE="$FAST_GATE"
+expect_fail "narrow-scope skip that never reads the plan"
+
 unset CI_GATE_STRUCTURE_YML CI_PLAN CI_FAST_GATE_COVERAGE CI_FAST_GATE
 
 # `bad()` sets `fail=1`. This tail used to print "All ... passed" and `exit 0`
@@ -520,5 +655,5 @@ if [ "$fail" -ne 0 ]; then
   exit 1
 fi
 
-echo "All ci_gate_structure checks passed ($PASSED assertions, 10 self-tests)."
+echo "All ci_gate_structure checks passed ($PASSED assertions, 11 self-tests)."
 exit 0

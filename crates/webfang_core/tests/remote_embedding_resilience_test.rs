@@ -6,7 +6,7 @@
 //!
 //! `remote_embedding.rs` already has a unit-test module covering the pure layer
 //! (body parsing, backoff policy) and several wire rows. What it **did not**
-//! cover — and what ADR-0004 requires — is the server-side half of the guard
+//! cover — and what the `EmbeddingPort` contract requires — is the server-side
 //! chain: retry classification when the endpoint answers 429 with
 //! `Retry-After`, sustained 5xx, a degenerate body, batch order and an
 //! unreadable name. These rows enter through the public port (`EmbeddingPort`
@@ -14,7 +14,7 @@
 //! regression in the signature or on the wire breaks them even while the
 //! internal module stays green.
 //!
-//! ## What these rows pin (ADR-0004 §Review condition, PR-8 wiremock suite)
+//! ## What these rows pin (retry classification, PR-8 wiremock suite)
 //!
 //! 1. 429 with `Retry-After` in seconds → recovers after honoring it.
 //! 2. 429 with `Retry-After` as an HTTP date → honored on the wire: an

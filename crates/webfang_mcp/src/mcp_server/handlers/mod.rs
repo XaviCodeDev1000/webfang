@@ -13,6 +13,9 @@ use crate::mcp_server::test_probe;
 pub mod ai;
 pub mod assets;
 pub mod axtree;
+/// Per-call cancellation for the tool dispatch (T15, #3196): the ambient
+/// `RequestContext.ct` plus the ONE structured event a cancellation emits.
+pub mod call_cancel;
 pub mod content;
 pub mod export;
 pub mod obsidian;

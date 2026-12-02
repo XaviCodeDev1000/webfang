@@ -28,8 +28,8 @@
 //! these tests assert the handshake is answered with no model resolution in
 //! front of it.
 //!
-//! The `--enable-ai` flag these spawns used to pass is retired (#2123): since
-//! ADR-0004 paso 6 removed the `ai` Cargo feature it enabled nothing, so
+//! The `--enable-ai` flag these spawns used to pass is retired (#2123): the
+//! `ai` Cargo feature it gated is gone, so
 //! passing it is now a parse error. The contract under test is the one that
 //! mattered — a handshake answered promptly — and it holds for the flagless
 //! boot every spawn performs now.

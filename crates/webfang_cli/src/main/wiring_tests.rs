@@ -127,7 +127,7 @@ async fn wired_engine_resolves_repair_through_tier2() {
 /// foreign trait for `Arc<T>` — and `Arc<CountingEmbedder>` would be the
 /// otherwise-natural shape.
 ///
-/// Ungated since ADR-0004 step 6: the fixture needs only the core
+/// Ungated: the fixture needs only the core
 /// `EmbeddingPort` trait, and the test it serves (the Tier 2 slot stays
 /// bound to the port it was handed) is a TYPE-level invariant that
 /// outlived the local ONNX pool.
@@ -217,7 +217,7 @@ impl webfang_core::domain::embedding_port::EmbeddingPort for CountingEmbedder {
 /// first if `semantic_inspector` or `EmbeddingSemanticInspector::new`
 /// started resolving its own port.
 ///
-/// The LOCAL pool this test used to model is gone (ADR-0004 step 6); what
+/// The LOCAL pool this test used to model is gone; what
 /// the test still pins is the TYPE separation — the Tier 2 slot and the
 /// vault slot are different types, so the vault slot can never reach the
 /// inspector by accident (issue #1977).

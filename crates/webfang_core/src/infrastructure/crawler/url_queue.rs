@@ -498,7 +498,7 @@ impl Default for UrlQueue {
     }
 }
 
-/// Port-slice adapter (ADR-0012-B unit 8): the concrete's scheduling surface
+/// Port-slice adapter: the concrete's scheduling surface
 /// exposed as the domain [`UrlQueuePort`]. Dedup state, priority ordering,
 /// and the `DashSet`/heap machinery stay here; the composition root erases
 /// the concrete so scheduler and per-page tasks share the port object.

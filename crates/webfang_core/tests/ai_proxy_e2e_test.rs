@@ -1,6 +1,6 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
-//! Integration test: AI egress through an explicit forward proxy (ADR-0021 Slice 4, #2551).
+//! Integration test: AI egress through an explicit forward proxy (Slice 4, #2551).
 //!
 //! The wiremock server plays the forward proxy. For `http://` destinations the
 //! client speaks absolute-form (`POST http://ai.invalid/v1/embeddings`), so the

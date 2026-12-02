@@ -17,7 +17,7 @@ homepage.workspace = true
 # (rather than deleted) so the empty default is a stated decision and so
 # `--no-default-features` stays a meaningful thing to write.
 default = []
-# ADR-0014 loom model tests: build.rs emits cfg(loom) for this crate when
+# Loom model tests (`loom-model` feature): build.rs emits cfg(loom) for this crate when
 # enabled; loom itself is an unconditional dev-dependency.
 # Run with: cargo nextest run -p webfang_core --features loom-model --lib record_transition
 loom-model = []
@@ -199,7 +199,7 @@ regex = { workspace = true }
 webfang_test_utils = { workspace = true }
     
 trybuild = "1"
-# ADR-0014 loom model tests: always linked in dev; the `loom-model`
+# Loom model tests (`loom-model` feature): always linked in dev; the `loom-model`
 # feature gates whether build.rs emits cfg(loom) (crate-scoped — NOT
 # RUSTFLAGS, which breaks tokio/wiremock/concurrent-queue cfg paths).
 # Run: cargo nextest run -p webfang_core --features loom-model --lib record_transition
