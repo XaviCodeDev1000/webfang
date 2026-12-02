@@ -245,7 +245,7 @@ pub fn parse_ram_bytes(s: &str) -> Option<u64> {
 /// Overrides supplied by CLI flags (PR5) — domain-owned DTO.
 ///
 /// Re-exported from `crate::domain::config` so `application::crawl_options`
-/// can depend on it without `application→infrastructure` (ADR-0010).
+/// can depend on it without an `application→infrastructure` edge.
 pub use crate::domain::config::{AutotuningConfig, ElasticOverrides};
 
 /// Resolved elastic ingestion configuration.

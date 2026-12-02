@@ -22,13 +22,15 @@ git show <sha>^:docs/adr/0004-onnx-local-removal.md
 
 **Numbers `0001`–`0023` are spent and are never reused.** The next ADR is `0024`.
 
-## Retired numbers — this is what a citation in the tree resolves to
+## Retired numbers — the record of a spent number
 
-Code comments and operator-facing messages still cite these numbers (`ADR-0004` appears in
-`domain::model_profile`, `ADR-0016 §6` in `domain::ssrf_guard`, `ADR-002` throughout the
-OptionsSpec, and so on). A citation stays a valid pointer here: the number names a decision
-that was taken, and the command above retrieves its record. **These decisions bind nothing.
-The enforcing source of truth is the next table.**
+These numbers name decisions that were taken and whose records were retired here. This table is
+where a citation resolves now: the `#3142` sweep repoints every `ADR-NNNN` citation in
+`crates/**` to a source that still exists (a symbol, an `AGENTS.md` section, a gate script) or
+replaces it with the fact itself, and a citation found in older history (a commit message, a
+deleted comment, an older release) still resolves here, where the command above retrieves its
+record. **These decisions bind nothing. The enforcing source of truth is
+the next table.**
 
 | Number | Decision |
 | :--- | :--- |

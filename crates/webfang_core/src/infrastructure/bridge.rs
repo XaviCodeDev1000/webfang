@@ -12,7 +12,7 @@ use crate::error::ScraperError;
 use crate::infrastructure::cpu_pool::RayonCpuPool;
 use crate::infrastructure::crawler::resource_downloader::DownloadedResource;
 
-/// Domain-owned chunk DTO (ADR-0012-B 3.E): the type now lives in
+/// Domain-owned chunk DTO: the type lives in
 /// `domain::cpu_executor`; this re-export shim keeps infra-internal users
 /// (`dispatch_resource`, `ProcessedResource`, tests) compiling unchanged.
 pub use crate::domain::cpu_executor::ProcessedChunk;
@@ -43,7 +43,7 @@ pub struct ProcessedResource {
 ///
 /// `CpuBridge` also implements the domain port
 /// [`CpuExecutorPort`] so `application::elastic_ingestion` can hold it as
-/// `Arc<dyn CpuExecutorPort>` (ADR-0012-B 3.E); the port's primitive
+/// `Arc<dyn CpuExecutorPort>`; the port's primitive
 /// `dispatch_resource(url, content, size)` adapts to the inherent typed
 /// dispatch and remaps the resource-level result to the port's
 /// chunk-level result (the only part the orchestrator consumes).
@@ -154,7 +154,7 @@ impl CpuBridge {
     }
 }
 
-/// Domain port shim (ADR-0012-B 3.E): lets `application::elastic_ingestion`
+/// Domain port shim: lets `application::elastic_ingestion`
 /// hold `Arc<dyn CpuExecutorPort>` without importing `infrastructure::bridge`.
 /// Passthrough — no new observability fields; the existing `warn!` in
 /// [`CpuBridge::dispatch`] remains the hot-path trace.

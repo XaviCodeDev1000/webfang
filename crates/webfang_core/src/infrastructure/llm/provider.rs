@@ -107,7 +107,7 @@ pub fn build_default_http_client() -> Result<wreq::Client, ProviderInitError> {
 pub struct OpenAiCompatibleProvider {
     client: OpenAiLlmClient,
     config: ProviderConfig,
-    /// ADR-0021: whether the proxy hop had a configured credential. Used only
+    /// Whether the proxy hop had a configured credential. Used only
     /// by the 407 diagnostic; the secret itself is never retained here.
     proxy_auth_configured: bool,
 }
@@ -127,7 +127,7 @@ impl OpenAiCompatibleProvider {
         Self::new_with_registry(config, &ProxyRegistry::default())
     }
 
-    /// ADR-0021 variant: builds the client from the provider's optional proxy
+    /// Proxy-aware variant: builds the client from the provider's optional proxy
     /// declaration resolved against `registry`. A provider that declares a
     /// proxy but is built without a catalog fails loud (unknown reference),
     /// never silently falling back to direct egress.
@@ -161,7 +161,7 @@ impl OpenAiCompatibleProvider {
         Self::with_http_and_proxy_auth(config, http, false)
     }
 
-    /// ADR-0021: records proxy-auth provenance for the 407 diagnostic.
+    /// Records proxy-auth provenance for the 407 diagnostic.
     ///
     /// # Errors
     ///
@@ -240,7 +240,7 @@ impl LlmPort for OpenAiCompatibleProvider {
                 .send_completion(request)
                 .await
                 .map_err(|e| match &e {
-                    // ADR-0021: 407 is a terminal proxy-auth failure. The raw
+                    // 407 is a terminal proxy-auth failure. The raw
                     // `ScraperError::Http{407}` is terminal but cannot say whether
                     // a proxy credential was configured — this adds that detail
                     // without ever printing the secret.

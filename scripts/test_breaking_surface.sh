@@ -289,7 +289,6 @@ check "non-string title -> red" "1" "$RUN_RC"
 # `gh pr view --json commits` truncates the GraphQL connection at 100. The
 # check reads REST with --paginate instead, so a marker on commit 101 must
 # change the verdict — here it does, which is the regression pin.
-n1='[{"oid":"07e81f8f0000","messageHeadline":"fix(cli): el aviso describe la retirada","messageBody":""}]'
 many='['
 for i in $(seq 1 100); do
   many+="{\"oid\":\"$(printf 'c%08d' "$i")0000\",\"messageHeadline\":\"chore: fill $i\",\"messageBody\":\"\"},"

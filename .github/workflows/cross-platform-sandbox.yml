@@ -14,16 +14,30 @@
 name: Cross-platform sandbox proof
 
 on:
+  # `paths-ignore`, NOT `paths` (#3149 S6): an allow-list silently skips every
+  # path class it forgets to name (a new test dir, a script, a .toml), while
+  # `paths-ignore` skips only when EVERY changed file is documentation. A
+  # docs-only commit (PR #3150) paid 5m 4s of macOS sandbox plus 1m 11s of
+  # Windows build to prove nothing.
   pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "/*.md"
   push:
     branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "/*.md"
   workflow_dispatch:
 
 concurrency:
-  # cancel-in-progress is false: these are evidence runs, never destructive
-  # cancellations. See the concurrency-hygiene gate in ci.yml.
+  # Cancelled only on pull requests: a superseded PR run is waste, but
+  # `workflow_dispatch` has no `head_ref`, so every manual run collapses into
+  # one group and cancelling there destroys a run instead of superseding it
+  # (scripts/check_workflow_concurrency_hygiene.sh, rule W1). A `push` to main
+  # queues behind the running one rather than killing it.
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -56,7 +70,9 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
+      - uses: ./.github/actions/setup-rust-env
+        with:
+          toolchain: stable
       - name: cargo check (macOS cfgs compile)
         run: cargo check --workspace --all-targets
       - name: Build arapuca
@@ -73,7 +89,9 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
+      - uses: ./.github/actions/setup-rust-env
+        with:
+          toolchain: stable
       - name: cfg(windows) type-check
         shell: bash
         run: bash scripts/check_windows_platform.sh

@@ -27,7 +27,7 @@ pub use jsonl_writer::JsonlSession;
 pub use record_store::RecordStore;
 pub use state_store::StateStore;
 pub use vector_exporter::VectorExporter;
-// Record DTOs + error moved to `domain::exporter` (ADR-0012-B 3.H); the
+// Record DTOs + error moved to `domain::exporter`; the
 // infra paths below keep resolving during the shim window.
 pub use crate::domain::exporter::{DomainRecords, LastError, RawRecord, RecordStoreError};
 

@@ -77,7 +77,9 @@ pub fn run(args: &SubcommandArgs, config_path: &Path) -> CliExit {
     }
 
     let registry = ModelProfileRegistry::new(defaults.model_profiles.clone());
-    println!("\n=== show: historical model-profile metadata (ADR-0004 step 4) ===\n");
+    println!(
+        "\n=== show: historical model-profile metadata (retired with the local runtime) ===\n"
+    );
     crate::cli::commands::blocks::print_historical_profiles(&registry);
 
     print_notes();
@@ -145,7 +147,7 @@ fn print_budget(max_chars: usize, args: &SubcommandArgs) {
 fn print_notes() {
     println!("\nNotes:");
     println!("  - The historical metadata section is all that remains of the model");
-    println!("    profiles: no run consumes them (ADR-0004 step 6 retired the local runtime).");
+    println!("    profiles: no run consumes them (the local ONNX runtime was removed).");
     println!(
         "  - No value comes from models.dev: the numbers come from the repo (profile.citation)."
     );

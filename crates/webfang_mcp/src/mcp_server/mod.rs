@@ -80,7 +80,7 @@ pub fn mcp_tool_count() -> usize {
 /// binaries to avoid code duplication. The AI wiring that used to run inside
 /// this function (and block the MCP `initialize` handshake behind the hf_hub
 /// model resolution) was performed lazily by [`spawn_ai_wiring`] after the
-/// server starts serving (#759); since ADR-0004 paso 6 that wiring is a
+/// server starts serving (#759); that wiring is now a
 /// no-op, because the local ONNX stack it resolved is gone.
 ///
 /// # Errors
@@ -94,9 +94,11 @@ pub async fn build_container(
     let container = webfang_core::di::Container::from_config(config).await?;
     // The cookie-jar scope is server-level configuration read from the same
     // environment variable the CLI flag uses, resolved ONCE here so both
-    // transports serve from an identically scoped client. `shared` (the default)
-    // rebuilds the facade with the scope it already had, so an unconfigured
-    // server behaves exactly as before.
+    // transports serve from an identically scoped client. `session` (the
+    // default) gives every HTTP session its own jar and degenerates to the one
+    // process jar wherever no `Mcp-Session-Id` exists — so stdio, which never
+    // carries one, behaves exactly as it did under `shared`. Export
+    // WEBFANG_COOKIE_JAR_SCOPE=shared for the process-wide jar.
     Ok(session_cookies::apply_configured_scope(container))
 }
 
@@ -141,14 +143,14 @@ pub fn build_mcp_state(
         .with_export_roots(export_roots))
 }
 
-/// Lazy AI port wiring — a NO-OP since ADR-0004 paso 6 (#759).
+/// Lazy AI port wiring — a NO-OP since the local stack was removed (#759).
 ///
 /// The wiring this function used to start was ONNX-only: it resolved a
 /// local Granite model through `hf_hub` and injected the cleaner's shared
-/// engine + tokenizer as the vault-search embedding port. ADR-0004 paso 6
-/// removes that whole stack (the `webfang_ai` crate and the `ai` Cargo
-/// feature), so there is no local pool left to warm up and nothing to
-/// inject.
+/// engine + tokenizer as the vault-search embedding port. That stack is
+/// gone — the `webfang_ai` crate and the `ai` Cargo feature it needed no
+/// longer exist — so there is no local pool left to warm up and nothing
+/// to inject.
 ///
 /// The function is KEPT — with the same name, the same signature and the same
 /// call sites — because the two MCP binaries call it unconditionally and
@@ -161,7 +163,7 @@ pub fn build_mcp_state(
 /// would be a NEW capability in the default build (the daemon would start
 /// answering these tools where it has always answered "not available"), and
 /// the daemon has no per-run argv to resolve a provider id with. That is a
-/// product decision beyond ADR-0004's removal scope.
+/// product decision beyond the local-stack removal scope.
 pub fn spawn_ai_wiring(_container: Arc<webfang_core::application::container::Container>) {}
 
 /// The DOM inspector every MCP server instance ships with (#1294 NS-01).
@@ -341,6 +343,10 @@ impl ServerHandler for McpHandler {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
         let tool_name = request.name.clone();
+        // T15 (#3196): the request's own cancellation token. rmcp fires it when
+        // the client sends `notifications/cancelled`; until this slice nothing
+        // read it, so a dropped call kept crawling.
+        let call_cancel = context.ct.clone();
         // Bind this call to the MCP session it arrived on, once per handler.
         // The transport put the HTTP request's parts in the extensions, which is
         // the only place the `Mcp-Session-Id` header is visible from a tool. A
@@ -350,10 +356,11 @@ impl ServerHandler for McpHandler {
             .bind(&context.extensions, &self.state.container)
             .await;
         let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
-        match AssertUnwindSafe(self.tool_router.call(tcc))
-            .catch_unwind()
-            .await
-        {
+        // The dispatch runs INSIDE the call's cancellation scope: a tool that
+        // starts a run reads the token there and stops before its next fetch
+        // (cooperative, never an abort — #3145 S7).
+        let dispatch = AssertUnwindSafe(self.tool_router.call(tcc)).catch_unwind();
+        match handlers::call_cancel::scope_dispatch(call_cancel, &tool_name, dispatch).await {
             Ok(result) => result,
             Err(payload) => {
                 tracing::error!(

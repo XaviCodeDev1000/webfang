@@ -47,6 +47,7 @@ fn one_run() -> Vec<webfang_benchmark::aggregate::StrategyMetrics> {
         total_pages: 4,
         succeeded: 3,
         errors: 1,
+        robots_unreachable: 0,
         errors_waf: 1,
         errors_http: 0,
         errors_timeout: 0,

@@ -153,7 +153,7 @@ check_release_plz_wiring() {
 # check_ci_wiring <workflow> — nonzero cuando los harnesses están en el árbol
 # pero no los corre nadie, una línea por motivo.
 check_ci_wiring() {
-  local wf="$1" bad=0 block header script
+  local wf="$1" bad=0 block script
   block="$(job_block "$wf" repo-guards)"
   if [[ -z "$block" ]]; then
     echo "el job 'repo-guards' no existe: los harnesses quedarían en el árbol sin ejecución"

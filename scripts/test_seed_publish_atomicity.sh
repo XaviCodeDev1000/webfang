@@ -46,6 +46,21 @@ ok()   { PASS=$((PASS+1)); printf '  ok   %s\n' "$1"; }
 bad()  { FAIL=$((FAIL+1)); printf '  FAIL %s\n' "$1"; }
 check(){ if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (expected '$3', got '$2')"; fi; }
 
+# count_entries <dir> <prefix> — how many entries of <dir> have a name starting
+# with <prefix>, counted the way a glob sees them. This replaces the
+# `ls -A <dir> | grep [-c] '^...'` idiom (shellcheck SC2010) with the same set:
+# `for entry in "$dir/$prefix"*` matches every name the prefix covers, a bash
+# glob never matches a leading dot (so an EMPTY prefix is exactly the "not a
+# dotfile" set), and the literal pattern bash leaves behind when nothing
+# matches is rejected by `-e`/`-L`, so no nullglob state has to be touched.
+count_entries() {
+  local dir="$1" prefix="$2" n=0 entry
+  for entry in "$dir/$prefix"*; do
+    if [ -e "$entry" ] || [ -L "$entry" ]; then n=$((n + 1)); fi
+  done
+  printf '%s' "$n"
+}
+
 # A staging tree shaped enough for the transaction: the transaction only writes
 # a manifest, chmods, and renames. Each call gets its OWN directory — a published
 # seed is left read-only, so reusing one path fails with EACCES on the next call.
@@ -77,7 +92,7 @@ mkstage pre-manifest
 bash "$PUBLISH" --seeds-root "$SEEDS" --test-transaction "$S" --fail-at before-manifest >/dev/null 2>&1
 if [ -e "$DEST" ]; then bad "fail before manifest: seeds/<key> appeared"
 else ok "fail before manifest: seeds/<key> never appeared"; fi
-if ls -A "$SEEDS" 2>/dev/null | grep -qv '^\.'; then bad "fail before manifest: something published"
+if [ "$(count_entries "$SEEDS" '')" -gt 0 ]; then bad "fail before manifest: something published"
 else ok "fail before manifest: nothing published at all"; fi
 
 # --- 2. failure after the manifest, before the rename ------------------------
@@ -124,7 +139,7 @@ bash "$PUBLISH" --seeds-root "$SEEDS" --force --test-transaction "$S" >/dev/null
 check "successful refresh: replaced" \
   "$(cat "$DEST/debug/.fingerprint/dep-foo/marker.txt" 2>/dev/null)" "marker-good-refresh"
 check "successful refresh: still valid" "$(seed_is_valid "$DEST" && echo yes || echo no)" "yes"
-check "no .retired left behind" "$(ls -A "$SEEDS" | grep -c '^\.retired' || true)" "0"
+check "no .retired left behind" "$(count_entries "$SEEDS" '.retired')" "0"
 
 # --- 6. a crash between retire and publish leaves a RECOVERABLE key ---------
 # Two renames cannot be made atomic with each other. If the process dies after
@@ -143,7 +158,7 @@ check "crash: backup carries the key in its name" \
 OUT="$(bash "$SCRIPT_DIR/seed_recover.sh" --seeds-root "$SEEDS" 2>&1)"
 check "crash: seed_recover restores the key" "$([ -d "$DEST" ] && echo yes || echo no)" "yes"
 check "crash: restored seed still valid" "$(seed_is_valid "$DEST" && echo yes || echo no)" "yes"
-check "crash: no backup left" "$(ls -A "$SEEDS" | grep -c '^\.retired' || true)" "0"
+check "crash: no backup left" "$(count_entries "$SEEDS" '.retired')" "0"
 case "$OUT" in *restored=1*) ok "crash: recovery reported the restore" ;;
   *) bad "crash: recovery did not report the restore ($OUT)" ;; esac
 
@@ -225,7 +240,7 @@ check "mid-window: the publish refuses (exit 2)" "$RC_WINDOW" "2"
 check "mid-window: the concurrent seed survived" \
   "$([ -f "$DEST_WINDOW/concurrent.txt" ] && echo yes || echo no)" "yes"
 check "mid-window: nothing was retired" \
-  "$(ls -A "$SEEDS_WINDOW" | grep -c '^\.retired' || true)" "0"
+  "$(count_entries "$SEEDS_WINDOW" '.retired')" "0"
 check "mid-window: the concurrent seed was not overwritten by a manifest" \
   "$([ -f "$DEST_WINDOW/manifest.toml" ] && echo yes || echo no)" "no"
 

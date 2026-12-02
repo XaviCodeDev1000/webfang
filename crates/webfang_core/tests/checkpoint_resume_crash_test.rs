@@ -1,4 +1,8 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
+// T1B (#3148): this probe drives the crash-injection harness, which compiles
+// only behind the `crash-injection` feature. The feature-off contract lives
+// in `crash_injection_inertness_test.rs`.
+#![cfg(feature = "crash-injection")]
 
 //! #3079 / E13 — a periodic checkpoint must not swallow pages that were never
 //! exported.
@@ -9,8 +13,8 @@
 //! 6 pages exported, and `--resume` asked only for `/robots.txt` and `/`,
 //! exported 1 of 11 lines and exited **0** — silent loss, reported as success.
 //!
-//! This file is the permanent binary-level probe under the current
-//! unconditional crash-injection mechanism: the first run dies at
+//! This file is the permanent binary-level probe, compiled behind the
+//! `crash-injection` feature gate: the first run dies at
 //! `after_periodic_checkpoint` (the periodic checkpoint is on disk and no
 //! dispatch has happened since), the second run resumes over the same state
 //! dir, and the union of both runs must export every page EXACTLY once.

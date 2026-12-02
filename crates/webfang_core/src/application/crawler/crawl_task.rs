@@ -16,7 +16,7 @@ use super::crawl_task_ctx::CrawlTaskCtx;
 use crate::application::pipeline::{ScrapedItem, StageOutcome};
 use crate::application::rate_limiter::PacingContext;
 use crate::application::url_filter::is_allowed;
-use crate::domain::crawler_port::UrlSource;
+use crate::domain::crawler_port::{RobotsDecision, UrlSource};
 use crate::domain::url_validation::is_internal_link;
 use crate::domain::{CorrelationId, CrawlError, CrawlErrorCategory, DiscoveredUrl};
 use crate::infrastructure::observability::{log_classified_error, log_scrape_error_with_cause};
@@ -115,6 +115,17 @@ async fn run_crawl_task_inner(
 
     let parsed_url =
         url::Url::parse(&url_str).map_err(|e| CrawlError::Internal(format!("invalid URL: {e}")))?;
+
+    // T15 (#3196): THE pre-fetch gate. The pacing wait above races a token
+    // that fires between the grant and here, and a caller-owned authority (an
+    // MCP client's `notifications/cancelled`) can fire at any point between
+    // two pages — either way the next request must not start. This is a
+    // cooperative stop, never an abort: the page already in flight drains.
+    if ctx.cancel_token.is_cancelled() {
+        debug!("Fetch skipped: the run's cancellation token fired before the next fetch");
+        record_page_outcome("cancelled", None, None);
+        return Err(CrawlError::Cancelled);
+    }
 
     let outcome = match fetch_page(&ctx, &parsed_url, &url_str, &page_correlation).await {
         Ok(outcome) => outcome,
@@ -267,11 +278,7 @@ async fn extract_and_queue_links(
                         // visited, silently dropping every internal link (#479).
                         if is_internal_link(&link, seed_domain)
                             && is_allowed(&link, &ctx.config)
-                            && (ctx.ignore_robots
-                                || ctx
-                                    .robots_checker
-                                    .is_robots_allowed(&link, link_domain)
-                                    .await)
+                            && (ctx.ignore_robots || robots_admits(ctx, &link, link_domain).await)
                         {
                             let new_discovered =
                                 DiscoveredUrl::html(parsed_link, url_depth + 1, parent_url.clone());
@@ -296,6 +303,31 @@ async fn extract_and_queue_links(
             ctx.error_breakdown[CrawlErrorCategory::Extraction.index()]
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         },
+    }
+}
+
+/// The link-vetting contract for one discovered link (D4, #3137).
+///
+/// `Allowed` queues the link; `RulesDenied` / `PolicyRefused` skip it
+/// (unchanged semantics). An `Unreachable` origin FAILS CLOSED: the link is
+/// NOT queued — queueing it would fetch an unvetted page — and the defer is
+/// counted on the run counter the crawl summary reports, with a WARN naming
+/// the retry window. The defer is a measurement, not an error: robots-unable
+/// is not a page failure, so it stays outside the error breakdown.
+async fn robots_admits(ctx: &CrawlTaskCtx, link: &str, domain: &str) -> bool {
+    match ctx.robots_checker.check_robots(link, domain).await {
+        RobotsDecision::Allowed => true,
+        RobotsDecision::Unreachable { retry_in } => {
+            warn!(
+                url = %link,
+                retry_in_secs = retry_in.as_secs(),
+                "robots_unreachable_link_deferred"
+            );
+            ctx.robots_unreachable
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            false
+        },
+        RobotsDecision::RulesDenied | RobotsDecision::PolicyRefused(_) => false,
     }
 }
 

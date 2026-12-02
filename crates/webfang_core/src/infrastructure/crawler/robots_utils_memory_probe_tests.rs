@@ -8,12 +8,12 @@ fn probe_robots_cache_growth_5k_hosts() {
     let before = memory_probe::rss_bytes();
 
     for i in 0..N {
-        // AllowAll is the real cached fail-open state for hosts without
-        // robots.txt; Rules entries are strictly larger so this is a
-        // conservative lower bound per host.
+        // NoRobots is the lightest cached state; Rules entries are strictly
+        // larger and Unreachable adds two fields, so this stays a
+        // conservative lower bound per origin.
         cache.insert(
             format!("probe-{i}.example.com"),
-            init_cache_cell(RobotsCacheEntry::AllowAll),
+            init_cache_cell(RobotsCacheEntry::NoRobots),
         );
     }
 
@@ -22,7 +22,7 @@ fn probe_robots_cache_growth_5k_hosts() {
     memory_probe::append_report(
         "BEFORE — robots cache",
         &format!(
-            "entries={} (AllowAll lower bound) rss_before={} rss_after={} delta={}",
+            "entries={} (NoRobots lower bound) rss_before={} rss_after={} delta={}",
             cache.len(),
             memory_probe::fmt_rss(before),
             memory_probe::fmt_rss(after),

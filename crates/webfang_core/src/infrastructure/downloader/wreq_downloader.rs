@@ -341,6 +341,12 @@ impl WreqDownloader {
     // already ~90-line flow; splitting it would hide that order.
     #[allow(clippy::too_many_lines)]
     async fn fetch_inner(&self, url: &Url) -> Result<FetchedPage, DownloadError> {
+        // T15 (#3196): the last gate before a socket exists. A fetch whose
+        // caller cancelled (an MCP `notifications/cancelled`) starts no
+        // request at all; the one already in flight is the one that drains.
+        if self.cancel_observed() {
+            return Err(DownloadError::Cancelled);
+        }
         debug!("Fetching URL: {}", url);
 
         let mut last_status: u16 = 0;

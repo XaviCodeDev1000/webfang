@@ -100,6 +100,8 @@ async fn crawl_with_sitemap_session_inner(
             run_label,
         })
         .extra_seeds(extra_seeds)
+        // T15 (#3196): same caller-owned authority as the crawl entry.
+        .cancel_token(options.cancel_token.clone())
         .build()
         .map_err(|err| {
             log_scrape_error(

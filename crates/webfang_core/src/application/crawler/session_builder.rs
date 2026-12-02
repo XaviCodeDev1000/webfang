@@ -28,6 +28,8 @@ pub(crate) struct CrawlSessionBuilder {
     /// Wider than the sibling fields: the re-parented session tests assert
     /// the carried seeds directly (`pub(super)` = session and descendants).
     pub(super) extra_seeds: Vec<DiscoveredUrl>,
+    /// The caller's cancellation authority (T15, #3196); `None` mints one.
+    cancel_token: Option<CancellationToken>,
 }
 
 impl CrawlSessionBuilder {
@@ -75,6 +77,17 @@ impl CrawlSessionBuilder {
     /// so enqueue-time dedup absorbs seed/sitemap overlap.
     pub(crate) fn extra_seeds(mut self, seeds: Vec<DiscoveredUrl>) -> Self {
         self.extra_seeds = seeds;
+        self
+    }
+
+    /// Adopt the caller's cancellation authority instead of minting one
+    /// (T15, #3196). Optional: `None` keeps the historical per-run token.
+    ///
+    /// The token is the run's `CrawlSession::cancel_token`, so it is exactly
+    /// what `Engine::from_session` adopts and what the fetch path observes
+    /// before starting new work.
+    pub(crate) fn cancel_token(mut self, token: Option<CancellationToken>) -> Self {
+        self.cancel_token = token;
         self
     }
 
@@ -137,7 +150,10 @@ impl CrawlSessionBuilder {
             transport,
             ports,
             extra_seeds: self.extra_seeds,
-            cancel_token: CancellationToken::new(),
+            // T15 (#3196): a caller that owns the cancellation (an MCP tool
+            // call carrying `RequestContext.ct`) hands it in; everyone else
+            // keeps the historical per-run mint.
+            cancel_token: self.cancel_token.unwrap_or_default(),
         })
     }
 }
