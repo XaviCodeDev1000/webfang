@@ -11,8 +11,8 @@
 //! optional domain hint, and it parses the document INTERNALLY on the blocking
 //! pool. The previous `repair(&document, html, selector, domain)` signature
 //! took a `&scraper::Html` — a `!Sync` type that cannot cross an `await` — and
-//! was removed together with the rest of the ONNX-era surface (ADR-0004
-//! paso 6, commit `9716a913`). Migrating the call sites also removes the
+//! was removed together with the rest of the ONNX-era surface (the local-stack
+//! removal, commit `9716a913`). Migrating the call sites also removes the
 //! `scraper::Html::parse_document` bindings the old signature required: the
 //! engine now owns the parse.
 

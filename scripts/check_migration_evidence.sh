@@ -10,7 +10,8 @@
 # Unlike a counter gate, this does NOT turn main red every time somebody adds
 # a test: counters are F0 evidence, not a contract over the tree. What gets
 # compared are the facts that invalidate DECISIONS (RF-23/RF-24/K9/RF-13).
-# With evidence/mig-2026-01/TRAIN_OPEN present the drift is blocking; without
+# With evidence/mig-2026-01/TRAIN_OPEN present the drift is blocking; with the marker
+# removed (the F0-F3 train closed) it is a NOTE; without
 # that marker it degrades to a NOTE (train closed).
 #
 # Wiring: .github/workflows/ci.yml -> job `repo-guards`.

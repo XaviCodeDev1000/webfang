@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// Handle the `connect` subcommand (issue #1933, ADR-0004 step 4).
+/// Handle the `connect` subcommand (issue #1933).
 ///
 /// The variant carries the endpoint, the required model, and an optional
 /// provider id. With no id, a `connect-<hex>` name is generated from the URL

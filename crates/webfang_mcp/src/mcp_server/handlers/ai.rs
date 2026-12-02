@@ -43,7 +43,7 @@ fn honest_error(message: impl Into<String>) -> CallToolResult {
 
 /// Unavailable-AI message that reports the runtime state of the daemon.
 ///
-/// One arm since ADR-0004 paso 6: the local inference stack is gone, so the
+/// One arm since the local inference stack was removed, so the
 /// "the binary HAS the local stack but it is not active" case (which used to
 /// answer with the "recompile with a Cargo feature" wording) can no longer be
 /// reached. What remains is the arm a build without that stack always
@@ -212,7 +212,7 @@ impl McpHandler {
 
         // Vault reader: prefer the Container-injected port; fall back to the
         // default fs adapter so the tool keeps working without extra wiring
-        // (ADR-0012-B sub-slice 3.I, #1071).
+        // (`Container::vault_note_reader`, #1071).
         let note_reader = self
             .state
             .container

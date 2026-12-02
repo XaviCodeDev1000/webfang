@@ -179,7 +179,7 @@ mod tests {
     use tempfile::TempDir;
 
     // The pinned field name lives in the domain, because the application layer
-    // reads it too and ADR-0010 forbids reaching outward into infrastructure
+    // reads it too and the intra-crate direction gate forbids reaching outward
     // to get it. Re-exported from `infrastructure::export`.
     use crate::domain::exporter::CHECKSUM_FIELD;
 

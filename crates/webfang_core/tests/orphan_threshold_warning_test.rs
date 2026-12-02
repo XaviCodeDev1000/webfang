@@ -1,9 +1,9 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
-// The orphaned-default relevance threshold (ADR-0004 step 5, spec T5).
+// The orphaned-default relevance threshold (spec T5).
 //
 // The shipped `0.3` relevance threshold was calibrated for Granite, and
-// Granite is the local ONNX model ADR-0004 removes: no model left in the box
+// Granite is the local ONNX model the tree no longer ships: no model in the box
 // is calibrated for it, so a remote endpoint retains differently under the
 // same number. The CLI therefore warns while the threshold is still the
 // default.
@@ -68,8 +68,8 @@ fn notice_events(stderr: &str, marker: &str) -> usize {
 
 /// One AI-surface scrape, hermetic in EVERY configuration.
 ///
-/// `--clean-ai` no longer reaches a local model loader: since ADR-0004 paso 6
-/// the semantic cleaner runs over a remote `EmbeddingPort`, and a run with no
+/// `--clean-ai` no longer reaches a local model loader: the semantic cleaner
+/// runs over a remote `EmbeddingPort`, and a run with no
 /// resolvable provider stops at the configuration error (exit 78) BEFORE any
 /// request leaves the process. `--offline` is kept on the invocation because
 /// it is one of the two flags the announcement promised survives un-gated, and

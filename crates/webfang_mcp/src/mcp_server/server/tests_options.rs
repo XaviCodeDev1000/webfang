@@ -3,7 +3,8 @@
 
 use super::{
     plaintext_bind_warning, require_auth_for_external_bind, require_auth_or_explicit_anonymous,
-    ServerOptions, DEFAULT_MAX_SESSIONS, DEFAULT_SESSION_CAP_WINDOW_SECS,
+    resolve_auth_token, AuthTokenSource, ServerOptions, AUTH_TOKEN_FILE_ENV, DEFAULT_MAX_SESSIONS,
+    DEFAULT_SESSION_CAP_WINDOW_SECS,
 };
 use crate::mcp_server::McpState;
 use std::net::SocketAddr;
@@ -159,6 +160,165 @@ fn a_routable_bind_is_warned_about_and_a_loopback_bind_is_not() {
             "the warning names the fix: {warning}"
         );
     }
+}
+
+// ------------------------------------------------------------------
+// Auth token sources (#3195) — the argv-boundary resolution
+// ------------------------------------------------------------------
+
+/// Write `contents` to `name` inside `dir` and hand back the path.
+fn token_file(dir: &tempfile::TempDir, name: &str, contents: &str) -> std::path::PathBuf {
+    let path = dir.path().join(name);
+    std::fs::write(&path, contents).expect("the token file is written");
+    path
+}
+
+/// #3195 S1: a file is a first-class token source — read once at startup,
+/// trailing newline trimmed — and the stated precedence is `--auth-token`, then
+/// `WEBFANG_MCP_AUTH_TOKEN`, then the file.
+///
+/// The env/flag half reaches the resolver already split by the binary
+/// (`ArgMatches::value_source`), so this is the argv boundary's decision table
+/// in library form.
+#[test]
+fn the_token_file_is_read_and_precedence_is_flag_then_env_then_file() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = token_file(&dir, "token", "from-file\n");
+    let file = Some(path.as_path());
+
+    // The file alone supplies the token, trimmed of the newline a mount adds.
+    let resolved = resolve_auth_token(None, None, file)
+        .expect("a readable file resolves")
+        .expect("a file source is a token");
+    assert_eq!(
+        resolved.token, "from-file",
+        "the trailing newline is trimmed"
+    );
+    assert_eq!(resolved.source, AuthTokenSource::File);
+
+    // The env twin outranks the file. Both carry the same credential, so this
+    // pins WHICH surface wins, not what it happens to contain.
+    let resolved = resolve_auth_token(None, Some("from-file"), file)
+        .expect("an agreeing env token resolves")
+        .expect("an env source is a token");
+    assert_eq!(resolved.token, "from-file");
+    assert_eq!(resolved.source, AuthTokenSource::Environment);
+
+    // The flag outranks the env twin.
+    let resolved = resolve_auth_token(Some("from-flag"), Some("from-env"), None)
+        .expect("an agreeing pair resolves")
+        .expect("a flag source is a token");
+    assert_eq!(resolved.token, "from-flag");
+    assert_eq!(resolved.source, AuthTokenSource::CommandLine);
+
+    // A flag and a file that agree are not a conflict.
+    let agreeing = token_file(&dir, "same", "from-flag");
+    let resolved = resolve_auth_token(Some("from-flag"), None, Some(agreeing.as_path()))
+        .expect("agreeing surfaces resolve")
+        .expect("a flag source is a token");
+    assert_eq!(resolved.source, AuthTokenSource::CommandLine);
+
+    // Nothing configured stays nothing — the fail-closed default is not the
+    // resolver's business, it is the guard's.
+    assert!(
+        resolve_auth_token(None, None, None)
+            .expect("no source is not an error")
+            .is_none(),
+        "no surface configured must stay tokenless"
+    );
+}
+
+/// #3195 S1: two surfaces that disagree in a way that matters fail closed, and
+/// the error names the WINNER — the surface whose value would have been used.
+#[test]
+fn disagreeing_sources_are_refused_naming_the_winning_surface() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = token_file(&dir, "token", "from-file");
+    let mounted = path.to_str().expect("a UTF-8 temp path").to_string();
+
+    for (flag, env, winner) in [
+        (Some("from-flag"), None, "--auth-token"),
+        (None, Some("from-env"), "WEBFANG_MCP_AUTH_TOKEN"),
+    ] {
+        let err = resolve_auth_token(flag, env, Some(path.as_path()))
+            .expect_err("two different credentials must not be resolved silently")
+            .to_string();
+        assert!(
+            err.contains(winner),
+            "the error must name the winning surface {winner}: {err}"
+        );
+        assert!(
+            err.contains("--auth-token-file"),
+            "and the surface it beat: {err}"
+        );
+        assert!(
+            !err.contains("from-file") && !err.contains("from-flag") && !err.contains("from-env"),
+            "no credential may appear in the refusal: {err}"
+        );
+        assert!(
+            !err.contains(mounted.as_str()),
+            "no mount path may appear in the refusal (S3): {err}"
+        );
+    }
+
+    // The env twin's own message names the variable an operator has to edit,
+    // not the flag the binary also exposes.
+    let err = resolve_auth_token(None, Some("from-env"), Some(path.as_path()))
+        .expect_err("different credentials are refused")
+        .to_string();
+    assert!(
+        err.contains(AUTH_TOKEN_FILE_ENV),
+        "the refusal names the file surface's env twin too: {err}"
+    );
+}
+
+/// #3195 S2: a missing, unreadable or EMPTY file yields NO token, and the
+/// refusal a token-less startup then produces is identical to the one a
+/// missing token produces — because it is the same guard, with the same
+/// inputs, not a second message that could drift.
+#[test]
+fn an_unusable_token_file_yields_no_token_and_the_missing_token_refusal() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let empty = token_file(&dir, "empty", "\n \n");
+    let missing = dir.path().join("never-mounted").join("token");
+    // A directory is readable as a path and unreadable as a file: the
+    // deterministic "unreadable" case (no permission bits, no root).
+    let unreadable = dir.path().to_path_buf();
+    let bind: SocketAddr = "127.0.0.1:8080".parse().expect("loopback parses");
+
+    let tokenless_refusal = require_auth_or_explicit_anonymous(bind, false, false)
+        .expect_err("the shipped default refuses to start")
+        .to_string();
+
+    for (label, path) in [
+        ("empty", empty),
+        ("missing", missing.clone()),
+        ("unreadable", unreadable),
+    ] {
+        let resolved = resolve_auth_token(None, None, Some(path.as_path()))
+            .expect("an unusable file is not a resolver error — it is the missing-token path");
+        assert!(
+            resolved.is_none(),
+            "{label}: an unusable token file must not yield a token"
+        );
+
+        let refusal = require_auth_or_explicit_anonymous(bind, resolved.is_some(), false)
+            .expect_err("a token-less startup is refused")
+            .to_string();
+        assert_eq!(
+            refusal, tokenless_refusal,
+            "{label}: the refusal must be the message a missing token produces"
+        );
+    }
+
+    // A higher-precedence source does not rescue an unusable mount: the file
+    // was configured, so the deployment asked for that path to be checked.
+    let resolved = resolve_auth_token(Some("from-flag"), None, Some(missing.as_path()))
+        .expect("an unusable file is not a resolver error");
+    assert!(
+        resolved.is_none(),
+        "an unusable mounted file must not fall back to a stale flag value"
+    );
 }
 
 // ------------------------------------------------------------------
