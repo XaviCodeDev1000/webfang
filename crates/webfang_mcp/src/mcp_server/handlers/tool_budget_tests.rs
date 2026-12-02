@@ -1,0 +1,148 @@
+//! Unit tests for the per-tool budget table and the single global override
+//! (#3253).
+//!
+//! The registry guard — every REGISTERED tool declares a budget, and every row
+//! names a registered tool — lives in
+//! `tests/mcp_tool_budget_registry_test.rs`, because it has to iterate the real
+//! router. These are the semantics of resolution, which need no router.
+
+use super::*;
+
+/// The shipped default: the table alone decides.
+#[test]
+fn absent_override_uses_the_declaration() {
+    let deadlines = ToolDeadlines::default();
+
+    assert_eq!(
+        deadlines.deadline_for("crawl_site"),
+        None,
+        "crawl_site declares no deadline of its own — declaring one is the \
+         regression #3253 fixes"
+    );
+    assert_eq!(
+        deadlines.deadline_for("crawl_with_sitemap"),
+        None,
+        "crawl_with_sitemap shares the crawl budget"
+    );
+    assert_eq!(
+        deadlines.deadline_for("validate_url"),
+        Some(Duration::from_secs(LOCAL_BUDGET_SECS)),
+        "a purely local tool keeps its declared budget"
+    );
+    assert_eq!(
+        deadlines.deadline_for("scrape_url"),
+        Some(Duration::from_secs(ONE_FETCH_BUDGET_SECS)),
+        "a single-fetch tool keeps its declared budget"
+    );
+}
+
+/// An undeclared tool has no budget to report, and must not be confused with a
+/// tool that declared "unbounded".
+#[test]
+fn an_undeclared_tool_is_not_an_unbounded_declaration() {
+    let deadlines = ToolDeadlines::default();
+
+    assert_eq!(declared_budget("no_such_tool"), None);
+    assert_eq!(deadlines.deadline_for("no_such_tool"), None);
+
+    let declared = declared_budget("crawl_site").expect("crawl_site is declared");
+    assert_eq!(
+        declared.deadline(),
+        None,
+        "the crawl rows are declared AND unbounded — the pair `declared_budget(..).is_some()` \
+         + `deadline().is_none()` is what the registry guard reads"
+    );
+}
+
+/// A cap can only ever shorten a declared budget, and it is the only deadline an
+/// unbounded tool can have.
+#[test]
+fn a_cap_shortens_declared_budgets_and_caps_the_unbounded_ones() {
+    let capped = ToolDeadlines::with_override(DeadlineOverride::Cap(Duration::from_secs(5)));
+
+    assert_eq!(
+        capped.deadline_for("validate_url"),
+        Some(Duration::from_secs(5)),
+        "a cap below the declaration wins"
+    );
+    assert_eq!(
+        capped.deadline_for("crawl_site"),
+        Some(Duration::from_secs(5)),
+        "a cap applies to a tool whose own declaration is unbounded"
+    );
+
+    let generous = ToolDeadlines::with_override(DeadlineOverride::Cap(Duration::from_secs(3_600)));
+    assert_eq!(
+        generous.deadline_for("validate_url"),
+        Some(Duration::from_secs(LOCAL_BUDGET_SECS)),
+        "a cap above the declaration must not RAISE it — the cap is a ceiling, \
+         not a second default"
+    );
+}
+
+/// `0` is the kill switch: no tool has a deadline, declared or not.
+#[test]
+fn a_zero_override_disables_every_deadline() {
+    let disabled = ToolDeadlines::with_override(DeadlineOverride::Disabled);
+
+    for tool in [
+        "validate_url",
+        "scrape_url",
+        "crawl_site",
+        "test_panic_probe",
+    ] {
+        assert_eq!(
+            disabled.deadline_for(tool),
+            None,
+            "{tool} must have no deadline once the operator disables them"
+        );
+    }
+}
+
+/// The env value is total: only a plain integer changes anything, and an
+/// unparseable value keeps the table instead of failing the server.
+#[test]
+fn the_override_value_is_parsed_totally() {
+    assert_eq!(DeadlineOverride::parse(None), DeadlineOverride::Absent);
+    assert_eq!(DeadlineOverride::parse(Some("")), DeadlineOverride::Absent);
+    assert_eq!(
+        DeadlineOverride::parse(Some("   ")),
+        DeadlineOverride::Absent
+    );
+    assert_eq!(
+        DeadlineOverride::parse(Some("0")),
+        DeadlineOverride::Disabled
+    );
+    assert_eq!(
+        DeadlineOverride::parse(Some("90")),
+        DeadlineOverride::Cap(Duration::from_secs(90))
+    );
+    assert_eq!(
+        DeadlineOverride::parse(Some(" 90 ")),
+        DeadlineOverride::Cap(Duration::from_secs(90)),
+        "surrounding whitespace is not a configuration error"
+    );
+    assert_eq!(
+        DeadlineOverride::parse(Some("2 minutes")),
+        DeadlineOverride::Absent,
+        "an unparseable value falls back to the declared budgets, never to a panic \
+         and never to a wrong deadline"
+    );
+}
+
+/// Two rows for one tool would let a stale number hide behind the first match,
+/// and the registry guard cannot see it (both rows pass the "registered tool"
+/// direction).
+#[test]
+fn no_tool_is_declared_twice() {
+    let mut seen: Vec<&str> = TOOL_BUDGETS.iter().map(ToolBudget::tool).collect();
+    seen.sort_unstable();
+    let total = seen.len();
+    seen.dedup();
+    assert_eq!(
+        seen.len(),
+        total,
+        "TOOL_BUDGETS declares a tool more than once: only the first row would \
+         ever be read"
+    );
+}

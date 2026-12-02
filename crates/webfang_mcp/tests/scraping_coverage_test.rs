@@ -102,15 +102,19 @@ async fn ssrf_guards_off() -> webfang_test_utils::EnvGuard {
     ])
 }
 
-/// This suite's per-call budget, in seconds (`ServerOptions::request_timeout_secs`).
+/// This suite's request-future timeout, in seconds
+/// (`ServerOptions::request_timeout_secs`).
 ///
-/// #3203 made that value the deadline of ONE tool call, enforced at the dispatch
-/// choke point, and this suite needs it large on purpose: its sitemap fixtures
-/// deliberately name unroutable targets (`https://external.example/x`) and a
-/// forbidden literal (`http://10.0.0.5/forbidden`) whose connect timeouts the
-/// suite then excludes from the RESULT. What this file asserts is that post-hoc
-/// filter, never the deadline — with the 30 s default the filter assertions
-/// would be answered by a deadline error instead.
+/// It is NOT the tool call's budget: #3253 moved that onto each tool
+/// (`handlers::tool_budget`), and `crawl_*`/`crawl_with_sitemap` declare none,
+/// so these calls are unbounded here regardless of this value. What it still
+/// bounds is the router's `TimeoutLayer` — the REQUEST future — and this suite
+/// keeps it large because its sitemap fixtures deliberately name unroutable
+/// targets (`https://external.example/x`) and a forbidden literal
+/// (`http://10.0.0.5/forbidden`) whose connect timeouts the suite then excludes
+/// from the RESULT. What this file asserts is that post-hoc filter, never a
+/// deadline; #3203's 30 s dispatch deadline used to answer it instead, and that
+/// deadline is gone for these tools.
 const SUITE_CALL_BUDGET_SECS: u64 = 600;
 
 // Server prologue — stays local: unlike `common::start_test_server`, this
@@ -141,8 +145,8 @@ async fn start_test_server() -> (String, tokio::task::JoinHandle<()>) {
             // #1611 G-18: anonymous operation is an explicit opt-in now,
             // and this suite is one of the places that makes it.
             allow_anonymous: true,
-            // #3203: see `SUITE_CALL_BUDGET_SECS` — the unroutable fixtures in
-            // this file outlive the 30 s default budget by design.
+            // See `SUITE_CALL_BUDGET_SECS`: the unroutable fixtures in this file
+            // outlive the 30 s default request-future timeout by design.
             request_timeout_secs: SUITE_CALL_BUDGET_SECS,
             ..Default::default()
         },

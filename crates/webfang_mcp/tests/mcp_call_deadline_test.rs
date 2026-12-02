@@ -11,8 +11,14 @@
 //! not in the router. `server.rs` mounts `request_timeout_secs` as a
 //! `tower_http::TimeoutLayer` and its own comment records the limit: that layer
 //! bounds the REQUEST future, and once rmcp has answered with an SSE stream the
-//! body keeps flowing past the deadline. The proof drives the REAL router with
-//! `request_timeout_secs = 1` against a mock that takes three seconds to answer.
+//! body keeps flowing past the deadline. The proof drives the REAL router
+//! against a mock that takes three seconds to answer.
+//!
+//! #3253 moved the NUMBER: a `crawl_*` call declares no deadline of its own (it
+//! legitimately runs for minutes), so these tests arm one through the documented
+//! single override, `WEBFANG_MCP_TOOL_DEADLINE_SECS` — the same knob an operator
+//! has, exercised through the real composition root rather than a test-only
+//! builder.
 //!
 //! S2 — the deadline cancels COOPERATIVELY through the call's own token, the
 //! same one `notifications/cancelled` fires: the fetch already in flight drains
@@ -42,10 +48,23 @@ use tracing_subscriber::layer::SubscriberExt;
 use wreq::Client;
 
 use webfang_core::infrastructure::observability::FileTraceLayer;
+use webfang_mcp::mcp_server::handlers::TOOL_DEADLINE_ENV;
 use webfang_mcp::mcp_server::server::ServerOptions;
 
-/// The deadline the call is given, in seconds (`ServerOptions::request_timeout_secs`).
+/// The deadline the call is given, in seconds
+/// (`WEBFANG_MCP_TOOL_DEADLINE_SECS`, #3253).
 const DEADLINE_SECS: u64 = 1;
+
+/// The cap the "armed but never reached" test arms, in seconds.
+const GENEROUS_DEADLINE_SECS: u64 = 60;
+
+/// The router's OWN request-future timeout, in seconds
+/// (`ServerOptions::request_timeout_secs`).
+///
+/// Deliberately far above every budget here: since #3253 that field no longer
+/// arms the tool call, and leaving it at its 30 s default would let the
+/// `TimeoutLayer` answer `408` in a test that is about the DISPATCH deadline.
+const SERVER_REQUEST_TIMEOUT_SECS: u64 = 600;
 
 /// How long the FIRST page takes to answer: three times the deadline, so the
 /// call is still fetching when the deadline expires.
@@ -157,9 +176,18 @@ fn crawl_site_arguments(seed: &str) -> Value {
 }
 
 /// Arm both SSRF hatches for the local mock server, exactly as every other crawl
-/// test in this crate does, and hold them for the test's duration.
-fn ssrf_hatches() -> webfang_test_utils::EnvGuard {
-    webfang_test_utils::EnvGuard::with(&[
+/// test in this crate does, and hold them — plus the call-budget override when a
+/// test arms one — for the test's duration.
+///
+/// One guard for the whole environment is deliberate: `EnvGuard::with` holds the
+/// workspace `ENV_LOCK` until it drops (#1126), so these tests are serialized and
+/// a budget one test armed can never be read by its neighbour.
+///
+/// `tool_deadline: None` leaves `WEBFANG_MCP_TOOL_DEADLINE_SECS` unset, which is
+/// the shipped default: every tool keeps its own declared budget, and `crawl_*`
+/// declares none.
+fn test_environment(tool_deadline: Option<&str>) -> webfang_test_utils::EnvGuard {
+    let mut vars = vec![
         (
             webfang_core::domain::ssrf_guard::WEBFANG_MCP_DISABLE_SSRF_ENV,
             "1",
@@ -168,7 +196,11 @@ fn ssrf_hatches() -> webfang_test_utils::EnvGuard {
             webfang_core::domain::ssrf_guard::DISABLE_ENTRY_GUARD_ENV,
             "1",
         ),
-    ])
+    ];
+    if let Some(value) = tool_deadline {
+        vars.push((TOOL_DEADLINE_ENV, value));
+    }
+    webfang_test_utils::EnvGuard::with(&vars)
 }
 
 /// Serve the two pages of a one-level crawl; `/` answers after `delay`.
@@ -223,11 +255,14 @@ async fn requested_paths(mock: &wiremock::MockServer) -> Vec<String> {
         .collect()
 }
 
-/// Boot the real router with `request_timeout_secs = deadline_secs` and call
-/// `crawl_site` once against `mock`, bounded by [`CALL_TIMEOUT_SECS`].
-async fn call_crawl_site_with_deadline(mock: &wiremock::MockServer, deadline_secs: u64) -> Value {
+/// Boot the real router and call `crawl_site` once against `mock`, bounded by
+/// [`CALL_TIMEOUT_SECS`].
+///
+/// The call's budget is the environment's (`test_environment`), not this
+/// function's: the router is built exactly as production builds it.
+async fn call_crawl_site(mock: &wiremock::MockServer) -> Value {
     let (base_url, _server) = common::start_server_with_options(ServerOptions {
-        request_timeout_secs: deadline_secs,
+        request_timeout_secs: SERVER_REQUEST_TIMEOUT_SECS,
         ..common::anonymous_server_options()
     })
     .await;
@@ -258,11 +293,11 @@ async fn tool_call_deadline_answers_a_structured_error_instead_of_hanging() {
     // Prime the SSRF-hatch `Once` BEFORE taking the env lock (the #1224 nesting
     // invariant), then hold both hatches for this test's duration.
     let _ = tokio::task::spawn_blocking(common::init_ssrf_disabled).await;
-    let _env = ssrf_hatches();
+    let _env = test_environment(Some("1"));
 
     let mock = mount_two_page_site(Some(Duration::from_millis(PAGE_ONE_DELAY_MS))).await;
 
-    let response = call_crawl_site_with_deadline(&mock, DEADLINE_SECS).await;
+    let response = call_crawl_site(&mock).await;
 
     // S3: Channel A, and only Channel A, carries a machine-readable code.
     assert_eq!(
@@ -355,20 +390,21 @@ async fn tool_call_deadline_answers_a_structured_error_instead_of_hanging() {
     );
 }
 
-/// S3, other half: a deadline that does NOT fire leaves the call untouched — a
-/// success stays a success, with no protocol error and no deadline event.
+/// S3, other half: an armed deadline that does NOT fire leaves the call
+/// untouched — a success stays a success, with no protocol error and no deadline
+/// event.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_deadline_that_does_not_fire_leaves_the_call_untouched() {
     let trace_path = install_trace_capture().to_path_buf();
     let _ = tokio::task::spawn_blocking(common::init_ssrf_disabled).await;
-    let _env = ssrf_hatches();
+    // A cap far above what the mock needs: the deadline is armed (it is the only
+    // budget `crawl_site` can have, #3253) and must never be reached.
+    let generous_cap = GENEROUS_DEADLINE_SECS.to_string();
+    let _env = test_environment(Some(&generous_cap));
 
     let mock = mount_two_page_site(None).await;
 
-    // The default budget (30 s) against a mock that answers instantly: the
-    // deadline is armed and must never be reached.
-    let budget = ServerOptions::default().request_timeout_secs;
-    let response = call_crawl_site_with_deadline(&mock, budget).await;
+    let response = call_crawl_site(&mock).await;
 
     assert!(
         response.get("error").is_none(),
@@ -417,11 +453,11 @@ async fn a_client_cancellation_is_not_reported_as_a_deadline() {
     // Prime the SSRF-hatch `Once` BEFORE taking the env lock (the #1224 nesting
     // invariant), then hold both hatches for this test's duration.
     let _ = tokio::task::spawn_blocking(common::init_ssrf_disabled).await;
-    let _env = ssrf_hatches();
+    let _env = test_environment(Some("1"));
 
     let mock = mount_two_page_site(Some(Duration::from_millis(PAGE_ONE_DELAY_MS))).await;
     let (base_url, _server) = common::start_server_with_options(ServerOptions {
-        request_timeout_secs: DEADLINE_SECS,
+        request_timeout_secs: SERVER_REQUEST_TIMEOUT_SECS,
         ..common::anonymous_server_options()
     })
     .await;

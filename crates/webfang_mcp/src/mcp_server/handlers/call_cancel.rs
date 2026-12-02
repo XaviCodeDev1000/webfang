@@ -29,15 +29,20 @@
 //! `ServerOptions::request_timeout_secs` is mounted on the HTTP router as a
 //! `tower_http::TimeoutLayer`, and `server::build_mcp_router` records the limit
 //! in its own comment: that layer bounds the REQUEST future, so once rmcp has
-//! answered with an SSE stream the tool keeps running past it — and the stdio
-//! transport has no timeout at all. The deadline therefore lives here, at the
-//! dispatch choke point, and it is enforced the SAME cooperative way a client
-//! cancellation is: when the timer expires this module fires the call's own
-//! token, the item in flight drains, the crawl starts nothing after it, and the
-//! caller is answered the structured error
+//! answered with an SSE stream the tool keeps running past it. The deadline
+//! therefore lives here, at the dispatch choke point, and it is enforced the
+//! SAME cooperative way a client cancellation is: when the timer expires this
+//! module fires the call's own token, the item in flight drains, the crawl starts
+//! nothing after it, and the caller is answered the structured error
 //! [`deadline_exceeded_error`] builds. The dispatch future is never dropped, so
 //! a deadline is not an abort (T7A S7 again) and `tokio::time::timeout` around
 //! the tool call is still the wrong answer.
+//!
+//! WHICH deadline is not this module's question (#3253): `call_tool` resolves it
+//! from the TOOL's own declaration (`handlers::tool_budget`), capped or disabled
+//! by `WEBFANG_MCP_TOOL_DEADLINE_SECS`. This module receives the resulting
+//! `Option<Duration>` and knows nothing else — a crawl arrives here unbounded by
+//! default, a URL parse arrives with its declared budget.
 //!
 //! Which authority fired is not inferable from the token alone — a deadline
 //! cancels the token too — so [`scope_dispatch`] reports the deadline's own
@@ -71,9 +76,14 @@ tokio::task_local! {
 /// never reaches the wire as an error produced by this module).
 pub(crate) const DEADLINE_EXCEEDED: &str = "deadline_exceeded";
 
-/// The configuration surface the deadline comes from, named in the event so an
-/// operator knows which knob to raise.
-const DEADLINE_AUTHORITY: &str = "request_timeout_secs";
+/// Where the deadline came from, named in the event so an operator knows which
+/// knob to raise (#3253).
+///
+/// Not `request_timeout_secs` any more: that field bounds the request future
+/// only. The budget a call was dispatched under is the tool's own declaration in
+/// `handlers::tool_budget`, optionally capped or disabled by
+/// `WEBFANG_MCP_TOOL_DEADLINE_SECS`.
+const DEADLINE_AUTHORITY: &str = "tool_budget";
 
 /// How one supervised dispatch ended.
 ///

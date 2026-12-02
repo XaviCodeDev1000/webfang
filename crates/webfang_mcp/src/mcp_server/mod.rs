@@ -54,10 +54,10 @@ use rmcp::{ErrorData as McpError, RoleServer};
 use std::any::Any;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
-use std::time::Duration;
 use webfang_core::di::ContainerExt;
 
 use self::handlers::call_cancel::Supervised;
+use self::handlers::ToolDeadlines;
 
 pub use state::McpState;
 
@@ -206,19 +206,22 @@ pub struct McpHandler {
     /// `Mcp-Session-Id` binds it, and dropping the handler (a closed session, a
     /// keep-alive-reaped one, a disconnected client) releases the session's jar.
     session_cookies: session_cookies::SessionCookieScope,
-    /// The budget of ONE tool call, or `None` when the transport configured none.
+    /// Where ONE tool call's budget comes from (#3203, T15b; #3253).
     ///
-    /// T15b (#3203, S1): the deadline is enforced in [`McpHandler::call_tool`]
-    /// — the single dispatch choke point — not in the router. `server.rs`
-    /// mounts the same `ServerOptions::request_timeout_secs` as a
-    /// `tower_http::TimeoutLayer`, and its own comment records why that cannot
-    /// be the whole answer: the layer bounds the REQUEST future, and once rmcp
-    /// has answered with an SSE stream the tool keeps running past it.
+    /// The number is the TOOL's own declaration (`handlers::tool_budget`), never
+    /// one server-wide value: `crawl_site` legitimately runs for minutes and
+    /// `validate_url` for microseconds, so a single number ends the crawl — the
+    /// regression #3253 fixes. The only global input is the documented
+    /// `WEBFANG_MCP_TOOL_DEADLINE_SECS` override, which caps or disables the
+    /// table without replacing it.
     ///
-    /// `None` keeps the pre-#3203 behaviour byte-for-byte, which is what a
-    /// handler built outside [`server::build_mcp_router`] (a test service, the
-    /// stdio transport today) gets.
-    call_deadline: Option<Duration>,
+    /// Enforcement stays in [`McpHandler::call_tool`] — the single dispatch
+    /// choke point — and stays cooperative: `server.rs` still mounts
+    /// `ServerOptions::request_timeout_secs` as a `tower_http::TimeoutLayer`,
+    /// and its own comment records why that cannot be the whole answer: the
+    /// layer bounds the REQUEST future, and once rmcp has answered with an SSE
+    /// stream the tool keeps running past it.
+    tool_deadlines: ToolDeadlines,
 }
 
 impl McpHandler {
@@ -228,7 +231,7 @@ impl McpHandler {
             state,
             tool_router: handlers::build_tool_router(),
             session_cookies: session_cookies::SessionCookieScope::default(),
-            call_deadline: None,
+            tool_deadlines: ToolDeadlines::from_environment(),
         }
     }
 
@@ -261,23 +264,23 @@ impl McpHandler {
             state,
             tool_router,
             session_cookies: session_cookies::SessionCookieScope::default(),
-            call_deadline: None,
+            tool_deadlines: ToolDeadlines::from_environment(),
         }
     }
 
-    /// Give every tool call this handler dispatches `deadline` (#3203, S1).
+    /// Replace the resolved per-tool budgets for this handler (#3253).
     ///
-    /// A builder step rather than a constructor argument on purpose: the
-    /// two existing constructors keep their signatures, so the stdio transport
-    /// and the test compositions keep compiling unchanged and only the HTTP
-    /// composition root — the one that reads `ServerOptions` — arms a deadline.
+    /// A builder step rather than a constructor argument on purpose: both
+    /// constructors keep their signatures, so every existing composition —
+    /// stdio, the HTTP root, the test services — keeps compiling and resolves
+    /// its budgets the same way, from the table plus the environment override.
     ///
-    /// The deadline is the SAME knob as `ServerOptions::request_timeout_secs`,
-    /// deliberately not a second one: an operator has one budget to reason
-    /// about, and the router layer and the dispatch now share it.
+    /// The seam exists for tests that must arm a budget the shipped defaults do
+    /// not declare (`crawl_*` is unbounded on purpose): `ToolDeadlines::
+    /// with_override` states it without mutating the process environment.
     #[must_use]
-    pub fn with_call_deadline(mut self, deadline: Duration) -> Self {
-        self.call_deadline = Some(deadline);
+    pub fn with_tool_deadlines(mut self, deadlines: ToolDeadlines) -> Self {
+        self.tool_deadlines = deadlines;
         self
     }
 }
@@ -394,13 +397,13 @@ impl ServerHandler for McpHandler {
         // starts a run reads the token there and stops before its next fetch
         // (cooperative, never an abort — #3145 S7).
         let dispatch = AssertUnwindSafe(self.tool_router.call(tcc)).catch_unwind();
-        match handlers::call_cancel::scope_dispatch(
-            call_cancel,
-            &tool_name,
-            self.call_deadline,
-            dispatch,
-        )
-        .await
+        // #3253: the budget belongs to the tool that is about to run, not to the
+        // server that hosts it. An undeclared tool answers `None` here, which is
+        // the pre-#3203 behaviour; `tests/mcp_tool_budget_registry_test.rs` is
+        // what keeps that from being a silent gap.
+        let deadline = self.tool_deadlines.deadline_for(&tool_name);
+        match handlers::call_cancel::scope_dispatch(call_cancel, &tool_name, deadline, dispatch)
+            .await
         {
             Supervised::Answered(Ok(result)) => result,
             // #3203 S3: the deadline has its own answer, so "we ran out of
