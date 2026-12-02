@@ -2,7 +2,7 @@
 //!
 //! Both tests drive the REAL `webfang` binary through a shared `--state-dir`,
 //! because the defect is cross-process by nature: `StoreLock` is `flock(2)`
-//! (`infrastructure/export/record_store.rs`) and ADR-0014 records that loom
+//! (`infrastructure/export/record_store.rs`), and the `loom-model` harness
 //! cannot model it. An in-process (thread-based) test would pass against the
 //! broken code, so spawning the binary is the only harness that can falsify the
 //! claim at process level.
@@ -216,7 +216,7 @@ fn spawn_writer(
 /// their record sets would be identical and a whole-file clobber would be
 /// unobservable. Disjointness is what turns "last writer wins" into data loss.
 ///
-/// Evidence status (ADR-0016 §5, issue #1292): this is a DOCUMENTED STRESS
+/// Evidence status (issue #1292): this is a DOCUMENTED STRESS
 /// CHECK, not the F-07 evidence — the named evidence is the deterministic
 /// `f07_*` tests in `tests/record_store_transaction_test.rs`. Read the ignore
 /// reason before citing this as proof of anything.

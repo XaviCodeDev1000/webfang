@@ -198,6 +198,17 @@ async fn run_crawl_task_inner(
     let parsed_url =
         url::Url::parse(&url_str).map_err(|e| CrawlError::Internal(format!("invalid URL: {e}")))?;
 
+    // T15 (#3196): THE pre-fetch gate. The pacing wait above races a token
+    // that fires between the grant and here, and a caller-owned authority (an
+    // MCP client's `notifications/cancelled`) can fire at any point between
+    // two pages — either way the next request must not start. This is a
+    // cooperative stop, never an abort: the page already in flight drains.
+    if ctx.cancel_token.is_cancelled() {
+        debug!("Fetch skipped: the run's cancellation token fired before the next fetch");
+        record_page_outcome("cancelled", None, None);
+        return Err(CrawlError::Cancelled);
+    }
+
     let outcome = match fetch_page(&ctx, &parsed_url, &url_str, &page_correlation).await {
         Ok(outcome) => outcome,
         Err(e) => {
