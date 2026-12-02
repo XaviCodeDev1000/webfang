@@ -1269,11 +1269,11 @@ cli/commands/show.rs	49	inline	crate::cli::config::load_diagnostic_defaults_or_e
 cli/commands/show.rs	55	inline	crate::domain::proxy_config::ProxyRegistry::try_new
 cli/commands/show.rs	62	inline	crate::cli::commands::blocks::print_proxy_posture
 cli/commands/show.rs	63	inline	crate::cli::commands::blocks::print_provider_block
-cli/commands/show.rs	81	inline	crate::cli::commands::blocks::print_historical_profiles
-cli/commands/show.rs	97	inline	crate::cli::config::ConfigDefaults
-cli/commands/show.rs	102	inline	crate::application::crawl_options::CrawlOptions
-cli/commands/show.rs	104	inline	crate::application::crawl_options::CrawlOptions::default
-cli/commands/show.rs	106	inline	crate::cli::llm_wire::resolve_embedding_config
+cli/commands/show.rs	83	inline	crate::cli::commands::blocks::print_historical_profiles
+cli/commands/show.rs	99	inline	crate::cli::config::ConfigDefaults
+cli/commands/show.rs	104	inline	crate::application::crawl_options::CrawlOptions
+cli/commands/show.rs	106	inline	crate::application::crawl_options::CrawlOptions::default
+cli/commands/show.rs	108	inline	crate::cli::llm_wire::resolve_embedding_config
 cli/config.rs	8	use	crate::cli::error::CliError
 cli/config.rs	9	use	crate::cli::error::CliExit
 cli/config.rs	51	inline	crate::domain::providers::ProviderConfig
