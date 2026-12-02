@@ -337,7 +337,7 @@ jobs:
       # restore/save overhead, so both halves carry the build's own condition.
       - name: Restore intra-crate-lint cache
         id: lint-cache
-        if: needs.change-scope.outputs.docs_only != 'true'
+        if: needs.change-scope.outputs.docs_only != 'true' || (github.event_name != 'pull_request' && github.event_name != 'merge_group')
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: tools/intra-crate-lint/target
@@ -354,10 +354,13 @@ jobs:
       # re-resolves would make CI depend on the registry's current state.
       # Docs-only skip (#3207): a docs-only diff cannot touch a `.rs` file or a
       # `Cargo.toml` (the classifier's docs predicate excludes both), so this
-      # build would be paid for a tree it cannot describe. The two consumers of
-      # the binary below carry the same condition.
+      # build would be paid for a tree it cannot describe. The three consumers of
+      # the binary below carry the same condition, and it now also covers the
+      # guard-coverage mutation run: that step runs on every push, docs-only or
+      # not, and it cannot start without the binary, so the build must run there
+      # even on a docs-only diff.
       - name: Build the intra-crate lint tool
-        if: needs.change-scope.outputs.docs_only != 'true'
+        if: needs.change-scope.outputs.docs_only != 'true' || (github.event_name != 'pull_request' && github.event_name != 'merge_group')
         run: cargo build --manifest-path tools/intra-crate-lint/Cargo.toml --locked
       - name: Intra-crate lint tool tests
         if: needs.change-scope.outputs.docs_only != 'true'
@@ -368,7 +371,7 @@ jobs:
       # error guard (see the note on the restore step): a key that is already
       # stored is not a failure, it is a no-op upload.
       - name: Save intra-crate-lint cache
-        if: needs.change-scope.outputs.docs_only != 'true' && github.ref == 'refs/heads/main' && steps.lint-cache.outputs.cache-hit != 'true'
+        if: (needs.change-scope.outputs.docs_only != 'true' || (github.event_name != 'pull_request' && github.event_name != 'merge_group')) && github.ref == 'refs/heads/main' && steps.lint-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: tools/intra-crate-lint/target
