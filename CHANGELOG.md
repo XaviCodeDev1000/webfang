@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.1.0] - 2026-12-02
+
+
+### 🎉 Added
+
+- Read the auth token from a file and pin the four auth behaviours ([#3195](https://github.com/XaviCodeDev1000/webfang/pull/3195)) ([#3202](https://github.com/XaviCodeDev1000/webfang/pull/3202))
+- Honour call cancellation in the tool dispatch ([#3196](https://github.com/XaviCodeDev1000/webfang/pull/3196)) ([#3197](https://github.com/XaviCodeDev1000/webfang/pull/3197))
 ## [10.0.0] - 2026-12-01
 
 
