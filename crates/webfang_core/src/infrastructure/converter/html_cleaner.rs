@@ -14,6 +14,6 @@
 //!
 //! New code should import from [`crate::domain::html_cleaner`] directly.
 //! `infrastructure → domain` is an inward dependency, so this is legal under
-//! ADR-0010.
+//! the intra-crate direction gate (`scripts/check_intra_crate_direction.sh`).
 
 pub use crate::domain::html_cleaner::clean_html;
