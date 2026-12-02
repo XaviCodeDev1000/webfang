@@ -1,4 +1,4 @@
-//! Obsidian flag group (ADR-002 slice 5a): mirrors `cli::args::ObsidianArgs`
+//! Obsidian flag group: mirrors `cli::args::ObsidianArgs`
 //! field-by-field. The `obsidian_tags` entry is the first OptionsSpec entry
 //! with a `value_delimiter` (`','`); all others stay single-value.
 use super::{DefaultValue, OptionSpec, ValueKind};

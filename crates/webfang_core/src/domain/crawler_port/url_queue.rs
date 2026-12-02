@@ -1,9 +1,9 @@
-//! URL queue port — domain seam for the discovery queue (ADR-0012-B unit 8).
+//! URL queue port — domain seam for the discovery queue (allowlist, #994).
 //!
 //! `application::crawler::*` consumed the concrete
 //! `infrastructure::crawler::url_queue::UrlQueue` through struct fields, an
 //! `Arc`-shared wiring, and a dead re-export shim. This port inverts the
-//! edge (ADR-0012-B §2.1): application consumes [`UrlQueuePort`], the
+//! edge (trait in domain, concrete in infra): application consumes [`UrlQueuePort`], the
 //! concrete (enqueue-time dedup + priority machinery) stays in
 //! infrastructure, and the composition root
 //! (`application::container::build_url_queue`) names it.

@@ -33,8 +33,8 @@ pub use crate::domain::model_profile::{
 /// The binary layer `match`es on this to select the concrete adapter; adding
 /// a variant is a compile-time-visible change, never a runtime lookup.
 ///
-/// `local_onnx` used to be the second variant. ADR-0004 paso 6 removed the
-/// ONNX pool, so the kind had no adapter left to select — it resolved to
+/// `local_onnx` used to be the second variant. The ONNX pool is gone, so the
+/// kind had no adapter left to select — it resolved to
 /// nothing while `doctor` still reported it as serving the slot. It was
 /// removed in 3.0.0: a config that still declares it now fails to load
 /// instead of running without embeddings.
@@ -216,7 +216,7 @@ pub struct ProviderConfig {
     /// state (#1462).
     #[serde(default)]
     pub allow_loopback: bool,
-    /// Per-provider network allowlist policy (B2, ADR-0004, issue #1947).
+    /// Per-provider network allowlist policy (B2, issue #1947).
     ///
     /// Absent means today's behavior exactly — public endpoints only,
     /// loopback via `allow_loopback`. Entries only take effect with
@@ -230,7 +230,7 @@ pub struct ProviderConfig {
     /// additionally requires itself in `allow_hosts` (AND, #1947).
     #[serde(default)]
     pub network_policy: NetworkPolicy,
-    /// Explicit forward proxy for this provider's AI egress (ADR-0021):
+    /// Explicit forward proxy for this provider's AI egress:
     /// either an `[[proxies]]` catalog id or an inline table. Absent means
     /// direct egress, exactly today's behavior; an explicit `null` is a
     /// deserialization error, never a silent direct fallback. The proxy dials
@@ -435,7 +435,7 @@ impl ProviderRegistry {
     /// name a provider explicitly (`--embedding-provider` absent). The kind
     /// match happens in the binary layer: `OpenAiCompatible` builds the remote
     /// adapter and probes it. There is no local arm left to match on —
-    /// ADR-0004 paso 6 removed the ONNX pool and the `local_onnx` kind with it.
+    /// the ONNX pool is gone, and the `local_onnx` kind went with it.
     ///
     /// # Errors
     ///
