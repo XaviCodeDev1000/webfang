@@ -1,6 +1,6 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
-//! Model-profile contract (ADR-0004 §"Perfiles de modelo", unit A3).
+//! Model-profile contract (unit A3).
 //!
 //! These tests are the *acceptance surface* of the profile unit, and they are
 //! deliberately written against the public API only:
@@ -10,7 +10,7 @@
 //! - `schema_version` is always present, and a profile declaring a version this
 //!   build does not understand is rejected instead of being used silently;
 //! - the two Granite profiles carry the values this repo can actually verify
-//!   (the ADR-0004 profile authority, and the budget constants in
+//!   (the `builtins` profile authority, and the budget constants in
 //!   `options_spec/ai.rs`), with the citation attached, and the native-768 vs
 //!   effective-384 Matryoshka distinction is modelled rather than flattened;
 //! - `dimensions` (the OpenAI-compatible request field) is omitted for a
@@ -47,7 +47,7 @@ fn granite_97m_carries_the_values_verifiable_in_this_repo() {
         .expect("granite-97m is a builtin profile");
 
     assert_eq!(profile.id, "granite-97m");
-    // The ADR-0004 profile authority — Granite97M => 384, no truncation.
+    // The `builtins` profile authority — Granite97M => 384, no truncation.
     assert_eq!(profile.dim, 384);
     assert!(!profile.matryoshka);
     // The same authority — output_dim() => 384 for both tiers.
@@ -66,7 +66,7 @@ fn granite_311m_keeps_native_768_distinct_from_effective_384() {
     // native width, `output_dim` is what the vault stores.
     assert_eq!(
         profile.dim, 768,
-        "the ADR-0004 profile authority — Granite311M => 768"
+        "the `builtins` profile authority — Granite311M => 768"
     );
     assert!(profile.matryoshka, "the same authority — truncated to 384d");
     assert_eq!(profile.output_dim(), MATRYOSHKA_OUTPUT_DIM);
@@ -121,7 +121,7 @@ fn every_builtin_profile_cites_its_repo_provenance_and_is_verified() {
 /// so a comment-only citation passed.
 ///
 /// What this measures NOW is the same property, on the authority that
-/// survives ADR-0004 paso 6: the citation is *self-locating* — it names the
+/// survives: the citation is *self-locating* — it names the
 /// symbols whose literals back `dim` and `output_dim`, and the recovery tag
 /// where those literals live — AND it does not point into the deleted crate,
 /// which would be a dead link in the very output the citation exists to make

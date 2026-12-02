@@ -37,6 +37,19 @@ impl WreqDownloader {
         self
     }
 
+    /// Has the run's cancellation token already fired? (T15, #3196)
+    ///
+    /// The ladder asks this before it dials, so a call cancelled by its caller
+    /// — an MCP `notifications/cancelled` reaching this downloader — opens no
+    /// socket at all. That is the cheap half of the same policy as
+    /// [`Self::sleep_before_retry`]: the wait is abandoned AND the work the
+    /// wait would have preceded is never begun.
+    pub(crate) fn cancel_observed(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .is_some_and(CancellationToken::is_cancelled)
+    }
+
     /// Calculate the exponential backoff delay for a given attempt, capped at
     /// `backoff_max_ms`.
     pub(super) fn backoff_delay_ms(&self, attempt: u32) -> u64 {

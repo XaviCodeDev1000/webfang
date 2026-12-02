@@ -222,8 +222,8 @@ pub enum ScraperError {
 /// Semantic cleaning errors
 ///
 /// These errors occur while the semantic cleaner produces embeddings and
-/// filters chunks. Since ADR-0004 step 6 the cleaner talks to a remote
-/// embedding endpoint, so there is no model to load, download or cache — the
+/// filters chunks. The cleaner talks to a remote endpoint over `EmbeddingPort`,
+/// so there is no model to load, download or cache — the
 /// variants that described those failures were removed in 4.0.0 rather than
 /// left behind as dead surface.
 ///
@@ -245,7 +245,7 @@ pub enum SemanticError {
     ///
     /// Raised by the chunker for input it cannot segment — today the only
     /// producer is an empty text. There is no tokenizer to fail: the cleaner
-    /// budgets in characters (ADR-0004).
+    /// budgets in characters (`--max-chars`).
     #[error("Error tokenizing text: {0}")]
     Tokenize(String),
 
@@ -262,7 +262,7 @@ pub enum SemanticError {
     ///
     /// This occurs when a single chunk of content is longer than the
     /// configured `--max-chars` budget. The unit is CHARACTERS, not tokens
-    /// (ADR-0004): the cleaner no longer tokenizes, and the same budget has
+    /// (`--max-chars`): the cleaner no longer tokenizes, and the same budget has
     /// to mean the same thing for every remote embedding adapter — the unit
     /// is characters, never tokens.
     ///

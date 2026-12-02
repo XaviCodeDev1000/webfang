@@ -49,7 +49,6 @@
       "crates/webfang_core/src/infrastructure/export/tail_window.rs": 592,
       "crates/webfang_core/src/infrastructure/platform/windows_console.rs": 516,
       "crates/webfang_core/src/infrastructure/semantic_cleaner.rs": 658,
-      "crates/webfang_mcp/src/bin/mcp_server_http.rs": 603,
       "crates/webfang_mcp/src/bin/mcp_server_stdio.rs": 763,
       "crates/webfang_mcp/src/mcp_server/handlers/ai.rs": 508,
       "crates/webfang_mcp/src/mcp_server/handlers/content.rs": 793,

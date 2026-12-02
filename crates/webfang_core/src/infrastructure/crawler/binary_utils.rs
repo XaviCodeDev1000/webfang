@@ -1,8 +1,8 @@
-//! Binary file utilities — wreq adapter over the domain filename port (ADR-0012-B).
+//! Binary file utilities — wreq adapter over the domain filename port.
 //!
 //! The pure filename vocabulary (percent-decoding, Content-Disposition
 //! parsing, sanitization, filename derivation) moved to
-//! [`crate::domain::crawler_port::filename`] (ADR-0012-B unit 3). This module
+//! [`crate::domain::crawler_port::filename`]. This module
 //! keeps the historical re-export paths plus the thin
 //! `wreq::header::HeaderMap` adapter — `wreq` is an HTTP-stack dependency and
 //! must not enter the domain.

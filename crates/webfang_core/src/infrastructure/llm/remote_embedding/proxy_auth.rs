@@ -1,4 +1,4 @@
-//! ADR-0021 proxy-auth diagnostics for the remote embedding adapter.
+//! Proxy-auth diagnostics for the remote embedding adapter.
 //!
 //! A `407` is terminal (zero retries) and is a failure of the PROXY hop, not
 //! of the destination. The diagnostic distinguishes a configured Basic-auth

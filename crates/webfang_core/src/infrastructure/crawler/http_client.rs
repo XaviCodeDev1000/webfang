@@ -25,7 +25,7 @@ use crate::error::Result as ScraperResult;
 use crate::infrastructure::http::create_http_client_with_config;
 
 /// Static (non-JS) fetcher over the wreq stack — the [`StaticFetchPort`]
-/// concrete named only at the composition root (ADR-0012-B unit 7).
+/// concrete named only at the composition root.
 /// The free [`fetch_url`] implementation and [`HttpFetchResult`] DTO now
 /// live in `domain::crawler_port::http_fetch`; this adapter erases the
 /// concrete behind the domain port.

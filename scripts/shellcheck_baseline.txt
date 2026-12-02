@@ -1,0 +1,63 @@
+# shellcheck baseline — the findings that stay, one per line, each with the reason it stays.
+#
+# WHAT THIS FILE IS
+#   A shrinking exception list for `shellcheck -x` over the repo's own scripts. Every entry is a
+#   finding that was deliberately NOT fixed, with the reason a reviewer needs to judge it. Same
+#   pattern as scripts/check_intra_crate_direction_allowlist.txt: the list may only get shorter.
+#
+# HOW AN ENTRY IS MATCHED
+#   `path:SCxxxx:symbol` — the symbol is the variable, function or assertion the finding is about,
+#   never a line number (line citations rot on every edit above them). One entry per finding; the
+#   same path:code may appear several times and the counts must match.
+#
+# THE CONTRACT (both halves are mandatory)
+#   - Every entry is REMOVABLE. An entry whose finding is gone must be deleted in the same commit;
+#     a stale entry is a lie about the tree.
+#   - A NEW finding that is not listed here MUST FAIL the gate. There is no "close enough": if you
+#     are adding a line to this file to make a new finding pass, you are declaring debt, not
+#     fixing it — say why in the reason, and only for a finding that is correct as written or that
+#     no edit in this tree can remove.
+#
+# HOW IT RELATES TO THE LIVE GATE
+#   Today's gate (repo-guards in .github/workflows/ci.yml, mirrored in scripts/ci_fast_gate.sh)
+#   ignores these four codes WHOLESALE: SC2010, SC2012, SC2034, SC2046 plus SC2027, SC2086,
+#   SC2126, SC2129. That is why a finding can be "fatal" and invisible at the same time. This
+#   file is the per-finding replacement for the first four: wiring it in means dropping SC2010,
+#   SC2012, SC2034 and SC2046 from the ignore list and failing on any finding this file does not
+#   name. The wire-in lands with the actionlint/shellcheck gate (S3), because the ignore list it
+#   replaces is declared in .github/workflows/ci.yml and in .pre-commit-config.yaml.
+#
+# MEASURED DISTRIBUTION (shellcheck 0.11.0, -x, scripts/*.sh scripts/tests/*.sh scripts/githooks/*.sh)
+#   before: 30 findings — SC2034 18, SC2046 4, SC2012 4, SC2010 4
+#   after:  14 findings — SC2034 10, SC2012 4
+#   Fixed (16): SC2046 4 (explicit argument array in ci_fast_gate.sh), SC2010 4 (glob counting in
+#   test_seed_publish_atomicity.sh), SC2034 8 (dead variables deleted). The 14 below are the rest.
+#
+# NOT A REASON, EVER: an entry that only restates the shellcheck message ("appears unused", "use
+# find instead of ls"). The message is already printed next to the finding; the reason here is the
+# part a reader cannot derive from it.
+
+# ── SC2034 — variable assigned but never read (10) ───────────────────────────────────────────────
+#
+# Four of these are in files this leg was not allowed to edit. Their finding is CORRECT: the
+# variable is dead. Each reason names the removal, which is a one-line edit in that file.
+scripts/breaking_surface_lib.sh:SC2034:subject          # Dead: subject_kind derives its header from $1 itself (${1%% *}) and never reads $subject. Removal: drop `subject` from the `local` line in subject_kind. File outside this leg's edit surfaces.
+scripts/check_miri_lane_invariants.sh:SC2034:end       # Dead: the `while IFS='|' read -r start end has_str has_comment has_form` loop reads start and the three flags; end is parsed to keep the field positions. Removal: read it into `_`. File outside this leg's edit surfaces.
+scripts/seed_recover.sh:SC2034:SCRIPT_DIR              # Dead: every path comes from SEEDS_ROOT and the usage text is read from $0, so the resolved script dir is never used. Removal: delete the SCRIPT_DIR= line. File outside this leg's edit surfaces.
+scripts/test_artifact_llm_bundle.sh:SC2034:out         # Dead: the B21 case asserts on the exit code and on the output directory, never on the captured output. Removal: drop `out=` and keep the redirection. File outside this leg's edit surfaces.
+scripts/seed_recipe.sh:SC2034:SEED_RECIPE_SEEDS_ROOT   # Consumed indirectly: parsed here, read as SEEDS_ROOT by seed_publish.sh and seed_target.sh, which source this file — `shellcheck -x` does not follow a consumer's `.`. Deleting it silently breaks `--seeds-root`. NOT exported on purpose: the value must not leak into the build environment.
+scripts/seed_recipe.sh:SC2034:SEED_RECIPE_FORCE        # Consumed indirectly: read by seed_publish.sh (FORCE=) to decide whether an existing key may be replaced. Deleting it turns `--force` into a silent no-op.
+scripts/seed_recipe.sh:SC2034:SEED_RECIPE_TEST_TX      # Consumed indirectly: read by seed_publish.sh (TEST_TX_DIR=, and the `-n` test that sets TEST_TX=1). It is the seam the atomicity harness drives the real transaction through.
+scripts/seed_recipe.sh:SC2034:SEED_RECIPE_FAIL_AT      # Consumed indirectly: read by seed_publish.sh (FAIL_AT=) for the injected-failure rows of the atomicity harness.
+scripts/seed_recipe.sh:SC2034:SEED_RECIPE_KEY          # Consumed indirectly: the key computed here is read by seed_publish.sh, seed_target.sh and five test harnesses after they source this file. Deleting it removes the whole point of the recipe.
+scripts/test_support_drift.sh:SC2034:SUPPORT_JSON      # Consumed indirectly: read by declared_minors, which this harness extracts from scripts/check_support_drift.sh and eval's in run_producer (a source-level gate that CANNOT be sourced, because sourcing it runs the gate). It is the file the producer under test reads.
+
+# ── SC2012 — `ls` instead of `find` (4) ──────────────────────────────────────────────────────────
+#
+# Two camps, both deliberate. Neither is a quoting defect, and neither fix is a portability
+# improvement: the seed pair needs a GNU-only `find -printf`, and the test pair counts entries in a
+# fixture whose names the test itself created.
+scripts/seed_target.sh:SC2012:SEED_TOP                 # The seed's top level, captured as `ls -A | LC_ALL=C sort` to compare it against the clone's: both sides are sort-normalised, so no ordering is at stake, and the only find form that yields bare names is GNU's `find -printf '%f\n'` (BSD/macOS find has no -printf). Replacing it would make the seeder less portable, not more.
+scripts/seed_target.sh:SC2012:CLONE_TOP                # The other half of that same comparison, for the same reason: the shape check is `SEED_TOP == CLONE_TOP`, and a partial rewrite that fixed only one side would compare unlike forms.
+scripts/test_split_tests.sh:SC2012:#2.19               # Assertion 2.19 ("src/ holds only lib.rs and the new child dir") counts entries with `ls -A | wc -l` in a sandbox the test itself built, with names it chose. The number is the assertion; `find ... | wc -l` yields the same number at more cost, so there is no behaviour to fix here.
+scripts/test_artifact_llm_bundle.sh:SC2012:leftovers   # A fixture sandbox under the test's own workdir: `ls -A | tr` turns the leftovers into one diagnostic string for a failure message. No ordering, no globbing, no external input. File outside this leg's edit surfaces.

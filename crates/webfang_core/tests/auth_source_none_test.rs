@@ -11,7 +11,7 @@
 //! `webfang_core` could "prove it" against the very code that defines it and
 //! would prove nothing about the user-facing contract.
 //!
-//! ## What these rows pin (ADR-0004 §Review condition)
+//! ## What these rows pin
 //!
 //! 1. `None` builds the remote adapter without a credential error.
 //! 2. The request carries NO `Authorization` header.
