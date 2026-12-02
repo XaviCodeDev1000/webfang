@@ -353,7 +353,7 @@ async fn main() -> Result<()> {
     }
 
     // Build the container FAST — no model resolution happens here (#759).
-    // Nothing is wired in the background any more: since ADR-0004 paso 6
+    // Nothing is wired in the background any more: the local stack is gone,
     // there is no local model to load, and the embedding port is either
     // present (a configured remote provider) or absent (an honest per-call
     // error). A construction failure propagates as a

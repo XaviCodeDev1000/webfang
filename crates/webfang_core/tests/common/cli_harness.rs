@@ -33,7 +33,7 @@ use std::path::Path;
 
 /// A fake REMOTE embeddings provider for the CLI's `--clean-ai` path.
 ///
-/// ADR-0004 retired the local ONNX stack, so `--clean-ai` requires a
+/// The local ONNX stack is retired, so `--clean-ai` requires a
 /// CONFIGURED REMOTE embedding provider (preflight #796) and `--export-format
 /// vector` requires `--clean-ai`. The helper mounts that provider on the
 /// test's own wiremock server and writes the config the binary reads, so a
@@ -119,7 +119,7 @@ fn resolve_webfang_path() -> std::path::PathBuf {
     // is NOT the crate's whole feature set, and no `--no-default-features` is
     // passed: the child always builds on top of `webfang_cli`'s defaults.
     //
-    // ADR-0004 paso 6: the `ai` arm is GONE too, and for a stronger reason
+    // The `ai` arm is GONE too, and for a stronger reason
     // than the two above. The `ai` feature gated the whole local-ONNX stack
     // (`webfang_ai` + `ort` + `hf-hub`), and the src side of this branch is
     // fully de-gated: the semantic cleaner runs over the remote

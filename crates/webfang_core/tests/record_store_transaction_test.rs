@@ -13,10 +13,10 @@
 //! probabilistically, so it is kept as an ignored reproduction in
 //! `tests/behavioral/cli/transactional_store_test.rs`. This file is the gate.
 //!
-//! `RecordStorePort` is a domain-owned public port (ADR-0012-B §3.H), so these
+//! `RecordStorePort` is a domain-owned public port, so these
 //! tests exercise an external contract, not internal state.
 //!
-//! Evidence naming (ADR-0016 §5, issue #1292): the concurrency tests here carry
+//! Evidence naming (issue #1292): the concurrency tests here carry
 //! the `f07_` prefix and are the NAMED F-07 evidence. The multi-process
 //! reproduction in `tests/behavioral/cli/transactional_store_test.rs` stays
 //! ignored as a documented stress check, never CI evidence.
