@@ -1625,7 +1625,7 @@
       "path": "crates/webfang_mcp/tests/mcp_auth_fail_closed_test.rs",
       "crate": "webfang_mcp",
       "area": "mcp",
-      "test_count": 4,
+      "test_count": 9,
       "ignored_count": 0,
       "snapshot_usage": true,
       "tier": "mcp_contract"
