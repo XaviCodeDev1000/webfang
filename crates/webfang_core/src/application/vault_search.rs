@@ -9,7 +9,7 @@
 //! Concrete application struct (following the `ElasticIngestion` pattern).
 //! Injects domain ports (`EmbeddingPort`, `NoteRepository`, `TextChunker`,
 //! `VaultNoteReader`) — no dependency on `webfang_ai` concrete types and no
-//! direct infrastructure calls (ADR-0012-B sub-slice 3.I, #1071).
+//! direct infrastructure calls (#1071).
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
