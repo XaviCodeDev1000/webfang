@@ -16,7 +16,10 @@
 //! registry: the guard iterates the REAL router
 //! ([`declared_tool_router`](super::declared_tool_router)) and fails when a
 //! registered tool has no row, so a tool added without a budget is a red test
-//! instead of a review catch (`tests/mcp_tool_budget_registry_test.rs`).
+//! instead of a review catch (`tests/mcp_tool_budget_registry_test.rs`). The
+//! same guard rejects an `unbounded` row whose justification is empty or names
+//! no issue: "no deadline of ours" is a DECLARED exception that has to argue for
+//! itself, never a bare `None`.
 //!
 //! # The one global override
 //!
@@ -65,98 +68,99 @@ const LOCAL_BUDGET_SECS: u64 = 30;
 /// makes a deadline that does not fire the common case.
 const ONE_FETCH_BUDGET_SECS: u64 = 120;
 
-/// Budget of `crawl_site` and `crawl_with_sitemap`: **unbounded by default**.
+/// Why `crawl_site` and `crawl_with_sitemap` declare NO deadline of their own.
 ///
-/// # The derivation, not a chosen number
+/// The ARGUMENT is the value below, not a summary of it: the registry guard
+/// (`tests/mcp_tool_budget_registry_test.rs`) rejects an `unbounded` row whose
+/// justification is empty or names no issue, so this text is the load-bearing
+/// artifact and it lives next to the two rows that use it.
 ///
-/// A crawl's wall clock is bounded by the tool's own parameters:
+/// An earlier cut of #3253 derived a total budget here from `max_pages` times
+/// the per-page ceiling, and deliberately did not arm it. That derivation is
+/// retired (#3260): it described a ceiling no operator could act on, and the
+/// per-operation ceilings are what make the wait finite.
+const CRAWL_DEADLINE_JUSTIFICATION: &str = "a crawl is bounded per operation, not in total, \
+     and the total wall clock was found to be the WRONG instrument for it (#3260 replaces this \
+     row with a crawl watchdog — a declared exception with a known successor, NOT a claim that a \
+     crawl needs no bound). Every fetch is already bounded per attempt (30 s) and retried at most \
+     4 times (1 attempt + `max_retries` 3 in `HttpClientConfig::default()`), and `max_pages` \
+     bounds how many fetches one call performs; the advertised schema carries those bounds \
+     (`minimum` 1, `maximum` 100000, `default` 100) and the handler enforces them. A second clock \
+     on the total therefore protects nothing the per-operation ceilings do not already cover: it \
+     can only fire after the fetch that overran has already returned its own typed error.";
+
+/// Why the four remaining rows declare NO deadline of their own.
 ///
-/// ```text
-/// budget_secs = max_pages * (fetch_ceiling_secs * (1 + max_retries) + crawl_delay_cap_secs)
-///             + max_pages * parse_allowance_secs
-/// ```
-///
-/// | Term | Value | Source |
-/// | :--- | :--- | :--- |
-/// | `max_pages` (default) | **100** | `handlers/scraping.rs:39` (`CRAWL_SITE_DEFAULT_MAX_PAGES`), the same default the advertised schema carries (`schema_bridge/overrides.rs:25`); the caller may raise it to 100,000 |
-/// | `fetch_ceiling_secs` | **30** | `webfang_core/src/domain/http_config.rs:76` (`timeout_secs`), the per-ATTEMPT downloader timeout. Not `ServerOptions::request_timeout_secs` (`server/options.rs:116`): that field bounds the router's request future. The two coincide at 30 today |
-/// | `max_retries` | **3** | `webfang_core/src/domain/http_config.rs:72`, so one page costs `1 + 3 = 4` attempts |
-/// | `crawl_delay_cap_secs` | **0** | honouring is OFF on this tree and no cap is defined anywhere: the crawler paces from `CrawlerConfig::delay_ms` (`webfang_core/src/application/crawler/engine.rs:290-292`, default 500 ms at `domain/site/crawler_config.rs:178`). The robots parser exists (`infrastructure/crawler/robots_utils.rs:83`) but `RobotsCache::get_crawl_delay` (`robots_utils.rs:357`) has NO production caller |
-/// | `parse_allowance_secs` | **1** per page | an allowance, never measured: parsing runs on `spawn_blocking` over a body capped at 50 MiB (`http_config.rs:83`), and 1 s/page covers a 100-page run with margin |
-///
-/// Filled with those constants:
-///
-/// ```text
-/// crawl_site         = 100 * (30 * (1 + 3) + 0) + 100 * 1
-///                    = 100 * 120 + 100
-///                    = 12,000 + 100 = 12,100 s  ~= 3 h 21 min 40 s
-///
-/// crawl_with_sitemap = 12,100 + discovery prefix
-///     discovery      = 7 fetches * 30 s * (1 + 3)     (robots.txt + 4 fallback + 2 sub-path)
-///                    = 7 * 120 = 840 s
-///     total          = 12,100 + 840 = 12,940 s        ~= 3 h 35 min 40 s
-/// ```
-///
-/// # Why that number is NOT armed
-///
-/// Two reasons, and the second decides it.
-///
-/// First, 12,100 s is ~3 h 21 min of ceiling against a typical run of 100 pages
-/// answering in 200 ms (about 70 s). A deadline that far out is not a deadline an
-/// operator can reason about — it is "no deadline" plus a slower error path. Any
-/// number small enough to mean something cuts a crawl that is behaving exactly as
-/// declared, which is the #3203 regression #3253 exists to remove.
-///
-/// Second, the formula is finite ONLY because `crawl_delay_cap_secs` is 0 today.
-/// The robots `Crawl-delay` is a value the SITE chooses (`robots_utils.rs:83`,
-/// seconds, no upper bound in the parser), and it is readable only AFTER
-/// robots.txt has been fetched — i.e. after dispatch, deep inside the run, so it
-/// cannot enter a budget armed before the call starts. The moment honouring lands
-/// uncapped, the delay term is `max_pages * delay` for an unbounded `delay` and
-/// no finite budget can be derived at all. Two bounded alternatives exist, and
-/// both belong to that slice (T12), not to this one: a documented cap on the
-/// honoured delay (`crawl_delay_cap_secs = 10`, say), or an over-estimate using
-/// the maximum permitted delay. Until one of them exists, the honest derivation
-/// is unbounded by construction — so `crawl_*` declares NO deadline here.
-///
-/// What keeps this from being unbounded in practice is the pair of knobs a
-/// caller and an operator already have: `max_pages` is caller-visible (advertised
-/// range 1..=100,000) and [`TOOL_DEADLINE_ENV`] caps the call when the operator
-/// wants one.
-const CRAWL_BUDGET: Option<Duration> = None;
+/// Same shape as [`CRAWL_DEADLINE_JUSTIFICATION`]: the value is the argument the
+/// guard checks, so it is stated once and the rows point at it.
+const ITEM_COUNT_IS_CALLER_BOUND_JUSTIFICATION: &str = "the wall clock is the item count times \
+     the one-fetch ceiling, and the item count is not this crate's to bound (#3253): \
+     `scrape_batch` runs the caller's `urls` list, `download_assets` runs the page's own asset \
+     count, and the discovery tools run a remote sitemap set that cannot be known before the \
+     call. Every item is already bounded per attempt (30 s) and retried at most 4 times, so a \
+     total here would be a guess about a number this crate does not own.";
+
+/// What a row declares about its own deadline — the two shapes, and nothing
+/// between them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DeclaredDeadline {
+    /// A number of seconds, derived in a named `const` above.
+    Bounded(Duration),
+    /// No deadline of this tool's own, with the argument for the exception.
+    ///
+    /// `justification` is a plain field, not an `Option`: an unbounded budget
+    /// without a justification is unrepresentable, not merely discouraged.
+    Unbounded {
+        /// Why the tool has no deadline, and which issue replaces the
+        /// exception (`#` followed by digits, checked by the registry guard).
+        justification: &'static str,
+    },
+}
 
 /// One tool's declared call budget.
+///
+/// A row is always ONE of two shapes, and the second cannot be written without
+/// its argument:
+///
+/// - [`ToolBudget::seconds`] — a number, derived in a named `const` above;
+/// - [`ToolBudget::unbounded`] — no deadline of this tool's own, plus the
+///   written justification the registry guard requires and reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ToolBudget {
     /// Tool name exactly as the router advertises it.
     tool: &'static str,
-    /// `None` means the tool declares no deadline of its own.
-    deadline: Option<Duration>,
+    /// What the row declares. The variant carries the invariant: an
+    /// `Unbounded` row always holds its justification.
+    declared: DeclaredDeadline,
 }
 
 impl ToolBudget {
     /// Declare a tool whose deadline is stated as a named constant.
     ///
     /// The indirection is the point: a number that needs a justification gets a
-    /// `const` with the arithmetic on it (`CRAWL_BUDGET`), so the reasoning and
-    /// the value cannot drift apart.
-    #[must_use]
-    pub const fn declared(tool: &'static str, deadline: Option<Duration>) -> Self {
-        Self { tool, deadline }
-    }
-
-    /// Declare a tool that has no deadline of its own.
-    #[must_use]
-    pub const fn unbounded(tool: &'static str) -> Self {
-        Self::declared(tool, None)
-    }
-
-    /// Declare a tool with an explicit deadline in seconds.
+    /// `const` with the arithmetic on it (`LOCAL_BUDGET_SECS`,
+    /// `ONE_FETCH_BUDGET_SECS`), so the reasoning and the value cannot drift
+    /// apart.
     #[must_use]
     pub const fn seconds(tool: &'static str, secs: u64) -> Self {
         Self {
             tool,
-            deadline: Some(Duration::from_secs(secs)),
+            declared: DeclaredDeadline::Bounded(Duration::from_secs(secs)),
+        }
+    }
+
+    /// Declare a tool that has no deadline of its own, with its justification.
+    ///
+    /// The justification is a REQUIRED argument on purpose: this table used to
+    /// hold a bare `None`, which read as "no problem here" when the truth is
+    /// "the total clock was the wrong instrument" (#3260). The registry guard
+    /// rejects an empty text, or one that names no issue (`#` followed by
+    /// digits).
+    #[must_use]
+    pub const fn unbounded(tool: &'static str, justification: &'static str) -> Self {
+        Self {
+            tool,
+            declared: DeclaredDeadline::Unbounded { justification },
         }
     }
 
@@ -169,7 +173,20 @@ impl ToolBudget {
     /// The deadline this tool declares, if any.
     #[must_use]
     pub const fn deadline(&self) -> Option<Duration> {
-        self.deadline
+        match self.declared {
+            DeclaredDeadline::Bounded(deadline) => Some(deadline),
+            DeclaredDeadline::Unbounded { .. } => None,
+        }
+    }
+
+    /// The written justification of an unbounded row, or `None` when the tool
+    /// declares a deadline of its own.
+    #[must_use]
+    pub const fn justification(&self) -> Option<&'static str> {
+        match self.declared {
+            DeclaredDeadline::Unbounded { justification } => Some(justification),
+            DeclaredDeadline::Bounded(_) => None,
+        }
     }
 }
 
@@ -183,6 +200,9 @@ impl ToolBudget {
 /// The env-gated `test_panic_probe` (#1626, PC-3) is declared here too, because
 /// it is a registered tool whenever an operator enables it: the guard builds the
 /// full router with the probe forced on.
+///
+/// Every `unbounded` row states its own argument, because the constructor takes
+/// it as an argument and the guard rejects an empty one.
 pub const TOOL_BUDGETS: &[ToolBudget] = &[
     // ---- no network I/O (`LOCAL_BUDGET_SECS`) --------------------------------
     ToolBudget::seconds("validate_url", LOCAL_BUDGET_SECS),
@@ -218,18 +238,16 @@ pub const TOOL_BUDGETS: &[ToolBudget] = &[
     ToolBudget::seconds("semantic_cleaner", ONE_FETCH_BUDGET_SECS),
     ToolBudget::seconds("process_export_pipeline", ONE_FETCH_BUDGET_SECS),
     // ---- the item count is the caller's or a remote page's ------------------
-    // Each item costs one page/fetch ceiling, so the wall clock is
-    // `items x 97 s` with `items` bounded by something this crate does not own:
-    // `max_pages` for the crawls (justified on `CRAWL_BUDGET`), the caller's
-    // `urls` list for `scrape_batch`, the page's own asset count for
-    // `download_assets`, and the remote sitemap set for the discovery tools.
-    // Declaring a number here would be a guess (#3253).
-    ToolBudget::declared("crawl_site", CRAWL_BUDGET),
-    ToolBudget::declared("crawl_with_sitemap", CRAWL_BUDGET),
-    ToolBudget::unbounded("scrape_batch"),
-    ToolBudget::unbounded("download_assets"),
-    ToolBudget::unbounded("discover_urls"),
-    ToolBudget::unbounded("discover_sitemap"),
+    // Each row below declares NO deadline, and each carries the argument for
+    // that exception. The two crawl rows are the exception #3260 retires with a
+    // crawl watchdog; the other four are bounded by something this crate does
+    // not own, so a total here would be a guess (#3253).
+    ToolBudget::unbounded("crawl_site", CRAWL_DEADLINE_JUSTIFICATION),
+    ToolBudget::unbounded("crawl_with_sitemap", CRAWL_DEADLINE_JUSTIFICATION),
+    ToolBudget::unbounded("scrape_batch", ITEM_COUNT_IS_CALLER_BOUND_JUSTIFICATION),
+    ToolBudget::unbounded("download_assets", ITEM_COUNT_IS_CALLER_BOUND_JUSTIFICATION),
+    ToolBudget::unbounded("discover_urls", ITEM_COUNT_IS_CALLER_BOUND_JUSTIFICATION),
+    ToolBudget::unbounded("discover_sitemap", ITEM_COUNT_IS_CALLER_BOUND_JUSTIFICATION),
 ];
 
 /// The declared budget of `tool`, or `None` when the tool declares none.

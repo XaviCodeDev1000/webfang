@@ -130,6 +130,49 @@ fn the_override_value_is_parsed_totally() {
     );
 }
 
+/// The crawl rows are the DECLARED exception of #3253: no deadline of their
+/// own, plus the argument naming the issue that replaces it (#3260).
+#[test]
+fn the_crawl_rows_justify_the_exception_they_declare() {
+    for crawl in ["crawl_site", "crawl_with_sitemap"] {
+        let budget = declared_budget(crawl).expect("the crawl rows are declared");
+
+        assert_eq!(
+            budget.deadline(),
+            None,
+            "{crawl} declares no deadline of its own — arming one is the #3203 \
+             regression #3253 removes"
+        );
+        let justification = budget
+            .justification()
+            .expect("an unbounded row always holds its justification");
+        assert!(
+            !justification.trim().is_empty(),
+            "{crawl} must state WHY its total clock is unbounded, never a bare `None`"
+        );
+        assert!(
+            justification.contains("#3260"),
+            "{crawl} must name the issue that replaces the total-clock instrument: {justification}"
+        );
+    }
+}
+
+/// A row that declares a deadline has no justification to offer — the two
+/// shapes are exclusive, and only one of them can be read.
+#[test]
+fn a_bounded_row_carries_no_justification() {
+    for tool in ["validate_url", "scrape_url"] {
+        let budget = declared_budget(tool).expect("row");
+
+        assert!(budget.deadline().is_some(), "{tool} declares a deadline");
+        assert_eq!(
+            budget.justification(),
+            None,
+            "{tool} is bounded, so an exception argument would be dead text"
+        );
+    }
+}
+
 /// Two rows for one tool would let a stale number hide behind the first match,
 /// and the registry guard cannot see it (both rows pass the "registered tool"
 /// direction).
