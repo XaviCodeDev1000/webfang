@@ -164,7 +164,6 @@ ignore = [
     # Expires: 2027-03-20
     { id = "RUSTSEC-2026-0221", reason = "event-listener 5.4.1 unsound; !Send tags can cross thread boundaries via StackSlot, transitive via async-lock/async-process <- async-std <- chromiumoxide 0.7 and never used directly in webfang code" },
 
-    # RUSTSEC-2026-0391..0406 (zstd 0.13.3 / zstd-safe 7.2.4 only via wreq-util static emulation)
     # Tracking: https://rustsec.org/advisories/RUSTSEC-2026-0543
     # Expires: 2027-05-17
     { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.45 unmaintained (all versions); used directly across webfang_core (domain clock, entities, credentials, checkpoints and retention) and transitively by rmcp/schemars in webfang_mcp; maintenance-only advisory with no security finding, migration to jiff is a repo-wide change tracked separately" },
