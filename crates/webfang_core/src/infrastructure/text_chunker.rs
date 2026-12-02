@@ -6,7 +6,7 @@
 //!
 //! # Why characters and not tokens
 //!
-//! ADR-0004 removed the local tokenizer along with the ONNX stack. The only
+//! The local tokenizer went away with the ONNX stack. The only
 //! budget every embedding backend can be told about is characters, which is
 //! also what `--max-chars` carries, so the chunker and the cleaner speak the
 //! same unit.

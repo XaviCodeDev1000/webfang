@@ -89,5 +89,6 @@ persistence        | capability | SQLite store absent from release artifacts
 console            | capability | no tokio-console in release artifacts
 adaptive-selectors | capability | flags absent from release artifacts
 dev-tracing        | capability | development tracing, never in a release
+crash-injection    | capability | test-only WEBFANG_CRASH_AT self-kill harness; never compiled into a release artifact (#3148)
 ```
 <!-- feature-matrix:end -->

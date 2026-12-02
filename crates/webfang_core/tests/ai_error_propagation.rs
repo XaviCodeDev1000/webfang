@@ -6,7 +6,7 @@
 //! REAL cause with the correct exit code, instead of a generic
 //! "recompile with the feature" message.
 //!
-//! # What changed in ADR-0004 paso 6
+//! # What changed with the local-stack removal
 //!
 //! This file used to pin TWO ONNX-era error types, both of which are gone
 //! with the local model stack:

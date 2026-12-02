@@ -30,8 +30,8 @@ pub mod scraper;
 // Markdown chunker — the production `TextChunker` adapter used by the
 // vault-search path (paragraph-aware, character-budgeted).
 pub mod text_chunker;
-// Semantic cleaner over the erased `EmbeddingPort` (ADR-0004 paso 6) — replaces
-// the ONNX-tied implementation that lived in `webfang_ai`.
+// Semantic cleaner over the erased `EmbeddingPort` — replaces the ONNX-tied
+// implementation that lived in `webfang_ai`.
 pub mod semantic_cleaner;
 // Pure SSRF IP validation + redirect policy guard (#703). Shared by the MCP
 // entry-point validator and the `wreq` redirect callbacks.

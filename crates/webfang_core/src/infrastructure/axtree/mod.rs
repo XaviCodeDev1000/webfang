@@ -26,8 +26,8 @@ use crate::error::ScraperError;
 #[cfg(feature = "chromium")]
 use std::path::Path;
 
-// DTOs moved to domain::axtree_port in sub-slice 3.A.2 (ADR-0012). Infra
-// re-exports them so existing call sites continue to resolve.
+// DTOs moved to domain::axtree_port, away from this module. Infra re-exports
+// them so existing call sites continue to resolve.
 pub use crate::domain::axtree_port::{CompactNode, CompactSnapshot, SnapshotFormat};
 
 // RawAxNodeView impls — chromiumoxide is the foreign type we abstract.

@@ -1,4 +1,4 @@
-//! Downloader abstraction — shim re-exporting domain::downloader_port (ADR-0010).
+//! Downloader abstraction — shim re-exporting domain::downloader_port.
 //!
 //! The `Downloader` trait and DTOs now live in `crate::domain::downloader_port`
 //! so `application::*` can depend on `domain::*` without
@@ -18,7 +18,7 @@ pub mod obscura_downloader;
 pub mod resource_governor;
 pub mod spa_detector;
 /// Domain-port impl for system RAM-usage reads — see
-/// `crate::domain::ram_probe_port` and ADR-0012 sub-slice 3.B-1c.
+/// `crate::domain::ram_probe_port`.
 pub mod system_ram_probe;
 pub mod wreq_downloader;
 

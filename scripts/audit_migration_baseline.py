@@ -24,7 +24,8 @@ The structural fix is taking the facts away from the document:
 `--check` never compares a counter against a frozen number: counters are F0
 evidence, not a gate over main. It does compare a small set of facts that
 *invalidate decisions* (version, channel, support lines, Miri policy,
-edition). With `TRAIN_OPEN` present that drift is blocking; without the
+edition). With `TRAIN_OPEN` present that drift is blocking; with the marker removed (the F0-F3
+train closed) it is a NOTE; without the
 marker it degrades to a NOTE so the repo does not go red once the train is
 closed.
 

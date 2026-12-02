@@ -1,15 +1,15 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 // `--max-chars`: the AI chunk-size guard.
 //
-// `--max-chars` renders in EVERY cargo configuration (ADR-0004): it replaced a
+// `--max-chars` renders in EVERY cargo configuration: it replaced a
 // token budget the cleaner can no longer compute, because the cleaner no longer
-// tokenizes — it embeds through the domain `EmbeddingPort`. And since ADR-0004
-// paso 6 removed the `ai` Cargo feature altogether, there is no configuration
+// tokenizes — it embeds through the domain `EmbeddingPort`. The `ai` Cargo
+// feature is gone altogether, so there is no configuration
 // left where the AI group is absent: the flag must be answered by the ONE
 // binary that exists. Run with:
 //   cargo nextest run -p webfang_core --test max_chars_bound_test
 
-//! `--max-chars` bounds (ADR-0004).
+//! `--max-chars` bounds.
 //!
 //! `--max-chars` is the AI chunk-size guard: a chunk longer than the budget is
 //! REJECTED by the semantic cleaner (`SemanticError::ChunkTooLarge`). Only the
@@ -19,7 +19,7 @@
 //! reports per request as HTTP 400/413.
 //!
 //! The token-budget flag this replaced was retired together with the rest of
-//! the ADR-0004 migration shims (issue #2119): it is no longer a flag, so a
+//! the AI migration shims (issue #2119): it is no longer a flag, so a
 //! stale invocation is answered by clap's standard "unexpected argument" and
 //! NOT by a migration notice. The two cases at the bottom of this file pin
 //! exactly that.
@@ -393,8 +393,8 @@ fn max_chars_spec_declares_the_lower_bound_and_only_that() {
 /// The retired `webfang_ai`'s `ModelConfig::default().chars_per_token` read
 /// the same constant (it was pinned on the `webfang_ai` side by
 /// `embedding_port_cleaner_test`, which COULD see both crates — this one
-/// cannot, because `webfang_ai` depended on `webfang_core`). ADR-0004 paso 6
-/// deleted the `webfang_ai` crate, and the token-budget shim that used the
+/// cannot, because `webfang_ai` depended on `webfang_core`). That crate is
+/// deleted, and the token-budget shim that used the
 /// factor for its conversion is gone too (issue #2119), so the domain's model
 /// profiles are the readers that remain: the constant lives in
 /// `options_spec::ai` and the pin below is the whole story.

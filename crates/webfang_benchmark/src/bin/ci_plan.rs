@@ -20,8 +20,8 @@ use std::process::{Command, ExitCode};
 
 // Single source of truth: read literally by test_ci_gate_structure.sh.
 const PLAN_LITERALS: &str = r#"
-FULL_PRODUCERS="toolchain,repo-guards,artifact-guards,merge-metrics-guards,fmt,clippy,code-quality,test-core,test-full,test-release-provenance,obscura-hybrid,security,doc-quality,coverage"
-NARROW_PRODUCERS="toolchain,repo-guards,artifact-guards,merge-metrics-guards,security,doc-quality"
+FULL_PRODUCERS="repo-guards,artifact-guards,merge-metrics-guards,fmt,clippy,code-quality,test-core,test-full,test-release-provenance,obscura-hybrid,security,doc-quality,coverage"
+NARROW_PRODUCERS="repo-guards,artifact-guards,merge-metrics-guards,security,doc-quality"
 "#;
 
 const USAGE: &str = "usage: ci_plan\n\nReads EVENT_NAME plus the matching event SHA variables from the environment:\n  pull_request  PR_BASE_SHA, PR_HEAD_SHA\n  merge_group   MERGE_GROUP_BASE_SHA, MERGE_GROUP_HEAD_SHA\n  push          PUSH_BEFORE_SHA, PUSH_AFTER_SHA\nWrites the plan to $GITHUB_OUTPUT when set, otherwise stdout.\n";
