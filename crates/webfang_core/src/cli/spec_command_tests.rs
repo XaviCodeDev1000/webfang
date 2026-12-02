@@ -178,7 +178,7 @@ fn heading_parity_holds_by_construction() {
     }
 }
 
-/// The runtime shape carries headings (#932, post-ADR-002): every active
+/// The runtime shape carries headings (#932, post-migration): every active
 /// spec entry built through the runtime path exposes the same heading as
 /// the parity-suite path. This is the post-flip dual of the previous
 /// "inert heading" guard; the parity suite already pins the per-arg

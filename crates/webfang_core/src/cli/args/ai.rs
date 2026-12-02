@@ -1,7 +1,7 @@
-//! AI-powered semantic cleaning arguments (ADR-002 slice 5a).
+//! AI-powered semantic cleaning arguments.
 //!
 //! Parsing stays derive-driven (`FromArgMatches`); command assembly is
-//! spec-built (ADR-002 slice 3); see `cli::spec_command`.
+//! spec-built from the `OptionsSpec` SSOT; see `cli::spec_command`.
 
 use super::chosen_by_operator;
 
@@ -231,7 +231,7 @@ impl clap::Args for AiArgs {
 
 #[cfg(test)]
 mod spec_parity_tests {
-    //! ADR-002 equivalence proof (slice 5a, ALL configurations):
+    //! OptionsSpec equivalence proof (all configurations):
     //! the hand-derived clap surface of [`AiArgs`] must stay in lockstep
     //! with the OptionsSpec AI group. The `threshold` arg is hand-built
     //! (deferred from the spec), so its surface is pinned independently.

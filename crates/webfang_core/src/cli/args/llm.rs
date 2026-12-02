@@ -1,7 +1,7 @@
 //! LLM provider arguments — `--extract-with-llm` and provider selection.
 //!
 //! Parsing stays derive-driven (`FromArgMatches`); command assembly is
-//! spec-built (ADR-002 slice 3); see `cli::spec_command`.
+//! spec-built from the `OptionsSpec` SSOT; see `cli::spec_command`.
 //!
 //! This group is **not** feature-gated: the remote provider port lives in
 //! `webfang_core` unconditionally, and the local ONNX stack the old `ai`
@@ -77,7 +77,7 @@ impl clap::Args for LlmArgs {
 
 #[cfg(test)]
 mod spec_parity_tests {
-    //! ADR-002 equivalence proof: the hand-derived clap surface of
+    //! OptionsSpec equivalence proof: the hand-derived clap surface of
     //! [`LlmArgs`] must stay in lockstep with the OptionsSpec LLM group.
     //! Written FIRST against the spec-built command so any future spec drift
     //! fails here first.

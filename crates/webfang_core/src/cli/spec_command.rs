@@ -1,4 +1,4 @@
-//! Spec-driven clap assembly for migrated flag groups (ADR-002 slice 3, #924).
+//! Spec-driven clap assembly for migrated flag groups (#924).
 //!
 //! The export and crawler `Command` args are built FROM the `OptionsSpec`
 //! data ([`OptionSpec`]) instead of from clap's derive attributes. The spec
@@ -14,7 +14,7 @@
 //! ([`Headings::Applied`]) wires it onto every arg so `--help` renders
 //! grouped sections (`Target:`, `Discovery:`, `Crawler Settings:`,
 //! `Competitive Features:`, …) instead of one flat `Options:` block (#932,
-//! post-ADR-002). The parity suite builds the same specs through the same
+//! post-migration). The parity suite builds the same specs through the same
 //! `Headings::Applied` and pins `get_help_heading() == spec.heading` on
 //! every entry as the construction-time correctness oracle.
 //!

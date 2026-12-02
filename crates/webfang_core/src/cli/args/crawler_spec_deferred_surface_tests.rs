@@ -1,4 +1,4 @@
-//! Slice-3 pins for the surface DEFERRED from the OptionsSpec (ADR-002):
+//! Slice-3 pins for the surface DEFERRED from the OptionsSpec:
 //! hand-built args the migrated command must keep reproducing byte-for-byte,
 //! the cfg-combination identity of the feature-gated flags, and the error
 //! contract for out-of-bounds and malformed inputs. Split from
