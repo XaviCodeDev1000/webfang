@@ -47,8 +47,13 @@ pub use options::*;
 ///
 /// [`StreamableHttpService`]: rmcp::transport::streamable_http_server::tower::StreamableHttpService
 pub fn build_mcp_router(state: McpState, options: &ServerOptions) -> Router {
+    // #3203 (S1): the SAME budget the `TimeoutLayer` below applies travels into
+    // the handler, where a streaming body can still be bounded. The layer stays
+    // mounted — it answers a request that never reaches dispatch — but it can
+    // never be the deadline of a call: see the note above its `.layer(...)`.
+    let call_deadline = Duration::from_secs(options.request_timeout_secs);
     let service = StreamableHttpService::new(
-        move || Ok(McpHandler::new(state.clone())),
+        move || Ok(McpHandler::new(state.clone()).with_call_deadline(call_deadline)),
         LocalSessionManager::default().into(),
         Default::default(),
     );
@@ -166,10 +171,13 @@ where
             axum::http::StatusCode::REQUEST_TIMEOUT,
             Duration::from_secs(options.request_timeout_secs),
         ))
-        // #1611 G-20, deliberately NOT fixed here: this timeout bounds the
+        // #1611 G-20, deliberately NOT fixed HERE: this timeout bounds the
         // REQUEST FUTURE, not a streaming response body. Once rmcp has answered
-        // with an SSE stream, the body keeps flowing past this deadline. The
-        // other half of G-20 — "SSE channels uncapped" — no longer holds on
+        // with an SSE stream, the body keeps flowing past this deadline — so
+        // the CALL's deadline is enforced one level in, at the dispatch choke
+        // point (`McpHandler::call_tool`, #3203 S1), armed with this same
+        // `request_timeout_secs` value.
+        // The other half of G-20 — "SSE channels uncapped" — no longer holds on
         // rmcp 1.8.0: every session/event channel is built with
         // `SessionConfig::channel_capacity`, which defaults to 16
         // (`session/local.rs:451,576,1179`). A body-idle timeout would mean
