@@ -55,7 +55,7 @@ Celdas: 63 `research`/`hecho` de 120. Reviews: 11 de 120.
 | Fase | Estado | Nota |
 |---|---|---|
 | 0 · Preparación | hecho | contexto congelado, raw descargado una vez, 20 secciones por versión, briefs escritos |
-| 1 · Investigación | en-curso | 88 fichas de versión (66/120 celdas de los 6 temas originales); faltan lenguaje 1.89→1.100; stdlib 1.92→1.100; errores 1.94→1.100; tooling 1.90→1.98; rendimiento 1.81→1.99 |
+| 1 · Investigación | en-curso | 88 fichas de versión (80/120 celdas de los 6 temas originales); faltan lenguaje 1.89→1.97; stdlib 1.92→1.98, 1.100; errores 1.94→1.97; rendimiento 1.81→1.99 |
 | 2 · Review | en-curso | 11/120 celdas, todas contra CodeDB sobre el código real |
 | 3 · Síntesis | en-curso | `SUMMARY.md` con el top 10 de la porción revisada; no extrapola al resto |
 
@@ -82,43 +82,41 @@ Una novedad que cruce dos temas se documenta en el tema dominante y se referenci
 
 ## Cobertura por tema (ventana completa)
 
-Siete cubos del prompt maestro. Cada uno tiene un archivo de ventana (`WINDOW.md`) con las
-novedades de relevancia alta/media, y celdas por versión allí donde el tema tiene material
-propio: 42 celdas de 140 posibles.
+Siete cubos del prompt maestro. Cada uno tiene un `WINDOW.md` con las novedades de relevancia
+alta/media y celdas por versión en la carpeta del tema: 75 celdas de 140.
 
-| tema | celdas | ventana |
+| tema | celdas | carpeta de celdas |
 |---|---|---|
-| `async-concurrencia` | 20/20 | `WINDOW.md` |
-| `lenguaje-tipos-traits` | 3/20 | `WINDOW.md` |
-| `stdlib-iteradores-strings-colecciones` | 3/20 | `WINDOW.md` |
-| `stdlib-io-red-fs-tiempo` | 3/20 | `WINDOW.md` |
-| `errores-lints-unsafe` | 3/20 | `WINDOW.md` |
-| `tooling-cargo-clippy-tests` | 8/20 | `WINDOW.md` |
-| `edicion-2024-deprecaciones` | 2/20 | `WINDOW.md` |
+| `async` | 20/20 | `research/async-concurrencia/` |
+| `lenguaje` | 11/20 | `research/lenguaje-core/` |
+| `iter/strings` | 3/20 | `research/stdlib-iteradores-strings-colecciones/` |
+| `io/fs` | 3/20 | `research/stdlib-io-red-fs-tiempo/` |
+| `errores/lints` | 16/20 | `research/errores-seguridad-unsafe/` |
+| `tooling` | 20/20 | `research/tooling-cargo-clippy-msrv/` |
+| `edición-2024` | 2/20 | `research/edicion-2024-deprecaciones/` |
 
 | versión | async | lenguaje | iter/strings | io/fs | errores/lints | tooling | edición-2024 |
 |---|---|---|---|---|---|---|---|
-| 1.81 | X | · | · | · | · | · | · |
-| 1.82 | X | · | · | · | · | · | · |
-| 1.83 | X | · | · | · | · | · | · |
-| 1.84 | X | · | · | · | · | · | · |
-| 1.85 | X | · | · | · | · | · | · |
-| 1.86 | X | · | · | · | · | · | · |
-| 1.87 | X | · | · | · | · | · | · |
-| 1.88 | X | · | · | · | · | · | · |
-| 1.89 | X | · | · | · | · | · | · |
-| 1.90 | X | · | · | · | · | X | · |
-| 1.91 | X | · | · | · | · | X | · |
-| 1.92 | X | · | · | · | · | X | · |
-| 1.93 | X | · | · | · | · | X | · |
+| 1.81 | X | X | · | · | X | X | · |
+| 1.82 | X | X | · | · | X | X | · |
+| 1.83 | X | X | · | · | X | X | · |
+| 1.84 | X | X | · | · | X | X | · |
+| 1.85 | X | X | · | · | X | X | · |
+| 1.86 | X | X | · | · | X | X | · |
+| 1.87 | X | X | · | · | X | X | · |
+| 1.88 | X | X | · | · | X | X | · |
+| 1.89 | X | · | · | · | X | X | · |
+| 1.90 | X | · | · | · | X | X | · |
+| 1.91 | X | · | · | · | X | X | · |
+| 1.92 | X | · | · | · | X | X | · |
+| 1.93 | X | · | · | · | X | X | · |
 | 1.94 | X | · | · | · | · | X | · |
 | 1.95 | X | · | · | · | · | X | · |
 | 1.96 | X | · | · | · | · | X | · |
-| 1.97 | X | · | · | · | · | · | · |
+| 1.97 | X | · | · | · | · | X | · |
 | 1.98 | X | X | X | X | X | X | · |
-| 1.99 | X | X | X | X | X | · | X |
-| 1.100 | X | X | X | X | X | · | X |
+| 1.99 | X | X | X | X | X | X | X |
+| 1.100 | X | X | X | X | X | X | X |
 
-`X` = ficha por versión presente; `·` = sin novedades propias de ese tema en esa versión (lo
-relevante vive en el `WINDOW.md` o en otro cubo). Las celdas existentes para los seis temas
-originales siguen en `research/<tema>/<versión>.md`.
+`X` = ficha por versión; `·` = sin novedades propias de ese tema en esa versión (lo relevante
+vive en el `WINDOW.md` o en otro cubo).
