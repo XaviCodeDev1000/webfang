@@ -147,13 +147,20 @@ impl TerminationOutcome {
 pub const TERMINATION_REGISTRATION_REJECTED: &str =
     "interrupt handler registration failed — graceful shutdown will only respond to an explicit cancel";
 
-/// Grace added to the longest legitimate worker wait when bounding joins (#509).
+/// Strict margin the no-progress bound keeps over a page's retry ladder (#3266).
 ///
-/// The longest legitimate wait is one fetch — a connect phase plus a request
-/// phase, each carrying its own timeout — or a rate-limit token
-/// (`config.delay_ms`). Anything beyond that plus this grace is treated as a
-/// hung worker.
-const SHUTDOWN_GRACE_SECS: u64 = 10;
+/// The bound must be STRICTLY greater than the ladder it tolerates, never equal
+/// to it: a page answered on its FINAL attempt lands exactly on the ladder's own
+/// ceiling, so a bound of the same length turns the stall verdict into a race
+/// between that attempt and the detector (`crawl_loop::wait_for_task`), and the
+/// same page is collected or failed depending on scheduling noise. One second of
+/// headroom costs a genuinely wedged run nothing and makes the classification
+/// deterministic.
+///
+/// This term replaces the flat `SHUTDOWN_GRACE_SECS` the bound used to add;
+/// [`Engine::worker_wait_bound`](lifecycle::worker_wait_bound) records what that
+/// grace covered and where each part of that coverage lives now.
+const LADDER_BOUNDARY_MARGIN: Duration = Duration::from_secs(1);
 
 /// Drain grace after a FAILED loop (#2338).
 ///
@@ -163,16 +170,6 @@ const SHUTDOWN_GRACE_SECS: u64 = 10;
 /// [`worker_wait_bound`] doubles the failure latency for zero information.
 /// The failure is reported at detection + this grace, not detection + bound.
 const FAILED_RUN_DRAIN_GRACE: Duration = Duration::from_secs(1);
-
-/// Timeout-carrying phases a single worker pays before it can finish (#2313).
-///
-/// A fetch is not one timeout: the connect has its own cap (10s in
-/// `create_rate_limited_client`) and the request has `timeout_secs` on top. The
-/// bound must cover the SUM, not the larger of the two — measured on
-/// `test_crawl_with_sitemap_response_excludes_external_and_forbidden_urls`, an
-/// unreachable host took 47s end to end with a 30s request timeout, and a bound
-/// of `30 + grace` aborted the whole crawl over one slow address.
-const FETCH_TIMEOUT_PHASES: u64 = 2;
 
 /// Crawl engine — orchestrates URL fetching with concurrency control
 ///

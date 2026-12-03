@@ -4,6 +4,7 @@ use super::tests_common::{
 };
 use super::*;
 use crate::application::crawler::crawl_task_ctx::CrawlTaskCtx;
+use crate::domain::site::RetryBudget;
 use crate::domain::CrawlError;
 use url::Url;
 use wiremock::matchers::method;
@@ -134,7 +135,7 @@ async fn stalled_run_returns_partial_results_in_the_error() {
         .timeout_secs(1)
         .ignore_robots(true)
         .build();
-    let bound = Engine::worker_wait_bound(&config);
+    let bound = Engine::worker_wait_bound(&config, &RetryBudget::default());
     let mut executor = PipelineExecutor::new();
     executor.add_stage(Box::new(NeverStage));
     let mut engine = session_engine_with_pipeline(config, Arc::new(executor));

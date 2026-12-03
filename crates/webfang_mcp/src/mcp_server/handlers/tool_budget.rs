@@ -81,8 +81,9 @@ const ONE_FETCH_BUDGET_SECS: u64 = 120;
 /// per-operation ceilings are what make the wait finite.
 const CRAWL_DEADLINE_JUSTIFICATION: &str = "a crawl is bounded by its own engine, not by the \
      dispatcher. `Engine::worker_wait_bound` already caps how long a run may go without a worker \
-     completing anything: `timeout_secs.max(delay_ms / 1000) * FETCH_TIMEOUT_PHASES + \
-     SHUTDOWN_GRACE_SECS` (30 s * 2 + 10 s = 70 s by default), and reaching it fails the run with a \
+     completing anything: `(1 + max_retries) * fetch_ceiling + backoff_sum + delay_secs + margin` \
+     — one page's WHOLE retry ladder, which at the production defaults is 4 attempts x 30 s plus \
+     1 + 2 + 4 s of backoff plus a 1 s margin = 128 s — and reaching it fails the run with a \
      typed \"crawl stalled\" error that still returns the partial results. A second clock at the \
      dispatch layer would sit ON TOP of a bound that already fires earlier: it could only cut a \
      crawl that the engine still considers healthy. That is why this row declares no total. The \

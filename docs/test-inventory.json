@@ -902,6 +902,15 @@
       "tier": "integration_mock"
     },
     {
+      "path": "crates/webfang_core/tests/engine_stall_bound_test.rs",
+      "crate": "webfang_core",
+      "area": "core",
+      "test_count": 1,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "integration_mock"
+    },
+    {
       "path": "crates/webfang_core/tests/exit_code_integration.rs",
       "crate": "webfang_core",
       "area": "core",
