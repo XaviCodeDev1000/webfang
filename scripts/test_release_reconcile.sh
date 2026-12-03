@@ -472,7 +472,13 @@ git init -q --bare -b main "$BUG_A_BARE"
 git init -q -b main "$BUG_A_SRC"
 git -C "$BUG_A_SRC" config user.email tester@example.com
 git -C "$BUG_A_SRC" config user.name tester
-git -C "$BUG_A_SRC" commit -q --allow-empty -m "chore: init"
+# The manifest travels with the commit: verify-release-tag.sh now decides the
+# duplicate-tag 422 by comparing the verified tag against the workspace version,
+# and the real repository always has a Cargo.toml at HEAD. A fixture without one
+# would exercise a state no release ever has.
+printf '[workspace]\nversion = "9.9.9"\n' >"$BUG_A_SRC/Cargo.toml"
+git -C "$BUG_A_SRC" add Cargo.toml
+git -C "$BUG_A_SRC" commit -q -m "chore: init"
 git -C "$BUG_A_SRC" remote add origin "$BUG_A_BARE"
 git -C "$BUG_A_SRC" push -q -u origin main
 # The clone stands in for actions/checkout: taken BEFORE the tag exists.
