@@ -79,15 +79,17 @@ const ONE_FETCH_BUDGET_SECS: u64 = 120;
 /// the per-page ceiling, and deliberately did not arm it. That derivation is
 /// retired (#3260): it described a ceiling no operator could act on, and the
 /// per-operation ceilings are what make the wait finite.
-const CRAWL_DEADLINE_JUSTIFICATION: &str = "a crawl is bounded per operation, not in total, \
-     and the total wall clock was found to be the WRONG instrument for it (#3260 replaces this \
-     row with a crawl watchdog — a declared exception with a known successor, NOT a claim that a \
-     crawl needs no bound). Every fetch is already bounded per attempt (30 s) and retried at most \
-     4 times (1 attempt + `max_retries` 3 in `HttpClientConfig::default()`), and `max_pages` \
-     bounds how many fetches one call performs; the advertised schema carries those bounds \
-     (`minimum` 1, `maximum` 100000, `default` 100) and the handler enforces them. A second clock \
-     on the total therefore protects nothing the per-operation ceilings do not already cover: it \
-     can only fire after the fetch that overran has already returned its own typed error.";
+const CRAWL_DEADLINE_JUSTIFICATION: &str = "a crawl is bounded by its own engine, not by the \
+     dispatcher. `Engine::worker_wait_bound` already caps how long a run may go without a worker \
+     completing anything: `timeout_secs.max(delay_ms / 1000) * FETCH_TIMEOUT_PHASES + \
+     SHUTDOWN_GRACE_SECS` (30 s * 2 + 10 s = 70 s by default), and reaching it fails the run with a \
+     typed \"crawl stalled\" error that still returns the partial results. A second clock at the \
+     dispatch layer would sit ON TOP of a bound that already fires earlier: it could only cut a \
+     crawl that the engine still considers healthy. That is why this row declares no total. The \
+     waits that are genuinely unbounded live outside the crawl loop (the scraping semaphore, the \
+     sitemap discovery prefix, the post-crawl conversion) and are tracked separately in #3260. `max_pages` \
+     bounds how many fetches one call performs, and the advertised schema carries it (`minimum` 1, \
+     `maximum` 100000, `default` 100) with the handler enforcing it.";
 
 /// Why the four remaining rows declare NO deadline of their own.
 ///
