@@ -23,3 +23,16 @@ Block 3 of the owner mission. Worktree `/home/xavi/Projects/Rust/webfang-worktre
 **L1.** Owner order, verbatim: «**#3234.** Pega la tabla de rojos del 25-nov al 1-dic: cada `Release-plz PR` fallido con su primera línea de error, clasificado como detectable o no por `release-plz update` sin token. Si al menos un rojo es detectable, haz el PR (`ci(release):`) según mis reglas anteriores. Es un paso en `repo-guards` con productor y consumidor bajo la misma condición, con regresión que falle antes y pase después, sin tocar `release.yml`, y va solo en cola.»
 
 **L2.** Measured: 56 reds in that window. 55 first-error lines are `1: cannot find package "webfang_sandbox_wrapper" in workspace "..."`, 1 is `Token revoked` (`46710124278`, `2026-12-01T18:03:51.4962377Z`, a post-step cleanup message after the real failure). Detectable by the CLI without a token: the 55. Proof: on a clone at `f0456da2^` with tag `v9.2.4` and no token, `release-plz update` exits 1 with exactly that cause; on `origin/main` (`23abe0f9`) the same command exits 0.
+
+**L3.** Decision: option A. The composite `./.github/actions/setup-rust-env` in
+`repo-guards` now receives `tools: release-plz@0.3.169` — one input line, through the
+composite's already-pinned `taiki-e/install-action` (`TOOLS.md:97` lists release-plz as a
+supported tool). Without it the guard would `FAIL: release-plz is required but absent` on every
+non-docs-only PR, which is the failure S2 exists to expose, so the prerequisite belongs in the
+same commit as the guard.
+
+**L4.** Bug found while wiring, documented because it is the reason the guard has two shapes: a
+CI checkout is a detached HEAD with no local branches, so a clone of it mirrors no branch and
+`release-plz update` dies with `cannot determine current branch` before reaching the property.
+The guard checks the base out as a branch tracking a remote-tracking ref and re-fetches
+`+refs/remotes/*:refs/remotes/*` from the source when the clone carries none.

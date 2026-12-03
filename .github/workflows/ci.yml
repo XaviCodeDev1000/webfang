@@ -291,6 +291,13 @@ jobs:
       - uses: ./.github/actions/setup-rust-env
         with:
           toolchain: stable
+          # release-plz only for the token-free update guard (#3234): the
+          # property it pins is that `release-plz update` needs no token, and a
+          # guard that SKIPs because the CLI is missing would hide exactly the
+          # regression it exists to catch. Pinned to the version the property
+          # was measured with, installed through the composite's
+          # taiki-e/install-action (release-plz is in its TOOLS.md table).
+          tools: release-plz@0.3.169
           # The cache this job lacked (#3154 S4): the composite the other Rust
           # jobs already use carries it, and this job was left compiling cold —
           # measured at 10.2 min on a stale cache (see the timeout note above).
@@ -1472,6 +1479,23 @@ jobs:
         run: python3 scripts/check_release_plz_coherence.py .
       - name: release-plz coherence semantics harness
         run: bash scripts/test_release_plz_coherence.sh
+      # `release-plz update` must reach its verdict with NO GitHub token (#3234):
+      # 55 of the 56 `Release-plz PR` reds between 2026-11-25 and 2026-12-02 carry
+      # the same `cannot find package "webfang_sandbox_wrapper" in workspace`
+      # first error line, and that cause reproduces with no token in the
+      # environment. The guard clones into a throwaway mktemp directory, runs the
+      # CLI with GITHUB_TOKEN/GH_TOKEN unset, and fails when the source tree
+      # moves; `--require-cli` turns an absent CLI into a failure instead of a
+      # skip (S2), so a broken installation can never hide behind the tolerance.
+      # Producer and consumer carry the SAME condition, and the harness is wired
+      # in the same PR: the guard-coverage meta-guard above refuses a wired guard
+      # whose harness no workflow runs (#1707 shape).
+      - name: release-plz token-free update guard (#3234)
+        if: needs.change-scope.outputs.docs_only != 'true'
+        run: bash scripts/check_release_plz_token_free_update.sh --require-cli
+      - name: release-plz token-free update guard semantics harness (#3234)
+        if: needs.change-scope.outputs.docs_only != 'true'
+        run: bash scripts/tests/test_check_release_plz_token_free_update.sh
       # Semantic harnesses for two policy guards. `check-topology.sh` decides
       # the branch topology of every PR (an enforcing required check), and
       # `check_intra_crate_direction.sh` decides the intra-crate layering:
