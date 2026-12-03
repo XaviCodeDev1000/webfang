@@ -63,6 +63,30 @@ MUTATION_TIMEOUT="${MUTATION_TIMEOUT:-120}"
 # drift and this guard would stop recognising its own contract.
 # shellcheck source=scripts/lib/guard_prerequisites.sh
 . "$ROOT/scripts/lib/guard_prerequisites.sh"
+
+# #3108: this meta-guard drives the REAL guards over fixture trees, and one of
+# them (check_intra_crate_direction.sh) needs the intra-crate-lint extractor.
+# On a clean checkout that binary does not exist, so the mutation run reported
+# `prerequisite-missing: intra-crate lint extractor` and the suite was red on a
+# pristine tree — measured on origin/main before this slice: rc=1 with that one
+# violation and nothing else. Building it here makes the guard self-sufficient:
+# the alternative (a documented "build it first") is the kind of prerequisite
+# that nobody runs, and the coverage sweep must be runnable from a bare clone.
+# `env -u CARGO_TARGET_DIR`: tools/intra-crate-lint is a STANDALONE cargo
+# project, so the workspace target dir must not leak into it (its own
+# target/debug is the documented search path of the direction gate).
+if [[ -z "${INTRA_CRATE_LINT_BIN:-}" ]] \
+  && [[ ! -x "$ROOT/tools/intra-crate-lint/target/release/intra-crate-lint" ]] \
+  && [[ ! -x "$ROOT/tools/intra-crate-lint/target/debug/intra-crate-lint" ]] \
+  && ! command -v intra-crate-lint >/dev/null 2>&1; then
+  echo "guard coverage: no intra-crate lint extractor on this tree — building it (tools/intra-crate-lint, standalone, --locked)"
+  if ! ( cd "$ROOT" && env -u CARGO_TARGET_DIR cargo build --manifest-path tools/intra-crate-lint/Cargo.toml --locked >/dev/null 2>&1 ); then
+    echo "guard coverage: the extractor build FAILED — this is a build failure, not a missing prerequisite" >&2
+    exit 1
+  fi
+  INTRA_CRATE_LINT_BIN="$ROOT/tools/intra-crate-lint/target/debug/intra-crate-lint"
+  export INTRA_CRATE_LINT_BIN
+fi
 PREREQ_TOKEN="$(guard_prereq_token)"
 
 RUN_MUTATION=1
