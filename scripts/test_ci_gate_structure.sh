@@ -541,6 +541,35 @@ if grep -qF "github.ref == 'refs/heads/main'" <<<"$EXTRACTOR_SAVE_IF" \
 else
   bad "the extractor cache Save step if: drifted (got '$EXTRACTOR_SAVE_IF'): an unconditional save uploads the pre-build tree and a save off main poisons the shared key"
 fi
+# The Restore half: same condition as the Build, and the cache PATH is what the
+# consumers read (`tools/intra-crate-lint/target`). An unconditional restore on a
+# docs-only diff would hydrate a tree that the build is allowed to skip.
+RESTORE_IF="$(step_if 'Restore intra-crate-lint cache')"
+if [[ "$RESTORE_IF" == "$PRODUCER_IF" ]]; then
+  ok "the extractor cache Restore carries the producer's condition"
+else
+  bad "the extractor cache Restore if: drifted (got '$RESTORE_IF', producer is '$PRODUCER_IF'): a Restore that runs where the Build may skip hydrates a cache for a tree that was never built"
+fi
+if grep -qF 'path: tools/intra-crate-lint/target' "$CI_YML"; then
+  ok "the extractor cache path is still tools/intra-crate-lint/target"
+else
+  bad "the extractor cache path drifted away from tools/intra-crate-lint/target: the consumers read that directory, so a move silently forces a cold build on every run"
+fi
+
+# --- S1b: the cross-platform matrix is push-only, by design (#2342) ----------
+# Measured (round 4): `merge_group` does NOT run `Tests (windows-latest)` or
+# `Tests (macos-latest)` even when the plan says needs_crossplatform=true, so a
+# Windows-only regression cannot be seen before the commit lands. That is a
+# deliberate decision (#2342: off the PR path), and it is exactly the reason the
+# merge-queue verdict is NOT a substitute for the push verdict for those jobs.
+XPLAT_IF="$(awk '/^  test-crossplatform:$/{f=1;next} f&&/^  [A-Za-z0-9_-]+:$/{exit} f&&/^    if:/{sub(/^    if: */,"");print;exit}' "$CI_YML")"
+XPLAT_EXPECTED="\${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.change-scope.outputs.run_code_jobs == 'true' && needs.change-scope.outputs.needs_crossplatform == 'true' }}"
+if [[ "$XPLAT_IF" == "$XPLAT_EXPECTED" ]]; then
+  ok "the cross-platform matrix stays push-only: merge_group cannot see a Windows-only regression (#2342)"
+else
+  bad "test-crossplatform if: drifted (got '$XPLAT_IF'): widening it to merge_group changes what the merge queue verifies, and dropping push stops main from ever running the Windows lane"
+fi
+
 CACHE_KEYS_PINNED="$(grep -cF "key: intra-crate-lint-\${{ runner.os }}-\${{ hashFiles('tools/intra-crate-lint/Cargo.lock') }}-\${{ hashFiles('rust-toolchain.toml') }}" "$CI_YML" || true)"
 if [[ "$CACHE_KEYS_PINNED" == "2" ]]; then
   ok "both extractor cache keys hash the tool lockfile and the toolchain"
@@ -548,30 +577,77 @@ else
   bad "the extractor cache key literal appears $CACHE_KEYS_PINNED time(s), expected 2 (Restore + Save): a key without the lockfile hash feeds every consumer a binary built from another dependency set"
 fi
 
-# --- S7 widened: `continue-on-error` needs an allowlist ---------------------
-# Measured (#3274 hole 2): adding `continue-on-error: true` to a job outside
-# `gate.needs` left every harness green, because assertion 4 constrains gate
-# producers only. `test-crossplatform` is NOT in gate.needs (verified in
-# ci.yml), so its failures never reach CI Gate — which is exactly why a silent
-# advisory flip there is invisible until main is red.
-COE_JOBS="$(awk '
-  /^  [A-Za-z0-9_.-]+:$/ { job = $0; sub(/^  /, "", job); sub(/:$/, "", job) }
-  /^    continue-on-error: true/ { print job }
-' "$CI_YML" | sort -u | tr '\n' ' ' | sed 's/ *$//')"
-COE_ALLOWED="flake-detection miri miri-infra-fast miri-infra-slow"
-if [[ "$COE_JOBS" == "$COE_ALLOWED" ]]; then
-  ok "every job-level continue-on-error in ci.yml is an allowlisted advisory lane ($COE_ALLOWED)"
+# --- S7 widened: `continue-on-error` needs an allowlist in EVERY workflow ----
+# Measured (#3274 hole 2, round 3): adding `continue-on-error: true` to a job
+# outside `gate.needs` left every harness green, because assertion 4 constrains
+# gate producers only. `test-crossplatform` is NOT in gate.needs (verified in
+# ci.yml), so its failures never reach CI Gate — which is why a silent advisory
+# flip there is invisible until main is red.
+#
+# Round 4 widened it: the pin used to read `ci.yml` only, so the SAME class was
+# open in the three workflows that decide a release — `release-plz.yml` (the job
+# whose green/red decides whether the mission is done), `pr-validation.yml` (the
+# gate that admits a PR) and the advisory lanes of `mutants.yml` and
+# `sanitizers.yml`. Every entry is keyed by file + job (+ step when the flag sits
+# on a step) and carries the reason it is safe; a NEW one reds this harness.
+# The workflow set is overridable so a self-test can mutate a workflow that is
+# NOT ci.yml and prove this pin still fails closed there.
+WF_ROOT="${CI_GATE_STRUCTURE_WORKFLOWS_DIR:-$SCRIPT_DIR/../.github/workflows}"
+COE_OBSERVED="$(for wf in "$WF_ROOT"/*.yml; do
+  # Honour the CI_GATE_STRUCTURE_YML override: the self-tests mutate ci.yml in a
+  # throwaway copy, and a pin that ignored the copy would stay green on a broken
+  # input (measured: this exact case).
+  path="$wf"
+  [[ "$(basename "$wf")" == "ci.yml" && "$WF_ROOT" == "$SCRIPT_DIR/../.github/workflows" ]] && path="$CI_YML"
+  awk -v f="$(basename "$wf")" '
+    /^  [A-Za-z0-9_.-]+:$/ { job = $0; sub(/^  /, "", job); sub(/:$/, "", job); step = "-" }
+    /^ +- name: / { s = $0; sub(/^ +- name: /, "", s); step = s }
+    /^[[:space:]]*continue-on-error: true/ { printf "%s|%s|%s\n", f, job, step }
+  ' "$path"
+done | sort)"
+COE_ALLOWED="$(sed 's/[[:space:]]*#.*$//' <<'COE_EOF' | grep -v '^$' | sort
+ci.yml|flake-detection|-                     # #2286 report-only lane; red job, green workflow, nothing consumes it
+ci.yml|miri|-                               # #2489 Miri is advisory by design; no gate producer depends on it
+ci.yml|miri-infra-fast|-                    # #2489 same, infra subset
+ci.yml|miri-infra-slow|-                    # #2489 same, slow infra subset
+mutants.yml|mutants-pr-shards|Run mutation testing (shard)   # advisory per shard; the required context is the separate PR-diff job
+mutants.yml|mutants-weekly|Run mutation testing (shard)      # weekly sweep reports only; nothing gates on it
+pr-validation.yml|auto-label-type|-         # the labeler never blocks validation: a skipped label is re-applied by the next event
+release-plz.yml|release-plz-release|Run release-plz   # duplicate-tag 422 after a verified tag; re-decided by scripts/verify-release-tag.sh on the next step
+sanitizers.yml|lsan|LeakSanitizer           # advisory sanitizer lane, off the required path
+sanitizers.yml|miri|Miri on concurrency code   # advisory sanitizer lane, off the required path
+sanitizers.yml|tsan|-                       # advisory sanitizer lane, off the required path
+COE_EOF
+)"
+if [[ "$COE_OBSERVED" == "$COE_ALLOWED" ]]; then
+  ok "every continue-on-error in .github/workflows/ is allowlisted with its reason ($(printf '%s\n' "$COE_ALLOWED" | wc -l) entries across $(printf '%s\n' "$COE_ALLOWED" | cut -d'|' -f1 | sort -u | wc -l) workflows)"
 else
-  bad "job-level continue-on-error drifted: got [$COE_JOBS], allowlist is [$COE_ALLOWED]. A new advisory needs its reason in the harness, because nothing else reds when it silently stops gating"
+  bad "continue-on-error drifted from the reasoned allowlist. New without a reason: [$(comm -23 <(printf '%s\n' "$COE_OBSERVED") <(printf '%s\n' "$COE_ALLOWED") | tr '\n' ' ')] Allowlisted but gone: [$(comm -13 <(printf '%s\n' "$COE_OBSERVED") <(printf '%s\n' "$COE_ALLOWED") | tr '\n' ' ')]. Nothing else reds when an advisory silently stops gating"
 fi
 COE_IN_GATE=""
-for j in $COE_JOBS; do
+for j in $(printf '%s\n' "$COE_OBSERVED" | awk -F'|' '$1=="ci.yml"{print $2}'); do
   case " $GATE_SET " in *" $j "*) COE_IN_GATE="$COE_IN_GATE $j" ;; esac
 done
 if [[ -z "$COE_IN_GATE" ]]; then
   ok "no advisory job sits inside gate.needs"
 else
   bad "advisory (continue-on-error) job(s) inside gate.needs:$COE_IN_GATE — the gate would report success while the job it gates is red"
+fi
+
+# --- S7: the release-plz tolerance must not become a green lie ---------------
+# `release-plz.yml` sets continue-on-error on the release command and re-decides
+# on the next step. Measured in a /tmp fixture (round 4): before this pin, ANY
+# non-zero exit with a trusted tag at HEAD printed "known duplicate-tag 422" and
+# exited 0 — a real failure (token revoked after the tag, a retried job, a wrong
+# expected version) went green. The script now requires the tag it verified to
+# be the `v<workspace version>` this tree expects.
+VERIFY_TAG_SH="${CI_GATE_STRUCTURE_VERIFY_TAG:-$SCRIPT_DIR/../scripts/verify-release-tag.sh}"
+# shellcheck disable=SC2016  # the second pattern is literal source text, not a shell expansion
+if grep -qF 'EXPECTED_TAG' "$VERIFY_TAG_SH" \
+  && grep -qF '"${trusted[0]}" != "$EXPECTED_TAG"' "$VERIFY_TAG_SH"; then
+  ok "the release-plz tolerance is gated on the expected tag, not on any trusted tag"
+else
+  bad "scripts/verify-release-tag.sh no longer compares the verified tag against the workspace version: a non-zero release-plz exit would be reported as the duplicate-tag 422 for ANY trusted tag at HEAD (measured green lie, round 4)"
 fi
 
 # --- S8: the nextest flaky policy is a decision, so it is pinned -------------
@@ -795,6 +871,23 @@ fi
 export CI_GATE_STRUCTURE_YML="$SELF/ci.yml"
 expect_fail "extractor test step loses its docs-only condition"
 
+# Case 18: a NEW advisory flag in a workflow that is not ci.yml. release-plz.yml
+# decides the mission's own green/red, so a silent advisory there is the worst
+# case this pin exists for.
+mkdir -p "$SELF/wf"
+cp "$SCRIPT_DIR"/../.github/workflows/*.yml "$SELF/wf/"
+awk '
+  /^  release-plz-pr:$/ { in_job = 1 }
+  in_job && /^    runs-on:/ { print; print "    continue-on-error: true"; in_job = 0; next }
+  { print }
+' "$SCRIPT_DIR/../.github/workflows/release-plz.yml" > "$SELF/wf/release-plz.yml"
+if cmp -s "$SELF/wf/release-plz.yml" "$SCRIPT_DIR/../.github/workflows/release-plz.yml"; then
+  bad "self-test 'new advisory in a non-ci workflow': the mutation did not apply"
+  exit 1
+fi
+export CI_GATE_STRUCTURE_YML="$CI_YML" CI_GATE_STRUCTURE_WORKFLOWS_DIR="$SELF/wf"
+expect_fail "new advisory in a non-ci workflow"
+unset CI_GATE_STRUCTURE_WORKFLOWS_DIR
 unset CI_GATE_STRUCTURE_YML CI_PLAN CI_FAST_GATE_COVERAGE CI_FAST_GATE NEXTEST_TOML
 
 # `bad()` sets `fail=1`. This tail used to print "All ... passed" and `exit 0`
@@ -806,5 +899,59 @@ if [ "$fail" -ne 0 ]; then
   exit 1
 fi
 
-echo "All ci_gate_structure checks passed ($PASSED assertions, 16 self-tests)."
+# Case 19: the extractor cache Restore loses the build's condition.
+sed '/^      - name: Restore intra-crate-lint cache$/,/^        uses: / s|^        if: .*$||' "$CI_YML" > "$SELF/ci.yml"
+if cmp -s "$SELF/ci.yml" "$CI_YML"; then
+  bad "self-test 'Restore loses the build condition': the mutation did not apply"
+  exit 1
+fi
+export CI_GATE_STRUCTURE_YML="$SELF/ci.yml"
+expect_fail "Restore loses the build condition"
+
+# Case 20: the cross-platform matrix is widened onto merge_group.
+sed "s|^    if: .*github.event_name == 'push' \|\| github.event_name == 'schedule'|    if: \${{ (github.event_name == 'push' \|\| github.event_name == 'merge_group' \|\| github.event_name == 'schedule'|" "$CI_YML" > "$SELF/ci.yml"
+if cmp -s "$SELF/ci.yml" "$CI_YML"; then
+  bad "self-test 'cross-platform matrix widened onto merge_group': the mutation did not apply"
+  exit 1
+fi
+expect_fail "cross-platform matrix widened onto merge_group"
+
+# Case 21: the retry budget shrinks to one attempt.
+NEXTEST_TOML="${NEXTEST_TOML:-$SCRIPT_DIR/../.config/nextest.toml}"
+sed 's/^retries = { backoff = "exponential", count = 2, delay = "1s" }$/retries = { backoff = "exponential", count = 1, delay = "1s" }/' "$NEXTEST_TOML" > "$SELF/nextest-retries2.toml"
+if cmp -s "$SELF/nextest-retries2.toml" "$NEXTEST_TOML"; then
+  bad "self-test 'retry budget shrinks to one attempt': the mutation did not apply"
+  exit 1
+fi
+export CI_GATE_STRUCTURE_YML="$CI_YML" NEXTEST_TOML="$SELF/nextest-retries2.toml"
+expect_fail "retry budget shrinks to one attempt"
+
+# Case 22: a THIRD profile is granted a different flaky policy.
+{ cat "$NEXTEST_TOML"; printf '\n[profile.sneaky]\nflaky-result = "pass"\n'; } > "$SELF/nextest-third.toml"
+export NEXTEST_TOML="$SELF/nextest-third.toml"
+expect_fail "third profile with its own flaky-result"
+export NEXTEST_TOML="$SCRIPT_DIR/../.config/nextest.toml"
+
+# Case 23: verify-release-tag stops comparing against the workspace version.
+# shellcheck disable=SC2016  # the sed script matches source text containing ${...}
+sed 's/if \[\[ -n "\$EXPECTED_TAG" && "${trusted\[0\]}" != "\$EXPECTED_TAG" \]\]; then/if false; then/' "$SCRIPT_DIR/../scripts/verify-release-tag.sh" > "$SELF/verify-tag.sh"
+if cmp -s "$SELF/verify-tag.sh" "$SCRIPT_DIR/../scripts/verify-release-tag.sh"; then
+  bad "self-test 'release-plz tolerance loses the expected-tag check': the mutation did not apply"
+  exit 1
+fi
+export CI_GATE_STRUCTURE_VERIFY_TAG="$SELF/verify-tag.sh"
+expect_fail "release-plz tolerance loses the expected-tag check"
+unset CI_GATE_STRUCTURE_VERIFY_TAG
+
+# Case 24: the extractor cache path moves away from the directory consumers read.
+sed 's|^          path: tools/intra-crate-lint/target$|          path: tools/intra-crate-lint/elsewhere|' "$CI_YML" > "$SELF/ci.yml"
+if cmp -s "$SELF/ci.yml" "$CI_YML"; then
+  bad "self-test 'cache path moves away from the consumers': the mutation did not apply"
+  exit 1
+fi
+export CI_GATE_STRUCTURE_YML="$SELF/ci.yml"
+expect_fail "cache path moves away from the consumers"
+unset CI_GATE_STRUCTURE_YML
+
+echo "All ci_gate_structure checks passed ($PASSED assertions, 23 self-tests)."
 exit 0
