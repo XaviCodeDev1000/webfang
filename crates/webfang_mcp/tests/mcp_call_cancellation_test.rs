@@ -17,275 +17,40 @@
 //! `FileTraceLayer` writes, see `docs/src/debugging.md`) — not a bare `warn!`.
 //!
 //! The proof is the wiremock request log plus the trace record: the crawl is
-//! driven through the REAL router (`start_server_with_options`), so this
-//! exercises the rmcp transport, `McpHandler::call_tool`, the crawl session and
-//! the guarded fetch path, not a replica of them.
-//!
-//! SSRF note: wiremock binds 127.0.0.1, so both loopback hatches are armed (the
-//! MCP entry pre-check and the core literal-IP entry guard) — the same contract
-//! every crawl test in this crate honors.
+//! driven through the REAL router, so this exercises the rmcp transport,
+//! `McpHandler::call_tool`, the crawl session and the guarded fetch path, not a
+//! replica of them. That run — and the shared harness under `tests/common` —
+//! is the same one the deadline suite (#3203) reads, so the two suites cannot
+//! disagree about what a stopped crawl is.
 
 #![cfg(feature = "mcp")]
 
-#[path = "common/mod.rs"]
 mod common;
 
-use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
-use std::time::Duration;
+use serde_json::Value;
 
-use serde_json::{json, Value};
-use tracing_subscriber::layer::SubscriberExt;
-use wreq::Client;
-
-use webfang_core::infrastructure::observability::FileTraceLayer;
 use webfang_mcp::mcp_server::handlers::build_tool_router;
 
 /// Delay on the FIRST page, so the cancellation lands while it is in flight
 /// (the drain the cooperative design preserves).
 const PAGE_ONE_DELAY_MS: u64 = 800;
 
-/// How long after the `tools/call` POST the cancellation is sent. Well inside
-/// [`PAGE_ONE_DELAY_MS`], so the call has started but not finished.
-const CANCEL_AFTER_MS: u64 = 250;
-
-/// Upper bound on the whole call. A cancellation that leaked past the fetch
-/// still finishes here; the assertions, not the timeout, are the proof.
-const CALL_TIMEOUT_SECS: u64 = 60;
-
-const PAGE_ONE_HTML: &str = r#"<html><body>
-<a href="/page-two">Page two</a>
-</body></html>"#;
-
-const PAGE_TWO_HTML: &str = r#"<html><body><p>second page</p></body></html>"#;
-
-/// The trace file every assertion reads: this binary installs ONE process-wide
-/// subscriber (nextest runs a process per test), so the path is fixed per
-/// process and lives in the system temp dir — never in the worktree.
-static TRACE_PATH: OnceLock<PathBuf> = OnceLock::new();
-
-/// Install the JSONL trace subscriber once per process and return its path.
-///
-/// `FileTraceLayer` is the layer the operator queries (`--trace-file`,
-/// `docs/src/debugging.md`), so asserting on its records proves the event is
-/// queryable rather than merely printed.
-fn install_trace_capture() -> &'static Path {
-    TRACE_PATH
-        .get_or_init(|| {
-            let path = std::env::temp_dir().join(format!(
-                "webfang_mcp_call_cancel_{}.jsonl",
-                std::process::id()
-            ));
-            let layer =
-                FileTraceLayer::new(path.clone()).expect("trace layer over a system temp file");
-            tracing::subscriber::set_global_default(tracing_subscriber::registry().with(layer))
-                .expect("this test binary installs exactly one global subscriber");
-            path
-        })
-        .as_path()
-}
-
-/// Read every JSON record the trace layer wrote so far.
-fn trace_records(path: &Path) -> Vec<Value> {
-    let Ok(raw) = std::fs::read_to_string(path) else {
-        return Vec::new();
-    };
-    raw.lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .collect()
-}
-
-/// Poll the trace until `done` accepts the records, or `bound` expires.
-///
-/// Sampling the file once is not enough: both facts this test asserts on are
-/// ASYNCHRONOUS relative to the client. The `tools/call` HTTP stream is closed
-/// by rmcp the moment the cancellation is delivered, so the POST returning is
-/// not "the call finished"; and the cancellation event is emitted by the
-/// dispatch as it returns, i.e. AFTER the run itself has closed.
-async fn wait_for_records<F>(trace_path: &Path, bound: Duration, done: F) -> Vec<Value>
-where
-    F: Fn(&[Value]) -> bool,
-{
-    let deadline = std::time::Instant::now() + bound;
-    loop {
-        let records = trace_records(trace_path);
-        if done(&records) || std::time::Instant::now() >= deadline {
-            return records;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-}
-
-/// The records that carry the structured cancellation event (S2).
-fn cancellation_events(records: &[Value]) -> Vec<&Value> {
-    records
-        .iter()
-        .filter(|record| {
-            record
-                .get("fields")
-                .and_then(|f| f.get("cancellation"))
-                .and_then(Value::as_str)
-                == Some("client_cancelled")
-        })
-        .collect()
-}
-
-/// Has the crawl run closed? (The engine's own close event.)
-fn crawl_closed(records: &[Value]) -> bool {
-    records
-        .iter()
-        .any(|r| r.get("message").and_then(Value::as_str) == Some("crawl session closed"))
-}
-
-/// POST one JSON-RPC body inside an initialized session.
-///
-/// `common::post_mcp` sends no `mcp-session-id`, which both the in-flight
-/// `tools/call` and the cancellation notification need to reach the session
-/// worker that owns the request.
-async fn post_in_session(
-    client: &Client,
-    base_url: &str,
-    session_id: &str,
-    body: &Value,
-) -> wreq::Response {
-    client
-        .post(format!("{base_url}/mcp"))
-        .header("Content-Type", "application/json")
-        .header("Accept", common::MCP_ACCEPT)
-        .header("mcp-session-id", session_id)
-        .json(body)
-        .send()
-        .await
-        .expect("the JSON-RPC body must be sent")
-}
-
-/// What one cancelled two-page crawl left behind on the server side.
-struct CancelledRun {
-    /// Path of the JSONL trace the server wrote.
-    trace_path: PathBuf,
-    /// Every path wiremock was asked for, in order.
-    request_paths: Vec<String>,
-}
-
-/// Drive a two-page crawl through the REAL router and cancel it while the
-/// first page is still in flight.
-///
-/// Returns once the run has closed — a snapshot taken mid-flight would make the
-/// "page two was never requested" assertion pass vacuously.
-async fn drive_cancelled_two_page_crawl() -> CancelledRun {
-    let trace_path = install_trace_capture().to_path_buf();
-    // Prime the SSRF-hatch `Once` BEFORE taking the env lock (the #1224 nesting
-    // invariant), then hold both hatches for this test's duration.
-    let _ = tokio::task::spawn_blocking(common::init_ssrf_disabled).await;
-    let _env = webfang_test_utils::EnvGuard::with(&[
-        (
-            webfang_core::domain::ssrf_guard::WEBFANG_MCP_DISABLE_SSRF_ENV,
-            "1",
-        ),
-        (
-            webfang_core::domain::ssrf_guard::DISABLE_ENTRY_GUARD_ENV,
-            "1",
-        ),
-    ]);
-
-    let mock = wiremock::MockServer::start().await;
-    wiremock::Mock::given(wiremock::matchers::method("GET"))
-        .and(wiremock::matchers::path("/"))
-        .respond_with(
-            common::html_page_response(PAGE_ONE_HTML)
-                .set_delay(Duration::from_millis(PAGE_ONE_DELAY_MS)),
-        )
-        .mount(&mock)
-        .await;
-    wiremock::Mock::given(wiremock::matchers::method("GET"))
-        .and(wiremock::matchers::path("/page-two"))
-        .respond_with(common::html_page_response(PAGE_TWO_HTML))
-        .mount(&mock)
-        .await;
-
-    let (base_url, _server) =
-        common::start_server_with_options(common::anonymous_server_options()).await;
-    let client = Client::new();
-    let session_id =
-        common::init_session_with_name(&client, &base_url, "t15-call-cancellation").await;
-
-    // The crawl runs in its own task: rmcp ends the request stream when the
-    // cancellation is delivered, so the POST returning is not "the call ended".
-    let call_body = common::mcp_request(
-        "tools/call",
-        json!({
-            "name": "crawl_site",
-            "arguments": { "url": mock.uri(), "max_depth": 1, "max_pages": 3 },
-        }),
-    );
-    let call = tokio::spawn({
-        let client = client.clone();
-        let base_url = base_url.clone();
-        let session_id = session_id.clone();
-        async move {
-            post_in_session(&client, &base_url, &session_id, &call_body)
-                .await
-                .text()
-                .await
-                .expect("tools/call body must be readable")
-        }
-    });
-
-    tokio::time::sleep(Duration::from_millis(CANCEL_AFTER_MS)).await;
-
-    // JSON-RPC id 1 is `common::mcp_request`'s id and therefore the request id
-    // the cancellation targets.
-    let status = post_in_session(
-        &client,
-        &base_url,
-        &session_id,
-        &json!({
-            "jsonrpc": "2.0",
-            "method": "notifications/cancelled",
-            "params": { "requestId": 1, "reason": "the client gave up" },
-        }),
-    )
-    .await
-    .status()
-    .as_u16();
-    assert!(
-        (200..300).contains(&status),
-        "the server must accept notifications/cancelled, got HTTP {status}"
-    );
-
-    tokio::time::timeout(Duration::from_secs(CALL_TIMEOUT_SECS), call)
-        .await
-        .expect("the cancelled call must not hang the client")
-        .expect("the calling task must not panic");
-
-    // Wait for the run's real end: the engine's own close event is the only
-    // signal both a cancelled and an uncancelled run produce.
-    let _closed = wait_for_records(
-        &trace_path,
-        Duration::from_secs(CALL_TIMEOUT_SECS),
-        crawl_closed,
-    )
-    .await;
-
-    let requests = mock
-        .received_requests()
-        .await
-        .expect("wiremock keeps its request log");
-    CancelledRun {
-        trace_path,
-        request_paths: requests.iter().map(|r| r.url.path().to_string()).collect(),
-    }
-}
-
 /// S1 + S2: the cancelled call stops before the next fetch and logs one
 /// structured cancellation event.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn client_cancelled_tool_call_stops_before_the_next_fetch() {
-    let run = drive_cancelled_two_page_crawl().await;
+    let run = common::drive_cancelled_two_page_crawl(
+        "call_cancel",
+        "t15-call-cancellation",
+        None,
+        common::anonymous_server_options(),
+        Some(std::time::Duration::from_millis(PAGE_ONE_DELAY_MS)),
+    )
+    .await;
     let paths = &run.request_paths;
 
-    let page_one_hits = paths.iter().filter(|p| p.as_str() == "/").count();
-    let page_two_hits = paths.iter().filter(|p| p.as_str() == "/page-two").count();
+    let page_one_hits = common::request_count(paths, common::CRAWL_PAGE_ONE_ROUTE);
+    let page_two_hits = common::request_count(paths, common::CRAWL_PAGE_TWO_ROUTE);
 
     assert!(
         page_one_hits >= 1,
@@ -298,28 +63,11 @@ async fn client_cancelled_tool_call_stops_before_the_next_fetch() {
          cancelled call must stop starting new work before the next fetch"
     );
 
-    // The event lands as the dispatch returns, a few steps after the close, so
-    // it is waited for instead of sampled at one instant.
-    let records = wait_for_records(&run.trace_path, Duration::from_secs(10), |records| {
-        !cancellation_events(records).is_empty()
-    })
-    .await;
-    let cancellations = cancellation_events(&records);
+    let cancellation = common::exactly_one_event(&run.records, common::CLIENT_CANCELLED);
     assert_eq!(
-        cancellations.len(),
-        1,
-        "exactly ONE structured cancellation event must be logged, got {} — trace: {}",
-        cancellations.len(),
-        serde_json::to_string_pretty(&records).unwrap_or_default()
-    );
-    assert_eq!(
-        cancellations[0]
-            .get("fields")
-            .and_then(|f| f.get("tool"))
-            .and_then(Value::as_str),
+        common::event_field_str(cancellation, "tool"),
         Some("crawl_site"),
-        "the cancellation event must name the tool: {}",
-        cancellations[0]
+        "the cancellation event must name the tool: {cancellation}"
     );
 }
 

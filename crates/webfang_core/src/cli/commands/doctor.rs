@@ -15,7 +15,7 @@
 //! # The provider is the run identity; the profile block is history
 //!
 //! The provider block IS the identity of the run. The `[[model_profiles]]`
-//! metadata is historical — ADR-0004 step 6 retired the local ONNX runtime —
+//! metadata is historical — it describes the retired local ONNX runtime —
 //! and no run consumes it (issue #2106). Reachability is measured by the SAME
 //! preflight the scrape path uses ([`llm_wire::build_embedding_provider`]).
 
@@ -26,7 +26,7 @@ use crate::cli::error::CliExit;
 use crate::cli::llm_wire;
 use crate::domain::model_profile::{
     ModelProfileRegistry,
-    ModelProfilesConfig, // without the profile id (ADR-0004 step 6)
+    ModelProfilesConfig, // metadata only: no run dials a profile
 };
 use crate::domain::providers::{Capability, ProviderConfig, ProviderRegistry, ProvidersConfig};
 
@@ -223,7 +223,7 @@ async fn diagnose_reachability(provider: &ProviderConfig) -> CliExit {
             // `Ok(None)` means the slot produced no remote endpoint at all.
             // It used to also mean "the local ONNX pool serves this provider",
             // and that reading is what made `doctor` exit 0 for a backend that
-            // no longer existed (ADR-0004 step 6). With the `local_onnx` kind
+            // no longer existed. With the `local_onnx` kind
             // gone, an explicit id that resolves to nothing is a config error.
             println!("Connection: the provider did not resolve as a remote embeddings endpoint");
             CliExit::ConfigError(format!(
@@ -247,7 +247,7 @@ async fn diagnose_reachability(provider: &ProviderConfig) -> CliExit {
 /// The budget block keeps ONLY what the run really honours: `--max-chars`
 /// (or `WEBFANG_MAX_CHARS`) and the relevance threshold, each with its
 /// origin. The `[[model_profiles]]` numbers are **historical metadata** —
-/// they describe the local ONNX models ADR-0004 step 6 retired, and no run
+/// they describe the local ONNX models the retired stack served, and no run
 /// consumes them, so they are printed with the profiles and labelled as
 /// history (issue #2106).
 ///
@@ -278,7 +278,7 @@ fn print_profile_and_budget(
     );
 
     let registry = ModelProfileRegistry::new(profiles.clone());
-    println!("\nHistorical model-profile metadata (ADR-0004 step 4):\n");
+    println!("\nHistorical model-profile metadata (no run consumes it):\n");
     crate::cli::commands::blocks::print_historical_profiles(&registry);
     Ok(())
 }

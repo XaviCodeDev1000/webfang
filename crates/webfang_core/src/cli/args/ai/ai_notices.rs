@@ -1,4 +1,4 @@
-//! ADR-0004 step-5 announcement machinery: which notice this run owes the
+//! Orphan-threshold announcement machinery: which notice this run owes the
 //! operator, and the notice text itself.
 //!
 //! Extracted from `ai.rs` to bring it under the ~500-line file-size rule.
@@ -19,14 +19,14 @@ use super::chosen_by_operator;
 /// regression that does not exist.
 pub const ORPHAN_THRESHOLD_NOTICE_MARKER: &str = "calibrated for Granite";
 
-/// ADR-0004 step 5: the orphaned default relevance threshold (spec T5 / S4).
+/// The orphaned default relevance threshold (spec T5 / S4).
 ///
 /// The shipped [`DEFAULT_THRESHOLD`](crate::domain::options_spec::ai::DEFAULT_THRESHOLD)
-/// was calibrated for Granite, and Granite is the local ONNX model this ADR
-/// removes: no model left in the box is calibrated for it, so a remote
-/// endpoint retains differently under the same number. ADR-0004 makes the
-/// mitigation mandatory with an exit criterion — warn while the threshold is
-/// still the default, capped at 2 minor releases.
+/// was calibrated for Granite, the local ONNX model: with that stack retired,
+/// no model left in the box is calibrated for it, so a remote endpoint retains
+/// differently under the same number. The mitigation is mandatory with an exit
+/// criterion — warn while the threshold is still the default, capped at 2 minor
+/// releases.
 ///
 /// `threshold` is interpolated rather than restated as a literal so the warning
 /// cannot describe a number the run is not using.
@@ -43,7 +43,7 @@ pub fn orphan_threshold_notice(threshold: f32) -> String {
     )
 }
 
-/// Which ADR-0004 step-5 announcement THIS run owes the operator.
+/// Which orphan-threshold announcement THIS run owes the operator.
 ///
 /// Produced at parse time by `AiArgs::from_matches` and consumed by
 /// `webfang_cli::main` AFTER `init_logging_dual`. Both halves are forced:
@@ -69,7 +69,7 @@ pub struct PendingNotices {
 
 /// Did this run actually TOUCH the AI surface?
 ///
-/// ONE door: `--clean-ai`. The other doors of the ADR-0004 announcement — the
+/// ONE door: `--clean-ai`. The other doors of the old migration announcement — the
 /// model-selection flag and its env vars — are gone with the shims they
 /// announced (issue #2119), so a run that asks for semantic
 /// cleaning is the only run with a relevance threshold worth qualifying.
@@ -93,7 +93,7 @@ fn touches_ai_surface(m: &clap::ArgMatches) -> bool {
     chosen_by_operator(m, "clean_ai")
 }
 
-/// Decide which ADR-0004 step-5 announcement this run owes (spec T5).
+/// Decide which orphan-threshold announcement this run owes (spec T5).
 ///
 /// Returns the verdict; it emits nothing. `webfang_cli::main` renders it after
 /// `init_logging_dual` — see [`PendingNotices`] for why both halves must live
@@ -111,7 +111,7 @@ pub(super) fn pending_notices(
     }
     // The orphan-threshold mitigation's precondition is precisely "the
     // threshold is still the default AND no model is calibrated". Granite was
-    // the only calibrated model and it is what ADR-0004 removes, so the
+    // the only calibrated model and the stack that served it is gone, so the
     // default value alone carries the "uncalibrated" half. An operator who
     // typed a threshold has taken the calibration into their own hands:
     // warning them would be noise about a decision they already made.

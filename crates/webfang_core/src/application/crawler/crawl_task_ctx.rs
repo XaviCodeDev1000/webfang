@@ -35,7 +35,7 @@ pub struct CrawlTaskCtx {
     /// so all pages share one `trace_id` (issue #356).
     pub(crate) correlation_id: CorrelationId,
     /// Shared discovery queue — tasks push discovered links here. Erased
-    /// behind the domain port (ADR-0012-B unit 8); `Arc`-shared with the
+    /// behind the domain [`UrlQueuePort`]; `Arc`-shared with the
     /// scheduler so dedup state stays global.
     pub(crate) queue: Arc<dyn UrlQueuePort>,
     pub(crate) rate_limiter: SharedRateLimiter,

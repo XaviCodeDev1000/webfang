@@ -1,5 +1,5 @@
 //! Schema bridge — MCP tool input schemas derived from the OptionsSpec SSOT
-//! (ADR-002 slice 4, #940).
+//! (issue #940).
 //!
 //! rmcp generates each tool's advertised `inputSchema` from the schemars
 //! derive on its parameter struct, which duplicates bounds and descriptions

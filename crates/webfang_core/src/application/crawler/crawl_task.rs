@@ -33,8 +33,9 @@ use fetch::{fetch_page, ingest_cookies};
 use sessions::{acquire_session, report_session_success};
 
 // The #[path] test modules glob `use super::*`; the intra-crate lint only
-// excludes cfg(test) regions of the SAME file (ADR-0010, B36), so the
-// concrete test queue is imported here, not in the test sibling.
+// excludes cfg(test) regions of the SAME file (rule B36 — structural test
+// regions, `scripts/check_intra_crate_direction.sh`), so the concrete test
+// queue is imported here, not in the test sibling.
 #[cfg(test)]
 use crate::infrastructure::crawler::UrlQueue;
 

@@ -212,7 +212,7 @@ fn url_from_args(args: &Args) -> ValidUrl {
 }
 
 /// Build the ungated [`AiConfig`](crate::application::crawl_options::AiConfig) — ONE reader for every cargo configuration
-/// (ADR-0004, slice C).
+/// (no cargo feature gates the AI surface).
 ///
 /// This used to be two `cfg`-gated copies: one that read `threshold`,
 /// `offline` and `ai_model`, and one that fell back to

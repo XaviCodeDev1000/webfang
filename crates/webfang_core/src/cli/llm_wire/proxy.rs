@@ -1,4 +1,4 @@
-//! ADR-0021 completion-provider wiring with the `[[proxies]]` catalog.
+//! Completion-provider wiring with the `[[proxies]]` catalog.
 //!
 //! Split from `llm_wire.rs` so the grandfathered parent keeps its net-zero
 //! line budget; the public entry point remains at `llm_wire` via re-export.

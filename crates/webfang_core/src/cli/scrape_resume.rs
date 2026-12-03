@@ -1,6 +1,8 @@
 //! Resume/state wiring for the CLI scrape flow: the default state
 //! directory, the `PersistenceMode` resume gate, the unreadable-state
-//! notice and the v2 `RecordStore` bridge (ADR-0010 composition edge).
+//! notice and the v2 `RecordStore` bridge (a composition edge that lives in
+//! `cli`, per `AGENTS.md` § *Intra-crate layers* and
+//! `scripts/check_intra_crate_direction.sh`).
 //!
 //! Split from `scrape_flow.rs`; every item is re-exported there so the
 //! external full-path callers (`cli::orchestrator`, `export_flow`,
@@ -234,8 +236,10 @@ pub(crate) fn warn_unreadable_state(store: &RecordStore) {
 /// same directory + domain, so a legacy v1 state file migrates in place
 /// on first load (Gate 2 policy lives inside `RecordStore`).
 ///
-/// Lives in `cli` (ADR-0010): the composition edge constructs infrastructure
-/// concretes; `application` consumes them through `RecordStorePort` only.
+/// Lives in `cli` (the composition edge the intra-crate direction gate allows —
+/// `AGENTS.md` § *Intra-crate layers*, `scripts/check_intra_crate_direction.sh`):
+/// it constructs infrastructure concretes; `application` consumes them through
+/// `RecordStorePort` only.
 /// Shared with `export_flow` so both resume paths derive the same bridge.
 pub(crate) fn record_store_bridge(state_store: &dyn StateStorePort) -> RecordStore {
     let path = state_store.get_state_path();

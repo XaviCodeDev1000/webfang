@@ -14,41 +14,13 @@ use crate::domain::post_load_wait::PostLoadWait;
 use crate::domain::JarScope;
 use crate::domain::JsStrategy;
 
+mod ai_config;
+
+pub use ai_config::AiConfig;
+
 // ============================================================================
 // Top-level options
 // ============================================================================
-
-/// AI semantic-cleaning configuration, grouped from the AI CLI flags.
-///
-/// Source is CLI ONLY this phase (`preflight.rs`/TUI untouched).
-#[derive(Debug, Clone, PartialEq)]
-pub struct AiConfig {
-    /// Relevance threshold for AI semantic filtering (0.0-1.0).
-    pub threshold: f32,
-    /// Maximum characters per chunk for AI processing (the chunk-rejection
-    /// guard, not a context-window setting).
-    pub max_chars: usize,
-    /// Reject every embeddings provider (remote or loopback) with exit 78.
-    ///
-    /// No local model since 3.0.0: the flag gates the semantic-cleaning
-    /// providers only, not the crawler's network (#2166).
-    pub offline: bool,
-    /// `--strict-clean-ai` (T6, issue #3117): ANY degraded page fails the run
-    /// with exit 78 instead of exporting the raw fallback. `false` keeps
-    /// today's all-or-nothing behaviour as the compatibility contract.
-    pub strict_clean_ai: bool,
-}
-
-impl Default for AiConfig {
-    fn default() -> Self {
-        Self {
-            threshold: 0.3,
-            max_chars: crate::domain::options_spec::ai::DEFAULT_MAX_CHARS,
-            offline: false,
-            strict_clean_ai: false,
-        }
-    }
-}
 
 /// Complete crawl configuration extracted from CLI arguments.
 ///
@@ -107,15 +79,17 @@ pub struct CrawlOptions {
     pub llm_provider: Option<String>,
     /// Provider id selected for the embedding slot (`--embedding-provider`).
     /// `None` picks the first provider declaring the `embedding` capability.
-    /// With no embedding provider at all the slot stays empty: ADR-0004 paso 6
-    /// removed the local pool adapter that used to fill it (#1462).
+    /// With no embedding provider at all the slot stays empty: AI egress is
+    /// remote-only (`AGENTS.md` § *Semantic cleaning*), and the local pool adapter
+    /// that used to fill it was removed (#1462).
     pub embedding_provider: Option<String>,
     /// Provider id selected for the Tier 2 semantic inspector embedding slot
     /// (`--tier2-embedding-provider`). `None` leaves the slot empty — it
     /// deliberately does NOT fall back to the first provider declaring the
     /// `embedding` capability, so the vault-search provider is never adopted
-    /// for DOM inspection (issue #1977, #1981), and ADR-0004 paso 6 removed
-    /// the local pool that used to serve it. Separate from
+    /// for DOM inspection (issue #1977, #1981), and the local pool that used to
+    /// serve it went with local inference — AI egress is remote-only
+    /// (`AGENTS.md` § *Semantic cleaning*). Separate from
     /// `embedding_provider` on purpose: distinct privacy domains.
     pub tier2_embedding_provider: Option<String>,
     /// Explicit consent for Tier 2 remote embeddings egress

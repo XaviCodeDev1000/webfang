@@ -3,7 +3,7 @@
 > **Status**: Final design for the remote AI providers feature (embeddings + LLM completions).
 > Implementation in `crates/webfang_core/src/infrastructure/llm/` (`client.rs`, `provider.rs`, `remote_embedding.rs`, `mod.rs`).
 >
-> **ADR-0004 step 6 update:** local ONNX was removed (the `webfang_ai` crate deleted, the `ai` feature retired). The local ONNX `EmbeddingAdapter` no longer exists; the only living embeddings adapter is the remote one (`RemoteEmbeddingAdapter`/`EmbeddingPort` in `webfang_core`), and the `ProviderKind::LocalOnnx` variant proposed below lost its basis (`InferencePool` no longer exists) — if the provider registry lands, it arrives without the local variant or with a new ADR.
+> **v3.0.0 update:** local ONNX was removed (the `webfang_ai` crate deleted, the `ai` feature retired). The local ONNX `EmbeddingAdapter` no longer exists; the only living embeddings adapter is the remote one (`RemoteEmbeddingAdapter`/`EmbeddingPort` in `webfang_core`), and the `ProviderKind::LocalOnnx` variant proposed below lost its basis (`InferencePool` no longer exists) — if the provider registry lands, it arrives without the local variant or with a new ADR.
 
 ---
 
@@ -16,7 +16,7 @@
   - `embed_batch(texts) -> Vec<Vec<f32>>` — batched (overridable)
   - `embedding_dim() -> usize` — declared dimension
   - `model_tag() -> &str` — model tag (for namespacing in the vault)
-  - Existing implementations: `RemoteEmbeddingAdapter` (remote HTTP, in `webfang_core` infra). The local ONNX `EmbeddingAdapter` was removed in ADR-0004 step 6
+  - Existing implementations: `RemoteEmbeddingAdapter` (remote HTTP, in `webfang_core` infra). The local ONNX `EmbeddingAdapter` was removed in v3.0.0
 
 - **`LlmPort`** (`domain/llm_port.rs`) — open trait, not sealed, for LLM completions:
   - `send_completion(request: LlmRequest) -> LlmResponse` — a single completion
@@ -208,7 +208,7 @@ Where:
 #[serde(rename_all = "snake_case")]
 pub enum ProviderKind {
     OpenAiCompatible,   // OpenAI-compatible API (OpenAI, OpenRouter, FreeLLM, Groq, Together, Ollama)
-    // NOTE ADR-0004 step 6: the LocalOnnx variant proposed here was left without a basis
+    // NOTE: the LocalOnnx variant proposed here was left without a basis (local ONNX was removed in v3.0.0)
     // (there is no `InferencePool` left to reuse); it was removed from the code in the
     // same step that deleted the `webfang_ai` crate.
 }

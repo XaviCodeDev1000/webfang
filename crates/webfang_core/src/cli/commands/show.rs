@@ -1,6 +1,5 @@
 //! `webfang show` — dump the effective embeddings provider, the configured
-//! budget, and the historical model-profile metadata (issue #2106, ADR-0004
-//! step 4).
+//! budget, and the historical model-profile metadata (issue #2106).
 //!
 //! The **provider** is the identity of the run: it is the endpoint a scrape
 //! would dial, resolved through the very same path the run uses
@@ -8,7 +7,7 @@
 //! report whether they came from the operator or from the spec default.
 //!
 //! The `[[model_profiles]]` layer is **historical metadata** and is printed
-//! as such: it describes the LOCAL ONNX models that ADR-0004 step 6 retired,
+//! as such: it describes the LOCAL ONNX models the retired local stack served,
 //! and no run consumes it. Presenting `granite-97m` as "the profile of the
 //! run" was the false-provenance defect #2106 closes.
 //!
@@ -201,7 +200,9 @@ mod tests {
         let exit = run_show(&dir, None);
         assert!(matches!(exit, CliExit::Success));
 
-        let defaults = crate::cli::config::ConfigDefaults::load(&dir.path().join("config.toml"));
+        let defaults =
+            crate::cli::config::ConfigDefaults::load_explicit(&dir.path().join("config.toml"))
+                .expect("the written config must load");
         let resolved = resolve_effective_provider(&subcmd(None, None, false, None), &defaults);
         assert!(
             matches!(resolved, Ok(None)),
@@ -253,7 +254,9 @@ id = "granite-97m"
 dim = 512
 "#,
         );
-        let defaults = crate::cli::config::ConfigDefaults::load(&dir.path().join("config.toml"));
+        let defaults =
+            crate::cli::config::ConfigDefaults::load_explicit(&dir.path().join("config.toml"))
+                .expect("the written config must load");
         let registry = ModelProfileRegistry::new(defaults.model_profiles);
         let profile = registry
             .resolve(crate::domain::model_profile::GRANITE_97M_PROFILE_ID)

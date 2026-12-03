@@ -9,6 +9,7 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 use super::WreqDownloader;
+use crate::domain::site::RetryBudget;
 
 /// Outcome of the pre-retry wait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,12 +51,26 @@ impl WreqDownloader {
             .is_some_and(CancellationToken::is_cancelled)
     }
 
+    /// The ladder knobs this downloader was built with, as the domain budget.
+    ///
+    /// The type, not a copy of the arithmetic, is what travels: the crawl
+    /// engine derives its no-progress bound from the SAME [`RetryBudget`]
+    /// (#3266), so the waits a page sleeps and the ceiling that tolerates them
+    /// are one rule. A private helper because the three fields stay the
+    /// downloader's storage — swapping them for a `RetryBudget` field would
+    /// change the constructor this module's siblings build.
+    fn retry_budget(&self) -> RetryBudget {
+        RetryBudget::new(self.max_retries, self.backoff_base_ms, self.backoff_max_ms)
+    }
+
     /// Calculate the exponential backoff delay for a given attempt, capped at
     /// `backoff_max_ms`.
+    ///
+    /// The arithmetic is [`RetryBudget::backoff_delay_ms`]'s — not restated
+    /// here — so the delay this ladder sleeps and the sum the engine's bound
+    /// adds up cannot disagree.
     pub(super) fn backoff_delay_ms(&self, attempt: u32) -> u64 {
-        self.backoff_base_ms
-            .saturating_mul(2_u64.saturating_pow(attempt))
-            .min(self.backoff_max_ms)
+        self.retry_budget().backoff_delay_ms(attempt)
     }
 
     /// Sleep before the next attempt — skipped on the final one, where the

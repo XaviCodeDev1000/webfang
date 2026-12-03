@@ -21,7 +21,14 @@ pub mod export;
 pub mod obsidian;
 pub mod scraping;
 pub mod security;
+/// Per-tool call budgets (#3203, T15b; #3253): the declaration every registered
+/// tool must carry, plus the one global override (`WEBFANG_MCP_TOOL_DEADLINE_SECS`).
+pub mod tool_budget;
 pub mod url_utils;
+
+pub use tool_budget::{
+    DeadlineOverride, ToolBudget, ToolDeadlines, TOOL_BUDGETS, TOOL_DEADLINE_ENV,
+};
 
 /// Test-only fixtures shared by the per-handler unit-test modules. Compiled
 /// only under `cfg(test)`; never part of the release surface.
@@ -32,7 +39,7 @@ pub(crate) mod test_support;
 ///
 /// After combining the category routers, the schema bridge overrides the
 /// advertised input schemas of tools whose parameters overlap an
-/// OptionsSpec entry (ADR-002 slice 4, #940).
+/// OptionsSpec entry (#940).
 ///
 /// # Test-only surface shipped in release builds — read before changing this
 ///
@@ -63,6 +70,25 @@ pub(crate) mod test_support;
 /// Do not "harden" this by adding a second containment layer, by moving the
 /// registration behind a feature flag, or by removing the env gate.
 pub fn build_tool_router() -> ToolRouter<McpHandler> {
+    declared_tool_router(test_probe::panic_probe_enabled())
+}
+
+/// The same registry, with the env gate for the panic probe lifted.
+///
+/// `build_tool_router` is this function with `test_probe::panic_probe_enabled`
+/// as the argument, so there is exactly ONE composition of the nine category
+/// routers and a caller cannot accidentally describe a different tool set.
+///
+/// `include_probe = true` is what the budget guard
+/// (`tests/mcp_tool_budget_registry_test.rs`) passes: a tool that only appears
+/// under an operator's env var is still a tool that must carry a declared
+/// budget, and iterating the gated registry in a test process would let that one
+/// row escape the guard.
+///
+/// The production entry point is [`build_tool_router`]; nothing in the server
+/// calls this with `true`. Read the doc on `build_tool_router` before changing
+/// what may be added to the registry this builds.
+pub fn declared_tool_router(include_probe: bool) -> ToolRouter<McpHandler> {
     let mut router = scraping::build_router()
         + content::build_router()
         + export::build_router()
@@ -76,7 +102,7 @@ pub fn build_tool_router() -> ToolRouter<McpHandler> {
     // #1626 PC-3: the env-gated probe is added AFTER the schema bridge on
     // purpose — the bridge is the OptionsSpec SSOT for the real tools, and a
     // zero-argument test probe has no spec to derive a schema from.
-    if test_probe::panic_probe_enabled() {
+    if include_probe {
         router += test_probe::build_router();
     }
     router

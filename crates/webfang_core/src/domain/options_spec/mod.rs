@@ -1,4 +1,4 @@
-//! OptionsSpec — single source of truth for user-facing options (ADR-002).
+//! OptionsSpec — single source of truth for user-facing options (cli + mcp).
 //!
 //! Every user-facing option is described exactly once as declarative data:
 //! identifiers, value kind, default, environment variable, numeric bounds,
@@ -23,20 +23,20 @@ pub use error::{BoundError, BoxedBoundMessage, OptionSpecError, OwnedParseMessag
 pub use types::{DefaultValue, NumericPolicy, OptionSpec, ValueKind};
 pub use validation::schema_object;
 
-/// Export flag group (ADR-002 slice 1): mirrors `cli::args::ExportArgs`.
+/// Export flag group: mirrors `cli::args::ExportArgs`.
 pub mod export;
 
-/// Crawler flag group (ADR-002 slice 2): mirrors `cli::args::CrawlerArgs`.
+/// Crawler flag group: mirrors `cli::args::CrawlerArgs`.
 pub mod crawler;
 
 /// `Crawl-delay` opt-in (#3138 T2): its own module keeps the crawler group
 /// file within its ratchet.
 pub mod crawl_delay;
 
-/// AI flag group (ADR-002 slice 5a): mirrors `cli::args::AiArgs`.
+/// AI flag group: mirrors `cli::args::AiArgs`.
 pub mod ai;
 
-/// Obsidian flag group (ADR-002 slice 5a): mirrors `cli::args::ObsidianArgs`.
+/// Obsidian flag group: mirrors `cli::args::ObsidianArgs`.
 pub mod obsidian;
 
 /// LLM provider flag group: mirrors `cli::args::LlmArgs`. Not gated by the

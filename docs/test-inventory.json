@@ -743,7 +743,7 @@
       "path": "crates/webfang_core/tests/config_default_contract_test.rs",
       "crate": "webfang_core",
       "area": "core",
-      "test_count": 12,
+      "test_count": 17,
       "ignored_count": 0,
       "snapshot_usage": true,
       "tier": "ai_model_semantic"
@@ -897,6 +897,15 @@
       "crate": "webfang_core",
       "area": "core",
       "test_count": 6,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "integration_mock"
+    },
+    {
+      "path": "crates/webfang_core/tests/engine_stall_bound_test.rs",
+      "crate": "webfang_core",
+      "area": "core",
+      "test_count": 1,
       "ignored_count": 0,
       "snapshot_usage": true,
       "tier": "integration_mock"
@@ -1658,6 +1667,24 @@
       "tier": "mcp_contract"
     },
     {
+      "path": "crates/webfang_mcp/tests/mcp_call_deadline_test.rs",
+      "crate": "webfang_mcp",
+      "area": "mcp",
+      "test_count": 3,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "mcp_contract"
+    },
+    {
+      "path": "crates/webfang_mcp/tests/mcp_cookie_jar_scope_event_test.rs",
+      "crate": "webfang_mcp",
+      "area": "mcp",
+      "test_count": 3,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "mcp_contract"
+    },
+    {
       "path": "crates/webfang_mcp/tests/mcp_error_channel_mapping_test.rs",
       "crate": "webfang_mcp",
       "area": "mcp",
@@ -1770,6 +1797,15 @@
       "crate": "webfang_mcp",
       "area": "mcp",
       "test_count": 4,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "mcp_contract"
+    },
+    {
+      "path": "crates/webfang_mcp/tests/mcp_tool_budget_registry_test.rs",
+      "crate": "webfang_mcp",
+      "area": "mcp",
+      "test_count": 5,
       "ignored_count": 0,
       "snapshot_usage": true,
       "tier": "mcp_contract"

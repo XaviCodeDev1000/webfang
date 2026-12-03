@@ -32,7 +32,8 @@ pub enum Commands {
     /// historical model-profile metadata
     ///
     /// The provider is what a run actually uses; the profile metadata is
-    /// historical (ADR-0004 step 4) and no run consumes it.
+    /// historical — it describes the retired local ONNX models — and no run
+    /// consumes it.
     Show,
     /// Recover pages from a stranded batch capture spool into markdown files
     ///

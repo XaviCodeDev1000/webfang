@@ -10,8 +10,8 @@
 //! The embedding slot (#1462) mirrors the completion path: resolve the
 //! selected (or default embedding-capable) provider, construct the remote
 //! adapter, and verify the served dimension with a startup probe. Every
-//! resolved embedding provider is remote — ADR-0004 step 6 removed the local
-//! ONNX pool, and with it the `local_onnx` kind.
+//! resolved embedding provider is remote — the local ONNX pool is gone, and
+//! with it the `local_onnx` kind.
 
 use std::sync::Arc;
 
@@ -58,7 +58,7 @@ pub use proxy::build_llm_provider_with_registry;
 /// Sync and probe-free: returns `Ok(None)` only when no embedding provider is
 /// configured at all, and `Ok(Some(config))` when an `OpenAiCompatible`
 /// provider must be constructed + probed by [`build_embedding_provider`].
-/// There is no local arm: ADR-0004 step 6 removed the ONNX pool, and the
+/// There is no local arm: the ONNX pool is gone, and the
 /// `local_onnx` kind with it.
 ///
 /// # Errors
@@ -113,7 +113,7 @@ pub async fn build_embedding_provider(
         .await
 }
 
-/// ADR-0021: same as [`build_embedding_provider`] with the proxy catalog.
+/// Same as [`build_embedding_provider`] with the `[[proxies]]` proxy catalog.
 ///
 /// # Errors
 ///
@@ -253,7 +253,7 @@ pub async fn build_tier2_embedding_provider(
         ..Default::default()
     };
     // Resolution only, no I/O. An explicit id that resolves is a remote
-    // endpoint by construction: ADR-0004 step 6 removed the local pool, so
+    // endpoint by construction: the local ONNX pool is gone, so
     // there is no arm left that could serve this slot without egress.
     if resolve_embedding_config(&resolve_opts, providers)?.is_none() {
         return Err(CliExit::ConfigError(format!(

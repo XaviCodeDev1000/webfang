@@ -15,12 +15,13 @@ use super::crawl_loop::CrawlTaskOutcome;
 use super::Engine;
 use super::{
     PauseWatchdog, ShutdownSignal, TerminationOutcome, FAILED_RUN_DRAIN_GRACE,
-    FETCH_TIMEOUT_PHASES, SHUTDOWN_GRACE_SECS, TERMINATION_REGISTRATION_REJECTED,
+    LADDER_BOUNDARY_MARGIN, TERMINATION_REGISTRATION_REJECTED,
 };
 use crate::application::crawler::ports::TerminationSource;
 use crate::application::crawler::session::{CheckpointAction, CrawlExec};
 use crate::application::rate_limiter::SharedRateLimiter;
 use crate::domain::crawler_port::UrlSource;
+use crate::domain::site::RetryBudget;
 use crate::domain::{CrawlError, CrawlResult, CrawlerConfig};
 
 impl Engine {
@@ -33,7 +34,8 @@ impl Engine {
     /// is reached through the port. Also fires the cancellation token (#509)
     /// so workers blocked on rate-limit or resource-governor waits abort
     /// instead of hanging. The source only *fires* it: this token stays the
-    /// run's one shutdown authority (ADR-0016).
+    /// run's one shutdown authority — one decision per run, the property
+    /// `tests_termination.rs` asserts.
     ///
     /// A REJECTED registration (the OS refused the handler) is not a
     /// termination event: the run keeps going and waits for an explicit
@@ -189,10 +191,17 @@ impl Engine {
         // Progress tracking start (issue #356 Fase 4)
         let start = std::time::Instant::now();
 
-        // Bound every worker wait (#509): rate-limit token + both fetch
-        // timeout phases + grace; the post-fetch pipeline rides on the grace
-        // (residual risk documented on `worker_wait_bound`, #2338).
-        let worker_wait_bound = Self::worker_wait_bound(&config_clone);
+        // Bound every worker wait (#509, #3266): one page's whole RETRY LADDER,
+        // taken from the transport that built the downloader (never re-typed
+        // here), plus the pacing wait and a strict margin. The post-fetch
+        // pipeline rides on the ladder slack (residual risk on
+        // `worker_wait_bound`, #2338).
+        let retry_budget = RetryBudget::new(
+            session.transport.max_retries,
+            session.transport.backoff_base_ms,
+            session.transport.backoff_max_ms,
+        );
+        let worker_wait_bound = Self::worker_wait_bound(&config_clone, &retry_budget);
 
         // A stall is captured here and reported after the drain.
         let loop_result = self
@@ -301,29 +310,60 @@ impl Engine {
         }
     }
 
-    /// Bound every worker wait (#509): the longest legitimate wait is one fetch
-    /// — connect plus request, each with its own timeout — or a rate-limit
-    /// token (delay_ms), plus grace.
+    /// Bound every worker wait (#509, #3266): ONE page's whole retry ladder,
+    /// plus the pacing wait, plus a strict margin over the ladder.
     ///
-    /// The worker lifecycle is rate-limit wait + fetch + post-fetch pipeline.
-    /// The first two arms are covered above; the pipeline is deliberately NOT
-    /// given its own additive allowance (#2338): it is CPU-bound
-    /// `spawn_blocking` work on an already-fetched body, normally far faster
-    /// than the grace, and inventing a pipeline constant without a
-    /// measurement would be fabrication. The documented residual risk: a
-    /// pipeline that runs longer than the grace is classified as a stall and
-    /// fails the run — surfaced as such by [`Self::stalled`], never silently.
+    /// The longest legitimate wait is not one fetch and not a fixed grace: the
+    /// fetch layer may start `1 + max_retries` attempts, each capped by its own
+    /// timeout, with an exponential backoff between them. A page that spends
+    /// that whole budget and is then ANSWERED is a slow page, not a wedged
+    /// worker — and until #3266 this bound did not see the ladder at all, so a
+    /// run that was inside its own retry budget was killed as `crawl stalled`
+    /// (30 s * 2 + 10 s = 70 s here against a 127 s ladder at the production
+    /// defaults).
     ///
-    /// See [`FETCH_TIMEOUT_PHASES`] for why the fetch arm is multiplied rather
-    /// than taken at face value.
-    pub(super) fn worker_wait_bound(config: &CrawlerConfig) -> Duration {
-        Duration::from_secs(
-            config
-                .timeout_secs
-                .max(config.delay_ms / 1000)
-                .saturating_mul(FETCH_TIMEOUT_PHASES)
-                .saturating_add(SHUTDOWN_GRACE_SECS),
-        )
+    /// Every term comes from a single source: the ladder arithmetic is
+    /// [`RetryBudget`]'s, the same rule the downloader sleeps by, and the budget
+    /// itself is the run's transport policy — the exact knobs the downloader was
+    /// built with. This function owns no retry literal.
+    ///
+    /// # What the two retired constants were really covering
+    ///
+    /// The previous shape was `max(timeout_secs, delay_ms/1000) *
+    /// FETCH_TIMEOUT_PHASES + SHUTDOWN_GRACE_SECS` (70 s by default). Both
+    /// constants are gone; neither reasoning died with them.
+    ///
+    /// - `FETCH_TIMEOUT_PHASES = 2` stood for **two SEQUENTIAL timeout phases of
+    ///   ONE attempt**: when it was measured (an unreachable host took 47 s end
+    ///   to end with a 30 s request timeout) the connect cap and the request
+    ///   timeout added up, so the bound had to cover their sum, and a bound of
+    ///   `30 + grace` aborted a whole crawl over one slow address. That shape no
+    ///   longer exists: `.timeout()` is the TOTAL request ceiling and
+    ///   `.connect_timeout()` is nested INSIDE it
+    ///   (`infrastructure/downloader/fetch_router.rs`) — a single attempt can
+    ///   never spend both, so connecting is never added to the ceiling here. The
+    ///   additive dimension that DOES exist is the retry ladder, which this
+    ///   constant never counted: [`RetryBudget::ladder_ceiling`] counts attempts,
+    ///   not phases.
+    /// - `SHUTDOWN_GRACE_SECS = 10` covered three things, and each is now paid
+    ///   for by name. (1) The rate-limit token wait: `config.delay_ms`, added
+    ///   explicitly below because a worker pays pacing once, before its first
+    ///   attempt. (2) The slack between a phase's deadline firing and the worker
+    ///   observing it, which is why the phases were summed rather than taken at
+    ///   face value: it is now covered by [`LADDER_BOUNDARY_MARGIN`] plus the
+    ///   unused tail of every attempt that finished before its ceiling. (3) The
+    ///   post-fetch pipeline: it is deliberately NOT given its own additive
+    ///   allowance (#2338) — it is CPU-bound `spawn_blocking` work on an
+    ///   already-fetched body, normally far faster than the ladder slack it
+    ///   rides on, and inventing a pipeline constant without a measurement would
+    ///   be fabrication. The documented residual risk stands: a pipeline that
+    ///   outlives the whole ladder is classified as a stall and fails the run,
+    ///   surfaced as such by [`Self::stalled`], never silently.
+    pub(super) fn worker_wait_bound(config: &CrawlerConfig, retry: &RetryBudget) -> Duration {
+        retry
+            .ladder_ceiling(Duration::from_secs(config.timeout_secs))
+            .saturating_add(Duration::from_secs(config.delay_ms / 1000))
+            .saturating_add(LADDER_BOUNDARY_MARGIN)
     }
 
     /// Record how this crawl run ended on its own `crawl_site*` span

@@ -11,7 +11,7 @@
 //! dimension (it declares `3072` for Mistral where the real vector is `1024`),
 //! it carries no batch limit, no query/passage prefixes and no Granite-embedding
 //! entries at all. A profile built from it therefore lies silently. The
-//! ADR's answer is our own versioned records, shipped in the repo next to
+//! answer, then, is our own versioned records, shipped in the repo next to
 //! [`ProvidersConfig`](crate::domain::providers::ProvidersConfig) and adjusted
 //! per operator in the user's config file.
 //!
@@ -40,7 +40,7 @@
 //! ```
 //!
 //! plus the provenance triple ([`ModelProfile::verified`],
-//! [`ModelProfile::provenance`], [`ModelProfile::citation`]) that the ADR's
+//! [`ModelProfile::provenance`], [`ModelProfile::citation`]) that the
 //! "no silent values" rule requires. The shipped schema version is
 //! [`PROFILE_SCHEMA_VERSION`]; the PR that changes this shape bumps it and
 //! migrates the existing profiles in the same commit.
@@ -124,11 +124,11 @@ pub enum ProfileError {
 
 /// One embedding model, as this build knows it.
 ///
-/// Every field of the ADR schema is present and non-optional except the two
+/// Every field of the profile schema is present and non-optional except the two
 /// prefix slots and [`ModelProfile::batch_max`], which are `Option` because
 /// **no repo-verified value exists for them**: sending a prefix the model was
 /// not trained for, or a batch cap nobody can source, is exactly the silent
-/// invention the ADR rejects. `None` means "this repo declares nothing", and
+/// invention the schema rejects. `None` means "this repo declares nothing", and
 /// callers supply their own bound.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelProfile {
@@ -181,8 +181,8 @@ impl ModelProfile {
     /// Dimension the vectors actually carry into the vault.
     ///
     /// The truncated width for a Matryoshka profile, the native
-    /// [`Self::dim`] otherwise — the distinction ADR-0004 §"Vault
-    /// migration" depends on, kept explicit instead of flattened into one field.
+    /// [`Self::dim`] otherwise — the distinction the vault relies on, kept
+    /// explicit instead of flattened into one field.
     #[must_use]
     pub fn output_dim(&self) -> usize {
         self.dimensions().unwrap_or(self.dim)
@@ -190,8 +190,8 @@ impl ModelProfile {
 
     /// Character budget derived from `context × chars_per_token`.
     ///
-    /// This is the per-profile input for the chunk budget (ADR-0004 Stage D):
-    /// steps 2 and 3 consume it instead of the hard-coded ratio
+    /// This is the per-profile input for the chunk budget (`max_chars`):
+    /// the cleaner consumes it instead of the hard-coded ratio
     /// ([`DEFAULT_CHARS_PER_TOKEN`](crate::domain::options_spec::ai::DEFAULT_CHARS_PER_TOKEN)).
     /// Rounds rather than truncates, and saturates on cast, so a large
     /// `context` can neither lose a character nor wrap.

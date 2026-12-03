@@ -1,5 +1,5 @@
-//! Declarative spec-property tables for the schema bridge (ADR-002 slice 4,
-//! #940): the per-tool `SpecProperty` rows that anchor each tool's
+//! Declarative spec-property tables for the schema bridge (#940): the
+//! per-tool `SpecProperty` rows that anchor each tool's
 //! spec-backed parameters to their [`OptionSpec`] entries. Pure data — the
 //! rendering lives in the parent `schema_bridge` module.
 

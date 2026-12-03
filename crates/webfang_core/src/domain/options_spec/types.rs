@@ -1,4 +1,4 @@
-//! Declarative data model of the options spec (ADR-002).
+//! Declarative data model of the options spec (single source of truth).
 //!
 //! Pure data: the typed default, the per-option spec record, the numeric
 //! validation policy and the value-kind domain. Every user-facing option is
@@ -57,7 +57,7 @@ impl core::fmt::Display for DefaultValue {
     }
 }
 
-/// Declarative description of ONE user-facing option (ADR-002).
+/// Declarative description of ONE user-facing option (the spec record).
 ///
 /// Pure data: no clap types, no infrastructure types — this is domain-layer
 /// SSOT that both the CLI bridge and (in later slices) the MCP schema
@@ -136,7 +136,7 @@ pub struct NumericPolicy {
     /// e.g. seed-only crawl semantics).
     pub min: u64,
     /// Inclusive upper bound (`None` = unbounded above). Caps shared by
-    /// every surface live HERE only (ADR-002 slice 4).
+    /// every surface live HERE only (no surface restates a bound).
     pub max: Option<u64>,
     /// Completes "`{raw}` is not …" when parsing fails.
     pub parse_failure_detail: &'static str,
@@ -150,7 +150,7 @@ pub struct NumericPolicy {
     /// `` `{raw}` is not {parse_failure_detail} `` rendering, with `{value}`
     /// substituted by the raw input. Present ONLY where pre-migration legacy
     /// wording cannot be expressed by the default template — byte-identical
-    /// errors outrank uniformity (ADR-002 acceptance bar). When set, the
+    /// errors outrank uniformity (the spec's acceptance bar). When set, the
     /// default template and `parse_failure_detail` are unused for parsing.
     pub parse_failure_template: Option<&'static str>,
 }
