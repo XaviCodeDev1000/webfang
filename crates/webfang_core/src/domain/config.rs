@@ -57,13 +57,13 @@ pub enum AssetNamingStrategy {
 }
 
 // ============================================================================
-// ScraperConfig — canonical owner: domain::config (ADR-0010)
+// ScraperConfig — canonical owner: domain::config (inward only)
 // ============================================================================
 
 /// Scraper configuration for download and output behavior. Domain-owned VO.
 ///
 /// This is the canonical definition: `application::*` depends on it directly
-/// with no outward layering violation (ADR-0010). The `ScraperConfig →
+/// with no outward layering violation. The `ScraperConfig →
 /// DownloadConfig` mapping is NOT here — it lives in adapters::downloader
 /// next to `DownloadConfig`, so domain never depends on adapters.
 #[derive(Debug, Clone)]
@@ -248,7 +248,7 @@ impl ScraperConfig {
 // ============================================================================
 
 /// Overrides supplied by CLI flags — domain-owned DTO so `application::crawl_options`
-/// can depend on it without `application→infrastructure` (ADR-0010).
+/// can depend on it without `application→infrastructure`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ElasticOverrides {
     /// `--cpu-cores` override.

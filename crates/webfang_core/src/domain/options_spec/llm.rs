@@ -71,8 +71,8 @@ pub const LLM_PROVIDER: OptionSpec = OptionSpec {
 /// [`crate::domain::providers::ProviderRegistry::resolve_default_embedding`].
 /// With no embedding provider at all the slot stays empty; an
 /// `open_ai_compatible` selection builds the remote adapter and verifies the
-/// served dimension at startup (exit 78 on mismatch). ADR-0004 paso 6 removed
-/// the local pool adapter that used to fill the slot.
+/// served dimension at startup (exit 78 on mismatch). The local pool adapter
+/// that used to fill the slot is gone.
 pub const EMBEDDING_PROVIDER: OptionSpec = OptionSpec {
     id: "embedding_provider",
     value_name: "EMBEDDING_PROVIDER",
@@ -94,7 +94,7 @@ pub const EMBEDDING_PROVIDER: OptionSpec = OptionSpec {
 /// `--tier2-embedding-provider <TIER2_EMBEDDING_PROVIDER>` (env `WEBFANG_TIER2_EMBEDDING_PROVIDER`).
 ///
 /// Selects which configured provider serves the Tier 2 semantic inspector
-/// embedding slot (selector repair, ADR-0004). This flag is **separate** from
+/// embedding slot (selector repair). This flag is **separate** from
 /// `--embedding-provider` on purpose: vault search and Tier 2 repair are
 /// distinct privacy domains, so the vault slot's default resolution (first
 /// provider declaring `embedding`, config order —
@@ -129,7 +129,7 @@ pub const TIER2_EMBEDDING_PROVIDER: OptionSpec = OptionSpec {
 /// Explicit consent for Tier 2 remote embeddings egress. When
 /// `--tier2-embedding-provider` is set, this flag MUST be set, otherwise
 /// startup fails with exit 78. This ensures the operator explicitly authorizes DOM fragment
-/// egress to a third-party endpoint (issue #1977, ADR-0004 §Egress).
+/// egress to a third-party endpoint (issue #1977).
 /// A hash of `provider_id|base_url` is logged at consent time for
 /// auditability.
 pub const TIER2_CONSENT: OptionSpec = OptionSpec {

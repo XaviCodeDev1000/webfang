@@ -92,8 +92,9 @@ pub struct EngineOptions {
     /// caller that needs `Hybrid` or `Full` rendering MUST inject a factory —
     /// the only production implementation lives in
     /// [`crate::infrastructure::downloader::fetch_router::DefaultDownloaderFactory`],
-    /// so wiring it is a `cli`/composition-root responsibility (`cli` is
-    /// exempt from the ADR-0010 direction gate).
+    /// so wiring it is a `cli`/composition-root responsibility (`cli` is the
+    /// composition edge outside the intra-crate direction gate's layer ranks,
+    /// `scripts/check_intra_crate_direction.sh`).
     pub downloader_factory: Option<Arc<dyn DownloaderFactory>>,
     /// Optional sink capturing every fetched page body (F-05, #1229).
     ///

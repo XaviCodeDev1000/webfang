@@ -49,10 +49,10 @@ pub struct ConfigDefaults {
     /// a malformed entry fails the whole file, and the run exits 78 (#3129).
     #[serde(default)]
     pub providers: Vec<crate::domain::providers::ProviderConfig>,
-    /// ADR-0021 `[[proxies]]` catalog; absent = direct egress.
+    /// The per-provider `[[proxies]]` catalog; absent = direct egress.
     #[serde(default)]
     pub proxies: Vec<crate::domain::proxy_config::ProxyConfig>,
-    /// Per-profile overrides of the shipped model profiles (ADR-0004 step 4).
+    /// Per-profile overrides of the shipped model profiles; no run dials a profile.
     ///
     /// TOML shape: `[[model_profiles.profiles]]` entries with `id` plus the
     /// fields to patch (`dim`, `matryoshka`, `context`, `chars_per_token`, …).
