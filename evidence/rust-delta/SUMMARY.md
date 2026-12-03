@@ -45,3 +45,11 @@ Revisadas 11 celdas tema×versión de 120 (fichas en `review/`). Investigadas 63
 1.86→1.100 (salvo 1.85), stdlib-apis 1.86/1.90/1.92→1.98/1.100, errores-seguridad-unsafe
 1.90→1.100, tooling 1.86→1.96, rendimiento-compilador 1.81→1.99. Las recomendaciones de esta
 tabla son las verificadas contra el código; no se extrapolan al resto de la ventana.
+
+## Cubos temáticos completos (1.81 → 1.100)
+
+Los siete temas del prompt maestro tienen archivo de ventana con las novedades de relevancia
+alta/media, citando las fichas por versión cuando ya existían:
+`async-concurrencia`, `lenguaje-tipos-traits`, `stdlib-iteradores-strings-colecciones`,
+`stdlib-io-red-fs-tiempo`, `errores-lints-unsafe`, `tooling-cargo-clippy-tests` y
+`edicion-2024-deprecaciones` (`research/<tema>/WINDOW.md`).

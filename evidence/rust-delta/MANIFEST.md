@@ -79,3 +79,21 @@ requiere reconciliación por el propietario.
 | `rendimiento-compilador` | optimizaciones del compilador, codegen, PGO/BOLT, tiempos de build, `-Z` estabilizado |
 
 Una novedad que cruce dos temas se documenta en el tema dominante y se referencia desde el otro.
+
+## Cobertura por tema (ventana completa)
+
+Siete cubos del prompt maestro, cada uno con un archivo de ventana que cita lo ya documentado
+por versión en lugar de duplicarlo.
+
+| tema | archivo | estado |
+|---|---|---|
+| `async-concurrencia` | `research/async-concurrencia/WINDOW.md` | hecho |
+| `lenguaje-tipos-traits` | `research/lenguaje-tipos-traits/WINDOW.md` | hecho |
+| `stdlib-iteradores-strings-colecciones` | `research/stdlib-iteradores-strings-colecciones/WINDOW.md` | hecho |
+| `stdlib-io-red-fs-tiempo` | `research/stdlib-io-red-fs-tiempo/WINDOW.md` | hecho |
+| `errores-lints-unsafe` | `research/errores-lints-unsafe/WINDOW.md` | hecho |
+| `tooling-cargo-clippy-tests` | `research/tooling-cargo-clippy-tests/WINDOW.md` | hecho |
+| `edicion-2024-deprecaciones` | `research/edicion-2024-deprecaciones/WINDOW.md` | hecho |
+
+Estos archivos cubren 1.81→1.100 con las novedades de relevancia alta/media para un crawler
+async; no sustituyen la matriz por versión (que sigue siendo el registro detallado).
