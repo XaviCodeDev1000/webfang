@@ -1,4 +1,4 @@
-//! Derivation engine over the options spec (ADR-002).
+//! Derivation engine over the options spec (the SSOT for every option).
 //!
 //! The executable surface of [`crate::domain::options_spec`]: spec-driven
 //! validators (`parse_uint`, `check_bound`, `parse_error`) with bounds and
@@ -32,7 +32,7 @@ impl OptionSpec {
     /// Unknown gates fail closed (inactive) until wired here.
     const fn gate_active(gate: &[u8]) -> bool {
         if Self::bytes_eq(gate, b"ai") {
-            // ADR-0004 step 6: the `ai` Cargo feature is GONE, so this gate
+            // The `ai` Cargo feature is GONE, so this gate
             // has a FIXED value. The decision recorded here is `false` — the
             // value the default (feature-off) build already produced — so a
             // spec that still names `ai` stays INACTIVE instead of silently
@@ -218,7 +218,7 @@ impl OptionSpec {
         }
     }
 
-    /// JSON Schema fragment describing this option (ADR-002 seam #2).
+    /// JSON Schema fragment describing this option (the MCP-facing seam).
     ///
     /// Consumed by the MCP schema bridge (slice 4) and pinned by tests in
     /// slice 1.

@@ -26,10 +26,10 @@ use crate::infrastructure::observability::log_scrape_error;
 use crate::application::adaptive_engine::AdaptiveSelectorEngine;
 
 // Sitemap discovery was extracted to `sitemap_discovery.rs` (and sitemap XML
-// parsing stays in the infrastructure layer per #442 / ADR-0012-B). The
+// parsing stays in the infrastructure layer per #442). The
 // `parse_sitemap` re-export was dismantled in favor of direct consumer
 // repoints — no application symbol may reach `infrastructure::crawler` through
-// a shim (ADR-0012-B).
+// a shim (`scripts/check_intra_crate_direction.sh` rejects the edge).
 pub use crate::application::crawler::sitemap_discovery::crawl_with_sitemap;
 use crate::application::crawler::sitemap_discovery::crawl_with_sitemap_resolved;
 pub use crate::application::extraction::extract_content;
@@ -170,8 +170,8 @@ pub async fn discover_urls_single_fetch(
 
         let base = Url::parse(base_url)?;
 
-        // Extract links — through the composition-root seam (ADR-0012-B
-        // unit 6): the scraper-backed concrete stays in infrastructure.
+        // Extract links — through the composition-root seam: the scraper-backed
+        // concrete stays in infrastructure (`container::build_link_extractor`).
         let links =
             crate::application::container::build_link_extractor().extract_links(&html, base_url)?;
 

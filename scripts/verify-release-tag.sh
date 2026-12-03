@@ -31,6 +31,20 @@ TAGS_SCRIPT="$REPO_ROOT/scripts/release-plz-tags.sh"
 # it — which is exactly what we need, since the whole point is to re-evaluate it.
 OUTCOME="${RELEASE_OUTCOME:-unknown}"
 
+# The tag this run was supposed to create: `v<workspace version>`. Measured need
+# (#3275 round 4): with only "one trusted tag at HEAD" as the predicate, ANY
+# non-zero release-plz exit was reported as the duplicate-tag 422. A real
+# failure that happens to have a trusted tag at HEAD — a retried job, a token
+# that dies after the tag, a wrong expected version — produced the same green
+# line. Comparing the tag against the manifest version is the strongest
+# evidence available inside the step: the release-plz log is not exposed to it,
+# so "the error text said 422" cannot be asserted here and is NOT claimed.
+EXPECTED_TAG=""
+if [[ -f "$REPO_ROOT/Cargo.toml" ]]; then
+  VERSION="$(sed -n 's/^version *= *"\([^"]*\)"/\1/p' "$REPO_ROOT/Cargo.toml" | head -1)"
+  [[ -n "$VERSION" ]] && EXPECTED_TAG="v$VERSION"
+fi
+
 # Refresh tags BEFORE trusting `git tag --points-at HEAD`.
 #
 # WHY (webfang#1535): release-plz creates the annotated tag via the GitHub API
@@ -76,7 +90,17 @@ case "${#trusted[@]}" in
   1)
     echo "Verified: ${trusted[0]} is a release-plz tag at HEAD."
     if [[ "$OUTCOME" != "success" ]]; then
-      echo "release-plz exited non-zero (outcome=$OUTCOME), which is the known duplicate-tag 422 (webfang#1341). The tag it left behind is the intended one, so this run succeeded."
+      # Only the tag this run was supposed to create can be explained by the
+      # duplicate-tag 422. Anything else is a failure with a tag in the way.
+      if [[ -n "$EXPECTED_TAG" && "${trusted[0]}" != "$EXPECTED_TAG" ]]; then
+        echo "::error::release-plz failed (outcome=$OUTCOME) and HEAD carries '${trusted[0]}', but this tree expects '$EXPECTED_TAG' — that is not the duplicate-tag 422 (webfang#1341), it is a real failure with an unrelated tag in the way." >&2
+        exit 1
+      fi
+      if [[ -z "$EXPECTED_TAG" ]]; then
+        echo "::error::release-plz failed (outcome=$OUTCOME) and the workspace version could not be read from Cargo.toml, so '${trusted[0]}' cannot be shown to be the tag this run was creating. Refusing to report the duplicate-tag 422 on an unverified expectation." >&2
+        exit 1
+      fi
+      echo "release-plz exited non-zero (outcome=$OUTCOME) with '${trusted[0]}' at HEAD, the tag this tree was expecting: consistent with the duplicate-tag 422 (webfang#1341). The tag it left behind is the intended one, so this run succeeded."
     fi
     exit 0
     ;;

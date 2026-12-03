@@ -37,7 +37,7 @@ pub(super) fn session_engine(config: CrawlerConfig) -> Engine {
     Engine::from_session(pool_session(config, None, false, None)).expect("engine must build")
 }
 
-// ——— ADR-0012-B sub-slice 3.F: session pool is the domain port (#1075) ———
+// ——— Session pool is the domain port (#1075) ———
 
 /// In-crate fake port with per-instance counters — proves the SAME
 /// trait object reaches the spawned workers (ban/cooldown state must be

@@ -1,8 +1,8 @@
 //! Text chunker port — domain trait for content segmentation.
 //!
 //! Defines the contract for splitting text into semantic, located chunks.
-//! The concrete Markdown implementation moved to `webfang_core` when ADR-0004
-//! step 6 removed the `webfang_ai` crate; the HTML implementation uses
+//! The concrete Markdown implementation moved to `webfang_core` when the
+//! `webfang_ai` crate was removed; the HTML implementation uses
 //! `HtmlChunker`.
 //!
 //! This trait enables the application layer to orchestrate chunking

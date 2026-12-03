@@ -1,13 +1,13 @@
 # ADR 813: Optimal backend for LLM extraction — OpenAI-compatible vs offline SLM (follow-up #789)
 
-- **Status:** Proposed — option B became unviable with ADR-0004 step 6 (v3.0.0). See the note.
+- **Status:** Proposed — option B became unviable when local ONNX was removed (v3.0.0). See the note.
 - **Date:** 2026-08-21
 - **Issue:** #813 (follow-up #789 / PR #806 `ca602a1`, #702, research `REPORT.md` §2 open question #2, `findings/F2.md` [9][12])
 - **Deciders:** Lead Rust Architect (bridge NotebookLM `Senior_Rust_Developer` 6b7f010b…)
 - **Scope:** Decision documented with an A/B/C comparison table; **out of scope** implementing the SLM if the benchmark recommends it (own follow-up ODD).
 
 > **Note (2026-10-20).** The **option B** of this document —local SLM over ONNX— is no
-> longer implementable. ADR-0004 step 6 retired the Cargo `ai` feature, the `webfang_ai`
+> longer implementable. v3.0.0 retired the Cargo `ai` feature, the `webfang_ai`
 > crate and all ONNX inference in v3.0.0 (#2072). The references to `--features ai`, `ort`,
 > `hf_hub` and `webfang_ai` below describe the state of 2026-08-21 and are kept as a
 > historical record; the A/B/C comparison remains valid only for A and C.
