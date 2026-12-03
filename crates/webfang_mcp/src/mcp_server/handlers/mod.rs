@@ -75,7 +75,7 @@ pub fn build_tool_router() -> ToolRouter<McpHandler> {
 
 /// The same registry, with the env gate for the panic probe lifted.
 ///
-/// `build_tool_router` is this function with [`test_probe::panic_probe_enabled`]
+/// `build_tool_router` is this function with `test_probe::panic_probe_enabled`
 /// as the argument, so there is exactly ONE composition of the nine category
 /// routers and a caller cannot accidentally describe a different tool set.
 ///

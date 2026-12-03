@@ -14,7 +14,7 @@
 //!
 //! [`TOOL_BUDGETS`] is the declaration. It is deliberately NOT a second
 //! registry: the guard iterates the REAL router
-//! ([`declared_tool_router`](super::declared_tool_router)) and fails when a
+//! ([`crate::mcp_server::handlers::declared_tool_router`]) and fails when a
 //! registered tool has no row, so a tool added without a budget is a red test
 //! instead of a review catch (`tests/mcp_tool_budget_registry_test.rs`). The
 //! same guard rejects an `unbounded` row whose justification is empty or names
@@ -37,7 +37,7 @@
 //!
 //! [`McpHandler::call_tool`](crate::mcp_server::McpHandler) resolves the budget
 //! for the tool it is about to dispatch and hands it to
-//! [`scope_dispatch`](super::call_cancel::scope_dispatch): the timer fires the
+//! `call_cancel::scope_dispatch`: the timer fires the
 //! call's OWN cancellation token, the dispatch is awaited to completion, and the
 //! earlier authority (a client `notifications/cancelled`) still wins. This
 //! module only says *how long*; it changes nothing about *how*.

@@ -1658,6 +1658,15 @@
       "tier": "mcp_contract"
     },
     {
+      "path": "crates/webfang_mcp/tests/mcp_call_deadline_test.rs",
+      "crate": "webfang_mcp",
+      "area": "mcp",
+      "test_count": 3,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "mcp_contract"
+    },
+    {
       "path": "crates/webfang_mcp/tests/mcp_error_channel_mapping_test.rs",
       "crate": "webfang_mcp",
       "area": "mcp",
@@ -1770,6 +1779,15 @@
       "crate": "webfang_mcp",
       "area": "mcp",
       "test_count": 4,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "mcp_contract"
+    },
+    {
+      "path": "crates/webfang_mcp/tests/mcp_tool_budget_registry_test.rs",
+      "crate": "webfang_mcp",
+      "area": "mcp",
+      "test_count": 5,
       "ignored_count": 0,
       "snapshot_usage": true,
       "tier": "mcp_contract"

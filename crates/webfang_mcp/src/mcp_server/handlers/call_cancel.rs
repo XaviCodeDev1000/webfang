@@ -34,7 +34,7 @@
 //! SAME cooperative way a client cancellation is: when the timer expires this
 //! module fires the call's own token, the item in flight drains, the crawl starts
 //! nothing after it, and the caller is answered the structured error
-//! [`deadline_exceeded_error`] builds. The dispatch future is never dropped, so
+//! `deadline_exceeded_error` builds. The dispatch future is never dropped, so
 //! a deadline is not an abort (T7A S7 again) and `tokio::time::timeout` around
 //! the tool call is still the wrong answer.
 //!
@@ -45,7 +45,7 @@
 //! default, a URL parse arrives with its declared budget.
 //!
 //! Which authority fired is not inferable from the token alone — a deadline
-//! cancels the token too — so [`scope_dispatch`] reports the deadline's own
+//! cancels the token too — so `scope_dispatch` reports the deadline's own
 //! event and suppresses the client-cancelled one. That is what keeps "we ran
 //! out of time" distinguishable from "the client gave up" for an operator, the
 //! same distinction S3 of #3203 requires on the wire.
