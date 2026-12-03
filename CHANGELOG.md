@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [11.0.1] - 2026-12-03
+
+
+### 🔧 Fixed
+
+- Cover the retry ladder in the no-progress bound ([#3266](https://github.com/XaviCodeDev1000/webfang/pull/3266)) ([#3271](https://github.com/XaviCodeDev1000/webfang/pull/3271))
 ## [11.0.0] - 2026-12-03
 
 
