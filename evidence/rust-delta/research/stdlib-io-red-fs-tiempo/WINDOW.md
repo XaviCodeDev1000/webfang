@@ -30,8 +30,7 @@ I/O, red, sistema de archivos y tiempo. Complementa `research/stdlib-apis/`.
 - versión: 1.83 y 1.85 | estado: estable | edición: no aplica
 - fuente: https://doc.rust-lang.org/stable/std/io/enum.ErrorKind.html
 - qué cambia: 1.83 añade `StorageFull`, `ReadOnlyFilesystem`, `NotADirectory`, `IsADirectory`,
-  `DirectoryNotEmpty`, `ResourceBusy`, `TooManyLinks`, `FileTooLarge`, `NoSpace`-adyacentes y
-  errores de red (`NetworkDown`, `HostUnreachable`, `NetworkUnreachable`); 1.85 añade
+  `DirectoryNotEmpty`, `ResourceBusy`, `TooManyLinks`, `FileTooLarge` y errores de red (`NetworkDown`, `HostUnreachable`, `NetworkUnreachable`); 1.85 añade
   `QuotaExceeded` y `CrossesDevices`.
 - ejemplo mínimo:
   ```rust
