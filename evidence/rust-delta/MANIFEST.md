@@ -95,6 +95,14 @@ alta/media y celdas por versión en la carpeta del tema: 75 celdas de 140.
 | `tooling` | 20/20 | `research/tooling-cargo-clippy-msrv/` |
 | `edición-2024` | 2/20 | `research/edicion-2024-deprecaciones/` |
 
+Ventanas: `research/async-concurrencia/WINDOW.md`,
+`research/lenguaje-tipos-traits/WINDOW.md`,
+`research/stdlib-iteradores-strings-colecciones/WINDOW.md`,
+`research/stdlib-io-red-fs-tiempo/WINDOW.md`,
+`research/errores-lints-unsafe/WINDOW.md`,
+`research/tooling-cargo-clippy-tests/WINDOW.md`,
+`research/edicion-2024-deprecaciones/WINDOW.md`.
+
 | versión | async | lenguaje | iter/strings | io/fs | errores/lints | tooling | edición-2024 |
 |---|---|---|---|---|---|---|---|
 | 1.81 | X | X | · | · | X | X | · |
