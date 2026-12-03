@@ -14,8 +14,14 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PLAN="${CI_PLAN:-${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}/debug/ci_plan}"
-if [[ ! -x "$PLAN" ]]; then
-  # ci_plan.rs is std-only: rustc builds it in <1s, with no cargo graph.
+# ALWAYS rebuild unless the caller pinned CI_PLAN explicitly (#3274 pin gap 0).
+# The previous `if [[ ! -x "$PLAN" ]]` reused ANY executable at that path, and
+# `CARGO_TARGET_DIR` is inherited: a harness run against another tree's target
+# verified that tree's binary. Measured: a pre-#3269 `ci_plan` at PLAN left 5
+# assertions failing while the source under test was current. `ci_plan.rs` is
+# std-only, so rustc builds it in <1s with no cargo graph — a rebuild per run is
+# cheaper than a green verdict about a binary nobody built from this source.
+if [[ -z "${CI_PLAN:-}" ]]; then
   mkdir -p "$(dirname "$PLAN")" || exit 2
   rustc --edition 2021 -O "$SCRIPT_DIR/crates/webfang_benchmark/src/bin/ci_plan.rs" -o "$PLAN" || exit 2
 fi
@@ -370,6 +376,27 @@ if grep -q 'reason=empty-diff' "$CROSSPLATFORM_STDERR"; then
 else
   bad "empty-range detector did not name reason=empty-diff on stderr"
   sed 's/^/      /' "$CROSSPLATFORM_STDERR"
+fi
+
+# --- Self-test: the harness never reuses a binary it did not build ----------
+# The pin above is only real if a regression reds this harness. The case drops a
+# fake `ci_plan` (a shell script that exits 1) at the exact path the old `-x`
+# check trusted, sets CARGO_TARGET_DIR to that tree and re-invokes this harness
+# at depth 1: a harness that reuses the file fails every plan invocation, so the
+# nested run goes red and this case fails. `CI_PLAN` is unset on purpose —
+# pinning it is the caller's explicit opt-out and must keep working.
+if [[ "${CI_PLAN_SELFTEST_DEPTH:-0}" -eq 0 ]]; then
+  SELFTEST_ROOT="$(mktemp -d)"
+  mkdir -p "$SELFTEST_ROOT/target/debug"
+  printf '#!/bin/sh\necho "stale ci_plan reused" >&2\nexit 1\n' >"$SELFTEST_ROOT/target/debug/ci_plan"
+  chmod +x "$SELFTEST_ROOT/target/debug/ci_plan"
+  if timeout 300 env -u CI_PLAN CARGO_TARGET_DIR="$SELFTEST_ROOT/target" \
+       CI_PLAN_SELFTEST_DEPTH=1 bash "$0" >/dev/null 2>&1; then
+    ok "self-test 'a prebuilt ci_plan at PLAN is rebuilt, never reused': the harness ignored it"
+  else
+    bad "self-test 'a prebuilt ci_plan at PLAN is rebuilt, never reused': the nested run trusted the file"
+  fi
+  rm -rf "$SELFTEST_ROOT"
 fi
 
 if [[ "$fail" -ne 0 ]]; then

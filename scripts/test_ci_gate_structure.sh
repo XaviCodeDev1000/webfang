@@ -521,6 +521,103 @@ else
   bad "extractor consumer(s) that do not carry the docs-only condition (they run on a docs-only diff where the producer is allowed to skip):$EXTRACTOR_CONSUMERS_UNSCOPED"
 fi
 
+# --- S1 widened: the whole extractor family, not only its producer ----------
+# Assertion 11 pinned the producer and three consumers. Measured gaps (#3274):
+# `Intra-crate lint tool tests` and the cache Save step carry an `if:` nothing
+# checks, and the Restore key is what decides whether a stale binary is fed to
+# every consumer — flip either and the suite stays green while CI pays for a
+# tree it cannot describe.
+EXTRACTOR_TESTS_IF="$(step_if 'Intra-crate lint tool tests')"
+case "$EXTRACTOR_TESTS_IF" in
+  "needs.change-scope.outputs.docs_only != 'true'")
+    ok "the extractor's own test step keeps its docs-only condition" ;;
+  *)
+    bad "the extractor's test step if: drifted (got '$EXTRACTOR_TESTS_IF'): it must be exactly the docs-only condition" ;;
+esac
+EXTRACTOR_SAVE_IF="$(step_if 'Save intra-crate-lint cache')"
+if grep -qF "github.ref == 'refs/heads/main'" <<<"$EXTRACTOR_SAVE_IF" \
+  && grep -qF "steps.lint-cache.outputs.cache-hit != 'true'" <<<"$EXTRACTOR_SAVE_IF"; then
+  ok "the extractor cache Save step dedupes on cache-hit and stays main-only"
+else
+  bad "the extractor cache Save step if: drifted (got '$EXTRACTOR_SAVE_IF'): an unconditional save uploads the pre-build tree and a save off main poisons the shared key"
+fi
+CACHE_KEYS_PINNED="$(grep -cF "key: intra-crate-lint-\${{ runner.os }}-\${{ hashFiles('tools/intra-crate-lint/Cargo.lock') }}-\${{ hashFiles('rust-toolchain.toml') }}" "$CI_YML" || true)"
+if [[ "$CACHE_KEYS_PINNED" == "2" ]]; then
+  ok "both extractor cache keys hash the tool lockfile and the toolchain"
+else
+  bad "the extractor cache key literal appears $CACHE_KEYS_PINNED time(s), expected 2 (Restore + Save): a key without the lockfile hash feeds every consumer a binary built from another dependency set"
+fi
+
+# --- S7 widened: `continue-on-error` needs an allowlist ---------------------
+# Measured (#3274 hole 2): adding `continue-on-error: true` to a job outside
+# `gate.needs` left every harness green, because assertion 4 constrains gate
+# producers only. `test-crossplatform` is NOT in gate.needs (verified in
+# ci.yml), so its failures never reach CI Gate — which is exactly why a silent
+# advisory flip there is invisible until main is red.
+COE_JOBS="$(awk '
+  /^  [A-Za-z0-9_.-]+:$/ { job = $0; sub(/^  /, "", job); sub(/:$/, "", job) }
+  /^    continue-on-error: true/ { print job }
+' "$CI_YML" | sort -u | tr '\n' ' ' | sed 's/ *$//')"
+COE_ALLOWED="flake-detection miri miri-infra-fast miri-infra-slow"
+if [[ "$COE_JOBS" == "$COE_ALLOWED" ]]; then
+  ok "every job-level continue-on-error in ci.yml is an allowlisted advisory lane ($COE_ALLOWED)"
+else
+  bad "job-level continue-on-error drifted: got [$COE_JOBS], allowlist is [$COE_ALLOWED]. A new advisory needs its reason in the harness, because nothing else reds when it silently stops gating"
+fi
+COE_IN_GATE=""
+for j in $COE_JOBS; do
+  case " $GATE_SET " in *" $j "*) COE_IN_GATE="$COE_IN_GATE $j" ;; esac
+done
+if [[ -z "$COE_IN_GATE" ]]; then
+  ok "no advisory job sits inside gate.needs"
+else
+  bad "advisory (continue-on-error) job(s) inside gate.needs:$COE_IN_GATE — the gate would report success while the job it gates is red"
+fi
+
+# --- S8: the nextest flaky policy is a decision, so it is pinned -------------
+# Measured (#3274 hole 1): flipping `.config/nextest.toml` to
+# `flaky-result = "pass"` left all three guards green, and that is the exact
+# mechanism behind main's recent reds: `fail` turns every tolerated retry into
+# a failed run, `pass` turns a real regression that retries into a green one.
+NEXTEST_TOML="${NEXTEST_TOML:-$SCRIPT_DIR/../.config/nextest.toml}"
+NEXTEST_DEFAULT="$(awk '
+  /^\[profile\.default\]/ { inside = 1; next }
+  inside && /^\[/ { exit }
+  inside { print }
+' "$NEXTEST_TOML")"
+if grep -qE '^flaky-result[[:space:]]*=[[:space:]]*"fail"' <<<"$NEXTEST_DEFAULT"; then
+  ok "nextest treats a test that only passes on retry as a failure (flaky-result = \"fail\")"
+else
+  bad "[profile.default] lost flaky-result = \"fail\": every tolerated retry becomes an invisible pass and the nightly lane is the only place a regression shows"
+fi
+if grep -qE '^retries[[:space:]]*=.*count[[:space:]]*=[[:space:]]*2' <<<"$NEXTEST_DEFAULT"; then
+  ok "nextest keeps the two-attempt retry budget the enforcement assumes"
+else
+  bad "[profile.default] retries drifted from count = 2: with 1 attempt flaky-result = \"fail\" reds every transient, with 3+ it hides a second failure behind another retry"
+fi
+FLAKY_OVERRIDES="$(awk '
+  /^\[\[profile\.[A-Za-z0-9_.-]+\.overrides\]\]/ { ov = 1; next }
+  /^\[/ { ov = 0 }
+  ov && /^[[:space:]]*flaky-result[[:space:]]*=/ { print NR ": " $0 }
+' "$NEXTEST_TOML")"
+if [[ -z "$FLAKY_OVERRIDES" ]]; then
+  ok "no per-test flaky-result override exists (the exception list is empty)"
+else
+  bad "per-test flaky-result override(s) found: $FLAKY_OVERRIDES — a per-test exception is an owner decision and must be written here with its issue, never added silently"
+fi
+FLAKY_PROFILES="$(awk '
+  /^\[/ { sec = $0 }
+  /^[[:space:]]*flaky-result[[:space:]]*=/ { print sec " -> " $0 }
+' "$NEXTEST_TOML")"
+FLAKY_PROFILES_EXPECTED='[profile.default] -> flaky-result = "fail"
+[profile.coverage] -> flaky-result = "pass"'
+if [[ "$FLAKY_PROFILES" == "$FLAKY_PROFILES_EXPECTED" ]]; then
+  ok "flaky-result is configured in exactly two profiles, both allowlisted (default fails, coverage passes)"
+else
+  bad "profile-level flaky-result drifted: got [$FLAKY_PROFILES], expected [$FLAKY_PROFILES_EXPECTED]. Coverage is deliberately neutral because it measures lines, not retries; any other profile needs its reason here"
+fi
+
+
 echo
 if [[ "$fail" -ne 0 ]]; then
   echo "ci_gate_structure: $PASSED passed, at least one assertion FAILED."
@@ -646,6 +743,60 @@ expect_fail "narrow-scope skip that never reads the plan"
 
 unset CI_GATE_STRUCTURE_YML CI_PLAN CI_FAST_GATE_COVERAGE CI_FAST_GATE
 
+# Case 12: a job OUTSIDE gate.needs made advisory. This is #3274 hole 2: the
+# old harness constrained gate producers only, so `test-crossplatform` could
+# turn advisory without one red assertion.
+awk '
+  /^  test-crossplatform:$/ { in_job = 1 }
+  in_job && /^    runs-on:/ { print; print "    continue-on-error: true"; in_job = 0; next }
+  { print }
+' "$CI_YML" > "$SELF/ci.yml"
+if cmp -s "$SELF/ci.yml" "$CI_YML"; then
+  bad "self-test 'continue-on-error outside gate.needs': the mutation did not apply"
+  exit 1
+fi
+export CI_GATE_STRUCTURE_YML="$SELF/ci.yml" CI_PLAN="$PLAN"
+NEXTEST_SELF="$SELF/nextest.toml"
+cp "$NEXTEST_TOML" "$NEXTEST_SELF"
+export NEXTEST_TOML="$NEXTEST_SELF"
+expect_fail "continue-on-error outside gate.needs"
+
+# Case 13: the flaky enforcement flipped to pass (#3274 hole 1).
+sed '22s/flaky-result = "fail"/flaky-result = "pass"/' "$NEXTEST_SELF" > "$SELF/nextest-pass.toml"
+if cmp -s "$SELF/nextest-pass.toml" "$NEXTEST_SELF"; then
+  bad "self-test 'flaky enforcement flipped to pass': the mutation did not apply"
+  exit 1
+fi
+export NEXTEST_TOML="$SELF/nextest-pass.toml"
+expect_fail "flaky enforcement flipped to pass"
+
+# Case 14: a silent per-test exception list appears.
+{ cat "$NEXTEST_SELF"; printf '\n[[profile.default.overrides]]\nfilter = '\''test(known_flaky)'\''\nflaky-result = "pass"\n'; } > "$SELF/nextest-override.toml"
+export NEXTEST_TOML="$SELF/nextest-override.toml"
+expect_fail "per-test flaky-result override"
+
+# Case 15: the extractor cache Save loses its dedupe (uploads the pre-build tree).
+export NEXTEST_TOML="$NEXTEST_SELF"
+sed '/^      - name: Save intra-crate-lint cache$/,/^        if: / s|^        if: .*$|        if: always()|' "$CI_YML" > "$SELF/ci.yml"
+if cmp -s "$SELF/ci.yml" "$CI_YML"; then
+  bad "self-test 'extractor cache Save loses its dedupe': the mutation did not apply"
+  exit 1
+fi
+export CI_GATE_STRUCTURE_YML="$SELF/ci.yml"
+expect_fail "extractor cache Save loses its dedupe"
+
+# Case 16: the extractor's own test step made unconditional on a docs-only diff
+export CI_GATE_STRUCTURE_YML="$CI_YML"
+sed '/^      - name: Intra-crate lint tool tests$/,/^        run: / s|^        if: .*$||' "$CI_YML" | sed '/^$/{N;/^\n        run:/s/^\n//}' > "$SELF/ci.yml"
+if cmp -s "$SELF/ci.yml" "$CI_YML"; then
+  bad "self-test 'extractor test step loses its docs-only condition': the mutation did not apply"
+  exit 1
+fi
+export CI_GATE_STRUCTURE_YML="$SELF/ci.yml"
+expect_fail "extractor test step loses its docs-only condition"
+
+unset CI_GATE_STRUCTURE_YML CI_PLAN CI_FAST_GATE_COVERAGE CI_FAST_GATE NEXTEST_TOML
+
 # `bad()` sets `fail=1`. This tail used to print "All ... passed" and `exit 0`
 # regardless, so a red assertion or a red self-test was MASKED: every consumer
 # (repo-guards, the local fast gate, pre-commit) read it as green. Demonstrated
@@ -655,5 +806,5 @@ if [ "$fail" -ne 0 ]; then
   exit 1
 fi
 
-echo "All ci_gate_structure checks passed ($PASSED assertions, 11 self-tests)."
+echo "All ci_gate_structure checks passed ($PASSED assertions, 16 self-tests)."
 exit 0
