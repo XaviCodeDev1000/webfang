@@ -1279,11 +1279,11 @@ cli/config.rs	9	use	crate::cli::error::CliExit
 cli/config.rs	51	inline	crate::domain::providers::ProviderConfig
 cli/config.rs	54	inline	crate::domain::proxy_config::ProxyConfig
 cli/config.rs	63	inline	crate::domain::model_profile::ModelProfilesConfig
-cli/config.rs	225	inline	crate::domain::paths::default_config_path
-cli/config.rs	230	inline	crate::domain::paths::TenantScope::from_env
-cli/config.rs	337	inline	crate::domain::console::ansi_enabled
-cli/config.rs	375	inline	crate::infrastructure::observability::FileTraceLayer
-cli/config.rs	391	inline	crate::domain::console::ansi_enabled
+cli/config.rs	192	inline	crate::domain::paths::default_config_path
+cli/config.rs	197	inline	crate::domain::paths::TenantScope::from_env
+cli/config.rs	327	inline	crate::domain::console::ansi_enabled
+cli/config.rs	365	inline	crate::infrastructure::observability::FileTraceLayer
+cli/config.rs	381	inline	crate::domain::console::ansi_enabled
 cli/discovery_phase.rs	20	use	crate::application::crawl_options::CrawlOptions
 cli/discovery_phase.rs	21	use	crate::application::crawler::CapturedPage
 cli/discovery_phase.rs	21	use	crate::application::crawler::InMemoryContentSink

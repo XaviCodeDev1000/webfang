@@ -81,7 +81,7 @@ pub(crate) struct ScopeResolution {
 
 /// Resolve the configured value into a scope.
 ///
-/// An absent value is the default ([`JarScope::Session`]) with nothing to report.
+/// An absent value is [`JarScope`]'s default, with nothing to report.
 /// A value that names no scope keeps the default AND reports why: the server has
 /// no argv to fail on, and silently claiming isolation the operator did not get
 /// would be worse than the default.

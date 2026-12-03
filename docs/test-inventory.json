@@ -743,7 +743,7 @@
       "path": "crates/webfang_core/tests/config_default_contract_test.rs",
       "crate": "webfang_core",
       "area": "core",
-      "test_count": 12,
+      "test_count": 17,
       "ignored_count": 0,
       "snapshot_usage": true,
       "tier": "ai_model_semantic"
@@ -1650,6 +1650,15 @@
     },
     {
       "path": "crates/webfang_mcp/tests/mcp_call_cancellation_test.rs",
+      "crate": "webfang_mcp",
+      "area": "mcp",
+      "test_count": 3,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "mcp_contract"
+    },
+    {
+      "path": "crates/webfang_mcp/tests/mcp_cookie_jar_scope_event_test.rs",
       "crate": "webfang_mcp",
       "area": "mcp",
       "test_count": 3,
