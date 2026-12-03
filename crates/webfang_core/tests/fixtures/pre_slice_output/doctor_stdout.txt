@@ -22,7 +22,7 @@ Cleaner budget:
   relevance threshold: 0.3 (spec default)
 
 
-Historical model-profile metadata (ADR-0004 step 4):
+Historical model-profile metadata (no run consumes it):
 
 These profiles are not the identity of the run: no endpoint is dialed from them.
 The default profile's character budget now governs the cleaner and the completion guard.
