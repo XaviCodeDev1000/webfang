@@ -40,7 +40,7 @@ ventana es adoptable sin subir MSRV**; el único salto de plataforma es Edition 
 Motivo y evidencia en `review/<tema>/<version>.md` (veredicto `IGNORAR`).
 
 ## Cobertura y límites
-Revisadas 11 celdas tema×versión de 120 (fichas en `review/`). Investigadas 62 de 120
+Revisadas 11 celdas tema×versión de 120 (fichas en `review/`). Investigadas 63 de 120
 (`research/`). **No cubierto todavía:** async-concurrencia 1.92→1.100, lenguaje-core
 1.86→1.100 (salvo 1.85), stdlib-apis 1.86/1.90/1.92→1.98/1.100, errores-seguridad-unsafe
 1.90→1.100, tooling 1.86→1.96, rendimiento-compilador 1.81→1.99. Las recomendaciones de esta

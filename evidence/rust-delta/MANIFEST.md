@@ -35,7 +35,7 @@ Investigación (`research/<tema>/<version>.md`) y review (`review/<tema>/<versio
 | 1.86 | research | research | research | research | research | pendiente |
 | 1.87 | research | research | hecho | research | research | pendiente |
 | 1.88 | research | research | hecho | research | research | pendiente |
-| 1.89 | research | research | hecho | research | pendiente | pendiente |
+| 1.89 | research | research | hecho | research | research | pendiente |
 | 1.90 | pendiente | research | research | research | pendiente | pendiente |
 | 1.91 | pendiente | research | hecho | research | pendiente | pendiente |
 | 1.92 | pendiente | research | pendiente | research | pendiente | pendiente |
@@ -48,14 +48,14 @@ Investigación (`research/<tema>/<version>.md`) y review (`review/<tema>/<versio
 | 1.99 | pendiente | pendiente | hecho | pendiente | hecho | pendiente |
 | 1.100 | pendiente | pendiente | pendiente | pendiente | hecho | hecho |
 
-Celdas: 62 `research`/`hecho` de 120. Reviews: 11 de 120.
+Celdas: 63 `research`/`hecho` de 120. Reviews: 11 de 120.
 
 ## Fases
 
 | Fase | Estado | Nota |
 |---|---|---|
 | 0 · Preparación | hecho | contexto congelado, raw descargado una vez, 20 secciones por versión, briefs escritos |
-| 1 · Investigación | en-curso | 62/120 celdas; faltan lenguaje 1.90→1.100, stdlib 1.92→1.98/1.100, errores 1.94→1.100, tooling 1.89→1.96, async 1.98→1.100, rendimiento 1.81→1.99 |
+| 1 · Investigación | en-curso | 63/120 celdas; faltan lenguaje 1.90→1.100, stdlib 1.92→1.98/1.100, errores 1.94→1.100, tooling 1.89→1.96, async 1.98→1.100, rendimiento 1.81→1.99 |
 | 2 · Review | en-curso | 11/120 celdas, todas contra CodeDB sobre el código real |
 | 3 · Síntesis | en-curso | `SUMMARY.md` con el top 10 de la porción revisada; no extrapola al resto |
 
