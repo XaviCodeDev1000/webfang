@@ -172,7 +172,7 @@ jobs:
       base_sha: ${{ steps.scope.outputs.base_sha }}
       head_sha: ${{ steps.scope.outputs.head_sha }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -281,7 +281,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -345,7 +345,7 @@ jobs:
       - name: Restore intra-crate-lint cache
         id: lint-cache
         if: needs.change-scope.outputs.docs_only != 'true' || (github.event_name != 'pull_request' && github.event_name != 'merge_group')
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: tools/intra-crate-lint/target
           key: intra-crate-lint-${{ runner.os }}-${{ hashFiles('tools/intra-crate-lint/Cargo.lock') }}-${{ hashFiles('rust-toolchain.toml') }}
@@ -379,7 +379,7 @@ jobs:
       # stored is not a failure, it is a no-op upload.
       - name: Save intra-crate-lint cache
         if: (needs.change-scope.outputs.docs_only != 'true' || (github.event_name != 'pull_request' && github.event_name != 'merge_group')) && github.ref == 'refs/heads/main' && steps.lint-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: tools/intra-crate-lint/target
           key: intra-crate-lint-${{ runner.os }}-${{ hashFiles('tools/intra-crate-lint/Cargo.lock') }}-${{ hashFiles('rust-toolchain.toml') }}
@@ -1545,7 +1545,7 @@ jobs:
           sudo apt-get clean
           df -h /
 
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
@@ -1566,13 +1566,13 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
         with:
           components: clippy
-      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266
         with:
           # PRs restore main's cache lineage; only main saves — pool must not scale with open PRs (#1171)
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -1600,7 +1600,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       # The trace analyzer harness builds the analyze_trace binary on demand;
@@ -1645,7 +1645,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-rust-env
@@ -1683,7 +1683,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Merge-when-green wait bounds semantics harness
@@ -1704,7 +1704,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
@@ -1716,7 +1716,7 @@ jobs:
       # slow restore becomes a fast, attributable failure of this step and the
       # JUnit upload still runs. A normal restore is ~25s (run 43974537791),
       # so 5 minutes is a ~12x margin over the healthy path.
-      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266
         timeout-minutes: 5
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -1727,7 +1727,7 @@ jobs:
       # repository's pin (mise.toml): the first version with `flaky-result`
       # (#2306). Building it needs Rust >= 1.91 (its MSRV since 0.9.129),
       # exactly what rust-toolchain.toml pins.
-      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
         with:
           tool: nextest@0.9.131
       - name: Pre-build test binary
@@ -1768,7 +1768,7 @@ jobs:
         # attempt with its own output as <flakyFailure>/<rerunFailure>. Upload
         # it only when the job failed: green runs never need it.
         if: failure()
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           # This job runs on ubuntu-latest; the flake evidence of #2387 lives on
           # the platform lanes (test-crossplatform), which carry their own
@@ -1809,11 +1809,11 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # SC-11: the `tool:` input is pinned. This action's DEFAULT tool set is
@@ -1823,7 +1823,7 @@ jobs:
       # repository's pin (mise.toml): the first version with `flaky-result`
       # (#2306). Building it needs Rust >= 1.91 (its MSRV since 0.9.129),
       # exactly what rust-toolchain.toml pins.
-      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
         with:
           tool: nextest@0.9.131
       # NOTE: no model download here. test-full runs zero AI inference (all
@@ -1855,7 +1855,7 @@ jobs:
         # #2387: same diagnosability contract as test-core — the all-features
         # lane's flaky conversions must carry their own attempt-1 output too.
         if: failure()
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: nextest-junit-all-features
           path: target/nextest/ci/junit.xml
@@ -1944,7 +1944,7 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest]
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
@@ -1955,7 +1955,7 @@ jobs:
       # repository's pin (mise.toml): the first version with `flaky-result`
       # (#2306). Building it needs Rust >= 1.91 (its MSRV since 0.9.129),
       # exactly what rust-toolchain.toml pins.
-      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
         with:
           tool: nextest@0.9.131
       # The pre-built child MUST carry the same feature set as the test crates
@@ -1993,7 +1993,7 @@ jobs:
         # finally carries the evidence S1 of #2387 exists to produce. Per-OS
         # artifact name: the matrix runs two jobs.
         if: failure()
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: nextest-junit-${{ matrix.os }}
           path: target/nextest/ci/junit.xml
@@ -2088,7 +2088,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
@@ -2145,7 +2145,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
@@ -2174,7 +2174,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
@@ -2186,7 +2186,7 @@ jobs:
       # repository's pin (mise.toml): the first version with `flaky-result`
       # (#2306). Building it needs Rust >= 1.91 (its MSRV since 0.9.129),
       # exactly what rust-toolchain.toml pins.
-      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
         with:
           tool: nextest@0.9.131
       - name: Compile proof (webfang_cli with console under unstable cfg)
@@ -2208,7 +2208,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       # SC-11: both tools are pinned, and both pins are LOAD-BEARING rather than
@@ -2219,10 +2219,10 @@ jobs:
       # non-zero on a denied warning — without `-D warnings` that exit code is 0,
       # which is the SC-01/SC-07 defect itself. A silent bump of either binary
       # changes the verdict of the gate, so the version is stated here.
-      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
         with:
           tool: cargo-deny@0.20.2
-      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
         with:
           tool: cargo-audit@0.22.2
       - name: Advisories + licenses + bans + sources
@@ -2266,11 +2266,11 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Rustdoc (links + missing_docs)
@@ -2295,7 +2295,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
@@ -2607,16 +2607,16 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # The compatibility harness runs `cargo nextest` per combo; `cargo hack`
       # comes from the same install step. Both are version-pinned (SC-11).
-      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
         with:
           # SC-11: both entries pinned. `tool:` accepts a comma-separated
           # `name@version` list, so a single install step still covers both
@@ -2656,11 +2656,11 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build MCP server
@@ -2784,7 +2784,7 @@ jobs:
           - group: domain
             filter: "-- domain::"
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       # Miri nightly pin (#991): nightly-2026-08-27 was the last known-good
@@ -2800,7 +2800,7 @@ jobs:
           toolchain: nightly-2026-08-27
           components: miri
       - name: Cache Miri sysroot
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/miri
           key: miri-sysroot-${{ runner.os }}-2026-08-27
@@ -2861,7 +2861,7 @@ jobs:
       # has the highest rustup precedence (see the `miri` job rationale).
       RUSTUP_TOOLCHAIN: nightly-2026-08-27
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       # See the Miri nightly pin rationale in the `miri` job above (#991).
@@ -2870,7 +2870,7 @@ jobs:
           toolchain: nightly-2026-08-27
           components: miri
       - name: Cache Miri sysroot
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/miri
           key: miri-sysroot-${{ runner.os }}-2026-08-27
@@ -2974,7 +2974,7 @@ jobs:
           - group: content
             filter: "-- infrastructure::obsidian:: -- infrastructure::converter:: -- infrastructure::downloader::cookie_bridge:: -- infrastructure::downloader::spa_detector:: -- infrastructure::downloader::wreq_downloader:: -- infrastructure::downloader::obscura_downloader:: -- infrastructure::downloader::chromiumoxide_downloader::"
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       # See the Miri nightly pin rationale in the `miri` job above (#991).
@@ -2983,7 +2983,7 @@ jobs:
           toolchain: nightly-2026-08-27
           components: miri
       - name: Cache Miri sysroot
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/miri
           key: miri-sysroot-${{ runner.os }}-2026-08-27
@@ -3078,7 +3078,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       # Official nextest coverage setup: llvm-cov needs the LLVM tools.
@@ -3172,7 +3172,7 @@ jobs:
           cargo llvm-cov report --lcov | tail -5
           echo "Coverage report generated successfully"
       - name: Upload to Codecov
-        uses: codecov/codecov-action@f9fe539f5290016afa014f8ef31597d3a61c2dea
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: lcov.info
@@ -3211,14 +3211,14 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266
         with:
           save-if: false # nightly-only, always cold; never evicts the PR/main cache pool
-      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
         with:
           tool: nextest@0.9.131
       # #2337: same contract and same spec as test-full (full rationale in
@@ -3239,7 +3239,7 @@ jobs:
         # failure() unreliable — always() guarantees the artifact lands on a
         # red run, and the file is ~KB on a green one.
         if: always()
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: nextest-junit-flake-nightly
           path: target/nextest/flake-nightly/junit.xml
