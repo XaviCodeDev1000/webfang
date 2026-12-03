@@ -10,6 +10,7 @@
 //! when set, otherwise to stdout. `scripts/test_ci_gate_structure.sh` reads
 //! the `FULL_PRODUCERS`/`NARROW_PRODUCERS` literals below from this file, so
 //! they must stay on their own lines with that exact spelling.
+//! The same verdict is appended to `$GITHUB_STEP_SUMMARY` when set (#3213).
 
 use std::collections::BTreeMap;
 use std::env;
@@ -24,7 +25,7 @@ FULL_PRODUCERS="repo-guards,artifact-guards,merge-metrics-guards,fmt,clippy,code
 NARROW_PRODUCERS="repo-guards,artifact-guards,merge-metrics-guards,security,doc-quality"
 "#;
 
-const USAGE: &str = "usage: ci_plan\n\nReads EVENT_NAME plus the matching event SHA variables from the environment:\n  pull_request  PR_BASE_SHA, PR_HEAD_SHA\n  merge_group   MERGE_GROUP_BASE_SHA, MERGE_GROUP_HEAD_SHA\n  push          PUSH_BEFORE_SHA, PUSH_AFTER_SHA\nWrites the plan to $GITHUB_OUTPUT when set, otherwise stdout.\n";
+const USAGE: &str = "usage: ci_plan\n\nReads EVENT_NAME plus the matching event SHA variables from the environment:\n  pull_request  PR_BASE_SHA, PR_HEAD_SHA\n  merge_group   MERGE_GROUP_BASE_SHA, MERGE_GROUP_HEAD_SHA\n  push          PUSH_BEFORE_SHA, PUSH_AFTER_SHA\nWrites the plan to $GITHUB_OUTPUT when set, otherwise stdout, and appends the\nscope verdict to $GITHUB_STEP_SUMMARY when that is set and non-empty.\n";
 
 /// Producer list from the literal block above (no duplicated constant).
 fn literal(name: &str) -> &'static str {
@@ -148,6 +149,7 @@ fn full_scope(
     ] {
         sink.emit(key, value)?;
     }
+    write_step_summary("false", "true", true, reason);
     eprintln!("ci-plan: event={event} -> full scope ({reason})");
     Ok(())
 }
@@ -266,6 +268,7 @@ fn run() -> Result<ExitCode, String> {
     }
 
     let needs_crossplatform = run_code_jobs == "true" && crossplatform_needed(&root, &refs);
+    let reason = path_aware_reason(&root, &refs, needs_crossplatform);
 
     emit_path_plan(
         &mut sink,
@@ -274,6 +277,7 @@ fn run() -> Result<ExitCode, String> {
         &kv,
         run_code_jobs,
         needs_crossplatform,
+        reason,
     )?;
     Ok(ExitCode::SUCCESS)
 }
@@ -315,6 +319,32 @@ fn crossplatform_needed(root: &std::path::Path, refs: &EventRefs) -> bool {
     }
 }
 
+/// `git diff --name-only` at the repo root over the detector's range; `None` = uninspected.
+fn diff_is_empty(root: &Path, range: &str) -> Option<bool> {
+    let output = Command::new("git")
+        .args(["diff", "--name-only", range, "--"])
+        .current_dir(root)
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| output.stdout.iter().all(u8::is_ascii_whitespace))
+}
+
+/// Name the verdict reason (#3213 S3): an empty range is no platform surface.
+fn path_aware_reason(root: &Path, refs: &EventRefs, needs_crossplatform: bool) -> &'static str {
+    let empty = !needs_crossplatform
+        && diff_is_empty(root, &format!("{}...{}", refs.base, refs.head))
+            .or_else(|| diff_is_empty(root, &format!("{}..{}", refs.base, refs.head)))
+            .unwrap_or(false);
+    if empty {
+        "path-aware:empty-diff"
+    } else {
+        "path-aware:diff-has-paths"
+    }
+}
+
 /// NON-diff events and malformed comparison SHAs fail closed to FULL scope.
 fn early_scope_reason(event: &str, refs: &EventRefs) -> Option<&'static str> {
     if ["schedule", "workflow_dispatch"].contains(&event) {
@@ -346,6 +376,7 @@ fn emit_path_plan(
     kv: &BTreeMap<String, String>,
     run_code_jobs: &str,
     needs_crossplatform: bool,
+    reason: &str,
 ) -> Result<(), String> {
     for (key, fallback) in [
         ("docs_only", "false"),
@@ -378,11 +409,42 @@ fn emit_path_plan(
     sink.emit("scope_reason", &format!("event={event} mode=path-aware"))?;
     sink.emit("base_sha", &refs.base)?;
     sink.emit("head_sha", &refs.head)?;
+    write_step_summary(
+        kv_or(kv, "docs_only", "false"),
+        run_code_jobs,
+        needs_crossplatform,
+        reason,
+    );
     eprintln!(
         "ci-plan: event={event} base={} head={} -> run_code_jobs={run_code_jobs} needs_crossplatform={crossplatform}",
         refs.base, refs.head
     );
     Ok(())
+}
+
+/// Append the verdict to `$GITHUB_STEP_SUMMARY`: unset = no-op, failure = warning.
+fn write_step_summary(
+    docs_only: &str,
+    run_code_jobs: &str,
+    needs_crossplatform: bool,
+    early_scope_reason: &str,
+) {
+    let path = env_var("GITHUB_STEP_SUMMARY");
+    if path.is_empty() {
+        return;
+    }
+    let block = format!(
+        "### CI plan verdict\n\n| key | value |\n| --- | --- |\n\
+         | `docs_only` | `{docs_only}` |\n\
+         | `run_code_jobs` | `{run_code_jobs}` |\n\
+         | `needs_crossplatform` | `{needs_crossplatform}` |\n\
+         | `early_scope_reason` | `{early_scope_reason}` |\n"
+    );
+    let opened = OpenOptions::new().create(true).append(true).open(&path);
+    let written = opened.and_then(|mut file| file.write_all(block.as_bytes()));
+    if let Err(error) = written {
+        eprintln!("ci-plan: warning: cannot write GITHUB_STEP_SUMMARY {path}: {error} (ignored)");
+    }
 }
 
 /// `git rev-parse --show-toplevel 2>/dev/null || pwd`.
