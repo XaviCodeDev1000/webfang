@@ -150,7 +150,10 @@ fn full_scope(
         sink.emit(key, value)?;
     }
     write_step_summary("false", "true", true, reason);
-    eprintln!("ci-plan: event={event} -> full scope ({reason})");
+    eprintln!(
+        "ci-plan: event={event} -> docs_only=false run_code_jobs=true \
+         needs_crossplatform=true early_scope_reason={reason} (full scope)"
+    );
     Ok(())
 }
 
@@ -409,14 +412,15 @@ fn emit_path_plan(
     sink.emit("scope_reason", &format!("event={event} mode=path-aware"))?;
     sink.emit("base_sha", &refs.base)?;
     sink.emit("head_sha", &refs.head)?;
-    write_step_summary(
-        kv_or(kv, "docs_only", "false"),
-        run_code_jobs,
-        needs_crossplatform,
-        reason,
-    );
+    // The verdict line and the step summary read the SAME resolved values
+    // (#3213 S1): one `docs_only` lookup, one reason, so the two surfaces can
+    // never disagree.
+    let docs_only = kv_or(kv, "docs_only", "false");
+    write_step_summary(docs_only, run_code_jobs, needs_crossplatform, reason);
     eprintln!(
-        "ci-plan: event={event} base={} head={} -> run_code_jobs={run_code_jobs} needs_crossplatform={crossplatform}",
+        "ci-plan: event={event} base={} head={} -> docs_only={docs_only} \
+         run_code_jobs={run_code_jobs} needs_crossplatform={crossplatform} \
+         early_scope_reason={reason}",
         refs.base, refs.head
     );
     Ok(())
