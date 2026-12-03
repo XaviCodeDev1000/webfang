@@ -125,6 +125,29 @@ expect_not_contains() {
   fi
 }
 
+# The machine-readable verdict line on stderr carries the same four fields as
+# the step summary (#3213 S1), so a log reader never has to open the summary to
+# learn why the plan resolved the way it did. Scoped to the ONE
+# `ci-plan: event=` line on purpose: a stray `docs_only=` elsewhere on stderr
+# must not satisfy an assertion.
+verdict_line() {
+  grep -E '^ci-plan: event=' "$ERR_FILE" | tail -n 1 || true
+}
+
+expect_verdict_contains() {
+  local needle="$1" label="$2" line
+  line="$(verdict_line)"
+  if [[ -z "$line" ]]; then
+    bad "$label: no 'ci-plan: event=' line on stderr"
+    sed 's/^/      /' "$ERR_FILE"
+  elif [[ "$line" == *"$needle"* ]]; then
+    ok "$label (verdict line contains $needle)"
+  else
+    bad "$label: expected the verdict line to contain '$needle'"
+    printf '      %s\n' "$line"
+  fi
+}
+
 commit_case() {
   local branch="$1" file="$2" content="$3" message="$4"
   git -C "$R" switch -q -c "$branch" "$BASE"
@@ -171,6 +194,10 @@ expect_kv docs_only false "merge_group empty range reports docs_only=false"
 expect_kv run_code_jobs true "merge_group empty range runs code jobs"
 expect_kv needs_crossplatform false "merge_group empty range skips crossplatform"
 expect_contains scope_reason "mode=path-aware" "merge_group empty range is path-aware"
+expect_verdict_contains "docs_only=false" "merge_group empty range verdict names docs_only=false"
+expect_verdict_contains "run_code_jobs=true" "merge_group empty range verdict names run_code_jobs=true"
+expect_verdict_contains "needs_crossplatform=false" "merge_group empty range verdict names needs_crossplatform=false"
+expect_verdict_contains "early_scope_reason=path-aware:empty-diff" "merge_group empty range verdict names early_scope_reason=path-aware:empty-diff"
 
 RUST_HEAD="$(commit_case rust-case crates/webfang_core/src/plain.rs 'pub fn plain_two() {}' "plain rust")"
 run_plan pull_request "$BASE" "$RUST_HEAD"
@@ -190,6 +217,16 @@ push_docs
 expect_kv run_code_jobs false "push docs-only skips code jobs"
 expect_kv needs_crossplatform false "push docs-only skips crossplatform"
 
+# A CODE push is path-aware too, and its verdict line must name all four fields
+# with the values a log reader needs (#3213 S1/S3). `docs_only` is the field no
+# other stderr line publishes.
+run_plan push "" "" "" "" "$BASE" "$RUST_HEAD"
+expect_kv run_code_jobs true "push Rust change runs code jobs"
+expect_verdict_contains "docs_only=false" "push verdict names docs_only=false"
+expect_verdict_contains "run_code_jobs=true" "push verdict names run_code_jobs=true"
+expect_verdict_contains "needs_crossplatform=false" "push verdict names needs_crossplatform=false"
+expect_verdict_contains "early_scope_reason=path-aware:" "push verdict names its path-aware reason"
+
 run_plan push "" "" "" "" "0000000000000000000000000000000000000000" "$RUST_HEAD"
 expect_kv run_code_jobs true "push with zero before is full scope"
 expect_kv needs_crossplatform true "push with zero before needs crossplatform"
@@ -201,6 +238,12 @@ expect_kv docs_only false "schedule reports docs_only=false"
 expect_kv needs_crossplatform true "schedule needs crossplatform"
 expect_kv base_sha "" "schedule has no base sha"
 expect_contains required_producers "test-full" "schedule emits full producers"
+# The FULL-scope verdict line names the same four fields as the path-aware one
+# (#3213 S1), with the values full scope sets.
+expect_verdict_contains "docs_only=false" "schedule verdict names docs_only=false"
+expect_verdict_contains "run_code_jobs=true" "schedule verdict names run_code_jobs=true"
+expect_verdict_contains "needs_crossplatform=true" "schedule verdict names needs_crossplatform=true"
+expect_verdict_contains "early_scope_reason=non-diff-event" "schedule verdict names early_scope_reason=non-diff-event"
 
 run_plan workflow_dispatch
 expect_kv run_code_jobs true "workflow_dispatch is full scope"
