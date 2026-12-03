@@ -69,7 +69,7 @@ pub(crate) struct CrawlScheduler {
     /// a plain set is enough — no `Arc`, because no task mutates it.
     settled: HashSet<String>,
     /// Shared discovery queue — tasks push discovered links here. Erased
-    /// behind the domain port (ADR-0012-B unit 8); `Arc`-shared with the
+    /// behind the domain [`UrlQueuePort`]; `Arc`-shared with the
     /// per-page tasks so enqueue-time dedup stays global.
     queue: Arc<dyn UrlQueuePort>,
     /// Local work buffer drained from `queue`; the scheduler pops from here.

@@ -849,7 +849,7 @@ mod tests {
     fn test_elastic_ingestion_is_send_and_sync() {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<ElasticIngestion<InMemoryRepo>>();
-        // The bridge field must keep its port type (ADR-0012-B 3.E.2):
+        // The bridge field must keep its port type (`CpuExecutorPort`):
         // an `Arc<dyn CpuExecutorPort>` — `Send + Sync` via the trait's
         // supertraits — so the orchestrator stays shareable across tasks.
         assert_send_sync::<std::sync::Arc<dyn CpuExecutorPort>>();

@@ -7,12 +7,14 @@
 use std::path::PathBuf;
 
 use crate::domain::budget::BudgetOverrides;
-use crate::domain::config::{
-    ConcurrencyConfig, ElasticOverrides, ExportFormat, OutputFormat, PipelineOutputFormat,
-};
+use crate::domain::config::{ConcurrencyConfig, ExportFormat, OutputFormat, PipelineOutputFormat};
 use crate::domain::post_load_wait::PostLoadWait;
 use crate::domain::JarScope;
 use crate::domain::JsStrategy;
+
+mod ingestion_tuning;
+
+pub use ingestion_tuning::IngestionTuning;
 
 // ============================================================================
 // Top-level options
@@ -107,15 +109,17 @@ pub struct CrawlOptions {
     pub llm_provider: Option<String>,
     /// Provider id selected for the embedding slot (`--embedding-provider`).
     /// `None` picks the first provider declaring the `embedding` capability.
-    /// With no embedding provider at all the slot stays empty: ADR-0004 paso 6
-    /// removed the local pool adapter that used to fill it (#1462).
+    /// With no embedding provider at all the slot stays empty: AI egress is
+    /// remote-only (`AGENTS.md` § *Semantic cleaning*), and the local pool adapter
+    /// that used to fill it was removed (#1462).
     pub embedding_provider: Option<String>,
     /// Provider id selected for the Tier 2 semantic inspector embedding slot
     /// (`--tier2-embedding-provider`). `None` leaves the slot empty — it
     /// deliberately does NOT fall back to the first provider declaring the
     /// `embedding` capability, so the vault-search provider is never adopted
-    /// for DOM inspection (issue #1977, #1981), and ADR-0004 paso 6 removed
-    /// the local pool that used to serve it. Separate from
+    /// for DOM inspection (issue #1977, #1981), and the local pool that used to
+    /// serve it went with local inference — AI egress is remote-only
+    /// (`AGENTS.md` § *Semantic cleaning*). Separate from
     /// `embedding_provider` on purpose: distinct privacy domains.
     pub tier2_embedding_provider: Option<String>,
     /// Explicit consent for Tier 2 remote embeddings egress
@@ -308,25 +312,6 @@ pub struct ExportOptions {
     pub retention_days: u32,
 }
 
-/// Elastic ingestion pipeline tuning (hardware autotuning overrides).
-#[derive(Debug, Clone, Default)]
-pub struct IngestionTuning {
-    /// Enable elastic ingestion pipeline.
-    pub enabled: bool,
-    /// CPU core override for the Rayon pool (None = auto-detect).
-    pub cpu_cores: Option<usize>,
-    /// RAM budget override in bytes (None = auto-detect).
-    pub ram_budget_bytes: Option<u64>,
-    /// SQLite database path override.
-    pub db_path: Option<PathBuf>,
-    /// Per-resource byte ceiling override.
-    pub max_resource_bytes: Option<u64>,
-    /// Write extracted vectors to a JSONL file (`<path>`) or stdout (`-`) for
-    /// RAG pipelines. Backed by the dependency-free `StreamRepository` (no
-    /// SQLite needed). Available in every build, including the core binary.
-    pub output_vectors: Option<String>,
-}
-
 // ============================================================================
 // Default implementations
 // ============================================================================
@@ -475,23 +460,6 @@ impl Default for CrawlOptions {
             tier2_embedding_provider: None,
             tier2_consent: false,
             budget_overrides: crate::domain::budget::BudgetOverrides::default(),
-        }
-    }
-}
-
-// ============================================================================
-// From<ElasticOverrides> for IngestionTuning
-// ============================================================================
-
-impl From<ElasticOverrides> for IngestionTuning {
-    fn from(overrides: ElasticOverrides) -> Self {
-        Self {
-            enabled: true,
-            cpu_cores: overrides.cpu_cores,
-            ram_budget_bytes: overrides.ram_budget_bytes,
-            db_path: overrides.db_path,
-            max_resource_bytes: overrides.max_resource_bytes,
-            output_vectors: None,
         }
     }
 }

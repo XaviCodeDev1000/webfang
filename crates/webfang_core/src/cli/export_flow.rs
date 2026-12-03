@@ -621,7 +621,7 @@ pub(crate) fn test_scraped(url: &str, title: &str, body: &str) -> crate::domain:
     }
 }
 
-// The AI export path is ungated (ADR-0004 paso 6): the cleaner runs over
+// The AI export path is ungated (no cargo feature gates it): the cleaner runs over
 // whatever `EmbeddingPort` the run wired, and the mock cleaner below only
 // needs the core `SemanticCleaner` trait, which no longer depends on ONNX.
 //

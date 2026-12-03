@@ -1,5 +1,5 @@
 //! Shared arrange fixtures for the `llm_wire` tests — extracted verbatim from
-//! the in-file `tests` mod (ADR-0021 Slice 1 headroom under the descending
+//! the in-file `tests` mod (headroom under the descending
 //! file-size ratchet; pure move, no assertion changed).
 
 use super::{Capability, CrawlOptions, ProviderConfig, ProviderKind};

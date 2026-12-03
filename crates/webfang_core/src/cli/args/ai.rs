@@ -1,7 +1,7 @@
-//! AI-powered semantic cleaning arguments (ADR-002 slice 5a).
+//! AI-powered semantic cleaning arguments.
 //!
 //! Parsing stays derive-driven (`FromArgMatches`); command assembly is
-//! spec-built (ADR-002 slice 3); see `cli::spec_command`.
+//! spec-built from the `OptionsSpec` SSOT; see `cli::spec_command`.
 
 use super::chosen_by_operator;
 
@@ -12,9 +12,10 @@ use super::chosen_by_operator;
 /// the spec does not yet model `f32` ranges; the value parser is bound
 /// by the hand-built `manual_threshold` slot in `cli::spec_command::ai_args`.
 ///
-/// NOT feature-gated: the flag is ungated by decision (ADR-0004, slice C), and
-/// the parser is pure `f32` range logic with no ONNX dependency, so every
-/// build both parses and validates it identically.
+/// NOT feature-gated: no cargo feature gates any AI flag (`crates/webfang_core`
+/// declares no `ai` feature; the remote-only rule is `AGENTS.md` § *Semantic
+/// cleaning*), and the parser is pure `f32` range logic with no ONNX
+/// dependency, so every build both parses and validates it identically.
 pub(crate) fn parse_threshold(s: &str) -> Result<f32, String> {
     let val: f32 = s
         .parse()
@@ -25,8 +26,8 @@ pub(crate) fn parse_threshold(s: &str) -> Result<f32, String> {
     Ok(val)
 }
 
-/// Validate `--max-chars`: `>= 1` (ADR-0004, replaces the retired token
-/// budget).
+/// Validate `--max-chars`: `>= 1` (the chunk-size guard that replaced the
+/// retired token budget).
 ///
 /// This is the semantic cleaner's chunk-size guard, and it is the ONLY place
 /// that bound is enforced. Bounds and messages come from the OptionsSpec
@@ -73,7 +74,8 @@ pub(crate) fn parse_max_chars(s: &str) -> Result<usize, String> {
 
 /// AI-powered semantic cleaning arguments.
 ///
-/// EVERY field is UNGATED (ADR-0004, slice C).
+/// EVERY field is UNGATED: no cargo feature gates the AI surface, and
+/// `AGENTS.md` § *Semantic cleaning* is the rule.
 ///
 /// This struct used to carry a cargo-feature gate on `threshold` and
 /// `offline`. That split is gone: the semantic cleaner no longer needs ONNX
@@ -97,7 +99,7 @@ pub struct AiArgs {
 
     /// Relevance threshold for AI semantic filtering (0.0-1.0).
     ///
-    /// UNGATED (ADR-0004, slice C): the relevance filter is the cleaner's own
+    /// UNGATED: the relevance filter is the cleaner's own
     /// logic and computes over vectors from whatever `EmbeddingPort` the run
     /// built, so every build can honor this value.
     pub threshold: f32,
@@ -110,9 +112,9 @@ pub struct AiArgs {
 
     /// Reject every embeddings provider (remote or loopback) with exit 78: no local model since 3.0.0
     ///
-    /// UNGATED. Since ADR-0004 step 6 there is no local backend to constrain:
-    /// the flag is read by the embeddings preflight, which rejects EVERY
-    /// embeddings provider — loopback included — with exit 78 (#2166).
+    /// UNGATED. There is no local backend to constrain (the local ONNX stack
+    /// is gone): the flag is read by the embeddings preflight, which rejects
+    /// EVERY embeddings provider — loopback included — with exit 78 (#2166).
     pub offline: bool,
 
     /// Fail with exit 78 when `--clean-ai` degrades ANY page to the raw
@@ -124,7 +126,7 @@ pub struct AiArgs {
     /// before this flag existed (`#543`).
     pub strict_clean_ai: bool,
 
-    /// ADR-0004 step-5 announcements this run owes, decided at parse time.
+    /// The orphan-threshold announcement this run owes, decided at parse time.
     ///
     /// NOT a flag and not part of the OptionsSpec parity table — it is the
     /// parse-time VERDICT of `pending_notices`, carried here because parse
@@ -163,7 +165,7 @@ mod ai_notices;
 pub use ai_notices::{orphan_threshold_notice, PendingNotices, ORPHAN_THRESHOLD_NOTICE_MARKER};
 /// The reads that exist in EVERY build, as `(max_chars, max_chars_explicit)`.
 ///
-/// ADR-0004 makes `--max-chars` ungated, so every `FromArgMatches` arm below
+/// `--max-chars` is ungated, so every `FromArgMatches` arm below
 /// reads the same two values. Extracting them here keeps the arms from
 /// drifting: a new ungated field must be added in one place, and a reviewer
 /// reading either arm sees only what that build adds.
@@ -189,8 +191,8 @@ impl AiArgs {
         let threshold = extract::value::<f32>(m, "threshold")?;
         let threshold_explicit = threshold_was_chosen(m);
         // The AI surface is known only here — the door is readable from the
-        // same root `ArgMatches` — so this is the one place the ADR-0004
-        // announcement can be decided.
+        // same root `ArgMatches` — so this is the one place the
+        // orphan-threshold announcement can be decided.
         let pending_notices = ai_notices::pending_notices(m, threshold, threshold_explicit);
         Ok(Self {
             max_chars,
@@ -229,7 +231,7 @@ impl clap::Args for AiArgs {
 
 #[cfg(test)]
 mod spec_parity_tests {
-    //! ADR-002 equivalence proof (slice 5a, ALL configurations):
+    //! OptionsSpec equivalence proof (all configurations):
     //! the hand-derived clap surface of [`AiArgs`] must stay in lockstep
     //! with the OptionsSpec AI group. The `threshold` arg is hand-built
     //! (deferred from the spec), so its surface is pinned independently.

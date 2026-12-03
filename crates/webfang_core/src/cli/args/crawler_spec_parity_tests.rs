@@ -1,4 +1,4 @@
-//! ADR-002 equivalence proof (slice 2): the hand-derived clap surface of
+//! OptionsSpec equivalence proof: the hand-derived clap surface of
 //! [`CrawlerArgs`] must stay in lockstep with the OptionsSpec crawler
 //! group. Written FIRST against the UNMIGRATED parsers (pin); the
 //! migration then routes validation through the spec and must keep them
@@ -230,7 +230,7 @@ fn crawler_http_download_and_feature_flags_parse_identically() {
     assert!(!c.dom_preprune);
 }
 
-/// Slice 3 (ADR-002) pin: structural clap surface of the spec-covered
+/// Slice 3 pin: structural clap surface of the spec-covered
 /// crawler options that the spec-driven builder must reproduce
 /// byte-for-byte. Written against the derive BEFORE the migration.
 /// `-v` keeps its own action dispatch (it counts occurrences,

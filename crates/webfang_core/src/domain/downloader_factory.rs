@@ -1,6 +1,6 @@
 //! Downloader factory port — domain-owned seam for building fetch downloaders.
 //!
-//! ADR-0012 sub-slice 3.B-1b (issue #994). The crawl [`Engine`] used to call the
+//! Port extraction, issue #994. The crawl [`Engine`] used to call the
 //! infrastructure free function `build_fetch_router` directly, which forced
 //! `application → infrastructure` (absorbed by an allowlist entry). This port
 //! inverts that dependency: `application` describes *what* it needs with a
@@ -35,7 +35,7 @@
 //! design (`wreq_util::Profile` already crossed this line via
 //! `crate::domain::http_config::HttpClientConfig` and is reused here).
 //!
-//! This is a known, accepted leak, not an oversight: the ADR-0010 intra-crate
+//! This is a known, accepted leak, not an oversight: the intra-crate
 //! direction gate (`scripts/check_intra_crate_direction.sh`) only inspects
 //! `crate::<layer>::…` paths, so it cannot see third-party leakage at all. A
 //! future `domain`-owned cookie-jar or cancellation newtype would close the gap;

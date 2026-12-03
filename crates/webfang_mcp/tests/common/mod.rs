@@ -705,3 +705,391 @@ pub fn walk_dir(root: &std::path::Path) -> Vec<std::path::PathBuf> {
 pub fn webfang_binary() -> std::path::PathBuf {
     webfang_test_utils::webfang_path()
 }
+
+// ========================================================================
+// Call lifecycle — cancellation (T15 #3196) and deadline (T15b #3203, #3253)
+// ========================================================================
+//
+// Both suites drive the same two-page crawl through the REAL router and read
+// the same two surfaces: the wiremock request log (did the run stop starting
+// new work?) and the JSONL trace `FileTraceLayer` writes (which authority
+// ended the call?). These helpers are that arrange/observe half, stated once.
+
+/// The first page of the one-level crawl both suites drive.
+///
+/// `/` links to `/page-two`, so "the second page was never requested" is the
+/// observable proof that a cancellation or a deadline stopped the run (#3196
+/// S1, #3203 S2).
+pub const CRAWL_PAGE_ONE_HTML: &str = r#"<html><body>
+<a href="/page-two">Page two</a>
+</body></html>"#;
+
+/// The page a stopped run must never reach.
+pub const CRAWL_PAGE_TWO_HTML: &str = r#"<html><body><p>second page</p></body></html>"#;
+
+/// Route of [`CRAWL_PAGE_ONE_HTML`]; fetched first.
+pub const CRAWL_PAGE_ONE_ROUTE: &str = "/";
+
+/// Route of [`CRAWL_PAGE_TWO_HTML`]; the fetch a stopped run must not start.
+pub const CRAWL_PAGE_TWO_ROUTE: &str = "/page-two";
+
+/// Tool arguments for that crawl: one level deep, so there IS a second page to
+/// not request.
+pub fn crawl_site_arguments(seed: &str) -> Value {
+    json!({ "url": seed, "max_depth": 1, "max_pages": 3 })
+}
+
+/// Serve the two pages of a one-level crawl; `/` answers after `delay`.
+///
+/// A delayed page cannot go through [`mount_page_200`] — wiremock's delay is a
+/// property of the response template — but the MIME decision stays in
+/// [`html_page_response`], which is the load-bearing half (#1354, #1371).
+pub async fn mount_two_page_site(delay: Option<std::time::Duration>) -> MockServer {
+    let mock = MockServer::start().await;
+    match delay {
+        Some(delay) => {
+            Mock::given(method("GET"))
+                .and(path(CRAWL_PAGE_ONE_ROUTE))
+                .respond_with(html_page_response(CRAWL_PAGE_ONE_HTML).set_delay(delay))
+                .mount(&mock)
+                .await;
+        },
+        None => mount_page_200(&mock, CRAWL_PAGE_ONE_ROUTE, CRAWL_PAGE_ONE_HTML).await,
+    }
+    mount_page_200(&mock, CRAWL_PAGE_TWO_ROUTE, CRAWL_PAGE_TWO_HTML).await;
+    mock
+}
+
+/// The paths wiremock was asked for, in order.
+pub async fn requested_paths(mock: &MockServer) -> Vec<String> {
+    mock.received_requests()
+        .await
+        .expect("wiremock keeps its request log")
+        .iter()
+        .map(|request| request.url.path().to_string())
+        .collect()
+}
+
+/// How many times `route` appears in a request log — the count both suites
+/// assert on (`>= 1` for the started fetch, `0` for the one never started).
+pub fn request_count(paths: &[String], route: &str) -> usize {
+    paths.iter().filter(|path| path.as_str() == route).count()
+}
+
+/// The trace file the call-lifecycle assertions read.
+///
+/// One process-wide subscriber per test BINARY (nextest runs a process per
+/// test), so the path is resolved once and lives in the system temp dir — never
+/// in the worktree.
+static TRACE_PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// Install the JSONL trace subscriber once per test binary and return its path.
+///
+/// `FileTraceLayer` is the layer an operator queries (`--trace-file`,
+/// `docs/src/debugging.md`), so asserting on its records proves the call-lifecycle
+/// events are observable rather than merely printed. `tag` names this binary's
+/// file; it is ignored after the first call in the process.
+pub fn install_trace_capture(tag: &str) -> std::path::PathBuf {
+    use tracing_subscriber::layer::SubscriberExt as _;
+
+    TRACE_PATH
+        .get_or_init(|| {
+            let path = std::env::temp_dir()
+                .join(format!("webfang_mcp_{tag}_{}.jsonl", std::process::id()));
+            let layer =
+                webfang_core::infrastructure::observability::FileTraceLayer::new(path.clone())
+                    .expect("trace layer over a system temp file");
+            tracing::subscriber::set_global_default(tracing_subscriber::registry().with(layer))
+                .expect("this test binary installs exactly one global subscriber");
+            path
+        })
+        .clone()
+}
+
+/// Read every JSON record the trace layer wrote so far.
+pub fn trace_records(path: &std::path::Path) -> Vec<Value> {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    raw.lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .collect()
+}
+
+/// Poll the trace until `done` accepts the records, or `bound` expires.
+///
+/// Sampling the file once is not enough: both events these suites assert on are
+/// ASYNCHRONOUS relative to the client. rmcp closes the `tools/call` stream the
+/// moment a cancellation is delivered, so the POST returning is not "the call
+/// ended", and the event itself is emitted by the dispatch as it returns — a
+/// few steps after the run has closed.
+pub async fn wait_for_records<F>(
+    trace_path: &std::path::Path,
+    bound: std::time::Duration,
+    done: F,
+) -> Vec<Value>
+where
+    F: Fn(&[Value]) -> bool,
+{
+    let deadline = std::time::Instant::now() + bound;
+    loop {
+        let records = trace_records(trace_path);
+        if done(&records) || std::time::Instant::now() >= deadline {
+            return records;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+}
+
+/// The records whose structured `cancellation` field is `slug`, in order.
+///
+/// The two authorities share that field and differ by value (`client_cancelled`
+/// vs `deadline_exceeded`) — the shape #3196 S2 and #3203 S3 require so an
+/// operator can tell "the client gave up" from "we ran out of time".
+pub fn events_with_slug<'a>(records: &'a [Value], slug: &str) -> Vec<&'a Value> {
+    records
+        .iter()
+        .filter(|record| event_field_str(record, "cancellation") == Some(slug))
+        .collect()
+}
+
+/// The single record carrying `slug`, asserting there is exactly one.
+///
+/// "Exactly ONE" is the contract of both events (#3196 S2, #3203 S3): the event
+/// is emitted as the dispatch returns, so a second copy would mean one dispatch
+/// was ended twice.
+pub fn exactly_one_event<'a>(records: &'a [Value], slug: &str) -> &'a Value {
+    let events = events_with_slug(records, slug);
+    assert_eq!(
+        events.len(),
+        1,
+        "exactly ONE structured `{slug}` event must be logged, got {} — trace: {}",
+        events.len(),
+        serde_json::to_string_pretty(records).unwrap_or_default()
+    );
+    events[0]
+}
+
+/// A structured field of one trace record, as text.
+pub fn event_field_str<'a>(record: &'a Value, field: &str) -> Option<&'a str> {
+    record.get("fields")?.get(field)?.as_str()
+}
+
+/// A structured field of one trace record, as an unsigned integer.
+pub fn event_field_u64(record: &Value, field: &str) -> Option<u64> {
+    record.get("fields")?.get(field)?.as_u64()
+}
+
+/// POST one JSON-RPC body inside an initialized session.
+///
+/// [`post_mcp`] sends no `mcp-session-id`; both an in-flight `tools/call` and a
+/// `notifications/cancelled` need that header to reach the session worker that
+/// owns the request.
+pub async fn post_in_session(
+    client: &Client,
+    base_url: &str,
+    session_id: &str,
+    body: &Value,
+) -> wreq::Response {
+    client
+        .post(format!("{base_url}/mcp"))
+        .header("Content-Type", "application/json")
+        .header("Accept", MCP_ACCEPT)
+        .header("mcp-session-id", session_id)
+        .json(body)
+        .send()
+        .await
+        .expect("the JSON-RPC body must be sent")
+}
+
+/// Cancel the in-flight call [`mcp_request`] built (JSON-RPC id 1).
+///
+/// The acceptance check lives here rather than in each caller: a rejected
+/// notification would let the assertions that follow pass vacuously, with
+/// nothing cancelled.
+pub async fn cancel_in_flight_request(client: &Client, base_url: &str, session_id: &str) {
+    let status = post_in_session(
+        client,
+        base_url,
+        session_id,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/cancelled",
+            "params": { "requestId": 1, "reason": "the client gave up" },
+        }),
+    )
+    .await
+    .status()
+    .as_u16();
+    assert!(
+        (200..300).contains(&status),
+        "the server must accept notifications/cancelled, got HTTP {status}"
+    );
+}
+
+/// Await a spawned `tools/call`, bounding the wait so a call the suite expected
+/// to answer fails the test instead of hanging it.
+pub async fn await_bounded_call(
+    call: tokio::task::JoinHandle<String>,
+    bound: std::time::Duration,
+) -> String {
+    tokio::time::timeout(bound, call)
+        .await
+        .expect("the call must answer inside the client's bound, never hang")
+        .expect("the calling task must not panic")
+}
+
+/// Spawn `tools/call` for `name`/`arguments` in its own task and return the
+/// answer text.
+///
+/// The call-lifecycle suites cancel or deadline the request while it is in
+/// flight, and rmcp ends the request stream the moment a cancellation is
+/// delivered: the POST returning is not "the call ended", so the client must
+/// not block on it. Reading the answer is asserted here — an unreadable body
+/// would leave the trace assertions prove nothing.
+pub fn spawn_call(
+    client: &Client,
+    base_url: &str,
+    session_id: &str,
+    name: &str,
+    arguments: Value,
+) -> tokio::task::JoinHandle<String> {
+    let body = mcp_request(
+        "tools/call",
+        json!({ "name": name, "arguments": arguments }),
+    );
+    let client = client.clone();
+    let base_url = base_url.to_string();
+    let session_id = session_id.to_string();
+    tokio::spawn(async move {
+        post_in_session(&client, &base_url, &session_id, &body)
+            .await
+            .text()
+            .await
+            .expect("tools/call body must be readable")
+    })
+}
+
+/// How long after the `tools/call` POST the cancellation is sent: well inside
+/// every page delay the suites arm, so the CLIENT is the first authority to fire.
+pub const CANCEL_AFTER_MS: u64 = 250;
+
+/// Upper bound on one tool call these suites drive. A cancellation or a deadline
+/// that leaked past the fetch still answers here; the assertions, not the bound,
+/// are the proof.
+pub const CALL_BOUND_SECS: u64 = 60;
+
+/// The `cancellation` slug a CLIENT cancellation emits (T15 #3196, S2).
+pub const CLIENT_CANCELLED: &str = "client_cancelled";
+
+/// What a cancelled two-page crawl left behind, on the server's own surfaces.
+pub struct CancelledCrawl {
+    /// Path of the JSONL trace the server wrote.
+    pub trace_path: std::path::PathBuf,
+    /// Every path wiremock was asked for, in order.
+    pub request_paths: Vec<String>,
+    /// Trace records captured while waiting for the cancellation to land.
+    pub records: Vec<Value>,
+    /// Both loopback hatches (plus the budget override, if armed), held for the
+    /// caller's duration: dropping it restores the environment.
+    pub environment: webfang_test_utils::EnvGuard,
+}
+
+/// Drive a two-page crawl through the REAL router and cancel it while the first
+/// page is still in flight, returning once the run has CLOSED.
+///
+/// Both call-lifecycle suites prove the same two facts from this run — the second
+/// page was never requested, and ONE `client_cancelled` event was recorded — and
+/// differ only in what they assert about the OTHER authority (#3203 S3: a
+/// deadline must not be reported as a cancellation, and vice versa). Waiting for
+/// the run's close is what keeps "page two was never requested" from passing
+/// vacuously on a mid-flight snapshot.
+///
+/// The client cancellation is this call's own invariant, so its acceptance is
+/// checked here ([`cancel_in_flight_request`]); every assertion about what the
+/// run then did stays with the caller.
+pub async fn drive_cancelled_two_page_crawl(
+    tag: &str,
+    client_name: &str,
+    tool_deadline: Option<&str>,
+    server_options: ServerOptions,
+    page_one_delay: Option<std::time::Duration>,
+) -> CancelledCrawl {
+    let trace_path = install_trace_capture(tag);
+    // Prime the SSRF-hatch `Once` BEFORE taking the env lock (the #1224 nesting
+    // invariant), then hold both hatches for the run's duration.
+    let _ = tokio::task::spawn_blocking(init_ssrf_disabled).await;
+    let environment = call_lifecycle_environment(tool_deadline);
+
+    let mock = mount_two_page_site(page_one_delay).await;
+    let (base_url, _server) = start_server_with_options(server_options).await;
+    let client = Client::new();
+    let session_id = init_session_with_name(&client, &base_url, client_name).await;
+
+    let call = spawn_call(
+        &client,
+        &base_url,
+        &session_id,
+        "crawl_site",
+        crawl_site_arguments(&mock.uri()),
+    );
+
+    tokio::time::sleep(std::time::Duration::from_millis(CANCEL_AFTER_MS)).await;
+    cancel_in_flight_request(&client, &base_url, &session_id).await;
+    let _answer = await_bounded_call(call, std::time::Duration::from_secs(CALL_BOUND_SECS)).await;
+
+    // Wait for the run's real end: the engine's own close event is the only
+    // signal both a cancelled and an uncancelled run produce. rmcp ends the
+    // request stream when the cancellation is delivered, so the POST returning is
+    // not "the call ended".
+    let _closed = wait_for_records(
+        &trace_path,
+        std::time::Duration::from_secs(CALL_BOUND_SECS),
+        |records| {
+            records
+                .iter()
+                .any(|r| r.get("message").and_then(Value::as_str) == Some("crawl session closed"))
+        },
+    )
+    .await;
+    // The event lands as the dispatch returns, a few steps after the close.
+    let records = wait_for_records(&trace_path, std::time::Duration::from_secs(10), |records| {
+        !events_with_slug(records, CLIENT_CANCELLED).is_empty()
+    })
+    .await;
+
+    CancelledCrawl {
+        trace_path,
+        request_paths: requested_paths(&mock).await,
+        records,
+        environment,
+    }
+}
+
+/// Arm both wiremock-loopback SSRF hatches for a call-lifecycle suite, plus the
+/// call-budget override when the suite arms one, and hold them for the test's
+/// duration.
+///
+/// One guard for the whole environment is deliberate: `EnvGuard::with` holds the
+/// workspace `ENV_LOCK` until it drops (#1126), so these tests are serialized
+/// and a budget one test armed can never be read by its neighbour.
+///
+/// `tool_deadline: None` leaves `WEBFANG_MCP_TOOL_DEADLINE_SECS` unset, which is
+/// the shipped default: every tool keeps its own declared budget, and `crawl_*`
+/// declares none (#3253).
+pub fn call_lifecycle_environment(tool_deadline: Option<&str>) -> webfang_test_utils::EnvGuard {
+    let mut vars = vec![
+        (
+            webfang_core::domain::ssrf_guard::WEBFANG_MCP_DISABLE_SSRF_ENV,
+            "1",
+        ),
+        (
+            webfang_core::domain::ssrf_guard::DISABLE_ENTRY_GUARD_ENV,
+            "1",
+        ),
+    ];
+    if let Some(value) = tool_deadline {
+        vars.push((webfang_mcp::mcp_server::handlers::TOOL_DEADLINE_ENV, value));
+    }
+    webfang_test_utils::EnvGuard::with(&vars)
+}

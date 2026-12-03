@@ -8,7 +8,7 @@ fn entry_off() -> webfang_test_utils::EnvGuard {
 use super::*;
 use crate::domain::CrawlError;
 // parse_sitemap stays an infrastructure fn (quick_xml machinery);
-// the application re-export was dismantled (ADR-0012-B unit 2).
+// the application re-export was dismantled by the intra-crate direction gate.
 use crate::infrastructure::crawler::parse_sitemap;
 #[cfg(not(miri))]
 use std::time::Duration;
