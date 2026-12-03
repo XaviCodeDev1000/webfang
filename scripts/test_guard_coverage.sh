@@ -75,7 +75,8 @@ MUTATION_TIMEOUT="${MUTATION_TIMEOUT:-120}"
 # `env -u CARGO_TARGET_DIR`: tools/intra-crate-lint is a STANDALONE cargo
 # project, so the workspace target dir must not leak into it (its own
 # target/debug is the documented search path of the direction gate).
-if [[ -z "${INTRA_CRATE_LINT_BIN:-}" ]] \
+if [[ -f "$ROOT/tools/intra-crate-lint/Cargo.toml" ]] \
+  && [[ -z "${INTRA_CRATE_LINT_BIN:-}" ]] \
   && [[ ! -x "$ROOT/tools/intra-crate-lint/target/release/intra-crate-lint" ]] \
   && [[ ! -x "$ROOT/tools/intra-crate-lint/target/debug/intra-crate-lint" ]] \
   && ! command -v intra-crate-lint >/dev/null 2>&1; then
