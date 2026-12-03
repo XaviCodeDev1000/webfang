@@ -902,6 +902,15 @@
       "tier": "integration_mock"
     },
     {
+      "path": "crates/webfang_core/tests/engine_stall_bound_test.rs",
+      "crate": "webfang_core",
+      "area": "core",
+      "test_count": 1,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "integration_mock"
+    },
+    {
       "path": "crates/webfang_core/tests/exit_code_integration.rs",
       "crate": "webfang_core",
       "area": "core",
@@ -1541,15 +1550,6 @@
       "tier": "integration_mock"
     },
     {
-      "path": "crates/webfang_core/tests/wire_shape_diagnostics_test.rs",
-      "crate": "webfang_core",
-      "area": "core",
-      "test_count": 12,
-      "ignored_count": 0,
-      "snapshot_usage": true,
-      "tier": "ai_model_semantic"
-    },
-    {
       "path": "crates/webfang_core/tests/wreq_invariants_test.rs",
       "crate": "webfang_core",
       "area": "core",
@@ -1659,6 +1659,15 @@
     },
     {
       "path": "crates/webfang_mcp/tests/mcp_call_cancellation_test.rs",
+      "crate": "webfang_mcp",
+      "area": "mcp",
+      "test_count": 3,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "mcp_contract"
+    },
+    {
+      "path": "crates/webfang_mcp/tests/mcp_call_deadline_test.rs",
       "crate": "webfang_mcp",
       "area": "mcp",
       "test_count": 3,
@@ -1788,6 +1797,15 @@
       "crate": "webfang_mcp",
       "area": "mcp",
       "test_count": 4,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "mcp_contract"
+    },
+    {
+      "path": "crates/webfang_mcp/tests/mcp_tool_budget_registry_test.rs",
+      "crate": "webfang_mcp",
+      "area": "mcp",
+      "test_count": 5,
       "ignored_count": 0,
       "snapshot_usage": true,
       "tier": "mcp_contract"

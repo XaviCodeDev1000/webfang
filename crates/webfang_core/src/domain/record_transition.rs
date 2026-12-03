@@ -1,4 +1,4 @@
-//! ADR-0014 record state-transition machine (pure, deterministic).
+//! Persisted-record state-transition machine (pure, deterministic).
 //!
 //! This module owns THE RULES that govern a persisted [`RawRecord`]'s
 //! lifecycle state — previously scattered across `record_store.rs`:
@@ -16,7 +16,7 @@
 //! The machine is PURE: no filesystem, no locks, no clock, no tracing. All
 //! I/O (reading, writing, locking, warning, migrating) stays in
 //! `record_store.rs`, which delegates its rule checks here. This is the
-//! binding model for ADR-0014: the `loom_tests` module below model-checks
+//! binding model for the commit point: the `loom_tests` module below model-checks
 //! the concurrent COMMITTED transition (exactly-once) over every interleaving.
 //!
 //! No new states, verbs, or flags were invented: this is a pure extraction of
@@ -452,7 +452,7 @@ mod tests {
 
 // --- loom model: concurrent transition of one record --------------------
 //
-// ADR-0014 hybrid strategy: loom owns the IN-MEMORY transition protocol.
+// Commit-point strategy: loom owns the IN-MEMORY transition protocol.
 // The race to model is the application-level pattern at `export_factory`
 // (D3 step 4): two workers observe the same EXPORTED record and both
 // attempt the COMMITTED transition behind a shared mutex. The worker body

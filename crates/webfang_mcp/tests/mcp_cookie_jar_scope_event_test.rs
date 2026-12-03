@@ -11,11 +11,16 @@
 //!
 //! The subject is the REAL composition root: `build_container` applies the
 //! configured scope for both transports, so the events below are the ones an
-//! operator's JSONL actually carries — not a test double's.
+//! operator's JSONL actually carries — not a test double's. Each event is
+//! compared with the scope the container was actually built with
+//! (`Container::cookie_jar_scope()`, the same value the facade's `jar_for`
+//! selects the jar from), never with a literal restated in the test: an event
+//! that disagrees with the applied scope is invisible to a literal pin.
 
 mod common;
 
 use std::sync::{Arc, Mutex};
+use webfang_core::domain::JarScope;
 
 use tracing::Subscriber;
 use tracing_subscriber::layer::SubscriberExt;
@@ -74,22 +79,27 @@ impl<S: Subscriber> tracing_subscriber::Layer<S> for CaptureLayer {
 }
 
 /// Install the capture layer as this thread's default subscriber and run
-/// `body`, returning everything the composition root emitted.
+/// `body`, returning its output alongside everything the composition root
+/// emitted.
+///
+/// The body's output is the container's APPLIED scope, so each assertion below
+/// compares two independently produced facts — the logged field and the value
+/// the server really runs with — instead of restating one of them.
 ///
 /// `set_default` is thread-local and `#[tokio::test]` runs a current-thread
 /// runtime, so every event `body` emits lands in the buffer.
-fn capture_events(body: impl std::future::Future<Output = ()>) -> Vec<CapturedEvent> {
+fn capture_events<T>(body: impl std::future::Future<Output = T>) -> (T, Vec<CapturedEvent>) {
     let buffer = Arc::new(Mutex::new(Vec::new()));
     let layer = CaptureLayer(Arc::clone(&buffer));
     let guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(layer));
-    tokio::runtime::Builder::new_current_thread()
+    let observed = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("the test runtime builds")
         .block_on(body);
     drop(guard);
     let captured = buffer.lock().expect("capture mutex").clone();
-    captured
+    (observed, captured)
 }
 
 /// An unknown `WEBFANG_COOKIE_JAR_SCOPE` keeps the default AND names the
@@ -100,18 +110,21 @@ fn capture_events(body: impl std::future::Future<Output = ()>) -> Vec<CapturedEv
 #[test]
 fn a_rejected_scope_value_is_reported_at_warn() {
     let _guard = EnvGuard::with(&[("WEBFANG_COOKIE_JAR_SCOPE", "bogus-scope")]);
-    let events = capture_events(async {
-        let container = build_container()
+    let (applied, events) = capture_events(async {
+        build_container()
             .await
-            .expect("the container boots with an unparseable scope value");
-        // The fail-open contract: the default scope is what the server runs
-        // with, whatever the env said.
-        assert_eq!(
-            container.cookie_jar_scope(),
-            webfang_core::domain::JarScope::default(),
-            "a rejected value must fall back to the default scope"
-        );
+            .expect("the container boots with an unparseable scope value")
+            .cookie_jar_scope()
     });
+
+    // The fail-open contract: the default scope is what the server runs with,
+    // whatever the env said. This is the value the facade's `jar_for` selects
+    // the jar from, so it is the fact the logged fallback must match.
+    assert_eq!(
+        applied,
+        JarScope::default(),
+        "a rejected value must fall back to the default scope"
+    );
 
     let rejected = events
         .iter()
@@ -134,8 +147,10 @@ fn a_rejected_scope_value_is_reported_at_warn() {
         rejected.text
     );
     assert!(
-        rejected.text.contains("fallback=shared"),
-        "the rejection must name the fallback scope, got: {}",
+        rejected.text.contains(&format!("fallback={applied}")),
+        "the reported fallback must be the scope the container actually applies \
+         ({applied}); a rejection event naming a different scope than \
+         `cookie_jar_scope()` is exactly the bug this pin catches, got: {}",
         rejected.text
     );
 }
@@ -146,11 +161,18 @@ fn a_rejected_scope_value_is_reported_at_warn() {
 #[test]
 fn the_resolved_event_is_info_and_a_clean_env_rejects_nothing() {
     let _guard = EnvGuard::clean(&["WEBFANG_COOKIE_JAR_SCOPE"]);
-    let events = capture_events(async {
+    let (applied, events) = capture_events(async {
         build_container()
             .await
-            .expect("the container boots with no scope configured");
+            .expect("the container boots with no scope configured")
+            .cookie_jar_scope()
     });
+
+    assert_eq!(
+        applied,
+        JarScope::default(),
+        "an absent value must resolve to the default scope"
+    );
 
     let resolved = events
         .iter()
@@ -162,8 +184,12 @@ fn the_resolved_event_is_info_and_a_clean_env_rejects_nothing() {
         "the resolution naming the effective scope is an info event"
     );
     assert!(
-        resolved.text.contains("cookie_jar_scope=shared"),
-        "the default resolution must name the shared scope, got: {}",
+        resolved
+            .text
+            .contains(&format!("cookie_jar_scope={applied}")),
+        "the resolution must name the scope the container actually applies \
+         ({applied}); an event naming a different scope than \
+         `cookie_jar_scope()` is exactly the bug this pin catches, got: {}",
         resolved.text
     );
     assert!(

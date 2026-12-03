@@ -3,10 +3,10 @@
 //! Extracted from `infrastructure::crawler::sitemap_config` and helpers
 //! (`extract_links`, `is_internal_link`, `normalize_url`, `derive_filename`)
 //! so `application::crawler::*` can depend on `domain::*` without
-//! `application→infrastructure` (ADR-0010). Infrastructure keeps a `pub use`
+//! `application→infrastructure` (the intra-crate direction gate). Infrastructure keeps a `pub use`
 //! shim and the `LinkExtractor` impl.
 //!
-//! # Sub-slice 3.A (ADR-0012)
+//! # Sub-slice 3.A (intra-crate port extraction)
 //!
 //! Moves the `UrlSource` enum from `infrastructure::crawler::url_queue`
 //! into domain. The remaining `infrastructure::crawler` types
@@ -16,7 +16,7 @@
 //! sub-slices — `RobotsFetcher` needs a domain trait (3.C), the rest
 //! are pure re-exports to be bundled in 3.A+ (DTO migration).
 //!
-//! # Sitemap port (ADR-0012-B, follow-up of #1082)
+//! # Sitemap port (follow-up of #1082)
 //!
 //! The sitemap surface (`SitemapUrl` VO, `SitemapError`, and the new
 //! `SitemapParserPort` trait) moved into [`sitemap`](crate::domain::crawler_port::sitemap) (this module's
@@ -284,7 +284,7 @@ impl SitemapConfigBuilder {
 }
 
 // ============================================================================
-// RobotsPort — domain seam over robots.txt enforcement (ADR-0012-B post-narrow)
+// RobotsPort — domain seam over robots.txt enforcement (allowlist win, #994)
 // ============================================================================
 
 /// Typed verdict of a robots.txt policy check (#1329).
@@ -355,8 +355,8 @@ pub fn origin_key(url: &str, fallback_domain: &str) -> String {
 /// `infrastructure::crawler::robots_utils::RobotsFetcher` — TLS-fingerprinted
 /// `wreq` client (#337) + per-origin cache with negative caching (#794,
 /// re-keyed and split by D4) — implements it and stays in infrastructure
-/// (ADR-0012-B §2.1: trait in domain, concrete in infra, DI via the
-/// `Container` composition root).
+/// (trait in domain, concrete in infra, DI via the `Container` composition
+/// root).
 ///
 /// Failure contracts (D4): a definitive 4xx is "no robots.txt" and the URL is
 /// allowed (§2.3.1.3); an unreachable origin (5xx / network / body-read)

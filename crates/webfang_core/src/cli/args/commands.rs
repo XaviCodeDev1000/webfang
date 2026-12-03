@@ -34,7 +34,8 @@ pub enum Commands {
     /// The providers are what a run actually uses — the embeddings one for
     /// `--clean-ai`, the completion one for `--extract-with-llm` — and each
     /// wire shape is reported with its effective values; the profile metadata
-    /// is historical (ADR-0004 step 4) and no run consumes it.
+    /// is historical — it describes the retired local ONNX models — and no run
+    /// consumes it.
     Show,
     /// Recover pages from a stranded batch capture spool into markdown files
     ///

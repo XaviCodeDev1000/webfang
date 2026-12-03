@@ -4,7 +4,7 @@ use crate::domain::options_spec::export as export_specs;
 /// Export format and output configuration arguments.
 ///
 /// Parsing stays derive-driven (`FromArgMatches`); command assembly is
-/// spec-built (ADR-002 slice 3); see `cli::spec_command`.
+/// spec-built from the `OptionsSpec` SSOT; see `cli::spec_command`.
 #[derive(Debug, Default)]
 pub struct ExportArgs {
     // ========== Output ==========
@@ -111,7 +111,7 @@ impl clap::Args for ExportArgs {
 ///
 /// A zero core count would size the Rayon pool to nothing; rejecting it at the
 /// system boundary keeps the invalid value out of the autotuning resolver
-/// (#653). Bounds and messages come from the OptionsSpec (ADR-002) — the
+/// (#653). Bounds and messages come from the OptionsSpec — the
 /// single validation source.
 pub(crate) fn parse_cpu_cores(s: &str) -> Result<usize, String> {
     let value = export_specs::CPU_CORES
@@ -126,7 +126,7 @@ pub(crate) fn parse_cpu_cores(s: &str) -> Result<usize, String> {
 /// zero budget is rejected here instead of being silently dropped by
 /// `Option::and_then` further down the pipeline (#653). Suffix parsing stays
 /// in `infrastructure::autotuning` (layering); the bound and messages come
-/// from the OptionsSpec (ADR-002).
+/// from the OptionsSpec.
 pub(crate) fn parse_ram_budget(s: &str) -> Result<u64, String> {
     let value = crate::infrastructure::autotuning::parse_ram_bytes(s)
         .ok_or_else(|| export_specs::RAM_BUDGET.parse_error(s).to_string())?;
@@ -153,7 +153,7 @@ pub(crate) fn parse_ram_budget(s: &str) -> Result<u64, String> {
 ///
 /// Clap's `value_parser!(usize)` does not expose `.range()` in the derive API,
 /// so a spec-driven validator enforces the invariant at the system boundary
-/// (#640, ADR-002).
+/// (#640).
 pub(crate) fn parse_batch_concurrency(s: &str) -> Result<usize, String> {
     let value = export_specs::BATCH_CONCURRENCY
         .parse_uint(s)
@@ -163,7 +163,7 @@ pub(crate) fn parse_batch_concurrency(s: &str) -> Result<usize, String> {
 
 #[cfg(test)]
 mod spec_parity_tests {
-    //! ADR-002 equivalence proof (slice 1): the hand-derived clap surface of
+    //! OptionsSpec equivalence proof: the hand-derived clap surface of
     //! [`ExportArgs`] must stay in lockstep with the OptionsSpec export
     //! group. These tests pin the CURRENT behavior first; the migration then
     //! routes validation through the spec and must keep them green.
@@ -282,7 +282,7 @@ mod spec_parity_tests {
         );
     }
 
-    /// Slice 3 (ADR-002) pin: the structural clap surface that the
+    /// Slice 3 pin: the structural clap surface that the
     /// spec-driven builder must reproduce byte-for-byte. Written against
     /// the derive BEFORE the migration so any builder divergence fails
     /// here first.

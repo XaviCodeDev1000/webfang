@@ -1,6 +1,6 @@
 //! `webfang show` — dump the effective embeddings AND completion providers,
 //! the configured budget, and the historical model-profile metadata (issues
-//! #2106 and #3173, ADR-0004 step 4).
+//! #2106 and #3173).
 //!
 //! The **providers** are the identity of the run: the embeddings endpoint a
 //! `--clean-ai` run would dial, resolved through the very same path the run
@@ -11,7 +11,7 @@
 //! spec default.
 //!
 //! The `[[model_profiles]]` layer is **historical metadata** and is printed
-//! as such: it describes the LOCAL ONNX models that ADR-0004 step 6 retired,
+//! as such: it describes the LOCAL ONNX models the retired local stack served,
 //! and no run consumes it. Presenting `granite-97m` as "the profile of the
 //! run" was the false-provenance defect #2106 closes.
 //!

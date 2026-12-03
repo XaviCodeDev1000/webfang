@@ -8,10 +8,10 @@
 //!
 //! Extracted from `infrastructure::crawler::sitemap_parser` so
 //! `application::crawler::sitemap_discovery` can depend on `domain::*`
-//! without `application→infrastructure` (ADR-0012-B sitemap port, follow-up
+//! without `application→infrastructure` (sitemap port extraction, follow-up
 //! of #1082). Infrastructure keeps the concrete `SitemapParser` (HTTP + XML
 //! machinery) plus a `pub use` shim for the moved names — the repo's blessed
-//! "move + shim" migration (ADR-0012 §6 tradeoff 2), the same shape as the
+//! "move + shim" migration, the same shape as the
 //! [`SitemapConfig`](crate::domain::crawler_port::SitemapConfig) precedent
 //! in this module.
 //!
@@ -169,7 +169,7 @@ pub type Result<T> = std::result::Result<T, SitemapError>;
 /// infrastructure; the application layer consumes it as
 /// `Arc<dyn SitemapParserPort>` wired through the composition-root seam
 /// `crate::application::container::build_sitemap_parser` — the only place
-/// allowed to name the concrete (ADR-0012-B §2.1).
+/// allowed to name the concrete (trait here, concrete there).
 ///
 /// Dyn-compatible via `BoxFuture` (like
 /// [`crate::domain::downloader_port::Downloader`]): single method, no

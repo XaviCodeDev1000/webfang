@@ -31,7 +31,10 @@ Measured population at #3143 (citations inside `crates/**`): `ADR-0004` 179, `AD
 - T1 · S1, S3 · inline · one PR: the three operator-facing strings
   (`cli/args/ai/ai_notices.rs`, `cli/commands/show.rs`) rewritten so they stand on their own, with
   their pinned tests and snapshots updated.
-- T2 · S1, S2 · writer · `cli/` comment citations (ADR-0004, ADR-002, ADR-0021 clusters).
+- T2 · S1, S2 · writer · `cli/` comment citations (ADR-0004, ADR-002, ADR-0021 clusters), **plus the
+  leftovers no slice owned** — `cli/args/{crawler,export,obsidian}.rs`, `crawler_args.rs`,
+  `crawler_spec_parity_tests.rs` and `webfang_mcp/**` — so both crates land at zero. T7 was folded
+  into this slice instead of opening another PR.
 - T3 · S1, S2 · writer · `domain/` comment citations, including the 47 `ADR-002` in `options_spec`.
 - T4 · S1, S2 · writer · `application/` comment citations (ADR-0012-B matrix, ADR-0016 lifecycle).
 - T5 · S1, S2 · writer · `infrastructure/` comment citations (ADR-0012-B, ADR-0021, ADR-0023).
@@ -51,3 +54,7 @@ from a fresh `main`, and each needs its own worktree because a branch never chan
 - L3 — the `.envrc` bootstrap block printed by `scripts/ci_batch_branch.sh` omits
   `PATH_add $HOME/.local/share/mbx/bin`, so a tree bootstrapped from it builds without the
   compiler cache. The parent's first template inherited that omission; recorded, not fixed here.
+- L4 — user, verbatim: "y porque no empezar ahora T7 ? ya tienes localizado los cambios hacerlo
+  directamente en alguna pr abierta y asi nos ahorramos tiempo y trabajo, ? no tiene sentido abrir
+  otra pr para algo que lo tenemos y solo falta atacarlo ? que opinas?" → T7 folded into #3165:
+  same crate, same rationale, one PR, one CI cycle and one merge fewer.
