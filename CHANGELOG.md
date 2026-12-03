@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.1.0] - 2026-12-03
+
+
+### 🎉 Added
+
+- Read the auth token from a file and pin the four auth behaviours ([#3195](https://github.com/XaviCodeDev1000/webfang/pull/3195)) ([#3202](https://github.com/XaviCodeDev1000/webfang/pull/3202))
+- Honour call cancellation in the tool dispatch ([#3196](https://github.com/XaviCodeDev1000/webfang/pull/3196)) ([#3197](https://github.com/XaviCodeDev1000/webfang/pull/3197))
+- Refuse private browser targets by range and announce the relaxation ([#3179](https://github.com/XaviCodeDev1000/webfang/pull/3179)) ([#3189](https://github.com/XaviCodeDev1000/webfang/pull/3189))
+
+### 📖 Documentation
+
+- Repoint the infrastructure citations at sources that still exist ([#3164](https://github.com/XaviCodeDev1000/webfang/pull/3164))
+- Repoint the application citations at sources that still exist ([#3167](https://github.com/XaviCodeDev1000/webfang/pull/3167))
+- Repoint the domain citations at sources that still exist ([#3166](https://github.com/XaviCodeDev1000/webfang/pull/3166))
+- Close the citation sweep in cli and webfang_mcp ([#3165](https://github.com/XaviCodeDev1000/webfang/pull/3165))
+- Close the citation sweep and correct the index sentence ([#3175](https://github.com/XaviCodeDev1000/webfang/pull/3175))
+
+### 🔧 Fixed
+
+- Decode the charset label the way servers actually write it ([#3194](https://github.com/XaviCodeDev1000/webfang/pull/3194))
+- Drop the retired ADR reference from the operator notices ([#3160](https://github.com/XaviCodeDev1000/webfang/pull/3160))
 ## [10.0.0] - 2026-12-01
 
 
