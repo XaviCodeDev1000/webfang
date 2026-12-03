@@ -2,26 +2,36 @@
   "schema_version": 1,
   "lines": [
     {
-      "minor": "10.0",
+      "minor": "10.1",
       "state": "STABLE",
       "branch": null,
-      "latest": "10.0.0",
-      "released_at": "2026-12-01T22:12:35+00:00",
+      "latest": "10.1.0",
+      "released_at": "2026-12-03T00:46:24+00:00",
       "accepts": [
         "bugfix",
         "security"
       ]
     },
     {
-      "minor": "9.2",
+      "minor": "10.0",
       "state": "MAINTENANCE",
       "branch": null,
-      "latest": "9.2.4",
-      "released_at": "2026-11-17T18:29:12+00:00",
+      "latest": "10.0.0",
+      "released_at": "2026-12-01T22:12:35+00:00",
       "accepts": [
         "security"
       ],
-      "demoted_from_stable_at": "2026-12-01T22:12:35+00:00"
+      "demoted_from_stable_at": "2026-12-03T00:46:24+00:00"
+    },
+    {
+      "minor": "9.2",
+      "state": "EOL",
+      "branch": null,
+      "latest": "9.2.4",
+      "released_at": "2026-11-17T18:29:12+00:00",
+      "demoted_from_stable_at": "2026-12-01T22:12:35+00:00",
+      "eol_at": "2026-12-03T00:46:24+00:00",
+      "eol_reason": "auto: rotate-stable, third line back from STABLE"
     },
     {
       "minor": "9.1",
