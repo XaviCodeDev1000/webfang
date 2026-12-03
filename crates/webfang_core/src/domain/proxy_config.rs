@@ -1,4 +1,4 @@
-//! Explicit per-provider forward proxy for AI egress (ADR-0021).
+//! Explicit per-provider forward proxy for AI egress.
 //!
 //! Types + validation only, mirroring [`crate::domain::network_policy`]: the
 //! declarative config shapes (`[[proxies]]` catalog, per-provider `proxy`
@@ -9,8 +9,8 @@
 //! config-file-only, exactly like `allow_loopback` (#1462): no CLI URL flag,
 //! no userinfo in the URL, no `HTTP_PROXY`/`HTTPS_PROXY` participation.
 //!
-//! The destination and the proxy are distinct trust domains (ADR-0021
-//! Decision 2): a corporate setup targets a public AI endpoint through a
+//! The destination and the proxy are distinct trust domains (enforced by
+//! the type split): a corporate setup targets a public AI endpoint through a
 //! private RFC1918 proxy, so allowing the proxy's CIDR for the PROXY dial
 //! must never open redirects or destination dials into that CIDR. The type
 //! separation here is what keeps that split compile-time rather than
@@ -37,7 +37,7 @@ fn redact_error_origin(origin: &str) -> String {
     RedactedUrl::from_str_lossy(origin).to_string()
 }
 
-/// Error for proxy configuration and validation (ADR-0021). User-facing:
+/// Error for proxy configuration and validation. User-facing:
 /// Spanish messages name the config field that can fix the problem.
 #[derive(Debug, thiserror::Error)]
 pub enum ProxyConfigError {
@@ -57,8 +57,8 @@ pub enum ProxyConfigError {
         /// The referenced-but-undeclared catalog id.
         proxy_id: String,
     },
-    /// The proxy URL uses a scheme outside the v1 surface (ADR-0021 Decision
-    /// 2: `http`/`https` only — `socks` is not compiled into `wreq`, and a
+    /// The proxy URL uses a scheme outside the accepted set (the rule:
+    /// `http`/`https` only — `socks` is not compiled into `wreq`, and a
     /// SOCKS hop would conflate proxy and destination resolution on a single
     /// resolver slot).
     #[error(
@@ -74,7 +74,7 @@ pub enum ProxyConfigError {
     /// The proxy URL carries inline credentials. `url::Url` stores userinfo
     /// in plain, non-zeroized heap strings that leak on `Display`; proxy
     /// authentication composes a plain `user` with an `AuthSource` password
-    /// instead (ADR-0021 Decision 1).
+    /// instead (`ProxyAuth` is the only accepted credential carrier).
     #[error(
         "proxy URL '{}' carries inline credentials (userinfo); declare the user and password in proxy.auth (auth = {{ user = …, password = {{ source = … }} }})",
         redact_error_origin(origin)
@@ -117,7 +117,7 @@ pub enum ProxyConfigError {
 
 /// Declarative proxy authentication (Basic): a plain user with the password
 /// declared as an [`AuthSource`], resolved once at startup — never inline in
-/// the URL (ADR-0021 Decision 1).
+/// the URL (`ProxyAuth` is the only accepted form).
 ///
 /// The `zeroize` boundary covers our own `SecretString` only: `wreq`'s
 /// `Proxy::basic_auth` keeps the credential in the proxy URI userinfo and a
@@ -132,7 +132,7 @@ pub struct ProxyAuth {
 }
 
 /// The proxy parameters themselves — shared verbatim by the `[[proxies]]`
-/// catalog entries and the per-provider inline table (ADR-0021 Decision 1).
+/// catalog entries and the per-provider inline table (one shared shape).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ProxyDefinition {
     /// Forward-proxy origin, `http`/`https` only; bare origin (no path,
@@ -168,7 +168,7 @@ pub struct ProxyConfig {
     pub definition: ProxyDefinition,
 }
 
-/// What a provider's `proxy` field accepts (ADR-0021 Decision 1): either a
+/// What a provider's `proxy` field accepts: either a
 /// string id referencing a `[[proxies]]` entry or an inline table with the
 /// proxy definition.
 ///
@@ -248,7 +248,7 @@ impl ProxyRegistry {
     }
 }
 
-/// A validated proxy dial descriptor (ADR-0021 Decision 2). Opaque by
+/// A validated proxy dial descriptor for the proxy trust domain. Opaque by
 /// design: private fields, constructible only through the fail-closed
 /// constructors, so no caller can skip a validation step.
 ///
@@ -402,7 +402,7 @@ impl ValidatedProxy {
 
 /// The security descriptor governing a DESTINATION dial (provider `base_url`):
 /// entry-gate literal check, redirect-policy literal stops, and — without a
-/// proxy — the connect-time resolver (ADR-0021 Decision 2).
+/// proxy — the connect-time resolver.
 ///
 /// Deliberately a distinct type from `ValidatedProxy`: the destination and
 /// the proxy are separate trust domains, and sharing one descriptor would let
@@ -425,7 +425,7 @@ impl From<&ProviderConfig> for EndpointPolicy {
 }
 
 /// One client's complete security posture: where the request is going and
-/// whether it goes through a proxy (ADR-0021 Decision 2).
+/// whether it goes through a proxy (two distinct trust domains).
 ///
 /// `via_proxy: None` means direct egress — byte-for-byte today's behavior.
 #[derive(Debug, Clone)]

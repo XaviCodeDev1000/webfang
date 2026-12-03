@@ -15,7 +15,7 @@ use std::sync::Arc;
 /// profile.
 ///
 /// Config-shaping wrapper over the composition-root seam
-/// [`crate::application::container::build_sitemap_parser`] (ADR-0012-B): the
+/// [`crate::application::container::build_sitemap_parser`]: the
 /// concrete `SitemapParser` is named only there; this layer receives it
 /// erased to the domain [`SitemapParserPort`].
 ///
@@ -71,7 +71,7 @@ pub(super) async fn parse_sitemap(
                     status,
                     url: message,
                 },
-                // ADR-0012-B: the XmlError payload is now a String carrying the
+                // The port's XmlError payload is a String carrying the
                 // bare `quick_xml::Error` Display text (the prefix lives on the
                 // enum's own Display). Re-adding the prefix here keeps the
                 // user-visible message byte-identical to the pre-port behavior

@@ -31,17 +31,54 @@ def load(path: pathlib.Path) -> dict:
         return tomllib.load(handle)
 
 
+def unpublishable_without_exclusion(
+    root: pathlib.Path, members: list[str], per_package: dict[str, dict]
+) -> list[str]:
+    """Fail when a `publish = false` crate is still a release subject.
+
+    `publish = false` alone does not stop release-plz: with `git_only` on it releases
+    those anyway (Configuration docs: "Packages with publish = false in their
+    Cargo.toml are also released (tagged)"), and it then dies with
+    `cannot find package "<name>" in workspace` while resolving next versions inside
+    its partial copy. That was the whole red window from 2026-11-26 to 2026-12-01
+    (#3112), fixed by `release = false`, and nothing asserted it afterwards.
+    """
+    failures: list[str] = []
+    for member in members:
+        manifest = load(root / member / "Cargo.toml")["package"]
+        if manifest.get("publish", None) is not False:
+            continue
+        entry = per_package.get(manifest["name"], {})
+        if entry.get("release", True) is False:
+            continue
+        failures.append(
+            f'{manifest["name"]}: `publish = false` but release-plz.toml does not set '
+            f'`release = false`; with git_only on, release-plz still releases it and dies '
+            f'with `cannot find package "{manifest["name"]}" in workspace` (#3112)'
+        )
+    return failures
+
+
 def main(argv: list[str]) -> int:
     root = pathlib.Path(argv[1] if len(argv) > 1 else ".").resolve()
     config = load(root / "release-plz.toml")
     workspace = config.get("workspace", {})
+    per_package = {entry["name"]: entry for entry in config.get("package", [])}
+    members: list[str] = load(root / "Cargo.toml")["workspace"]["members"]
+
+    # Independent of git_only and of any tag: this one is about the exclusion itself.
+    failures = unpublishable_without_exclusion(root, members, per_package)
+    if failures:
+        for failure in failures:
+            print(f"::error:: {failure}")
+        print(f"FAIL: {len(failures)} publishable-exclusion incoherence(s) in release-plz.toml")
+        return 1
+
     if not workspace.get("git_only", False):
         print("OK: git_only is off, the tag lookup does not happen")
         return 0
 
     shared = workspace.get("git_tag_name", SHARED_TAG_DEFAULT)
-    per_package = {entry["name"]: entry for entry in config.get("package", [])}
-    members: list[str] = load(root / "Cargo.toml")["workspace"]["members"]
 
     tag = run(root, "git", "describe", "--tags", "--abbrev=0", "--match", "v*")
     if tag.returncode != 0:

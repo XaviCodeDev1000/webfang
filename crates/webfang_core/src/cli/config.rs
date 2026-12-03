@@ -46,13 +46,13 @@ pub struct ConfigDefaults {
     /// LLM provider declarations (`ai-providers-design.md` §4): `[[providers]]`
     /// entries with `id`, `display_name`, `kind`, `base_url`, `auth`,
     /// `capabilities` and optional `model` / `embedding_dim`. Absent = none;
-    /// malformed falls back to defaults with a loud `error!`.
+    /// a malformed entry fails the whole file, and the run exits 78 (#3129).
     #[serde(default)]
     pub providers: Vec<crate::domain::providers::ProviderConfig>,
-    /// ADR-0021 `[[proxies]]` catalog; absent = direct egress.
+    /// The per-provider `[[proxies]]` catalog; absent = direct egress.
     #[serde(default)]
     pub proxies: Vec<crate::domain::proxy_config::ProxyConfig>,
-    /// Per-profile overrides of the shipped model profiles (ADR-0004 step 4).
+    /// Per-profile overrides of the shipped model profiles; no run dials a profile.
     ///
     /// TOML shape: `[[model_profiles.profiles]]` entries with `id` plus the
     /// fields to patch (`dim`, `matryoshka`, `context`, `chars_per_token`, …).
@@ -75,52 +75,14 @@ pub struct ConfigDefaults {
 #[path = "config_error.rs"]
 mod config_error;
 
+// Same `#[path]` treatment: the warn-and-name report of the keys the
+// permissive surfaces drop (#3129) lives beside this module, not under it.
+#[path = "config_report.rs"]
+mod config_report;
+
 pub use config_error::ConfigLoadError;
 
 impl ConfigDefaults {
-    /// Load configuration from a TOML file, degrading to defaults.
-    ///
-    /// `NotFound` is the ONLY silent degradation: it means "no config yet",
-    /// which is the normal state of a fresh install. Every other reason the
-    /// file is unusable — `PermissionDenied`, a path that is a directory,
-    /// invalid UTF-8, malformed TOML — warns on stderr with the reason
-    /// (in English, naming the path) before falling back, and additionally logs
-    /// a structured `error!`. Before #1659 a `let Ok(content) = … else {
-    /// return Self::default() }` swallowed all of them indistinguishably, so
-    /// a `config.toml` that was never read produced a run indistinguishable
-    /// from one where it was.
-    ///
-    /// The stderr warning is not redundant with the tracing event (#2242):
-    /// the CLI loads the platform default BEFORE `init_logging_dual` installs
-    /// the subscriber, so the structured event alone would be silently
-    /// discarded. stderr reaches the operator at argv time, the same channel
-    /// the CLI's `warn_unreadable_state` uses; the tracing event stays for
-    /// every caller that already has a subscriber (the MCP daemon, the CLI's
-    /// later provider reloads). The two callers may both warn in one run —
-    /// the message is short and the file is equally unusable at both load
-    /// sites.
-    pub fn load(path: &Path) -> Self {
-        match Self::read_and_parse(path) {
-            Ok(config) => config,
-            // The benign case, and deliberately the only silent one.
-            Err(ConfigLoadError::NotFound { .. }) => Self::default(),
-            Err(e) => {
-                eprintln!(
-                    // The remediation line goes after a newline: `{e}` is
-                    // multi-line for the TOML variant (the parser's snippet).
-                    "Warning: {e}\nThe file is ignored and defaults are used; fix or remove it \
-                     before retrying."
-                );
-                tracing::error!(
-                    path = %path.display(),
-                    error = %e,
-                    "Config file unusable — all settings ignored, using defaults"
-                );
-                Self::default()
-            },
-        }
-    }
-
     /// Load configuration from an EXPLICIT `WEBFANG_CONFIG` override,
     /// failing instead of degrading (#1659).
     ///
@@ -151,10 +113,11 @@ impl ConfigDefaults {
 
     /// Read and parse, classifying every failure.
     ///
-    /// The single core both policies delegate to: [`Self::load`] decides
-    /// which failures may degrade, [`Self::load_explicit`] decides that none
-    /// may. Keeping the classification here is what stops the two from
-    /// disagreeing about what counts as "the file is not there".
+    /// The single core every policy delegates to: the platform-default rule
+    /// (`load_platform_default`) degrades only a missing file, and
+    /// [`Self::load_explicit`] decides that none may. Keeping the
+    /// classification here is what stops the two from disagreeing about what
+    /// counts as "the file is not there".
     fn read_and_parse(path: &Path) -> Result<Self, ConfigLoadError> {
         let content = std::fs::read_to_string(path).map_err(|source| {
             if source.kind() == std::io::ErrorKind::NotFound {
@@ -171,21 +134,25 @@ impl ConfigDefaults {
                 }
             }
         })?;
-        toml::from_str(&content).map_err(|source| ConfigLoadError::Malformed {
-            path: path.display().to_string(),
-            source,
-        })
+        toml::from_str(&content)
+            .map_err(|source| ConfigLoadError::Malformed {
+                path: path.display().to_string(),
+                source,
+            })
+            // Every loader shares this core, so every one of them names the
+            // keys the permissive surfaces silently dropped (#3129 axis 2).
+            // The report never rejects — see the module's own docs.
+            .inspect(|_| config_report::warn_ignored_keys(path, &content))
     }
 }
 
 /// Resolve the webfang config file path.
 ///
 /// This resolves a PATH only — whether that path must exist is the caller's
-/// policy, and the two callers deliberately differ since #1659. The CLI goes
-/// through [`load_config_defaults`], which requires an explicit override to be
-/// absolute and present; the MCP daemon loads with [`ConfigDefaults::load`],
-/// which degrades with a warning so the server keeps serving. Reach for this
-/// function directly only when neither policy applies.
+/// policy. The run goes through [`load_config_defaults`], which requires an
+/// explicit override to be absolute and present and refuses a found-but-
+/// unusable file however it was found (#3129). Reach for this function
+/// directly only when neither rule applies.
 ///
 /// Shared by the CLI and MCP composition roots so both read the same
 /// `[[providers]]` declarations (#1462): the daemon owns no argv, and only
@@ -237,39 +204,53 @@ fn validate_tenant_scope() -> Result<(), ConfigLoadError> {
 /// Load the configuration the CLI runs with, enforcing the override contract.
 ///
 /// This is the CLI's single entry point for configuration, and it owns the
-/// asymmetry between the two sources that [`ConfigDefaults::load`] and
-/// [`ConfigDefaults::load_explicit`] each assume:
+/// asymmetry between the two sources:
 ///
-/// - **Platform default** → [`ConfigDefaults::load`]. A missing file is the
-///   normal state of a fresh install, so it degrades silently.
+/// - **Platform default** → the platform-default policy (see
+///   `load_platform_default`): a missing file is the normal state of a fresh
+///   install, so it degrades silently; a file that exists but cannot be read
+///   or parsed stops the run (#3129) — the same verdict an explicit override
+///   already gets.
 /// - **Explicit `WEBFANG_CONFIG`** → [`ConfigDefaults::load_explicit`]. The
 ///   operator named that file, so a typo, a relative path, or an unreadable
 ///   file stops the run instead of quietly running with defaults.
 ///
-/// The MCP daemon deliberately does NOT use this: its documented convention is
-/// to keep serving and degrade with a warning, the opposite of the CLI's
-/// fail-closed startup, so it stays on [`ConfigDefaults::load`].
+/// The degrading loader this function used to delegate to is gone (#3129):
+/// the caller re-check found no live consumer of warn-and-degrade, and a
+/// config the daemon cannot parse has no honest server behind it. The
+/// diagnostics and the run's reload sites share this policy through
+/// [`load_config_defaults_or_diag`] and [`load_run_defaults_or_exit`].
 pub fn load_config_defaults() -> Result<ConfigDefaults, ConfigLoadError> {
     validate_tenant_scope()?;
     match explicit_config_path() {
         Some(path) => ConfigDefaults::load_explicit(&path),
-        None => Ok(ConfigDefaults::load(&default_config_path())),
+        None => load_platform_default(&default_config_path()),
+    }
+}
+
+/// The platform-default policy, shared verbatim by the run and the
+/// diagnostics: a file that exists but cannot be read or parsed is an error
+/// (#3129) — the operator's settings were never applied, and silence about
+/// that is the defect — while only a MISSING file degrades, because no file
+/// is a fresh install, not a defect.
+fn load_platform_default(path: &Path) -> Result<ConfigDefaults, ConfigLoadError> {
+    match ConfigDefaults::read_and_parse(path) {
+        Ok(config) => Ok(config),
+        Err(ConfigLoadError::NotFound { .. }) => Ok(ConfigDefaults::default()),
+        Err(e) => Err(e),
     }
 }
 
 /// Load the configuration a DIAGNOSTIC renders, refusing to degrade.
 ///
-/// Sister of [`load_config_defaults`] for `doctor` / `show`: same override
-/// asymmetry, opposite fallback. A run may proceed on defaults when its
-/// config is unusable (that is [`ConfigDefaults::load`]'s product decision),
-/// but a diagnostic may not: a tool whose whole job is to describe the
-/// config, handed a degraded `Self::default()`, describes a config that does
-/// not exist — it prints "There is no provider in the configuration file"
-/// about a file the operator filled with providers. And the
-/// `tracing::error!` [`ConfigDefaults::load`] emits is no safety net here:
-/// subcommands dispatch before the tracing subscriber is installed, so the
-/// event is silently dropped and the operator sees only the false
-/// diagnosis. The error is therefore RETURNED, never logged.
+/// Sister of [`load_config_defaults`] for `doctor` / `show`: the SAME
+/// override asymmetry, the SAME platform-default policy (the run may no
+/// longer proceed on defaults for an unusable config either, #3129). A
+/// diagnostic may never degrade on one: a tool whose whole job is to describe
+/// the config, handed a degraded `Self::default()`, describes a config that
+/// does not exist — it prints "There is no provider in the configuration
+/// file" about a file the operator filled with providers. The error is
+/// therefore RETURNED, never logged.
 ///
 /// `config_path` is the path the caller resolved ([`resolve_config_path`]).
 /// When it is the explicit `WEBFANG_CONFIG` override the policy is
@@ -293,12 +274,8 @@ pub fn load_config_defaults_or_diag(config_path: &Path) -> Result<ConfigDefaults
         // keeps an explicit `WEBFANG_CONFIG` fail-closed (#1659) for
         // diagnostics too.
         Some(explicit) if explicit == config_path => ConfigDefaults::load_explicit(config_path),
-        // Platform default: only a missing file may degrade.
-        _ => match ConfigDefaults::read_and_parse(config_path) {
-            Ok(config) => Ok(config),
-            Err(ConfigLoadError::NotFound { .. }) => Ok(ConfigDefaults::default()),
-            Err(e) => Err(e),
-        },
+        // Platform default: only a missing file may degrade (#3129 policy).
+        _ => load_platform_default(config_path),
     }
 }
 
@@ -319,6 +296,19 @@ pub fn load_diagnostic_defaults_or_exit(config_path: &Path) -> Result<ConfigDefa
         // here once so the two diagnostics cannot drift apart.
         Err(e) => Err(CliExit::ConfigError(e.to_string())),
     }
+}
+
+/// Load the configuration the CLI runs with, mapping a load failure to the
+/// exit the run reports.
+///
+/// Sister of [`load_diagnostic_defaults_or_exit`] for the RUN path and its
+/// reload sites (the completion provider, the `[[proxies]]` catalog, the
+/// embedding resolvers): the [`Ok`] value is the [`ConfigDefaults`] the run
+/// uses, and the [`Err`] is [`CliExit::ConfigError`] carrying the same
+/// rendering, so startup and the reloads can never disagree about an
+/// unusable file (#3129).
+pub fn load_run_defaults_or_exit() -> Result<ConfigDefaults, CliExit> {
+    load_config_defaults().map_err(|e| CliExit::ConfigError(e.to_string()))
 }
 
 /// Check if NO_COLOR env var is set (any non-empty value).
@@ -424,7 +414,8 @@ mod tests {
 
     #[test]
     fn test_load_defaults_when_no_file() {
-        let config = ConfigDefaults::load(Path::new("/nonexistent/path/config.toml"));
+        let config = load_platform_default(Path::new("/nonexistent/path/config.toml"))
+            .expect("a missing platform default is a fresh install, not an error");
         assert!(config.format.is_none());
         assert!(config.concurrency.is_none());
         assert!(config.log_level.is_none());
@@ -440,7 +431,7 @@ log_level = "debug"
 max_pages = 20
 "#;
         std::fs::write(&tmp, content).unwrap();
-        let config = ConfigDefaults::load(&tmp);
+        let config = ConfigDefaults::load_explicit(&tmp).expect("a valid file must load");
         assert_eq!(config.format, Some("json".to_string()));
         assert_eq!(config.concurrency, Some("auto".to_string()));
         assert_eq!(config.log_level, Some("debug".to_string()));
@@ -453,14 +444,15 @@ max_pages = 20
         // REQ-WAF-07: persistent ignore_waf config field round-trips via TOML.
         let tmp = std::env::temp_dir().join("webfang_test_config_ignore_waf.toml");
         std::fs::write(&tmp, "ignore_waf = true\n").unwrap();
-        let config = ConfigDefaults::load(&tmp);
+        let config = ConfigDefaults::load_explicit(&tmp).expect("a valid file must load");
         assert_eq!(config.ignore_waf, Some(true));
         let _ = std::fs::remove_file(&tmp);
     }
 
     #[test]
     fn test_ignore_waf_defaults_to_none() {
-        let config = ConfigDefaults::load(Path::new("/nonexistent/path/config.toml"));
+        let config = load_platform_default(Path::new("/nonexistent/path/config.toml"))
+            .expect("a missing platform default is a fresh install, not an error");
         assert!(config.ignore_waf.is_none());
     }
 
@@ -504,60 +496,21 @@ max_pages = 20
         assert!(should_emit_emoji());
     }
 
-    /// A malformed TOML file must not crash the CLI: `ConfigDefaults::load`
-    /// logs an `error!` and falls back to all-default settings (#393). Because
-    /// the user's entire configuration is silently lost on a parse failure, the
-    /// fallback to defaults — not the parse error itself — is the behavioral
-    /// invariant this test pins.
+    /// A malformed TOML file at the platform-default path must stop the load:
+    /// `load_platform_default` returns the parse error instead of swapping the
+    /// operator's file for defaults (#3129). The end-to-end pin is
+    /// `malformed_platform_default_config_exits_78`; this is the unit half.
     #[test]
-    fn test_load_malformed_toml_falls_back_to_defaults() {
-        // Arrange: an existing file whose contents are not valid TOML.
+    fn platform_default_policy_refuses_a_malformed_file() {
         let tmp = tempfile::tempdir().expect("tempdir should be created");
         let config_path = tmp.path().join("config.toml");
         std::fs::write(&config_path, "this is [[[ not valid toml")
             .expect("config file should be written");
 
-        // Act
-        let config = ConfigDefaults::load(&config_path);
-
-        // Assert: every field falls back to its default (None); nothing crashes.
-        assert!(config.format.is_none(), "format must fall back to default");
-        assert!(
-            config.export_format.is_none(),
-            "export_format must fall back to default"
-        );
-        assert!(
-            config.concurrency.is_none(),
-            "concurrency must fall back to default"
-        );
-        assert!(
-            config.selector.is_none(),
-            "selector must fall back to default"
-        );
-        assert!(
-            config.max_pages.is_none(),
-            "max_pages must fall back to default"
-        );
-        assert!(
-            config.delay_ms.is_none(),
-            "delay_ms must fall back to default"
-        );
-        assert!(
-            config.log_level.is_none(),
-            "log_level must fall back to default"
-        );
-        assert!(
-            config.use_sitemap.is_none(),
-            "use_sitemap must fall back to default"
-        );
-        assert!(
-            config.ignore_waf.is_none(),
-            "ignore_waf must fall back to default"
-        );
-        assert!(
-            config.vault_path.is_none(),
-            "vault_path must fall back to default"
-        );
+        assert!(matches!(
+            load_platform_default(&config_path),
+            Err(ConfigLoadError::Malformed { .. })
+        ));
     }
 
     // ---------------------------------------------------------------------
@@ -572,7 +525,8 @@ max_pages = 20
     fn explicit_override_fails_where_the_platform_default_degrades() {
         let missing = missing_absolute_path();
 
-        let config = ConfigDefaults::load(&missing);
+        let config = load_platform_default(&missing)
+            .expect("a missing platform default is a fresh install, not an error");
         assert!(
             config.format.is_none(),
             "a missing platform default must still degrade to defaults"
@@ -623,28 +577,6 @@ max_pages = 20
                 Err(ConfigLoadError::Io { .. })
             ),
             "invalid UTF-8 must classify as Io"
-        );
-    }
-
-    /// `load` keeps degrading — the CLI must not crash on an unusable file —
-    /// but the degradation is now a classified one rather than a swallowed
-    /// error.
-    #[test]
-    fn load_degrades_to_defaults_for_every_unusable_file() {
-        let tmp = tempfile::tempdir().expect("tempdir should be created");
-
-        let dir_path = tmp.path().join("config.toml");
-        std::fs::create_dir(&dir_path).expect("create directory");
-        assert!(
-            ConfigDefaults::load(&dir_path).format.is_none(),
-            "a directory must degrade to defaults, not panic"
-        );
-
-        let utf8_path = tmp.path().join("invalid-utf8.toml");
-        std::fs::write(&utf8_path, [0xff_u8, 0xfe, 0x00]).expect("write invalid UTF-8");
-        assert!(
-            ConfigDefaults::load(&utf8_path).format.is_none(),
-            "invalid UTF-8 must degrade to defaults, not panic"
         );
     }
 

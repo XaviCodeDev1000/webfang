@@ -1,7 +1,7 @@
-//! Obsidian vault integration arguments (ADR-002 slice 5a).
+//! Obsidian vault integration arguments.
 //!
 //! Parsing stays derive-driven (`FromArgMatches`); command assembly is
-//! spec-built (ADR-002 slice 3); see `cli::spec_command`.
+//! spec-built from the `OptionsSpec` SSOT; see `cli::spec_command`.
 
 /// Obsidian vault integration arguments.
 #[derive(Debug, Default)]
@@ -63,7 +63,7 @@ impl clap::Args for ObsidianArgs {
 
 #[cfg(test)]
 mod spec_parity_tests {
-    //! ADR-002 equivalence proof (slice 5a): the hand-derived clap surface of
+    //! OptionsSpec equivalence proof: the hand-derived clap surface of
     //! [`ObsidianArgs`] must stay in lockstep with the OptionsSpec Obsidian
     //! group. Written FIRST against the (post-migration) spec-built command
     //! so any future spec drift fails here first.

@@ -44,6 +44,22 @@ run_case() {  # $1 = label, $2 = expected rc, $3 = dir
   fi
 }
 
+fixture_publish() {  # $1 = dir, $2 = publish=false on alpha?, $3 = exclusion block
+  local d="$1" publish="$2" extra="$3"
+  mkdir -p "$d/crates/alpha"
+  printf '[workspace]\ngit_only = true\ngit_tag_name = "v{{ version }}"\n%b' "$extra" >"$d/release-plz.toml"
+  printf '[workspace]\nmembers = ["crates/alpha"]\n' >"$d/Cargo.toml"
+  if [ "$publish" = "yes" ]; then
+    printf '[package]\nname = "alpha"\nversion = "1.0.0"\npublish = false\n' >"$d/crates/alpha/Cargo.toml"
+  else
+    printf '[package]\nname = "alpha"\nversion = "1.0.0"\n' >"$d/crates/alpha/Cargo.toml"
+  fi
+  git -C "$d" init -q
+  git -C "$d" -c user.email=t@t -c user.name=t add -A >/dev/null
+  git -C "$d" -c user.email=t@t -c user.name=t commit -qm base
+  git -C "$d" -c tag.gpgSign=false tag v1.0.0
+}
+
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 
@@ -58,6 +74,15 @@ run_case "a per-package git_tag_name makes the lookup harmless" 0 "$T/own-tag"
 
 fixture "$T/off" "" "false" "no"
 run_case "git_only off never reaches the tag lookup" 0 "$T/off"
+
+fixture_publish "$T/publish-excluded" "yes" '\n[[package]]\nname = "alpha"\nrelease = false\n'
+run_case "a publish = false crate with release = false is coherent" 0 "$T/publish-excluded"
+
+fixture_publish "$T/publish-dies" "yes" ''
+run_case "a publish = false crate without release = false fails closed" 1 "$T/publish-dies"
+
+fixture_publish "$T/publishable" "no" ''
+run_case "a publishable crate needs no exclusion" 0 "$T/publishable"
 
 echo "release-plz coherence harness: $ok ok, $fail fail"
 [ "$fail" -eq 0 ]

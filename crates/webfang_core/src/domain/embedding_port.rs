@@ -2,7 +2,7 @@
 //!
 //! Defines the contract for generating embedding vectors from text.
 //! The concrete implementation lives in `infrastructure::semantic_cleaner`
-//! (ADR-0004 step 6 removed the local ONNX stack). The trait uses `BoxFuture`
+//! (the local ONNX stack is no longer compiled in). The trait uses `BoxFuture`
 //! for dyn-compatibility, matching the pattern established in
 //! [`super::semantic_inspector`] and [`super::repository::VectorRepository`].
 //!
@@ -129,8 +129,8 @@ pub trait EmbeddingPort: Send + Sync {
 /// `VaultAiPorts::embedding_port` is `Option<Arc<dyn EmbeddingPort>>` — the
 /// same erased type a Tier 2 port would carry, so `semantic_inspector`
 /// accepted the vault slot and it compiled with exit 0, feeding DOM fragments
-/// to whatever the vault slot had been overwritten with (issue #1977, ADR-0004
-/// §Egress). A distinct type is what keeps the two slots
+/// to whatever the vault slot had been overwritten with (issue #1977). A
+/// distinct type is what keeps the two slots
 /// non-interchangeable: the vault slot is not assignable to
 /// `Option<Tier2EmbeddingPort>`.
 ///
@@ -140,8 +140,8 @@ pub trait EmbeddingPort: Send + Sync {
 ///
 /// # What it does NOT carry
 ///
-/// The "origin" axis (local stack vs remote provider) is gone: ADR-0004 step 6
-/// removed the local ONNX stack, so the only producer today is a remote
+/// The "origin" axis (local stack vs remote provider) is gone: the local ONNX
+/// stack was removed, so the only producer today is a remote
 /// provider the operator consented to — consent is the caller's contract
 /// (`build_tier2_embedding_provider` in `crate::cli::llm_wire` refuses before
 /// the dial). This type marks the SLOT, not the origin: it says nothing about
@@ -174,7 +174,7 @@ impl Tier2EmbeddingPort {
 ///
 /// Both consumers sit on the inward side of the port — `application::vault_search`
 /// (#1125) and `infrastructure::scraper::embedding_semantic_inspector`
-/// (ADR-0004) — and importing a private `fn` from `application/` into
+/// — and importing a private `fn` from `application/` into
 /// `infrastructure/` is an outward reference the intra-crate gate forbids
 /// (`target_rank < src_rank`). `domain` is the one layer both may read, and
 /// keeping one copy here is what stops the two from drifting apart.

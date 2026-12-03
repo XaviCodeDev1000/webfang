@@ -35,7 +35,7 @@ use std::sync::Arc;
 #[cfg(feature = "adaptive-selectors")]
 use webfang_core::application::adaptive_engine::{AdaptiveSelectorEngine, AdaptiveSelectorOptions};
 use webfang_core::application::crawl_options::CrawlOptions;
-use webfang_core::cli::config::{load_config_defaults, resolve_config_path, ConfigDefaults};
+use webfang_core::cli::config::load_run_defaults_or_exit;
 use webfang_core::cli::error::{CliError, CliExit};
 use webfang_core::cli::parse::subcommand_args;
 use webfang_core::cli::preflight;
@@ -142,10 +142,12 @@ async fn __main() -> CliExit {
 
     // 5. Load config file. The platform default may be absent (silent
     //    defaults); an explicit WEBFANG_CONFIG must be usable or the run stops
-    //    here — a typo must not read as "ran with your config" (#1659).
-    let config_defaults = match load_config_defaults() {
+    //    here — a typo must not read as "ran with your config" (#1659). A
+    //    FOUND-but-unusable file stops the run too, however it was found
+    //    (#3129).
+    let config_defaults = match load_run_defaults_or_exit() {
         Ok(config) => config,
-        Err(e) => return CliExit::ConfigError(e.to_string()),
+        Err(exit) => return exit,
     };
 
     // 5a. S10/T2b: ONE governing character budget. An explicit
@@ -323,7 +325,10 @@ async fn build_and_run(opts: CrawlOptions) -> CliExit {
     // This is NOT gated by the `ai` feature — the remote provider port lives
     // in webfang_core unconditionally (docs/architecture/ai-providers-design.md §8).
     let llm_port = if opts.extract_with_llm {
-        let providers_cfg = ConfigDefaults::load(&resolve_config_path());
+        let providers_cfg = match load_run_defaults_or_exit() {
+            Ok(config) => config,
+            Err(exit) => return exit,
+        };
         let registry = webfang_core::domain::providers::ProviderRegistry::new(
             webfang_core::domain::providers::ProvidersConfig {
                 providers: providers_cfg.providers.clone(),

@@ -14,7 +14,7 @@ use crate::domain::ValidUrl;
 /// Crawler and discovery configuration arguments.
 ///
 /// Parsing stays derive-driven (`FromArgMatches`); command assembly is
-/// spec-built (ADR-002 slice 3); see `cli::spec_command`.
+/// spec-built from the `OptionsSpec` SSOT; see `cli::spec_command`.
 #[derive(Debug, Default)]
 pub struct CrawlerArgs {
     // ========== Target ==========

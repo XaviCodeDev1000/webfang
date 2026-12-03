@@ -39,7 +39,7 @@ pub(crate) mod test_support;
 ///
 /// After combining the category routers, the schema bridge overrides the
 /// advertised input schemas of tools whose parameters overlap an
-/// OptionsSpec entry (ADR-002 slice 4, #940).
+/// OptionsSpec entry (#940).
 ///
 /// # Test-only surface shipped in release builds — read before changing this
 ///
