@@ -642,12 +642,12 @@ fi
 # expected version) went green. The script now requires the tag it verified to
 # be the `v<workspace version>` this tree expects.
 VERIFY_TAG_SH="${CI_GATE_STRUCTURE_VERIFY_TAG:-$SCRIPT_DIR/../scripts/verify-release-tag.sh}"
-# shellcheck disable=SC2016  # the second pattern is literal source text, not a shell expansion
-if grep -qF 'EXPECTED_TAG' "$VERIFY_TAG_SH" \
-  && grep -qF '"${trusted[0]}" != "$EXPECTED_TAG"' "$VERIFY_TAG_SH"; then
-  ok "the release-plz tolerance is gated on the expected tag, not on any trusted tag"
+# shellcheck disable=SC2016  # the patterns are literal source text, not shell expansions
+if grep -qF 'EXPECTED_TAGS' "$VERIFY_TAG_SH" \
+  && grep -qF 'sort -u)" != "$EXPECTED_TAGS"' "$VERIFY_TAG_SH"; then
+  ok "the release-plz tolerance compares the whole expected tag SET, not any single trusted tag"
 else
-  bad "scripts/verify-release-tag.sh no longer compares the verified tag against the workspace version: a non-zero release-plz exit would be reported as the duplicate-tag 422 for ANY trusted tag at HEAD (measured green lie, round 4)"
+  bad "scripts/verify-release-tag.sh no longer compares the verified tags against the workspace version's expected set: a non-zero release-plz exit would be reported as the duplicate-tag 422 for ANY trusted tag at HEAD (measured green lie, round 4)"
 fi
 
 # --- S8: the nextest flaky policy is a decision, so it is pinned -------------
@@ -934,7 +934,7 @@ export NEXTEST_TOML="$SCRIPT_DIR/../.config/nextest.toml"
 
 # Case 23: verify-release-tag stops comparing against the workspace version.
 # shellcheck disable=SC2016  # the sed script matches source text containing ${...}
-sed 's/if \[\[ -n "\$EXPECTED_TAG" && "${trusted\[0\]}" != "\$EXPECTED_TAG" \]\]; then/if false; then/' "$SCRIPT_DIR/../scripts/verify-release-tag.sh" > "$SELF/verify-tag.sh"
+sed 's/sort -u)" != "\$EXPECTED_TAGS"/sort -u)" != ""/' "$SCRIPT_DIR/../scripts/verify-release-tag.sh" > "$SELF/verify-tag.sh"
 if cmp -s "$SELF/verify-tag.sh" "$SCRIPT_DIR/../scripts/verify-release-tag.sh"; then
   bad "self-test 'release-plz tolerance loses the expected-tag check': the mutation did not apply"
   exit 1
