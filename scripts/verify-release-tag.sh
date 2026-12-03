@@ -39,10 +39,36 @@ OUTCOME="${RELEASE_OUTCOME:-unknown}"
 # line. Comparing the tag against the manifest version is the strongest
 # evidence available inside the step: the release-plz log is not exposed to it,
 # so "the error text said 422" cannot be asserted here and is NOT claimed.
-EXPECTED_TAG=""
+# The tag SET this tree expects, one per line. Not "one trusted tag": a release
+# can leave more than one, and accepting any single trusted tag is what turned a
+# real failure into a green claim (round 4). The set is derived from the same two
+# files release-plz reads:
+#   * every released package with the shared name contributes `v<version>`;
+#   * a package with its own `git_tag_name` contributes THAT name, and only when
+#     it is actually released (`release = false` packages never tag — measured:
+#     `git tag --points-at 201ed11a` = `v11.0.0` only, `d4124fba` = `v10.0.0`
+#     only, with webfang_benchmark / webfang_test_utils /
+#     webfang_sandbox_wrapper all at `release = false`).
+EXPECTED_TAGS=""
 if [[ -f "$REPO_ROOT/Cargo.toml" ]]; then
   VERSION="$(sed -n 's/^version *= *"\([^"]*\)"/\1/p' "$REPO_ROOT/Cargo.toml" | head -1)"
-  [[ -n "$VERSION" ]] && EXPECTED_TAG="v$VERSION"
+  if [[ -n "$VERSION" ]]; then
+    EXPECTED_TAGS="v$VERSION"
+    if [[ -f "$REPO_ROOT/release-plz.toml" ]]; then
+      EXTRA="$(awk '
+        /^\[\[package\]\]/ { name=""; rel="true"; tmpl=""; in_pkg=1; next }
+        /^\[|^\[\[/ { in_pkg=0 }
+        in_pkg && /^name *=/ { n=$0; sub(/^name *= */, "", n); gsub(/"/, "", n); name=n }
+        in_pkg && /^release *=/ { r=$0; sub(/^release *= */, "", r); gsub(/"/, "", r); rel=r }
+        in_pkg && /^git_tag_name *=/ { t=$0; sub(/^git_tag_name *= */, "", t); gsub(/"/, "", t); tmpl=t }
+        in_pkg && /^$/ { }
+        in_pkg && tmpl != "" && name != "" && rel != "false" { print tmpl; tmpl="" }
+      ' "$REPO_ROOT/release-plz.toml" | sed "s/{{ *version *}}/$VERSION/g")"
+      [[ -n "$EXTRA" ]] && EXPECTED_TAGS="$EXPECTED_TAGS
+$EXTRA"
+      EXPECTED_TAGS="$(printf '%s\n' "$EXPECTED_TAGS" | grep -v '^$' | sort -u)"
+    fi
+  fi
 fi
 
 # Refresh tags BEFORE trusting `git tag --points-at HEAD`.
@@ -90,17 +116,16 @@ case "${#trusted[@]}" in
   1)
     echo "Verified: ${trusted[0]} is a release-plz tag at HEAD."
     if [[ "$OUTCOME" != "success" ]]; then
-      # Only the tag this run was supposed to create can be explained by the
-      # duplicate-tag 422. Anything else is a failure with a tag in the way.
-      if [[ -n "$EXPECTED_TAG" && "${trusted[0]}" != "$EXPECTED_TAG" ]]; then
-        echo "::error::release-plz failed (outcome=$OUTCOME) and HEAD carries '${trusted[0]}', but this tree expects '$EXPECTED_TAG' — that is not the duplicate-tag 422 (webfang#1341), it is a real failure with an unrelated tag in the way." >&2
+      # Only the exact expected SET can be explained by the duplicate-tag 422.
+      if [[ -z "$EXPECTED_TAGS" ]]; then
+        echo "::error::release-plz failed (outcome=$OUTCOME) and the expected tag set could not be derived from Cargo.toml, so '${trusted[0]}' cannot be shown to be the tag this run was creating. Refusing to report the duplicate-tag 422 on an unverified expectation." >&2
         exit 1
       fi
-      if [[ -z "$EXPECTED_TAG" ]]; then
-        echo "::error::release-plz failed (outcome=$OUTCOME) and the workspace version could not be read from Cargo.toml, so '${trusted[0]}' cannot be shown to be the tag this run was creating. Refusing to report the duplicate-tag 422 on an unverified expectation." >&2
+      if [[ "$(printf '%s\n' "${trusted[@]}" | sort -u)" != "$EXPECTED_TAGS" ]]; then
+        echo "::error::release-plz failed (outcome=$OUTCOME) and HEAD carries [$(printf '%s ' "${trusted[@]}")] while this tree expects [$(printf '%s ' $EXPECTED_TAGS)] — that is not the duplicate-tag 422 (webfang#1341), it is a real failure with the wrong tag set in the way." >&2
         exit 1
       fi
-      echo "release-plz exited non-zero (outcome=$OUTCOME) with '${trusted[0]}' at HEAD, the tag this tree was expecting: consistent with the duplicate-tag 422 (webfang#1341). The tag it left behind is the intended one, so this run succeeded."
+      echo "release-plz exited non-zero (outcome=$OUTCOME) with exactly the expected tag set [$(printf '%s ' "${trusted[@]}")] at HEAD: consistent with the duplicate-tag 422 (webfang#1341). The tags it left behind are the intended ones, so this run succeeded."
     fi
     exit 0
     ;;
@@ -144,7 +169,18 @@ case "${#trusted[@]}" in
     exit 0
     ;;
   *)
-    echo "::error::multiple release-plz tags point at HEAD: ${trusted[*]} - refusing to pick one." >&2
+    # More than one trusted tag. Legitimate when the expected SET has more than
+    # one member (a future released package with its own `git_tag_name`); a
+    # mismatch is a real failure, not "refusing to pick one".
+    if [[ -n "$EXPECTED_TAGS" ]] \
+      && [[ "$(printf '%s\n' "${trusted[@]}" | sort -u)" == "$EXPECTED_TAGS" ]]; then
+      echo "Verified: the expected tag set [$(printf '%s ' "${trusted[@]}")] is at HEAD."
+      if [[ "$OUTCOME" != "success" ]]; then
+        echo "release-plz exited non-zero (outcome=$OUTCOME) with exactly the expected tag set [$(printf '%s ' "${trusted[@]}")] at HEAD: consistent with the duplicate-tag 422 (webfang#1341). The tags it left behind are the intended ones, so this run succeeded."
+      fi
+      exit 0
+    fi
+    echo "::error::release-plz tags at HEAD [$(printf '%s ' "${trusted[@]}")] are not the set this tree expects [$(printf '%s ' $EXPECTED_TAGS)] - refusing to pick a subset." >&2
     exit 1
     ;;
 esac
