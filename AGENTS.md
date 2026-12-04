@@ -590,11 +590,12 @@ acknowledgement, commit / push / PR / release stay under ordinary repository pol
   `gentle-ai skill-registry refresh` in a fresh clone); an **index** for delegators: the
   `SKILL.md` is the source of truth — **inject exact paths**, not summaries. Skips
   `_shared` and `skill-registry` by contract. **CodeDB/CodeGraph are CLIs, not skills** (§ Intelligence Stack).
-- **Loading the right rules is mandatory:** before any Rust change, resolve the applicable skill
-  by code context via the registry and load its `SKILL.md` (or installed `<id>`) **before**
-  editing, forwarding the exact rule set to any delegated writer. `rust-skills` (265 rules / 26
-  categories) and `rust-best-practices` (distilled checklist) cover the same ground at different
-  granularity; `rust-review` for a cited review report. Also: `branch-pr`,
+- **Loading the right rules is mandatory:** before any Rust change, load the applicable skill's
+  `SKILL.md` (or installed `<id>`) **before** editing (the registry names the path), forwarding
+  the exact rule set to any delegated writer. One owner per mission: `rust-best-practices` when
+  writing or changing code, `rust-review` for a cited review report. `rust-skills` is an opt-in
+  granular reference — open it only when a specific rule needs a citation; it is not the
+  default. Where a skill and this file disagree, this file wins. Also: `branch-pr`,
   `work-unit-commits`, `chained-pr`, `rdd-defect-workflow`, `cognitive-doc-design`,
   `codebase-refactoring`, `dry-refactoring`, `jscpd`, `webfang-architecture`,
   `webfang-worktree-ops`, `webfang-ci-gate`, `webfang-testing`, `webfang-fetch-path`, `webfang-file-splits`.
