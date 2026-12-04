@@ -265,3 +265,21 @@ fn tier2_inspector_stays_bound_to_the_port_it_was_handed() {
     assert!(vault_slot.is_some());
     assert!(outcome.is_ok(), "the Tier 2 call must not error");
 }
+
+/// #3010/S3: the CLI's recording double is one of the tree's implementors, so
+/// it is covered like the rest — `as_any` hands back the implementor's OWN
+/// type. Verbatim the expression the telemetry site
+/// (`print_embedding_summary`, `main/ai.rs`) runs before it reaches for
+/// adapter-specific metrics.
+#[cfg(feature = "adaptive-selectors")]
+#[test]
+fn as_any_downcasts_the_counting_embedder() {
+    use webfang_core::domain::embedding_port::EmbeddingPort as _;
+
+    let port = CountingEmbedder::new(vec![1.0, 0.0]);
+
+    assert!(
+        port.as_any().downcast_ref::<CountingEmbedder>().is_some(),
+        "as_any must return the implementor's own type"
+    );
+}

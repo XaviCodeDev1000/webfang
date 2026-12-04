@@ -108,6 +108,19 @@ impl EmbeddingPort for MockEmbedder {
     }
 }
 
+/// #3010/S3: the inspector's mock hands back its own type through `as_any`.
+/// Covered through the shared domain helper, the same check every other
+/// implementor's module runs.
+#[test]
+fn as_any_downcasts_the_inspector_mock_embedder() {
+    let port = MockEmbedder::new(3, &[]);
+
+    assert!(
+        crate::domain::embedding_port::downcast_to::<MockEmbedder>(&port).is_some(),
+        "as_any must return the implementor's own type"
+    );
+}
+
 fn context(target: &str, fragments: &[&str]) -> SemanticContext {
     SemanticContext {
         target_text: target.to_owned(),
