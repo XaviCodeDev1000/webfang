@@ -35,7 +35,7 @@ T2b made the jar default `session`. The CLI ignored the flag and ran `shared`. M
 
 ## Log
 
-- **L1** (owner, verbatim): «OK Delega la implementación, luego verific tu cada entrega, y no encols nada sin mi permiso.»
+- **L1** (owner request): "Delegate the implementation, then verify each delivery yourself, and enqueue nothing without my permission." Rendered in English per this repository's English-only rule for repository-facing artifacts; the owner wrote it in Spanish and the original lives in the session transcript.
 - **L2** (2026-12-04, coordinator) — Slice opened from `origin/main` `6ce02d30`. The independent audit of the remediation plan found T2a-2 half-landed for exactly this reason: the MCP half merged, the CLI consumer never did, and three separate status reports counted the task as done.
 - **L3** (coordinator) — The issue body is a complete spec and is quoted rather than restated; it was written before the slice existed and carries its own measurements. Note that its evidence was measured at `b68e67f3`; S7 re-measured at `6ce02d30` and the conclusion is unchanged.
 - **L4** (writer, measured at `6ce02d30`) — **S2 is amended by measurement, not by preference.** The premise
