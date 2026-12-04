@@ -108,10 +108,6 @@ pub struct Container {
     rate_limiter: Option<Arc<SharedRateLimiter>>,
     /// URL deduplication (lock-free, DashSet-backed)
     deduplicator: Arc<UrlDeduplicator>,
-    /// The run's ONE dedup identity query policy (#3185, S2). Read once here
-    /// from the [`CrawlerConfig`] and threaded into the visited set, the
-    /// frontier and the resume gate — never re-derived downstream.
-    dedup_query_policy: DedupQueryPolicy,
     /// Credential store for API keys and tokens
     credential_store: Arc<CredentialStore>,
 
@@ -666,7 +662,6 @@ impl Container {
             http_client,
             rate_limiter,
             deduplicator,
-            dedup_query_policy,
             credential_store,
             state_store: None,
             crawl_result_repo,

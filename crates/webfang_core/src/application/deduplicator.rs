@@ -45,8 +45,9 @@ use crate::domain::url_validation::{dedup_key, DedupQueryPolicy};
 ///
 /// ```rust
 /// use webfang_core::application::deduplicator::UrlDeduplicator;
+/// use webfang_core::domain::url_validation::DedupQueryPolicy;
 ///
-/// let dedup = UrlDeduplicator::new();
+/// let dedup = UrlDeduplicator::with_dedup_query_policy(DedupQueryPolicy::Drop);
 /// assert!(dedup.try_insert("https://example.com"));   // newly inserted
 /// assert!(!dedup.try_insert("https://example.com"));  // already seen
 /// assert_eq!(dedup.len(), 1);
@@ -61,10 +62,13 @@ pub struct UrlDeduplicator {
 }
 
 impl UrlDeduplicator {
-    /// Create a new deduplicator with a fresh per-process randomized seed and
-    /// the default (pre-slice) dedup identity.
+    /// Create a deduplicator with a fresh per-process randomized seed and the
+    /// default (pre-slice) dedup identity.
     ///
-    /// Pre-allocates capacity for ~100 URLs (mem-with-capacity).
+    /// Test-only: the visited set DECIDES identity, so a defaulting constructor
+    /// reachable from production is the S2 defect one call away. Every shipping
+    /// path goes through [`Self::with_dedup_query_policy`].
+    #[cfg(test)]
     #[must_use]
     pub fn new() -> Self {
         Self::with_dedup_query_policy(DedupQueryPolicy::default())
@@ -119,6 +123,7 @@ impl UrlDeduplicator {
     }
 }
 
+#[cfg(test)]
 impl Default for UrlDeduplicator {
     fn default() -> Self {
         // Delegate to `new()` so the seed is randomized (RandomState::new()).

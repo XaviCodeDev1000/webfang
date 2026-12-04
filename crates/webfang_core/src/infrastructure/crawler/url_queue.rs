@@ -19,7 +19,7 @@ use std::collections::BinaryHeap;
 
 use dashmap::DashSet;
 use tokio::sync::Mutex;
-use tracing::{debug, info};
+use tracing::debug;
 
 use crate::domain::crawler_port::{UrlQueuePort, UrlSource};
 use crate::domain::url_validation::{dedup_key, DedupQueryPolicy};
@@ -114,59 +114,6 @@ impl PartialOrd for PrioritizedUrl {
     }
 }
 
-/// The collapses the report retains in memory. The COUNT is always exact
-/// (one `usize`); the retained window is bounded so a 10 M-page paginated
-/// crawl cannot grow the accounting without limit (FR-2: ~8 B per URL is the
-/// dedup budget, and the report must not compete with it).
-const MAX_RETAINED_COLLAPSES: usize = 64;
-
-/// One query variant the frontier collapsed into a key it already held (S1).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct QueryCollapse {
-    /// The URL that was NOT enqueued: a query variant of a document already
-    /// in the frontier.
-    pub dropped: String,
-    /// The dedup key the variant collapsed into — the surviving document's
-    /// identity in the frontier.
-    pub survivor: String,
-}
-
-/// What the frontier collapsed because of the query policy (S1, #3185).
-///
-/// The report exists so an operator can tell "one page fetched" from "one page
-/// fetched and one dropped": the count, and which URL was dropped into which
-/// surviving key. The fetched set itself is unchanged — the loser is rejected
-/// exactly as before, it just stops being invisible.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct QueryCollapseReport {
-    collapsed: usize,
-    retained: Vec<QueryCollapse>,
-}
-
-impl QueryCollapseReport {
-    /// Number of query variants the frontier collapsed into an existing key.
-    #[must_use]
-    pub fn collapsed(&self) -> usize {
-        self.collapsed
-    }
-
-    /// The retained collapses, in arrival order (the first
-    /// `MAX_RETAINED_COLLAPSES` of them; the count above is always exact).
-    #[must_use]
-    pub fn collapses(&self) -> &[QueryCollapse] {
-        &self.retained
-    }
-
-    /// Record one collapse and return the new exact total.
-    fn record(&mut self, collapse: QueryCollapse) -> usize {
-        self.collapsed += 1;
-        if self.retained.len() < MAX_RETAINED_COLLAPSES {
-            self.retained.push(collapse);
-        }
-        self.collapsed
-    }
-}
-
 /// Thread-safe URL queue with deduplication and priority scheduling
 ///
 /// Following **async-no-lock-across-await**: uses `tokio::sync::Mutex` with
@@ -186,10 +133,18 @@ pub struct UrlQueue {
     /// The ONE dedup identity this frontier was built for (issue #3185, S2).
     /// The same value the visited set and the resume gate read.
     dedup_query_policy: DedupQueryPolicy,
-    /// Query variants this frontier collapsed into keys it already held (S1).
-    /// `std::sync::Mutex`, never held across `.await`; a poisoned lock is
-    /// recovered, never fatal.
-    query_collapses: std::sync::Mutex<QueryCollapseReport>,
+    /// Query-bearing duplicates this frontier rejected under `drop` (S1).
+    ///
+    /// A VOLUME metric, never a page count: re-discovering the same
+    /// `/list?page=2` N times increments it N-1 times, and only the first push
+    /// of a variant ever enqueued anything. The count says "how much query
+    /// collapse this crawl performed", which is what an operator needs to tell
+    /// one fetched page from one fetched plus one dropped; it does not claim N
+    /// distinct pages were lost.
+    ///
+    /// `Relaxed` is enough: it is read once at the end of the run (the crawl
+    /// summary) and orders nothing.
+    query_duplicates_rejected: std::sync::atomic::AtomicUsize,
 }
 
 impl UrlQueue {
@@ -199,6 +154,11 @@ impl UrlQueue {
     /// The hash seed is FIXED (`FIXED_SEED_K0..K3`, F-13) so every queue
     /// built from the same input drains in the same order in every process;
     /// see the `FIXED_SEED_*` docs for the accepted HashDoS tradeoff.
+    /// Test-only: every production frontier is built by the composition root
+    /// with the run's ONE policy ([`Self::with_dedup_query_policy`]). A
+    /// defaulting constructor on the type that DECIDES identity is the S2
+    /// defect one call away.
+    #[cfg(test)]
     #[must_use]
     pub fn new() -> Self {
         Self::with_dedup_query_policy(DedupQueryPolicy::default())
@@ -221,7 +181,7 @@ impl UrlQueue {
             seen: DashSet::with_capacity_and_hasher(100, rs.clone()),
             rs,
             dedup_query_policy,
-            query_collapses: std::sync::Mutex::new(QueryCollapseReport::default()),
+            query_duplicates_rejected: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 
@@ -231,27 +191,14 @@ impl UrlQueue {
         self.dedup_query_policy
     }
 
-    /// What this frontier has collapsed because of the query policy (S1).
+    /// Query-bearing duplicates this frontier rejected under `drop` (S1).
     ///
-    /// Reads a `std::sync::Mutex` guarded by a `usize` and a bounded window;
-    /// the guard is never held across an `.await`.
+    /// Read once per run by the crawl summary; see the field for why this is a
+    /// volume metric and not a page count.
     #[must_use]
-    pub fn query_collapse_report(&self) -> QueryCollapseReport {
-        match self.query_collapses.lock() {
-            Ok(report) => report.clone(),
-            // A poisoned accounting lock still grants exclusive access; the
-            // count is bookkeeping and must never fail the push path.
-            Err(poisoned) => poisoned.into_inner().clone(),
-        }
-    }
-
-    /// Record one query collapse and return the new exact total.
-    fn record_collapse(&self, collapse: QueryCollapse) -> usize {
-        let mut report = match self.query_collapses.lock() {
-            Ok(report) => report,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        report.record(collapse)
+    pub fn query_duplicates_rejected(&self) -> usize {
+        self.query_duplicates_rejected
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Push a URL to the queue with a specific source type.
@@ -306,11 +253,19 @@ impl UrlQueue {
     /// Report a rejected duplicate, distinguishing a QUERY COLLAPSE from a
     /// plain repeat.
     ///
-    /// A collapse is a duplicate whose only difference is the query string the
-    /// `drop` policy removed: two URLs an operator thinks of as two pages that
-    /// the identity says are one. Plain repeats keep the historical `debug!`
-    /// line; a collapse is `info!` with structured fields, so it reaches the
-    /// operator-visible log instead of a debug stream.
+    /// A collapse is a rejection whose URL carried a query the `drop` policy
+    /// removed: the operator thinks of `/list?page=2` as a page, and the
+    /// identity says it is `/list`. Plain repeats keep the historical `debug!`
+    /// line; a collapse increments the run's counter and logs the dropped URL
+    /// next to the key that survived.
+    ///
+    /// Per-instance `debug!`, aggregated `info!`: a site whose internal links
+    /// all carry `?utm_*` would otherwise emit one operator-visible line per
+    /// duplicate for the whole crawl. The summary carries the count.
+    ///
+    /// Caveat made explicit in the counter's doc: an EXACT repeat of the same
+    /// query URL counts too (the frontier holds hashes of canonical keys, so
+    /// it cannot tell "the same spelling again" from "a new variant").
     fn report_duplicate(&self, raw: &str, canonical: &str, url: &DiscoveredUrl) {
         let is_query_collapse = matches!(self.dedup_query_policy, DedupQueryPolicy::Drop)
             && url.url.query().is_some()
@@ -319,16 +274,16 @@ impl UrlQueue {
             debug!("Duplicate URL in queue: {}", url.url);
             return;
         }
-        let collapsed = self.record_collapse(QueryCollapse {
-            dropped: raw.to_string(),
-            survivor: canonical.to_string(),
-        });
-        info!(
+        let rejected = self
+            .query_duplicates_rejected
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1;
+        debug!(
             dropped = %raw,
             survivor = %canonical,
-            collapsed,
+            rejected_query_duplicates = rejected,
             dedup_query_policy = self.dedup_query_policy.as_str(),
-            "dedup query collapse: a query variant was dropped into a key the frontier already holds"
+            "dedup query collapse: a query-bearing duplicate was dropped into a key the frontier already holds"
         );
     }
 
@@ -492,6 +447,7 @@ impl UrlQueue {
     }
 }
 
+#[cfg(test)]
 impl Default for UrlQueue {
     fn default() -> Self {
         Self::new()
@@ -534,6 +490,10 @@ impl UrlQueuePort for UrlQueue {
 
     fn is_empty<'a>(&'a self) -> futures::future::BoxFuture<'a, bool> {
         Box::pin(UrlQueue::is_empty(self))
+    }
+
+    fn query_duplicates_rejected(&self) -> usize {
+        UrlQueue::query_duplicates_rejected(self)
     }
 }
 

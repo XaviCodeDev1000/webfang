@@ -36,12 +36,6 @@ impl Container {
         &self.deduplicator
     }
 
-    /// The run's ONE dedup identity query policy (#3185, S2).
-    #[must_use]
-    pub fn dedup_query_policy(&self) -> DedupQueryPolicy {
-        self.dedup_query_policy
-    }
-
     /// Get the credential store.
     #[must_use]
     pub fn credential_store(&self) -> &Arc<CredentialStore> {

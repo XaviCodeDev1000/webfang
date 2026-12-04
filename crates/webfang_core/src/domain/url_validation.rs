@@ -6,7 +6,9 @@ pub use url_normalize::RemoveQueryParameters;
 
 mod dedup_policy;
 
-pub use dedup_policy::{dedup_key, normalize_url, DedupQueryPolicy, NormalizeConfig};
+pub use dedup_policy::{
+    dedup_key, normalize_url, DedupQueryPolicy, InvalidDedupQueryPolicy, NormalizeConfig,
+};
 
 /// Validate and parse a URL string using the `url` crate (RFC 3986 compliant).
 ///
@@ -447,10 +449,7 @@ mod tests {
     /// without double-encoding (issue #590).
     #[test]
     fn normalize_url_non_url_returned_as_is() {
-        let config = NormalizeConfig {
-            strip_www: false,
-            query_policy: RemoveQueryParameters::All,
-        };
+        let config = NormalizeConfig::dedup(DedupQueryPolicy::Drop);
         let result = normalize_url("not-a-url", &config);
         assert_eq!(result, "not-a-url", "non-URL must be returned unchanged");
     }
@@ -460,10 +459,7 @@ mod tests {
         // A Unicode URL should be handled without panicking. The exact
         // encoding depends on the url-normalize crate, but the result must
         // be a valid non-empty string (issue #590, bug #5).
-        let config = NormalizeConfig {
-            strip_www: false,
-            query_policy: RemoveQueryParameters::All,
-        };
+        let config = NormalizeConfig::dedup(DedupQueryPolicy::Drop);
         let input = "https://example.com/página";
         let result = normalize_url(input, &config);
         assert!(!result.is_empty(), "result must not be empty");
@@ -492,10 +488,7 @@ mod tests {
     fn normalize_url_preserves_query_for_fetch() {
         // query_policy: None keeps the query string so the fetcher requests the
         // real paginated resource, not a collapsed /list.
-        let config = NormalizeConfig {
-            strip_www: true,
-            query_policy: RemoveQueryParameters::None,
-        };
+        let config = NormalizeConfig::preserving_query();
         let result = normalize_url("https://example.com/list?page=1&sort=asc", &config);
         assert!(
             result.contains("page=1"),
@@ -511,10 +504,7 @@ mod tests {
     fn normalize_url_strips_query_for_dedup() {
         // query_policy: All produces the canonical dedup key that collapses
         // query variants (the same document under /list?page=1 and /list?page=2).
-        let config = NormalizeConfig {
-            strip_www: true,
-            query_policy: RemoveQueryParameters::All,
-        };
+        let config = NormalizeConfig::dedup(DedupQueryPolicy::Drop);
         let result = normalize_url("https://example.com/list?page=1&sort=asc", &config);
         assert!(
             !result.contains("page"),

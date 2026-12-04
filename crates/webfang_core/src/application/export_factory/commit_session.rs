@@ -7,86 +7,17 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use crate::application::resume::{canonical_key_with, load_preserving, RunId};
 use crate::domain::page_state::{PageStatus, Stateful};
-use crate::domain::persistence::{
-    DomainRecords, LastError, RawRecord, RecordStoreError, RecordStorePort,
-};
+use crate::domain::persistence::{DomainRecords, LastError, RawRecord, RecordStoreError};
 use crate::domain::{record_transition, url_validation::DedupQueryPolicy};
 
 use super::jsonl_index::build_content_hash_index;
 use super::record_redrive::{drive_to_processed, fresh_discovered, now_millis};
+use super::resume_context::ResumeContext;
 use super::ExportOutcome;
-
-/// Per-run resume/commit context handed to the export functions (D5 seams):
-/// the record store, this run's identity, and the skip-policy switch. With
-/// `resume = false` the gate never consults prior history (A2/E10).
-pub struct ResumeContext<'a> {
-    pub(crate) store: &'a dyn RecordStorePort,
-    pub(crate) run_id: RunId,
-    pub(crate) resume: bool,
-    /// THE rule (#3185, S2/S4): the record key [`CommitSession`] writes and the
-    /// key the resume gate looks up come from the SAME [`DedupQueryPolicy`].
-    pub(crate) dedup_query_policy: DedupQueryPolicy,
-    pub(crate) cancel: Option<&'a CancellationToken>,
-    /// Test-only observer fired after every record-store save with the
-    /// persisted status (ordering proof: EXPORTED strictly before COMMITTED).
-    pub(crate) persist_observer: Option<&'a dyn Fn(PageStatus)>,
-}
-
-impl<'a> ResumeContext<'a> {
-    /// A context for `store`: fresh [`RunId`], no skipping.
-    #[must_use]
-    pub fn new(store: &'a dyn RecordStorePort) -> Self {
-        Self {
-            store,
-            run_id: RunId::new(),
-            resume: false,
-            dedup_query_policy: DedupQueryPolicy::default(),
-            cancel: None,
-            persist_observer: None,
-        }
-    }
-
-    /// The context for `store`, armed from the store's own dedup identity —
-    /// THE only production-correct construction, and why the field stays
-    /// private: the key written and the key looked up are one value.
-    #[must_use]
-    pub fn for_store(store: &'a dyn RecordStorePort, policy: DedupQueryPolicy) -> Self {
-        Self {
-            dedup_query_policy: policy,
-            ..Self::new(store)
-        }
-    }
-
-    /// Enable `--resume` semantics: skip ONLY `COMMITTED`-proven records.
-    #[must_use]
-    pub fn with_resume(mut self, resume: bool) -> Self {
-        self.resume = resume;
-        self
-    }
-
-    /// Observe cooperative cancellation between items (drain-before-final-
-    /// persist: the in-flight item always completes its full D3 sequence).
-    #[must_use]
-    pub fn observing_cancel(mut self, token: &'a CancellationToken) -> Self {
-        self.cancel = Some(token);
-        self
-    }
-
-    /// Test-only observer hook for the PR5 crash-matrix ordering proof
-    /// (asserts EXPORTED persists strictly before COMMITTED). Unused until
-    /// the harness lands.
-    #[allow(dead_code)]
-    #[must_use]
-    pub(crate) fn with_persist_observer(mut self, f: &'a dyn Fn(PageStatus)) -> Self {
-        self.persist_observer = Some(f);
-        self
-    }
-}
 
 /// Why an item took a particular route through the export phase.
 pub(crate) enum ItemDecision {
@@ -130,6 +61,11 @@ impl<'a> CommitSession<'a> {
     }
 
     /// The record key of `url` under THIS session's dedup identity.
+    ///
+    /// With no context there is no store: nothing is ever looked up or persisted
+    /// through this key (every persistence path below returns early on a `None`
+    /// context), so the fallback decides no identity. It exists because the key
+    /// is still computed for the in-memory working map.
     fn record_key(&self, url: &str) -> String {
         let policy = self
             .ctx

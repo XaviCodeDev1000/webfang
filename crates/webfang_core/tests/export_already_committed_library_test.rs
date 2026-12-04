@@ -33,7 +33,8 @@ fn fully_committed_list_skips_without_reexport_and_stays_committed() {
         .expect("seed committed record");
 
     let ctx_store = store.clone();
-    let ctx = ResumeContext::new(&ctx_store).with_resume(true);
+    let ctx =
+        ResumeContext::for_store(&ctx_store, ctx_store.dedup_query_policy()).with_resume(true);
     let outcome = process_results(
         &[mock_scraped_content(
             url,
@@ -74,7 +75,8 @@ fn mixed_batch_drives_only_the_fresh_item() {
         .expect("seed committed record");
 
     let ctx_store = store.clone();
-    let ctx = ResumeContext::new(&ctx_store).with_resume(true);
+    let ctx =
+        ResumeContext::for_store(&ctx_store, ctx_store.dedup_query_policy()).with_resume(true);
     let outcome = process_results(
         &[
             mock_scraped_content(committed, "T", "stale body"),

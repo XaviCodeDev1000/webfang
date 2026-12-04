@@ -1,9 +1,9 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 //! S1 / S2 / S3 / S4 of #3185 — the dedup query policy is ONE value, the
-//! default identity is byte-identical to the pre-slice one, a collapse on the
-//! frontier is a structured report, and a store written under another policy
-//! says so instead of silently re-driving.
+//! default identity is byte-identical to the pre-slice one, a rejected query
+//! duplicate is counted and reported, and a store written under another policy
+//! is RE-KEYED so `--resume` finds the pages it already has.
 //!
 //! The trio at the bottom is the proof this slice exists for: with `keep`
 //! armed the writer persists TWO records and the next resumed export drives
@@ -65,14 +65,11 @@ fn two_pages() -> [ScrapedContent; 2] {
     ]
 }
 
-fn record(key: &str, url: &str) -> RawRecord {
+fn record(key: &str, url: &str, updated_at: i64) -> RawRecord {
     let mut record = common::committed_record(url);
     record.canonical_url = key.to_string();
+    record.updated_at = updated_at;
     record
-}
-
-const fn policy(policy: DedupQueryPolicy) -> DedupQueryPolicy {
-    policy
 }
 
 /// A store for these fixtures, armed with `policy`.
@@ -121,15 +118,9 @@ fn pending(store: &RecordStore, policy: DedupQueryPolicy, urls: &[&str]) -> usiz
         .len()
 }
 
-/// Push both query variants into one frontier under `policy` and return the
-/// collapse report (`len` of the frontier is the fetched set).
-fn frontier_report(
-    policy: DedupQueryPolicy,
-) -> (
-    usize,
-    webfang_core::infrastructure::crawler::url_queue::QueryCollapseReport,
-    usize,
-) {
+/// Push both query variants into one frontier under `policy` and return
+/// `(queued, rejected query duplicates, seen)`.
+fn frontier_report(policy: DedupQueryPolicy) -> (usize, usize, usize) {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -145,7 +136,11 @@ fn frontier_report(
             usize::from(first) + usize::from(second),
             "the fetched set is exactly the accepted pushes"
         );
-        (queued, queue.query_collapse_report(), queue.seen_count())
+        (
+            queued,
+            queue.query_duplicates_rejected(),
+            queue.seen_count(),
+        )
     })
 }
 
@@ -211,104 +206,106 @@ fn default_identity_is_byte_identical_to_the_pre_slice_key() {
 }
 
 // =========================================================================
-// S1 — the frontier reports the collapse: count + the URL that survived
+// S1 — the frontier counts the rejected query duplicates
 // =========================================================================
 
 #[test]
-fn frontier_reports_the_query_collapse_count_and_the_surviving_url() {
+fn frontier_counts_the_query_duplicate_it_rejected() {
     let events = trace_capture::capture(|| {
-        let (queued, report, seen) = frontier_report(DedupQueryPolicy::Drop);
+        let (queued, rejected, seen) = frontier_report(DedupQueryPolicy::Drop);
         // The fetched set is unchanged: one page, one frontier entry.
         assert_eq!(queued, 1);
         assert_eq!(seen, 1);
-        assert_eq!(report.collapsed(), 1, "one variant collapsed");
-        let collapse = report.collapses().first().expect("one retained collapse");
-        assert_eq!(collapse.survivor, LIST_KEY, "the URL that survived");
-        assert_eq!(collapse.dropped, LIST_PAGE_2, "the URL that was dropped");
+        assert_eq!(rejected, 1, "one query-bearing duplicate was rejected");
     });
 
     let event = events
         .iter()
         .find(|event| event.field("survivor") == Some(LIST_KEY))
-        .expect("the collapse must be a structured event, not a debug line");
-    assert_eq!(event.field("collapsed"), Some("1"), "the count is a field");
+        .expect("the collapse must be a structured event");
     assert_eq!(event.field("dropped"), Some(LIST_PAGE_2));
+    assert_eq!(event.field("rejected_query_duplicates"), Some("1"));
     assert_eq!(event.field("dedup_query_policy"), Some("drop"));
+}
+
+/// The counter is a VOLUME metric, not a page count: the same query URL seen
+/// twice is one page that was fetched zero extra times, and the second push is
+/// still a rejection the operator can see in the summary.
+#[test]
+fn repeated_query_url_counts_once_per_rejection() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("current-thread runtime");
+    let (queued, rejected) = runtime.block_on(async {
+        let queue = UrlQueue::with_dedup_query_policy(DedupQueryPolicy::Drop);
+        assert!(queue.push(frontier_url(LIST_PAGE_2)).await);
+        assert!(!queue.push(frontier_url(LIST_PAGE_2)).await);
+        assert!(!queue.push(frontier_url(LIST_PAGE_2)).await);
+        (queue.len().await, queue.query_duplicates_rejected())
+    });
+    assert_eq!(queued, 1, "one document, one frontier entry");
+    assert_eq!(rejected, 2, "two rejections, never a page count");
 }
 
 #[test]
 fn keep_policy_keeps_query_variants_distinct_in_frontier_and_visited_set() {
-    let (queued, report, _) = frontier_report(DedupQueryPolicy::Keep);
+    let (queued, rejected, _) = frontier_report(DedupQueryPolicy::Keep);
     assert_eq!(queued, 2, "`keep` is two pages, not one");
-    assert_eq!(report.collapsed(), 0);
+    assert_eq!(rejected, 0);
 
     let dedup = UrlDeduplicator::with_dedup_query_policy(DedupQueryPolicy::Keep);
     assert!(dedup.try_insert(LIST_PAGE_1));
     assert!(dedup.try_insert(LIST_PAGE_2));
     assert_eq!(dedup.len(), 2);
 
-    let default_dedup = UrlDeduplicator::new();
+    let default_dedup = UrlDeduplicator::with_dedup_query_policy(DedupQueryPolicy::Drop);
     assert!(default_dedup.try_insert(LIST_PAGE_1));
     assert!(!default_dedup.try_insert(LIST_PAGE_2));
     assert_eq!(default_dedup.len(), 1);
 }
 
 // =========================================================================
-// S2 — one policy value; no caller keeps its own query literal
+// S2 — the identity is ONE value, and the type makes a stray literal
+//      unrepresentable
 // =========================================================================
 
-/// A caller that hardcodes the removal policy is the defect this slice
-/// removes (S2). The three identity callers plus the write side must read the
-/// ONE value instead: a literal `RemoveQueryParameters::All` anywhere in them
-/// means that caller decides the identity on its own.
+/// `NormalizeConfig` has private fields: the only constructions an external
+/// caller can name are intent-level, and each derives its query handling from
+/// the policy. A caller therefore cannot hard-code `RemoveQueryParameters::All`
+/// and decide the identity on its own — the compiler, not a grep over three
+/// files, is the guard.
 #[test]
-fn no_identity_caller_keeps_its_own_query_policy() {
-    const RESUME: &str = include_str!("../src/application/resume.rs");
-    const QUEUE: &str = include_str!("../src/infrastructure/crawler/url_queue.rs");
-    const DEDUP: &str = include_str!("../src/application/deduplicator.rs");
-    for (name, source) in [
-        ("application/resume.rs", RESUME),
-        ("infrastructure/crawler/url_queue.rs", QUEUE),
-        ("application/deduplicator.rs", DEDUP),
-    ] {
-        assert!(
-            !source.contains("RemoveQueryParameters::All"),
-            "{name} still decides the dedup identity on its own — it must read the one policy value"
-        );
-    }
+fn normalize_config_can_only_be_built_from_the_identity() {
+    use webfang_core::domain::url_validation::{normalize_url, NormalizeConfig};
 
-    // The write side of the same identity (the record keys) must derive them
-    // from the policy too, and every production ResumeContext must arm it from
-    // the store it resumes into.
-    const COMMIT: &str = include_str!("../src/application/export_factory/commit_session.rs");
-    assert!(
-        COMMIT.contains("canonical_key_with("),
-        "CommitSession must key its records with the active policy"
+    let stripped = NormalizeConfig::dedup(DedupQueryPolicy::Drop);
+    let keeping = NormalizeConfig::dedup(DedupQueryPolicy::Keep);
+    assert_eq!(
+        normalize_url("https://example.com/list?page=2", &stripped),
+        LIST_KEY
     );
-    for (name, source) in [
-        (
-            "cli/export_flow.rs",
-            include_str!("../src/cli/export_flow.rs"),
+    assert_eq!(
+        normalize_url("https://example.com/list?page=2", &keeping),
+        LIST_PAGE_2
+    );
+    // The fetch-side rewrite keeps the query it will request.
+    assert_eq!(
+        normalize_url(
+            "https://example.com/list?page=2",
+            &NormalizeConfig::preserving_query()
         ),
-        (
-            "cli/batch_flush.rs",
-            include_str!("../src/cli/batch_flush.rs"),
-        ),
-    ] {
-        assert!(
-            source.contains("ResumeContext::for_store(")
-                && source.contains("store.dedup_query_policy()"),
-            "{name} must arm the ResumeContext from the store's own policy"
-        );
-    }
+        LIST_PAGE_2
+    );
 }
 
 // =========================================================================
-// S4 — an old-keyed store is recognisably old and says so
+// S4 — a store written under another policy is re-keyed, never silently
+//      re-driven
 // =========================================================================
 
 #[test]
-fn resumed_store_written_under_another_policy_reports_the_mismatch() {
+fn resumed_store_written_under_another_policy_is_rekeyed_not_re_driven() {
     let dir = TempDir::new().expect("tempdir");
 
     // A store written BEFORE the switch: `drop` keys, one record per page.
@@ -316,21 +313,24 @@ fn resumed_store_written_under_another_policy_reports_the_mismatch() {
     let mut records = DomainRecords::new();
     for url in [LIST_PAGE_1, OTHER_PAGE] {
         let key = dedup_key(url, DedupQueryPolicy::Drop);
-        records.insert(key.clone(), record(&key, url));
+        records.insert(key.clone(), record(&key, url, 1));
     }
     old.save(&records).expect("seed the pre-switch store");
     assert_eq!(recorded_policy(&dir).as_deref(), Some("drop"));
 
-    // The same directory, now under `keep`: the stored keys can no longer match.
+    // The same directory, now under `keep`: the stored keys cannot match, so
+    // the load RE-KEYS them under the identity this run computes.
     let switched = store_under(&dir, DedupQueryPolicy::Keep);
-    assert_eq!(switched.dedup_query_policy(), DedupQueryPolicy::Keep);
-
     let events = trace_capture::capture(|| {
         let loaded = switched.load().expect("the old store still reads");
         assert_eq!(
             loaded.len(),
             2,
             "the records are preserved, never discarded"
+        );
+        assert!(
+            loaded.contains_key(LIST_PAGE_1),
+            "the record is now keyed by the identity this run looks up"
         );
     });
     let event = events
@@ -340,7 +340,7 @@ fn resumed_store_written_under_another_policy_reports_the_mismatch() {
     assert_eq!(event.field("stored_dedup_query_policy"), Some("drop"));
     assert_eq!(event.field("active_dedup_query_policy"), Some("keep"));
     assert_eq!(
-        event.field("unmatchable_records"),
+        event.field("rekeyed_records"),
         Some("2"),
         "both stored keys were produced by the old policy"
     );
@@ -356,33 +356,105 @@ fn resumed_store_written_under_another_policy_reports_the_mismatch() {
         event.message
     );
 
-    // And the mismatched keys really do re-drive — visibly, never silently.
+    // S4's promise, and this slice's acceptance criterion: the resumed run
+    // does NOT re-drive the pages it already had.
     assert_eq!(
         pending(
             &switched,
             DedupQueryPolicy::Keep,
             &[LIST_PAGE_1, OTHER_PAGE]
         ),
-        2,
-        "an old key cannot match the new identity; the run re-drives"
+        0,
+        "a re-keyed record matches, so the page is skipped"
     );
 
-    // The next SAVE records the active policy, so the report fires exactly once
-    // — on the run that pays for the switch, never on every later run.
-    let loaded = switched.load().expect("the old store still reads");
-    switched
-        .save(&loaded)
-        .expect("re-record under the active policy");
-    assert_eq!(recorded_policy(&dir).as_deref(), Some("keep"));
+    // One report per store instance: the alignment is recomputed on every load
+    // until a write persists it, and a run with N loads must not log N times.
     let quiet = trace_capture::capture(|| {
-        let same = switched.load().expect("the migrated store reads");
-        assert_eq!(same.len(), 2);
+        switched.load().expect("the re-keyed store still reads");
     });
     assert!(
         quiet
             .iter()
             .all(|event| event.field("active_dedup_query_policy").is_none()),
+        "the same store instance reports the alignment once"
+    );
+
+    // A NEW run over the still-unwritten file is still told, because the bytes
+    // on disk are still `drop`: honesty lasts until the alignment is persisted.
+    let another_run = store_under(&dir, DedupQueryPolicy::Keep);
+    let still_old = trace_capture::capture(|| {
+        another_run.load().expect("the old store still reads");
+    });
+    assert!(
+        still_old
+            .iter()
+            .any(|event| event.field("stored_dedup_query_policy") == Some("drop")),
+        "every run reports the on-disk identity until a write migrates it"
+    );
+
+    // The first write persists both the aligned keys and the active policy.
+    another_run
+        .update(&mut |_| Ok(()))
+        .expect("persist the alignment");
+    assert_eq!(recorded_policy(&dir).as_deref(), Some("keep"));
+    let after = store_under(&dir, DedupQueryPolicy::Keep);
+    let migrated = trace_capture::capture(|| {
+        let loaded = after.load().expect("the migrated store reads");
+        assert_eq!(loaded.len(), 2);
+        assert!(loaded.contains_key(LIST_PAGE_1));
+    });
+    assert!(
+        migrated
+            .iter()
+            .all(|event| event.field("active_dedup_query_policy").is_none()),
         "a store under the same policy reports nothing"
+    );
+}
+
+/// The one lossy direction: `keep` -> `drop` makes two variants one document,
+/// so one record must win. Deterministic (newest `updated_at`), reported, and
+/// never silent.
+#[test]
+fn switching_keep_to_drop_merges_the_variants_and_says_so() {
+    let dir = TempDir::new().expect("tempdir");
+    let old = store_under(&dir, DedupQueryPolicy::Keep);
+    let mut records = DomainRecords::new();
+    records.insert(
+        LIST_PAGE_1.to_string(),
+        record(LIST_PAGE_1, LIST_PAGE_1, 10),
+    );
+    records.insert(
+        LIST_PAGE_2.to_string(),
+        record(LIST_PAGE_2, LIST_PAGE_2, 20),
+    );
+    old.save(&records).expect("seed the keep store");
+    assert_eq!(recorded_policy(&dir).as_deref(), Some("keep"));
+
+    let switched = store_under(&dir, DedupQueryPolicy::Drop);
+    let events = trace_capture::capture(|| {
+        let loaded = switched.load().expect("the store still reads");
+        assert_eq!(loaded.len(), 1, "one document under `drop`");
+        assert_eq!(
+            loaded.keys().next().map(String::as_str),
+            Some(LIST_KEY),
+            "the surviving key is the identity's"
+        );
+    });
+    let event = events
+        .iter()
+        .find(|event| event.field("merged_records") == Some("1"))
+        .expect("a merge is data the identity cannot represent; it must be reported");
+    assert_eq!(event.field("rekeyed_records"), Some("2"));
+    assert!(
+        event.message.contains("drop") && event.message.contains("keep"),
+        "the message names both policies: {}",
+        event.message
+    );
+    assert!(
+        event.message.contains('1'),
+        "the message names the count: {}",
+        event.message
     );
 }
 
@@ -448,14 +520,10 @@ fn writer_collapses_the_variants_under_drop() {
         "the default run records `drop`"
     );
 
-    // The frontier reports the same collapse it always performed (S1).
-    let (queued, report, _) = frontier_report(DedupQueryPolicy::Drop);
+    // The frontier counts the same collapse it always performed (S1).
+    let (queued, rejected, _) = frontier_report(DedupQueryPolicy::Drop);
     assert_eq!(queued, 1);
-    assert_eq!(report.collapsed(), 1);
-    assert_eq!(
-        report.collapses().first().map(|c| c.survivor.as_str()),
-        Some(LIST_KEY)
-    );
+    assert_eq!(rejected, 1);
 
     // A resumed `drop` run drives nothing: one key already covers both.
     assert_eq!(
@@ -479,5 +547,4 @@ fn dedup_query_policy_parses_its_two_labels() {
     assert!("banana".parse::<DedupQueryPolicy>().is_err());
     assert_eq!(DedupQueryPolicy::Drop.as_str(), "drop");
     assert_eq!(DedupQueryPolicy::Keep.as_str(), "keep");
-    assert_eq!(policy(DedupQueryPolicy::Drop), DedupQueryPolicy::Drop);
 }

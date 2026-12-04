@@ -109,6 +109,11 @@ impl Engine {
                 .load(std::sync::atomic::Ordering::SeqCst),
             errors_panic = self.error_breakdown[CrawlErrorCategory::Panic.index()]
                 .load(std::sync::atomic::Ordering::SeqCst),
+            // #3185/S1: how much query collapse this crawl performed, so "one
+            // page fetched" and "one page fetched and one dropped" stop being
+            // the same line in the log. A VOLUME metric — a repeated query URL
+            // counts again — never a page count.
+            query_duplicates_rejected = self.scheduler.query_duplicates_rejected(),
             duration_secs = duration.as_secs(),
             // #1610 (OBS-H7): `duration_secs` is whole seconds, so every run
             // under one second reported 0 and the crawl cost was only

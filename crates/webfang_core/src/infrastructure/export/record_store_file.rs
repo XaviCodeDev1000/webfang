@@ -9,12 +9,13 @@ use std::path::PathBuf;
 
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
-use tracing::warn;
 
 use crate::domain::exporter::{DomainRecords, RawRecord, RecordStoreError};
 use crate::domain::page_state::{PageStatus, MIGRATED_V1_RUN_ID};
 use crate::domain::record_transition;
 use crate::domain::url_validation::DedupQueryPolicy;
+
+use super::record_store_alignment::{align_records, report_alignment_once, PolicyAlignment};
 
 use super::RecordStore;
 
@@ -25,14 +26,21 @@ pub(super) struct StoreFile {
     pub(super) domain_key: String,
     pub(super) created_at: i64,
     pub(super) updated_at: i64,
-    /// The dedup identity policy that produced the `records` keys (#3185, S4).
+    /// The dedup identity policy that produced the `records` keys ON DISK
+    /// (#3185, S4).
     ///
-    /// `#[serde(default)]` IS the migration story, and it is sound because the
+    /// `#[serde(default)]` IS the upgrade migration, and it is sound because the
     /// default is what every pre-slice file meant: nothing was ever written
     /// under any other policy, so a file with no field was keyed under `drop`.
     /// Deliberately NOT a version bump — an unknown version is a hard read
     /// failure (exit 74), and refusing the operator's own opt-in is exactly the
-    /// story S4 rejects. The field makes an old key recognisably old instead.
+    /// story S4 rejects.
+    ///
+    /// The field stays TRUE after every write: a load under another identity
+    /// re-keys the records in memory ([`align_records`]) before anything is
+    /// handed to the resume gate, and the next write persists both the aligned
+    /// keys and this value. It is therefore never "the policy of the run that
+    /// opened the file", only the policy of the bytes on disk.
     #[serde(default)]
     pub(super) dedup_query_policy: DedupQueryPolicy,
     pub(super) records: DomainRecords,
@@ -215,49 +223,27 @@ impl RecordStore {
         self.dedup_query_policy
     }
 
-    /// S4 (#3185): tell the operator when this store's keys were produced by a
-    /// DIFFERENT dedup identity policy than the one this run computes.
+    /// Report the in-memory re-key ONCE per store instance (#3185, S4).
     ///
-    /// Fires from [`Self::load_under_lock`], so it lands BEFORE any record is
-    /// handed to the resume gate or the driver: the run may re-drive work it
-    /// already has, and a silent re-drive is the outcome S4 forbids. No new
-    /// exit code — the facts (both policies, how many stored records can no
-    /// longer match, the file) go to the structured log and the run continues;
-    /// the next save records the active policy, so the report fires once, on
-    /// the run that pays for the switch.
-    ///
-    /// `unmatchable` is recomputed from each record's OWN `url`, never from the
-    /// stored key: the stored key has already lost the query string the old
-    /// policy dropped, so re-normalizing it would just return itself.
-    pub(super) fn report_dedup_policy_change(
+    /// The alignment is recomputed on every load until a write persists it, so
+    /// the flag keeps a run with N loads from logging N times. `merged` is the
+    /// one lossy outcome: the active identity cannot tell those records apart,
+    /// so it gets a `warn` naming the count. Nothing here fails the run — the
+    /// records themselves are preserved or merged, never silently re-driven.
+    pub(super) fn report_policy_alignment(
         &self,
+        alignment: PolicyAlignment,
         stored: DedupQueryPolicy,
-        records: &DomainRecords,
         path: &std::path::Path,
+        records: usize,
     ) {
-        if stored == self.dedup_query_policy {
-            return;
-        }
-        let unmatchable = records
-            .iter()
-            .filter(|(key, record)| {
-                crate::application::resume::canonical_key_with(&record.url, self.dedup_query_policy)
-                    != **key
-            })
-            .count();
-        warn!(
-            path = %path.display(),
-            stored_dedup_query_policy = stored.as_str(),
-            active_dedup_query_policy = self.dedup_query_policy.as_str(),
-            unmatchable_records = unmatchable,
-            records = records.len(),
-            // Both labels live in the message too: an operator grepping a
-            // plain-text log must find the change without a JSON parser.
-            "record store was written under a different dedup query policy (stored={stored}, active={active}): \
-             {unmatchable} stored record(s) can no longer match, so this run re-drives those pages \
-             (the next save records the active policy)",
-            stored = stored.as_str(),
-            active = self.dedup_query_policy.as_str(),
+        report_alignment_once(
+            &self.policy_alignment_reported,
+            alignment,
+            stored,
+            self.dedup_query_policy,
+            path,
+            records,
         );
     }
 
@@ -357,6 +343,13 @@ impl RecordStore {
                 source,
             })?;
         }
+        // A v1 file has no policy field and was written before the query policy
+        // could be chosen: its keys mean the default identity. Align them with
+        // the ACTIVE one BEFORE the save, so the envelope never claims a policy
+        // its bytes do not use — and so a legacy URL that was never normalized
+        // starts matching the key the resume gate computes.
+        let records = Self::validate_and_quarantine(records, path);
+        let (records, alignment) = align_records(records, self.dedup_query_policy);
         self.save_locked(&records, created_at, updated_at)?;
         tracing::info!(
             domain = %self.domain_key,
@@ -364,11 +357,7 @@ impl RecordStore {
             backup = %backup_path.display(),
             "v1 state file migrated to v2 record store"
         );
-        let records = Self::validate_and_quarantine(records, path);
-        // A v1 file has no policy field and was written before the query
-        // policy could even be chosen: it means the default identity. If this
-        // run runs under `keep`, its keys cannot match — say so (S4).
-        self.report_dedup_policy_change(DedupQueryPolicy::default(), &records, path);
+        self.report_policy_alignment(alignment, DedupQueryPolicy::default(), path, records.len());
         Ok(LoadedStore {
             records,
             created_at,

@@ -47,7 +47,7 @@ use crate::domain::CompressionType;
 pub use crate::domain::link_extractor::{LinkExtractor, LinkProcessor};
 pub use crate::domain::url_validation::{
     canonical_path, extract_domain, is_internal_link, normalize_seed_host, normalize_url,
-    NormalizeConfig,
+    DedupQueryPolicy, NormalizeConfig,
 };
 pub use url_normalize::RemoveQueryParameters;
 
@@ -398,10 +398,7 @@ mod tests {
         assert!(is_internal_link("https://example.com/a", "example.com"));
         let norm = normalize_url(
             "https://example.com/page#section",
-            &NormalizeConfig {
-                strip_www: true,
-                query_policy: RemoveQueryParameters::All,
-            },
+            &NormalizeConfig::dedup(DedupQueryPolicy::Drop),
         );
         assert_eq!(norm, "https://example.com/page");
     }

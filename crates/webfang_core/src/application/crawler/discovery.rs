@@ -16,7 +16,7 @@ use crate::domain::downloader_port::{DownloadError, Downloader};
 use crate::domain::http_config::HttpClientConfig;
 use crate::domain::site::SitemapConfig;
 use crate::domain::url_validation::{
-    is_internal_link, normalize_url, NormalizeConfig, RemoveQueryParameters,
+    is_internal_link, normalize_url, DedupQueryPolicy, NormalizeConfig,
 };
 use crate::domain::waf::{waf_inspector, InspectionContext};
 use crate::domain::{CorrelationId, CrawlerConfig, ScrapedContent, ValidUrl};
@@ -178,16 +178,13 @@ pub async fn discover_urls_single_fetch(
         // Filter and normalize URLs
         let mut urls = Vec::new();
         for link in links {
-            // Canonical (query-stripped) form for the dedup-style internal/allowed
-            // checks, but parse and push the ORIGINAL link so the fetched URL
-            // keeps its query string (#651).
-            let canonical = normalize_url(
-                &link,
-                &NormalizeConfig {
-                    strip_www: true,
-                    query_policy: RemoveQueryParameters::All,
-                },
-            );
+            // Canonical (query-stripped) form for the internal/allowed CHECKS,
+            // but parse and push the ORIGINAL link so the fetched URL keeps its
+            // query string (#651). This is a link-vetting projection, not the
+            // run's dedup identity: the frontier's policy decides what counts as
+            // the same document, and the `keep` opt-in must not change what
+            // `--include-patterns`/internal-link checks see.
+            let canonical = normalize_url(&link, &NormalizeConfig::dedup(DedupQueryPolicy::Drop));
             if let Ok(parsed_url) = Url::parse(&link) {
                 // Check if internal link
                 if let Some(seed_domain) = base.host_str() {

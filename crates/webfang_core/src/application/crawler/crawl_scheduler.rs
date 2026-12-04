@@ -136,6 +136,12 @@ impl CrawlScheduler {
         Arc::clone(&self.queue)
     }
 
+    /// Query-bearing duplicates the frontier rejected under `drop` (#3185, S1).
+    /// Read once by the crawl summary.
+    pub(crate) fn query_duplicates_rejected(&self) -> usize {
+        self.queue.query_duplicates_rejected()
+    }
+
     /// Record a URL as visited (hash dedup + string mirror).
     ///
     /// Returns `true` if newly inserted, `false` if already visited.

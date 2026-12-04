@@ -24,8 +24,13 @@ use crate::domain::exporter::DomainRecords;
 use crate::domain::record_transition;
 use crate::domain::url_validation::DedupQueryPolicy;
 
+#[path = "record_store_alignment.rs"]
+mod record_store_alignment;
 #[path = "record_store_file.rs"]
 mod record_store_file;
+#[path = "record_store_port_impl.rs"]
+mod record_store_port_impl;
+use record_store_alignment::{align_records, PolicyAlignment};
 use record_store_file::{
     now_millis, unique_suffix, LoadedStore, RealFs, StoreFile, StoreFs, StoreLock,
 };
@@ -64,6 +69,11 @@ pub struct RecordStore {
     /// value on every load: the value that produced a key and the value that
     /// looks it up must be the same one.
     dedup_query_policy: DedupQueryPolicy,
+    /// Set once the in-memory identity re-key has been reported (#3185, S4).
+    /// Shared by clones, so one run reports the alignment once, not once per
+    /// `update()` load. `Relaxed` is enough: the flag is best-effort logging,
+    /// not a synchronization point.
+    policy_alignment_reported: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl std::fmt::Debug for RecordStore {
@@ -86,6 +96,9 @@ impl RecordStore {
             state_dir: None,
             fs: std::sync::Arc::new(RealFs),
             dedup_query_policy: DedupQueryPolicy::default(),
+            policy_alignment_reported: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+                false,
+            )),
         }
     }
 
@@ -104,6 +117,9 @@ impl RecordStore {
             state_dir: Some(dir),
             fs,
             dedup_query_policy: DedupQueryPolicy::default(),
+            policy_alignment_reported: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+                false,
+            )),
         }
     }
 
@@ -326,7 +342,22 @@ impl RecordStore {
                     },
                 };
                 let records = Self::validate_and_quarantine(file.records, path);
-                self.report_dedup_policy_change(file.dedup_query_policy, &records, path);
+                // S4: a store written under another identity is re-keyed HERE,
+                // before the resume gate or the driver ever sees it, so the
+                // pages it already had are found instead of re-driven. The
+                // alignment is persisted by the next write (which is why the
+                // envelope's policy is truthful: writes follow a load).
+                let (records, alignment) = if file.dedup_query_policy == self.dedup_query_policy {
+                    (records, PolicyAlignment::default())
+                } else {
+                    align_records(records, self.dedup_query_policy)
+                };
+                self.report_policy_alignment(
+                    alignment,
+                    file.dedup_query_policy,
+                    path,
+                    records.len(),
+                );
                 Ok(LoadedStore {
                     records,
                     created_at: Some(file.created_at),
@@ -445,27 +476,6 @@ impl RecordStore {
     #[must_use]
     pub fn derived_total_exported(records: &DomainRecords) -> u64 {
         record_transition::derived_total_exported(records)
-    }
-}
-
-impl RecordStorePort for RecordStore {
-    fn update(
-        &self,
-        mutate: &mut dyn FnMut(&mut DomainRecords) -> Result<(), RecordStoreError>,
-    ) -> Result<(), RecordStoreError> {
-        RecordStore::update(self, mutate)
-    }
-
-    fn save(&self, records: &DomainRecords) -> Result<(), RecordStoreError> {
-        RecordStore::save(self, records)
-    }
-
-    fn load(&self) -> Result<DomainRecords, RecordStoreError> {
-        RecordStore::load(self)
-    }
-
-    fn load_or_init(&self) -> Result<DomainRecords, RecordStoreError> {
-        RecordStore::load_or_init(self)
     }
 }
 

@@ -5,7 +5,7 @@
 //! filter parameter-heavy URLs to maximize crawl efficiency.
 
 use crate::domain::crawler_port::SitemapConfig;
-use crate::domain::url_validation::{NormalizeConfig, RemoveQueryParameters};
+use crate::domain::url_validation::{DedupQueryPolicy, NormalizeConfig};
 use crate::infrastructure::crawler::{normalize_url, SitemapUrl};
 use std::collections::HashSet;
 #[cfg(test)]
@@ -84,10 +84,7 @@ impl BatchProcessor {
         for url in urls {
             let normalized_str = normalize_url(
                 url.url.as_str(),
-                &NormalizeConfig {
-                    strip_www: true,
-                    query_policy: RemoveQueryParameters::All,
-                },
+                &NormalizeConfig::dedup(DedupQueryPolicy::Drop),
             );
 
             if seen.insert(normalized_str) {

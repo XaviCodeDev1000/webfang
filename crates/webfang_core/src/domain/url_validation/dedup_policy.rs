@@ -72,16 +72,48 @@ impl std::fmt::Display for DedupQueryPolicy {
     }
 }
 
+/// A value that is not one of the two dedup identity labels (#3185).
+///
+/// A typed error, not a `String`: the type is public domain surface, and the
+/// CLI maps it onto a clap `InvalidValue` while the message stays owned here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use]
+pub struct InvalidDedupQueryPolicy {
+    input: String,
+}
+
+impl InvalidDedupQueryPolicy {
+    /// The offending input, verbatim.
+    #[must_use]
+    pub fn input(&self) -> &str {
+        &self.input
+    }
+}
+
+impl std::fmt::Display for InvalidDedupQueryPolicy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "'{}' is not a dedup query policy (expected `{}` or `{}`)",
+            self.input,
+            DedupQueryPolicy::DROP_LABEL,
+            DedupQueryPolicy::KEEP_LABEL
+        )
+    }
+}
+
+impl std::error::Error for InvalidDedupQueryPolicy {}
+
 impl std::str::FromStr for DedupQueryPolicy {
-    type Err = String;
+    type Err = InvalidDedupQueryPolicy;
 
     fn from_str(raw: &str) -> std::result::Result<Self, Self::Err> {
         match raw {
             Self::DROP_LABEL => Ok(Self::Drop),
             Self::KEEP_LABEL => Ok(Self::Keep),
-            other => Err(format!(
-                "'{other}' is not a dedup query policy (expected `drop` or `keep`)"
-            )),
+            other => Err(InvalidDedupQueryPolicy {
+                input: other.to_string(),
+            }),
         }
     }
 }
@@ -109,74 +141,86 @@ impl std::str::FromStr for DedupQueryPolicy {
 #[inline]
 #[must_use]
 pub fn dedup_key(url: &str, policy: DedupQueryPolicy) -> String {
-    normalize_url(
-        url,
-        &NormalizeConfig {
-            strip_www: true,
-            query_policy: policy.query_removal(),
-        },
-    )
+    normalize_url(url, &NormalizeConfig::dedup(policy))
 }
 
-/// Normalize a URL (remove fragments, strip www, remove default ports, etc.)
+/// What [`normalize_url`] does with the query string, as an intent rather than
+/// a raw `url-normalize` flag (#3185, S2).
 ///
-/// This is the **canonical** URL normalizer for the scraper. All URL
-/// normalization should go through this function. It lives in the domain layer
-/// so both the application deduplicators and the infrastructure crawlers share
-/// one canonical form for URL equivalence — two URLs that normalize to the same
-/// string are treated as the same document (#517).
+/// The fields are private on purpose: the only way to build one is
+/// [`NormalizeConfig::dedup`] (the run's identity decides) or
+/// [`NormalizeConfig::preserving_query`] (the URL will be fetched as-is). A
+/// caller therefore cannot spell `RemoveQueryParameters::All` and decide the
+/// dedup identity on its own — the defect S2 removes is not representable, so
+/// it needs no textual guard.
+pub struct NormalizeConfig {
+    /// If `true`, removes the `www.` prefix (e.g. `www.example.com` → `example.com`).
+    strip_www: bool,
+    /// Query-parameter removal policy; always `All` or `None`.
+    query_policy: RemoveQueryParameters,
+}
+
+impl NormalizeConfig {
+    /// The dedup identity's configuration: unify `www.` and keep or drop the
+    /// query exactly as `policy` says.
+    ///
+    /// THE construction every dedup key goes through: [`dedup_key`] is the
+    /// only caller, and it reads the run's one [`DedupQueryPolicy`].
+    #[must_use]
+    pub fn dedup(policy: DedupQueryPolicy) -> Self {
+        Self {
+            strip_www: true,
+            query_policy: policy.query_removal(),
+        }
+    }
+
+    /// The dedup identity's query handling WITHOUT unifying the host.
+    ///
+    /// For surfaces that canonicalize a URL but must keep the `www.` prefix
+    /// (the MCP URL utilities): the query follows `policy`, the host is left
+    /// exactly as the caller wrote it.
+    #[must_use]
+    pub fn dedup_keeping_www(policy: DedupQueryPolicy) -> Self {
+        Self {
+            strip_www: false,
+            query_policy: policy.query_removal(),
+        }
+    }
+
+    /// Configuration for a URL that is FETCHED: the query is part of the
+    /// resource identity (a paginated `/list?page=N`), so it stays.
+    #[must_use]
+    pub fn preserving_query() -> Self {
+        Self {
+            strip_www: true,
+            query_policy: RemoveQueryParameters::None,
+        }
+    }
+}
+
+/// Normalize a URL to a canonical form.
 ///
-/// Options:
-/// - `strip_hash: true` — removes URL fragments (`#section`)
-/// - `strip_www` — removes `www.` prefix when `true` (caller controls behavior)
-/// - `remove_trailing_slash: false` — preserves trailing slashes on nested
-///   paths (`/page/` stays distinct from `/page`); a bare root is still
-///   canonicalized to `https://host` by url-normalize
-/// - `remove_query_parameters: All` — strips query strings for dedup
-/// - `sort_query_parameters: true` — consistent ordering
-///
-/// After normalization, a trailing `/index.html` or `/index.htm` path segment
-/// is collapsed to `/` (case-insensitive, idempotent) so the same document is
-/// not stored under two URLs.
+/// The **canonical** normalizer for the scraper: it lives in the domain layer
+/// so the application deduplicators and the infrastructure crawlers share one
+/// form for URL equivalence (#517). It removes fragments, unifies `www.` with
+/// the apex, drops default ports, optionally drops the query, sorts the query
+/// it keeps, and collapses a trailing `/index.html`/`/index.htm` to `/`.
 ///
 /// Non-URLs (strings without a `://` scheme) are returned unchanged — a bare
 /// `not-a-valid-url` is never coerced into `http://not-a-valid-url`.
 ///
 /// # Arguments
 ///
-/// Configuration for [`normalize_url`].
-///
-/// The URL rewriter must PRESERVE query strings on the URL that is actually
-/// fetched (the query is part of the resource identity — e.g. paginated
-/// `/list?page=N`), while the canonical (query-stripped) form is only used as a
-/// dedup key. `NormalizeConfig` makes that intent injectable instead of
-/// hard-coding `RemoveQueryParameters::All` for every call site.
-///
-/// * `strip_www` — if `true`, removes the `www.` prefix.
-/// * `query_policy` — controls query-parameter removal. Use `All` for a dedup
-///   key, `None` to preserve the query for fetching (issue #651).
-pub struct NormalizeConfig {
-    /// If `true`, removes the `www.` prefix (e.g. `www.example.com` → `example.com`).
-    pub strip_www: bool,
-    /// Query-parameter removal policy. `All` produces a canonical dedup key;
-    /// `None` preserves the query string for fetching.
-    pub query_policy: RemoveQueryParameters,
-}
-
-/// Normalize a URL to a canonical form.
-///
-/// # Arguments
-///
-/// * `url` - URL to normalize
-/// * `config` - [`NormalizeConfig`] controlling `www` stripping and query handling
+/// * `url` — the URL to normalize.
+/// * `config` — [`NormalizeConfig::dedup`] for an identity key, or
+///   [`NormalizeConfig::preserving_query`] for a URL that is fetched as-is.
 ///
 /// # Examples
 ///
 /// ```
-/// use webfang_core::domain::url_validation::{normalize_url, NormalizeConfig};
-/// use url_normalize::RemoveQueryParameters;
+/// use webfang_core::domain::url_validation::{normalize_url, DedupQueryPolicy, NormalizeConfig};
 ///
-/// let dedup = NormalizeConfig { strip_www: true, query_policy: RemoveQueryParameters::All };
+/// let dedup = NormalizeConfig::dedup(DedupQueryPolicy::Drop);
 /// assert_eq!(
 ///     normalize_url("https://example.com/page#section", &dedup),
 ///     "https://example.com/page"
@@ -186,9 +230,9 @@ pub struct NormalizeConfig {
 ///     "https://example.com/page"
 /// );
 ///
-/// let keep_query = NormalizeConfig { strip_www: true, query_policy: RemoveQueryParameters::None };
+/// let fetch = NormalizeConfig::preserving_query();
 /// assert_eq!(
-///     normalize_url("https://example.com/collection?page=1", &keep_query),
+///     normalize_url("https://example.com/collection?page=1", &fetch),
 ///     "https://example.com/collection?page=1"
 /// );
 ///
@@ -281,5 +325,39 @@ fn collapse_index_path(url: &str) -> String {
             result
         },
         None => url.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The wire label and the human label are one mapping, not three: a serde
+    /// rename that drifts from `as_str` would make the state envelope name a
+    /// policy the operator cannot pass on the command line.
+    #[test]
+    fn serde_label_matches_as_str_for_every_variant() {
+        for policy in DedupQueryPolicy::ALL {
+            assert_eq!(
+                serde_json::to_value(policy).expect("a unit enum always serializes"),
+                serde_json::Value::String(policy.as_str().to_string()),
+                "wire label drifted from as_str"
+            );
+        }
+    }
+
+    /// The error carries the offending input and names both legal values.
+    #[test]
+    fn invalid_policy_error_names_the_input_and_the_closed_set() {
+        let err = "banana"
+            .parse::<DedupQueryPolicy>()
+            .expect_err("banana is not a policy");
+        assert_eq!(err.input(), "banana");
+        let message = err.to_string();
+        assert!(message.contains("banana"), "{message}");
+        assert!(
+            message.contains("drop") && message.contains("keep"),
+            "{message}"
+        );
     }
 }

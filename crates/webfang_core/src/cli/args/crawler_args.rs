@@ -254,9 +254,11 @@ impl clap::FromArgMatches for CrawlerArgs {
             state_dir: extract::opt(m, "state_dir"),
             dedup_query_policy: extract::value::<String>(m, "dedup_query_policy")?
                 .parse()
-                .map_err(|err: String| {
-                    clap::Error::raw(clap::error::ErrorKind::InvalidValue, err)
-                })?,
+                .map_err(
+                    |err: crate::domain::url_validation::InvalidDedupQueryPolicy| {
+                        clap::Error::raw(clap::error::ErrorKind::InvalidValue, err.to_string())
+                    },
+                )?,
             download_images: m.get_flag("download_images"),
             download_documents: m.get_flag("download_documents"),
             download_assets: m.get_flag("download_assets"),
