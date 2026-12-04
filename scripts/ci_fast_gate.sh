@@ -1215,6 +1215,11 @@ lane_fmt_and_guards() {
     bash scripts/test_release_owner.sh
   run_guard "release signature identity semantics" scripts/test_verify_release_signatures.sh \
     bash scripts/test_verify_release_signatures.sh
+  # Release workflow shape (round 6): release.yml runs only on a tag push or a
+  # manual dispatch, so a deleted signing step, a removed `id-token: write` or a
+  # swapped macOS image used to leave every gate GREEN. Text-parse only.
+  run_guard "release workflow shape" scripts/test_release_workflow_shape.sh \
+    bash scripts/test_release_workflow_shape.sh
   # CI planner semantics (#2282): event -> comparison-SHA contract and the
   # crossplatform table. Hermetic mktemp git trees; no cargo, no network.
   run_guard "CI plan semantics harness (#2282)" scripts/test_ci_plan.sh \
