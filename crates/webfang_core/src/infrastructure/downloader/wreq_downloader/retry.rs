@@ -118,6 +118,18 @@ impl WreqDownloader {
         if attempt >= self.max_retries {
             return BackoffWait::Elapsed;
         }
+        // Test-only: what this ladder is about to sleep, so a test can compare
+        // the loop's value with the model's (#3293). `into_inner` is the repo's
+        // poison rule — a poisoned log is a test bug, not a reason to skip the
+        // record — and the whole block is compiled out of production builds.
+        #[cfg(test)]
+        {
+            let mut log = self
+                .observed_waits_ms
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            log.push(delay_ms);
+        }
         match &self.cancel {
             None => {
                 tokio::time::sleep(Duration::from_millis(delay_ms)).await;

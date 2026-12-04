@@ -70,6 +70,20 @@ async fn parse_for(downloader: &WreqDownloader, retry_after: Option<&str>) -> u6
     downloader.retry_after_ms(&response)
 }
 
+/// The honoured value, derived INDEPENDENTLY of the parser (#3293 review).
+///
+/// The product is computed in `u128` so the model cannot reuse the
+/// `saturating_mul` it is validating — a model that shares the operation under
+/// test is a tautology, and this file already had to learn that once with the
+/// bound. A form that is not `u64` seconds takes the declared 1 s default.
+fn model_honored_ms(raw: Option<&str>, ceiling_ms: u64) -> u64 {
+    match raw.and_then(|value| value.trim().parse::<u64>().ok()) {
+        Some(secs) => u64::try_from((u128::from(secs) * 1_000).min(u128::from(ceiling_ms)))
+            .expect("the clamp is at most ceiling_ms"),
+        None => 1_000,
+    }
+}
+
 /// The budget the downloader was built with, as the domain type the crawl
 /// engine bounds it by.
 fn production_budget() -> RetryBudget {
@@ -217,25 +231,30 @@ async fn no_random_response_sequence_outspends_the_declared_bound() {
     let bound = budget.ladder_ceiling(FETCH_CEILING);
 
     // Everything a `Retry-After` can be, through the production parser: an hour,
-    // `u64::MAX` seconds, a small legitimate delay, `0`, an HTTP-date and
-    // garbage. The absent case is here too — `fetch_inner` parses every 429.
+    // `u64::MAX` seconds, the `* 1000` overflow boundary, a small legitimate
+    // delay, `0`, an HTTP-date, garbage and the absent case (`fetch_inner`
+    // parses every 429). Each is checked against [`model_honored_ms`], whose
+    // clamp is `u128` arithmetic — not the `saturating_mul` under test.
     let mut honored_ms = Vec::new();
     for raw in [
         Some("3600"),
+        Some("18446744073709551"),
+        Some("18446744073709552"),
         Some("18446744073709551615"),
+        Some("18446744073709551616"),
         Some("8"),
         Some("0"),
         Some("Sun, 06 Nov 1994 08:49:37 GMT"),
         Some("garbage"),
         None,
     ] {
-        honored_ms.push(parse_for(&downloader, raw).await);
-        assert!(
-            honored_ms
-                .last()
-                .is_some_and(|ms| *ms <= RETRY_AFTER_CEILING_MS),
-            "no header form may reach the ladder above the ceiling: {raw:?}"
+        let honored = parse_for(&downloader, raw).await;
+        assert_eq!(
+            honored,
+            model_honored_ms(raw, RETRY_AFTER_CEILING_MS),
+            "no header form may be honoured differently than the u128 model derives: {raw:?}"
         );
+        honored_ms.push(honored);
     }
 
     let mut rng = StdRng::seed_from_u64(0x3293);
@@ -301,18 +320,17 @@ async fn no_random_response_sequence_outspends_the_declared_bound() {
 ///
 /// | form | honoured as | why |
 /// |---|---|---|
-/// | `"120"` / `"3600"` | the ceiling | numeric, clamped by this slice |
-/// | `"8"` | `8_000` ms | numeric, under the ceiling, honoured exactly |
-/// | `"0"` | `0` ms | numeric zero: the ladder then sleeps `max(0, backoff)` |
-/// | `"u64::MAX"` | the ceiling | numeric, saturates instead of overflowing |
-/// | HTTP-date | `1_000` ms | NOT parsed: this stack declares integer seconds |
-/// | `"-5"`, `"garbage"`, `""` | `1_000` ms | not a `u64`: the historical default |
-/// | absent | `1_000` ms | same default; `fetch_inner` only parses on a 429 |
+/// | `"8"` / `"120"` | the value, or the ceiling | numeric, clamped by this slice |
+/// | `"18446744073709551"` | the ceiling | numeric, the largest `* 1000` that does NOT overflow `u64` |
+/// | `"18446744073709552"` | the ceiling | numeric, the SMALLEST that does (wrap = 384 ms) |
+/// | `"18446744073709551615"` (`u64::MAX`) | the ceiling | numeric, saturates instead of overflowing |
+/// | `"0"` | `0` | numeric zero: the ladder then sleeps `max(0, backoff)` |
+/// | `"18446744073709551616"` (`u64::MAX + 1`) | `1_000` | NOT a `u64`: the historical default (#3311) |
+/// | HTTP-date, `"-5"`, `"garbage"`, `""` | `1_000` | not a `u64`: the same default |
+/// | absent | `1_000` | same default; `fetch_inner` only parses on a 429 |
 ///
-/// The HTTP-date row is the one undeclared case: RFC 9110 allows both forms and
-/// the embedding adapter honours both, while this ladder silently ignores the
-/// date form. Documented here, not changed in this slice — the issue is about
-/// bounding what is honoured, and widening the accepted forms is its own change.
+/// Every expectation comes from [`model_honored_ms`], which computes the clamp
+/// in `u128` — never with the implementation's `saturating_mul`.
 #[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
 #[tokio::test]
 async fn the_retry_after_forms_this_stack_honours_and_ignores() {
@@ -320,38 +338,44 @@ async fn the_retry_after_forms_this_stack_honours_and_ignores() {
         test_downloader_with_backoff(MAX_RETRIES, BACKOFF_BASE_MS, RAISED_BACKOFF_MAX_MS);
     let ceiling = RETRY_AFTER_CEILING_MS;
 
+    // The two values that bracket the `* 1000` overflow. `u64::MAX` alone is NOT
+    // a discriminator: its wrap lands at 18446744073709550616, which the ceiling
+    // clamps to 10 000 — identical to correct. Only the first value whose product
+    // wraps BELOW the ceiling tells a saturating parser from a wrapping one.
     assert_eq!(
-        parse_for(&downloader, Some("120")).await,
-        ceiling,
-        "clamped"
-    );
-    assert_eq!(
-        parse_for(&downloader, Some("3600")).await,
-        ceiling,
-        "a hostile hour is clamped"
-    );
-    assert_eq!(parse_for(&downloader, Some("8")).await, 8_000, "honoured");
-    assert_eq!(
-        parse_for(&downloader, Some("0")).await,
-        0,
-        "zero is honoured"
-    );
-    assert_eq!(
-        parse_for(&downloader, Some("18446744073709551615")).await,
-        ceiling,
-        "u64::MAX seconds saturates instead of overflowing secs * 1000"
+        (18_446_744_073_709_552_u128 * 1_000) % (1_u128 << 64),
+        384,
+        "the wrapping product a `* 1000` parser would honour for 18446744073709552"
     );
 
-    for ignored in ["Sun, 06 Nov 1994 08:49:37 GMT", "-5", "garbage", ""] {
+    for raw in [
+        // Numeric, honoured and clamped.
+        Some("8"),
+        Some("120"),
+        Some("3600"),
+        // The overflow boundary, both sides.
+        Some("18446744073709551"),
+        Some("18446744073709552"),
+        Some("18446744073709551615"),
+        // Numeric zero: honoured as zero, not as the 1 s default.
+        Some("0"),
+        // Too many digits for a u64 — INCLUDING the single most hostile header a
+        // server can send, `u64::MAX + 1` seconds, which gets the 1 s default and
+        // never meets the ceiling. Declared here; fixed by #3311, not this slice.
+        Some("18446744073709551616"),
+        // Not integer seconds at all: RFC 9110 allows an HTTP-date, this ladder
+        // does not parse one, and every unparsable form shares the 1 s default.
+        Some("Sun, 06 Nov 1994 08:49:37 GMT"),
+        Some("-5"),
+        Some("garbage"),
+        Some(""),
+        // Absent: `fetch_inner` only parses on a 429, and this is where it lands.
+        None,
+    ] {
         assert_eq!(
-            parse_for(&downloader, Some(ignored)).await,
-            1_000,
-            "{ignored:?} is not integer seconds: the historical 1 s default stands"
+            parse_for(&downloader, raw).await,
+            model_honored_ms(raw, ceiling),
+            "Retry-After {raw:?} must be honoured as the model derives it"
         );
     }
-    assert_eq!(
-        parse_for(&downloader, None).await,
-        1_000,
-        "an absent header takes the same default"
-    );
 }

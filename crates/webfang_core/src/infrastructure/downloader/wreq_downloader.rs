@@ -76,6 +76,14 @@ pub struct WreqDownloader {
     /// The run's cancellation token (T7A, #3140); `retry.rs` cuts the backoff
     /// wait on it. `None` keeps the historical unbounded wait.
     cancel: Option<CancellationToken>,
+    /// Test-only record of the waits this ladder REALLY scheduled (#3293).
+    ///
+    /// `sleep_before_retry` appends each `delay_ms` it is handed, so a test can
+    /// compare the LOOP's values with the model's instead of comparing the model
+    /// with itself. `#[cfg(test)]` on the field, the initializer and the push:
+    /// production builds carry neither the field nor the cost.
+    #[cfg(test)]
+    pub(super) observed_waits_ms: std::sync::Mutex<Vec<u64>>,
 }
 
 impl WreqDownloader {
@@ -228,6 +236,8 @@ impl WreqDownloader {
             // [`WreqDownloader::with_ignore_waf`] at construction time.
             ignore_waf: false,
             cancel: None,
+            #[cfg(test)]
+            observed_waits_ms: std::sync::Mutex::new(Vec::new()),
         })
     }
 
@@ -576,6 +586,8 @@ impl Downloader for WreqDownloader {
     }
 }
 
+#[cfg(test)]
+mod retry_after_loop_tests;
 #[cfg(test)]
 mod retry_after_tests;
 #[cfg(test)]
