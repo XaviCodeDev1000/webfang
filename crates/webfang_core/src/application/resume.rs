@@ -120,18 +120,21 @@ pub(crate) fn backup_sibling(path: &std::path::Path) -> std::path::PathBuf {
 /// Best-effort for the caller, never fatal: a failed backup is logged AND marks
 /// the artifact as unbacked, so every later write refuses instead of destroying
 /// the only copy (#3292). An existing READABLE backup still wins over later
-/// ones; one that cannot hold the bytes does not, and arms the marker instead.
+/// ones — it keeps the FIRST abandoned bytes — and leaves the marker exactly as
+/// it was; a `.bak` that cannot hold the bytes arms the marker instead.
 pub(crate) fn preserve_abandoned_bytes(path: &Path, bytes: &[u8], stage: &'static str) {
     let backup = backup_sibling(path);
     if backup.exists() {
         // A backup protects THESE bytes only if it can hold them (#3292). A
         // `.bak` that is a directory, or that cannot be read, never does, so
         // the marker has to be armed: the bytes on disk are the only copy.
-        // A readable `.bak` left by an earlier abandonment is the documented
-        // "first bytes win" case, so any stale refusal is cleared. Bytes that
-        // differ from an earlier backup are out of scope here (see #3308).
+        // A readable `.bak` proves nothing about whether it holds these
+        // bytes — it may hold an earlier abandonment's — so the ledger is
+        // left untouched rather than cleared: clearing would silently
+        // disarm a refusal armed for different bytes and re-permit the
+        // destructive rewrite. A marker's only source is a failed backup
+        // write, and only a successful write clears it.
         if std::fs::read(&backup).is_ok() {
-            crate::application::abandoned_bytes::clear_unbacked(path);
             return;
         }
         tracing::warn!(

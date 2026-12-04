@@ -107,7 +107,33 @@ fn a_preexisting_backup_still_allows_the_destructive_step() {
     );
     assert!(
         unbacked_abandoned_bytes(&artifact).is_none(),
-        "a readable backup protects the bytes, so no refusal is armed"
+        "no refusal was ever armed here, and a readable backup does not invent one"
+    );
+}
+
+/// A readable `.bak` proves nothing about THESE bytes: it may hold an earlier
+/// abandonment's. Clearing the marker in that branch would silently disarm a
+/// refusal armed for DIFFERENT bytes and re-permit the destructive rewrite, so
+/// the ledger must come out of it exactly as it went in (#3292).
+#[test]
+fn a_readable_backup_does_not_disarm_a_refusal_armed_for_other_bytes() {
+    let (_dir, artifact) = abandoned_artifact();
+    {
+        let _fuse = FailingBackup::arm(&artifact);
+        preserve_abandoned_bytes(&artifact, b"abandoned bytes", "seam_test");
+    }
+    assert!(
+        unbacked_abandoned_bytes(&artifact).is_some(),
+        "the failed backup arms the refusal"
+    );
+    let backup = backup_sibling(&artifact);
+    fs::write(&backup, b"bytes an even earlier abandonment left").expect("seed an older backup");
+
+    preserve_abandoned_bytes(&artifact, b"abandoned bytes", "seam_test");
+
+    assert!(
+        unbacked_abandoned_bytes(&artifact).is_some(),
+        "a readable backup holding OTHER bytes must not disarm the refusal for these ones"
     );
 }
 
