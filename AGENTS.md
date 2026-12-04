@@ -412,8 +412,9 @@ and a non-destructive equivalent you can run yourself.
 
 **The 5 PR gates** (job `Validate PR metadata`): a linked issue (`Closes #N`; `Closes part of #N`
 for a slice of an umbrella, which passes validation without closing it), that issue already
-carrying `status:approved` (never self-approve), exactly one `type:*` label, a conventional branch
-name, and no AI attribution.
+carrying `status:approved` (never self-approve), exactly one `type:*` label — the map lives in
+`scripts/auto_label_type.sh` (`--map` prints it) — a conventional branch name, and no AI
+attribution.
 
 **The changelog line is the squash subject, and that is not always the PR title.** One commit →
 that commit's subject (the title is ignored); two or more → the PR title. Set the one-commit
