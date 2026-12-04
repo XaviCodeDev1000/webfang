@@ -106,6 +106,9 @@ impl Engine {
             fetch_router: None,
             downloader_factory: None,
             cookie_bridge: Arc::new(AsyncRwLock::new(CookieBridge::new())),
+            // #3161: the historical client-level jar until a caller asks for
+            // another scope (`with_cookie_jar_scope` runs before the strategy).
+            cookie_jar_scope: crate::domain::JarScope::Shared,
             banned_domains: Arc::new(RwLock::new(Vec::new())),
             content_sink: None,
             pipeline: None,
@@ -126,6 +129,19 @@ impl Engine {
             // platform, so the default must be the host-agnostic floor.
             termination_source: TerminationSource::default(),
         })
+    }
+
+    /// Choose how long the fetch stack's cookie jar lives (#3161).
+    ///
+    /// Must run BEFORE [`Engine::with_js_strategy`], which builds the spec from
+    /// the value — `Engine::from_session` does exactly that. Leaving it alone
+    /// keeps [`JarScope::Shared`](crate::domain::JarScope::Shared), the
+    /// client-level jar every non-CLI caller already gets, so this builder is
+    /// inert unless a caller asks for `Operation`.
+    #[must_use]
+    pub fn with_cookie_jar_scope(mut self, scope: crate::domain::JarScope) -> Self {
+        self.cookie_jar_scope = scope;
+        self
     }
 
     /// Build an Engine from a validated [`CrawlSession`] (P6-2) — the ONLY
@@ -200,6 +216,9 @@ impl Engine {
         if transport.autoscale_enabled {
             engine = engine.with_autoscale();
         }
+        // #3161: the run's ranked jar scope reaches the spec `with_js_strategy`
+        // builds. Set BEFORE the strategy, which is what reads it.
+        engine = engine.with_cookie_jar_scope(transport.cookie_jar_scope);
         engine = engine.with_js_strategy(
             transport.js_strategy,
             transport.tls_emulation,

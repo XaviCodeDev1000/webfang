@@ -8,10 +8,12 @@
 //! Extracted from `wreq_downloader.rs` to keep that grandfathered file from
 //! growing: a pure move, no behaviour change.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use tracing::warn;
 use url::Url;
+use wreq::cookie::Jar;
 
 use super::WreqDownloader;
 use crate::domain::downloader_port::DownloadError;
@@ -35,13 +37,17 @@ impl WreqDownloader {
     ///
     /// Every OTHER failure is returned at once: the caller's ladder decides
     /// whether it earns a retry.
+    ///
+    /// `operation_jar` is the jar the caller minted for this OPERATION (#3161);
+    /// every attempt of the same fetch re-sends with that same jar.
     pub(super) async fn send_request_on_dns_budget(
         &self,
         url: &Url,
+        operation_jar: Option<&Arc<Jar>>,
     ) -> Result<wreq::Response, DownloadError> {
         let mut dns_attempts = 0u32;
         loop {
-            match self.send_request(url, None).await {
+            match self.send_request(url, None, operation_jar).await {
                 Ok(response) => return Ok(response),
                 Err(err) => {
                     if !crate::domain::error::mapping::is_resolution_failure(&err) {
@@ -91,6 +97,10 @@ impl WreqDownloader {
             backoff_base_ms,
             backoff_max_ms,
             ignore_waf: false,
+            // The historical jar: these tests drive the retry ladder, not a
+            // cookie scope (#3161).
+            cookie_jar_scope: crate::domain::JarScope::Shared,
+            seed_jar: None,
             // Retry-accounting tests drive the ladder directly; no token is
             // needed (the wait elapses like the historical behaviour).
             cancel: None,
