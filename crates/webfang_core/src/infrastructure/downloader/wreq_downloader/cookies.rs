@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use tracing::warn;
 use url::Url;
 use wreq::header::HeaderMap;
 
@@ -94,15 +95,32 @@ pub(super) fn parse_set_cookie(header: &str, url: &Url) -> Option<Cookie> {
 /// Parse the `Retry-After` header (integer seconds) into milliseconds.
 ///
 /// Returns the delay in ms, defaulting to 1000ms if the header is absent or unparseable.
-pub(super) fn parse_retry_after_ms(response: &wreq::Response, max_ms: u64) -> u64 {
-    let raw_ms = response
+///
+/// `ceiling_ms` is the longest wait this stack will ever sleep for a
+/// server-dictated delay (#3293): `WreqDownloader::retry_after_ceiling_ms`, the
+/// scraping ceiling capped by the operator's own backoff cap. The cut is never
+/// silent — an oversized instruction is a server asking for more than the stack
+/// grants, which an operator triaging a slow run needs to see. The
+/// multiplication saturates because `u64::MAX` seconds is a value a server can
+/// send, and it was a panic in a debug build and a wraparound in release.
+pub(super) fn parse_retry_after_ms(response: &wreq::Response, ceiling_ms: u64) -> u64 {
+    let requested_ms = response
         .headers()
         .get("retry-after")
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.trim().parse::<u64>().ok())
         .unwrap_or(1)
         .saturating_mul(1000);
-    raw_ms.min(max_ms)
+    let honored_ms = requested_ms.min(ceiling_ms);
+    if honored_ms < requested_ms {
+        warn!(
+            requested_ms = requested_ms,
+            honored_ms = honored_ms,
+            ceiling_ms = ceiling_ms,
+            "Retry-After clamped to the scraping ceiling"
+        );
+    }
+    honored_ms
 }
 
 /// Collect a `wreq` header map into the lowercased, single-valued form the WAF

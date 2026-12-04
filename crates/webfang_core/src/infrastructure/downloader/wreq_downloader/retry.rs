@@ -63,6 +63,41 @@ impl WreqDownloader {
         RetryBudget::new(self.max_retries, self.backoff_base_ms, self.backoff_max_ms)
     }
 
+    /// The ceiling a server-requested `Retry-After` is cut to on this ladder
+    /// (#3293): [`RetryBudget::retry_after_ceiling_ms`]'s composition — the
+    /// domain's scraping ceiling, never above the operator's own exponential
+    /// cap — read from the SAME budget the crawl engine bounds this downloader
+    /// with, so the clamp and the bound cannot be two rules.
+    pub(super) fn retry_after_ceiling_ms(&self) -> u64 {
+        self.retry_budget().retry_after_ceiling_ms()
+    }
+
+    /// The honoured `Retry-After` of a response, in milliseconds (#3293): the
+    /// header parsed by [`cookies::parse_retry_after_ms`] and cut at
+    /// [`Self::retry_after_ceiling_ms`]. The ONE place the fetch path turns a
+    /// response into a wait; split out so the clamp chain (header → honoured
+    /// value → scheduled delay) is drivable without a socket budget.
+    pub(super) fn retry_after_ms(&self, response: &wreq::Response) -> u64 {
+        super::cookies::parse_retry_after_ms(response, self.retry_after_ceiling_ms())
+    }
+
+    /// The wait this ladder schedules before the next attempt, in milliseconds
+    /// (#3293 extraction: the ONE place the decision is made).
+    ///
+    /// `fetch_inner` used to compute this inline. Split out so the decision is
+    /// observable without sleeping: the deterministic worst-case test drives
+    /// this exact function per attempt and compares the sum against
+    /// [`RetryBudget::ladder_ceiling`].
+    ///
+    /// A `429` waits `max(Retry-After, backoff)` (BUG 6, #675: never faster
+    /// than the server asked, never slower than our own ladder); every other
+    /// status — 5xx and transport failures — uses the exponential step alone.
+    /// `retry_after_ms` is already clamped by
+    /// [`super::cookies::parse_retry_after_ms`].
+    pub(super) fn status_retry_delay_ms(&self, attempt: u32, retry_after_ms: Option<u64>) -> u64 {
+        std::cmp::max(retry_after_ms.unwrap_or(0), self.backoff_delay_ms(attempt))
+    }
+
     /// Calculate the exponential backoff delay for a given attempt, capped at
     /// `backoff_max_ms`.
     ///
