@@ -17,7 +17,7 @@ other three legs are unaffected by everything on this page.
   edit above them: the **step name** next to the number is the stable anchor,
   the number only says where the step was when this page was written.
 - **NO MEDIDO** — the fact was *not* measured. Each one is numbered and listed
-  in [Not measured](#not-measured) with the fact that is missing. An item on
+  in [Not measured](#8-not-measured) with the fact that is missing. An item on
   that list is a task, not a footnote.
 - This page prices nothing, invents no secret, and states no Apple requirement
   that is not quoted verbatim from Apple's own pages (quotes and fetch date in
@@ -139,7 +139,7 @@ attribute:
 The same instruction in the narrative docs (not part of this page's edit
 surface, and not edited here):
 
-- `docs/src/installation.md:189-194` — the Gatekeeper note under "macOS (Apple Silicon)".
+- `docs/src/installation.md:189-195` — the Gatekeeper note under "macOS (Apple Silicon)".
 - `docs/src/installation.md:540` — the install checklist item.
 - `docs/src/troubleshooting.md:27` — the row for *"cannot be opened because the developer cannot be verified"*.
 
@@ -155,7 +155,7 @@ that the binaries are unsigned — see NO MEDIDO-1.
 (`.github/workflows/release.yml:469-472`). That script asserts, among other
 container properties, *"Exactly one regular-file entry, no directories, no
 symlinks, no Apple DoubleSidecar `._*` entries, no pax/zip64 extended records"*
-(`scripts/check_archive_reproducibility.sh:25`).
+(`scripts/check_archive_reproducibility.sh:25-26`).
 
 A signing step may therefore **modify a binary in place** before compression,
 but may not add a file to an archive, add a directory entry, or leave a `._*`
@@ -188,7 +188,7 @@ whatever proves the signature has to be the new step itself (section 6).
 - [ ] **Six repository secrets** (section 3). Zero exist today
       (`grep -cE 'secr[e]ts' .github/workflows/release.yml` → `0`).
 - [ ] **The release-notes and docs change** that drops the `xattr` instruction
-      (`.github/workflows/release.yml:1020`, `docs/src/installation.md:189-194`
+      (`.github/workflows/release.yml:1020`, `docs/src/installation.md:189-195`
       and `:540`, `docs/src/troubleshooting.md:27`).
 - [ ] **A decision on the artifact format.** The pipeline produces `.tar.gz`
       (`.github/workflows/release.yml:227`); Apple's own worked example submits a
@@ -231,3 +231,113 @@ Two measured facts keep this section honest:
   NO MEDIDO-7.
 
 ---
+## 4. What would activate it
+
+Four things, in this order, and nothing else: the credentials from section 3, a
+temporary keychain step, a `codesign` step, and a notarization submission with a
+stapling step. Everything below is a proposal, not a description of the pipeline.
+
+### 4.1 The Apple documentation this plan rests on
+
+Fetched on 2026-12-04. **None of these pages declares a document version or a
+last-updated date**; the only date-bearing string they carry is the copyright
+footer. That is the honest state of the references: the plan is pinned to what
+the pages said on that date, not to a version of the pages.
+
+| What | URL | Literal fragment |
+| :--- | :--- | :--- |
+| Notarization overview | `https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution` | "Notarize your macOS software to give users more confidence that the Developer ID-signed software you distribute has been checked by Apple for malicious components." |
+| Notarization overview, requirement | same page | "Beginning in macOS 10.14.5, software signed with a new Developer ID certificate and all new or updated kernel extensions must be notarized to run." |
+| `notarytool` in the workflow | `https://developer.apple.com/documentation/security/customizing-the-notarization-workflow` | "You upload your app for notarization using notarytool command line tool. Xcode 13 or later supports this tool" |
+| Submission form | same page | "% xcrun notarytool submit OvernightTextEditor_11.6.8.zip --keychain-profile \"notarytool-password\" --wait" |
+| Developer ID certificates | `https://developer.apple.com/help/account/certificates/create-developer-id-certificates/` | "For Mac software that are downloaded from places other than the Mac App Store, developers can get a Developer ID certificate and submit their software for notarization by Apple." |
+| Certificate limit | same page | "You can create up to five Developer ID Application certificates and up to five Developer ID Installer certificates using either your developer account or Xcode." |
+
+Two gaps in the references, stated rather than papered over:
+
+- `https://developer.apple.com/documentation/security/notarytool` serves only the
+  single-page-app shell, so there is **no standalone official `notarytool`
+  reference page** to cite: NO MEDIDO-8.
+- No page cited here states a price or a membership fee, and none is claimed on
+  this page: NO MEDIDO-4.
+
+The worked example submits a `.zip`; this pipeline produces `.tar.gz`. Whether
+`notarytool` accepts a `.tar.gz` is NO MEDIDO-3.
+
+## 5. Activation sequence
+
+Each step is verifiable on its own, and the next one starts only when the previous
+state is observed.
+
+1. **Create the six repository secrets** (section 3). Verify:
+   `gh secret list --repo XaviCodeDev1000/webfang` shows the six names and their
+   update dates.
+2. **Add the keychain step**, after `Strip binaries (Linux/macOS)` and before
+   `Compress (Unix, normalized)`, guarded by `if: runner.os == 'macOS'`. It
+   creates a temporary keychain, imports the PKCS#12 archive, unlocks the
+   keychain and adds it to the search list, and removes it in an `if: always()`
+   step. Verify with a first run whose *only* effect is the keychain: the job log
+   must show `security: SecKeychainCreate`, and `codesign -dv` on the extracted
+   binary must still report `Signature=adhoc`.
+3. **Add the `codesign` step**, same position: sign each of the three binaries in
+   place with the Developer ID Application identity, `--options runtime` and a
+   timestamp. Verify on the artifact: `codesign -dvvv` reports
+   `Authority=Developer ID Application: …`, `Timestamp=…` and a `TeamIdentifier`,
+   and `codesign --verify --strict --deep` exits 0.
+4. **Add the notarization step**: submit the archive, wait, and staple the ticket
+   to the archive or to the binary. Verify with `xcrun stapler validate` and with
+   `spctl -a -t exec -vv` on an extracted binary from a quarantined download.
+5. **Add the assertion inside the job**: a step that fails the build when the
+   signature is missing or is `adhoc`. Without it, a silent regression ships.
+6. **Change the release notes and the narrative docs** that still tell macOS users
+   to clear `com.apple.quarantine`
+   (`.github/workflows/release.yml:1020`, `docs/src/installation.md:189-195` and
+   `:540`, `docs/src/troubleshooting.md:27`). Those files are outside this page's
+   edit surface and are not edited here.
+
+## 6. Verification after activation
+
+Run all four against the published artifact, not against a local build:
+
+```bash
+codesign -dvvv --entitlements - webfang                    # authority, team, timestamp, runtime flag
+codesign --verify --strict --deep webfang                  # rc=0
+xcrun stapler validate webfang-aarch64-apple-darwin.tar.gz # or the stapled binary
+spctl -a -t exec -vv webfang                               # "accepted, source=Notarized Developer ID"
+```
+
+The last one must say `Notarized Developer ID`, not `Unnotarized Developer ID`.
+Any other answer means the ticket is not visible to Gatekeeper, whatever
+`codesign` prints locally.
+
+## 7. The way back
+
+Removing the four steps and the six secrets returns the artifacts to exactly
+today's state; nothing in the repository depends on them.
+
+1. Delete the steps added in section 5 (keychain, `codesign`, notarization,
+   assertion) and the release-notes sentence that replaced the `xattr`
+   instruction.
+2. `gh secret delete <name> --repo XaviCodeDev1000/webfang` for each of the six.
+3. Re-publish the release, or accept that the already-published artifacts keep
+   their signatures: a signature already stapled to a shipped archive is not
+   withdrawn by removing the pipeline step.
+4. Verify the return: the job log must show no `codesign` call, and the three
+   digests of the next release must differ from the signed ones because the
+   binary bytes differ again.
+
+## 8. Not measured
+
+Each item is a fact this page does **not** know, with what is missing.
+
+| Id | Not measured | Missing fact |
+| :--- | :--- | :--- |
+| NO MEDIDO-1 | Whether the published macOS binary is signed or notarized today | `codesign -dvvv` and `spctl -a -t exec -vv` output on a macOS host against the extracted archive |
+| NO MEDIDO-2 | Whether the certificate import alone breaks `Assert archive reproducibility invariants` | a run of the new keychain step against `scripts/check_archive_reproducibility.sh` |
+| NO MEDIDO-3 | Whether `notarytool` accepts a `.tar.gz` | one submission of this pipeline's own archive |
+| NO MEDIDO-4 | The cost of the Apple Developer Program | no cited page states a price |
+| NO MEDIDO-5 | Whether `stapler` can attach a ticket to a `.tar.gz` | Apple's documentation does not say, and no submission was made |
+| NO MEDIDO-6 | Whether the three macOS binaries are consumed by anything that pins their digests | a search of downstream consumers outside this repository |
+| NO MEDIDO-7 | Whether the six proposed secret names are free in this repository's secret store | `gh secret list` with an admin token |
+| NO MEDIDO-8 | An official `notarytool` CLI reference | the documentation page serves the app shell |
+| NO MEDIDO-9 | Whether stapling is required at all for a `.tar.gz` distributed outside an installer | Apple's documentation and one experiment |
