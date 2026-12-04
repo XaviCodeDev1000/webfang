@@ -118,26 +118,40 @@ impl WreqDownloader {
         if attempt >= self.max_retries {
             return BackoffWait::Elapsed;
         }
-        // Test-only: what this ladder is about to sleep, so a test can compare
-        // the loop's value with the model's (#3293). `into_inner` is the repo's
-        // poison rule — a poisoned log is a test bug, not a reason to skip the
-        // record — and the whole block is compiled out of production builds.
+        self.wait_ms(delay_ms).await
+    }
+
+    /// Sleep exactly `ms` — the ONE place this ladder waits, and (in tests) also
+    /// the one place it RECORDS the wait.
+    ///
+    /// Recording here, and sleeping the same `ms` here, is the whole point
+    /// (#3293 review): a recorder at the call site measured the value the CALLER
+    /// passed, so a mutation between the record and the sleep — `sleep(ms + 25)`
+    /// inside this function — left the record correct and escaped. With record
+    /// and sleep in one function there is no "between": the number logged is the
+    /// number slept, and the only remaining mutation surface is this argument,
+    /// which the arrival time of the next request bounds from below.
+    ///
+    /// The run's cancellation token cuts the wait short (T7A, #3140). `into_inner`
+    /// is the repo's poison rule — a poisoned log is a test bug, not a reason to
+    /// skip the record — and the whole block is compiled out of production builds.
+    pub(super) async fn wait_ms(&self, ms: u64) -> BackoffWait {
         #[cfg(test)]
         {
             let mut log = self
                 .observed_waits_ms
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
-            log.push(delay_ms);
+            log.push(ms);
         }
         match &self.cancel {
             None => {
-                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                tokio::time::sleep(Duration::from_millis(ms)).await;
                 BackoffWait::Elapsed
             },
             Some(cancel) => {
                 tokio::select! {
-                    () = tokio::time::sleep(Duration::from_millis(delay_ms)) => BackoffWait::Elapsed,
+                    () = tokio::time::sleep(Duration::from_millis(ms)) => BackoffWait::Elapsed,
                     () = cancel.cancelled() => BackoffWait::Cancelled,
                 }
             },

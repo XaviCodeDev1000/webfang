@@ -183,11 +183,13 @@ async fn the_real_loop_sleeps_exactly_the_waits_the_model_declares() {
     /// `test_downloader_with_backoff`'s request timeout — the ceiling the bound
     /// charges per request.
     const FETCH: Duration = Duration::from_secs(10);
-    /// Upper bound on one measured sleep above its model. 3x the 50 ms sleep:
-    /// generous for a loaded CI, and still 200x below the 10 s a mis-cut header
-    /// would honour and 72 000x below the one-hour header itself. The lower
-    /// bound is exact: a sleep never completes early.
-    const MAX_OVERSHOOT: Duration = Duration::from_millis(150);
+    /// Upper bound on one measured sleep above its model — GENEROUS on purpose,
+    /// and only a gross-mutation guard (a header honoured verbatim, a ceiling
+    /// that is not the one the bound charges, a wait of seconds). It is NOT the
+    /// exact claim: 5x a 50 ms sleep cannot see a 25 ms mutation, and pretending
+    /// otherwise is how the previous round's "+25 ms is killed" claim went wrong.
+    /// The exact claim is the recorded value, which IS the slept value.
+    const MAX_OVERSHOOT: Duration = Duration::from_millis(250);
 
     let server = MockServer::start().await;
     let arrivals: Arc<Mutex<Vec<std::time::Instant>>> = Arc::new(Mutex::new(Vec::new()));
@@ -248,10 +250,11 @@ async fn the_real_loop_sleeps_exactly_the_waits_the_model_declares() {
             measured_ms.saturating_add(u64::try_from(gap.as_millis()).unwrap_or(u64::MAX));
     }
 
-    // The values the LOOP handed to `sleep`, recorded in `sleep_before_retry`:
-    // exact, not a timing inference. This is what a mutation of the value passed
-    // to `sleep` (leaving the decision functions untouched) cannot survive,
-    // including one too small for a wall-clock tolerance to see.
+    // The values the LOOP slept, recorded inside `wait_ms` — the same function
+    // that sleeps them, so the record cannot be stale relative to the sleep. This
+    // is what a mutation of the value passed to `sleep` (leaving the decision
+    // functions untouched) cannot survive, including one too small for the
+    // wall-clock tolerance above to see.
     let slept = downloader
         .observed_waits_ms
         .lock()
