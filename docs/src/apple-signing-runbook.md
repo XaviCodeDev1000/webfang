@@ -185,8 +185,11 @@ whatever proves the signature has to be the new step itself (section 6).
 - [ ] **A signature assertion inside the job**, so a silently unsigned release
       fails the build instead of shipping. There is none today, and no macOS
       runtime test to stand in for one.
-- [ ] **Six repository secrets** (section 3). Zero exist today
-      (`grep -cE 'secr[e]ts' .github/workflows/release.yml` → `0`).
+- [ ] **Six repository secrets** (section 3). The workflow reads none today
+      (`grep -cE 'secr[e]ts' .github/workflows/release.yml` → `0`, and
+      `grep -n 'secrets\.'` prints nothing, exit 1). That measures this file,
+      not the repository's secret store: whether the six names are already
+      taken is NO MEDIDO-7.
 - [ ] **The release-notes and docs change** that drops the `xattr` instruction
       (`.github/workflows/release.yml:1020`, `docs/src/installation.md:189-195`
       and `:540`, `docs/src/troubleshooting.md:27`).
@@ -233,16 +236,22 @@ Two measured facts keep this section honest:
 ---
 ## 4. What would activate it
 
-Four things, in this order, and nothing else: the credentials from section 3, a
-temporary keychain step, a `codesign` step, and a notarization submission with a
-stapling step. Everything below is a proposal, not a description of the pipeline.
+Six things, in this order, and nothing else: the credentials from section 3, a
+temporary keychain step, a `codesign` step, a notarization submission with a
+stapling step, an in-job assertion that fails the build on a missing signature,
+and the release-notes and docs change that drops the `xattr` instruction. The
+first four are the signing steps of section 5; the last two ship with them so a
+silent regression cannot pass. Everything below is a proposal, not a description
+of the pipeline.
 
 ### 4.1 The Apple documentation this plan rests on
 
-Fetched on 2026-12-04. **None of these pages declares a document version or a
-last-updated date**; the only date-bearing string they carry is the copyright
-footer. That is the honest state of the references: the plan is pinned to what
-the pages said on that date, not to a version of the pages.
+Fetched on 2026-12-04. **No page declares a document version and no page carries
+a last-updated field**; what they do carry is prose dates — `June 1, 2019` and
+`November 1, 2023` on the notarization overview, `February 22, 2017` on the
+Developer ID certificates page — plus a `Copyright © 2026` footer. That is the
+honest state of the references: the plan is pinned to what the pages said on
+that date, not to a version of the pages.
 
 | What | URL | Literal fragment |
 | :--- | :--- | :--- |
