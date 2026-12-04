@@ -1,5 +1,5 @@
 use super::*;
-use crate::domain::JsStrategy;
+use crate::domain::{JarScope, JsStrategy};
 use std::path::PathBuf;
 
 fn test_cookie_bridge() -> Arc<RwLock<CookieBridge>> {
@@ -18,6 +18,8 @@ fn build_fetch_router_static_returns_static_variant() {
         Vec::new(),
         None,
         None,
+        // #3161: the variant-selection tests ask for the historical jar.
+        JarScope::Shared,
         CancellationToken::new(),
         3,
         1000,
@@ -48,6 +50,8 @@ fn build_fetch_router_hybrid_returns_hybrid_variant() {
         Vec::new(),
         None,
         None,
+        // #3161: the variant-selection tests ask for the historical jar.
+        JarScope::Shared,
         CancellationToken::new(),
         3,
         1000,
@@ -78,6 +82,8 @@ fn build_fetch_router_full_returns_full_variant() {
         Vec::new(),
         None,
         None,
+        // #3161: the variant-selection tests ask for the historical jar.
+        JarScope::Shared,
         CancellationToken::new(),
         3,
         1000,
@@ -113,6 +119,8 @@ fn build_fetch_router_full_passes_configured_chrome_binary() {
         Vec::new(),
         None,
         None,
+        // #3161: the variant-selection tests ask for the historical jar.
+        JarScope::Shared,
         CancellationToken::new(),
         3,
         1000,
@@ -196,6 +204,8 @@ fn build_fetch_router_full_passes_configured_wait_mode() {
         Vec::new(),
         None,
         None,
+        // #3161: the variant-selection tests ask for the historical jar.
+        JarScope::Shared,
         CancellationToken::new(),
         3,
         1000,

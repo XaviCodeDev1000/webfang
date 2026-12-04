@@ -53,7 +53,7 @@ use wreq_util::Profile;
 use crate::domain::cookie_bridge::CookieBridge;
 use crate::domain::downloader_port::{DownloadError, Downloader};
 use crate::domain::post_load_wait::PostLoadWait;
-use crate::domain::JsStrategy;
+use crate::domain::{JarScope, JsStrategy};
 
 /// Default binary name for the Hybrid Layer 2 (Obscura) downloader.
 ///
@@ -132,6 +132,21 @@ pub struct DownloaderSpec {
     /// gzip bomb announced with a tiny Content-Length cannot exhaust memory.
     /// `None` applies the historical default of 50 MiB.
     pub max_page_bytes: Option<u64>,
+    /// How long a cookie jar lives for the stack this spec builds (#3161).
+    ///
+    /// `Shared` and `Session` both keep the client-level jar
+    /// [`WreqDownloader::new`](crate::infrastructure::downloader::wreq_downloader::WreqDownloader)
+    /// installs — the historical behavior, and the one every non-CLI caller
+    /// (MCP, benchmark, batch) keeps, because both names describe that one
+    /// jar-per-connection-pool. `Operation` installs a fresh jar for
+    /// EACH fetch — including its retries and redirect hops — seeded with the
+    /// operator `--cookie` values that apply to the target URL, so a cookie
+    /// never outlives the operation that obtained it.
+    ///
+    /// The rule for a fresh operation jar is not re-implemented here: the CLI
+    /// and the MCP facade share ONE implementation
+    /// (`application::http_client::operation_jar`), so the two cannot drift.
+    pub cookie_jar_scope: JarScope,
 }
 
 /// Builds the downloader for a crawl strategy.

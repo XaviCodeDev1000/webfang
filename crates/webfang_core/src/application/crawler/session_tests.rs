@@ -20,6 +20,8 @@ fn test_transport() -> TransportPolicy {
         session_pool_enabled: false,
         autoscale_enabled: false,
         ignore_robots: false,
+        // #3161: tests keep the historical client-level jar.
+        cookie_jar_scope: crate::domain::JarScope::Shared,
     }
 }
 
