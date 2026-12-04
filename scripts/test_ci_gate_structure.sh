@@ -494,6 +494,18 @@ step_if() {
     inside && /^[[:space:]]*if:/ { sub(/^[[:space:]]*if:[[:space:]]*/, ""); print; exit }
   ' "$CI_YML"
 }
+# step_body <name> -> that step's own lines, from its `- name:` to the next one.
+# Scoping matters: the Restore and the Save steps carry the same `path:` line, so
+# a whole-file grep cannot tell a Restore-only move from an intact pair. Measured
+# (round 6): a moved Restore path still matched the whole-file assertion, and the
+# harness stayed green.
+step_body() {
+  awk -v s="      - name: $1" '
+    $0 == s { inside = 1; print; next }
+    inside && /^      - name: / { exit }
+    inside { print }
+  ' "$CI_YML"
+}
 MUTATION_WINDOW="github.event_name != 'pull_request' && github.event_name != 'merge_group'"
 PRODUCER_IF="$(step_if 'Build the intra-crate lint tool')"
 MUTATION_IF="$(step_if 'Guard coverage meta-guard (full mutation run)')"
@@ -550,10 +562,11 @@ if [[ "$RESTORE_IF" == "$PRODUCER_IF" ]]; then
 else
   bad "the extractor cache Restore if: drifted (got '$RESTORE_IF', producer is '$PRODUCER_IF'): a Restore that runs where the Build may skip hydrates a cache for a tree that was never built"
 fi
-if grep -qF 'path: tools/intra-crate-lint/target' "$CI_YML"; then
-  ok "the extractor cache path is still tools/intra-crate-lint/target"
+RESTORE_BODY="$(step_body 'Restore intra-crate-lint cache')"
+if printf '%s\n' "$RESTORE_BODY" | grep -qE '^[[:space:]]*path: tools/intra-crate-lint/target$'; then
+  ok "the extractor cache Restore still publishes tools/intra-crate-lint/target"
 else
-  bad "the extractor cache path drifted away from tools/intra-crate-lint/target: the consumers read that directory, so a move silently forces a cold build on every run"
+  bad "the extractor cache Restore path drifted away from tools/intra-crate-lint/target: the consumers read that directory, so a move silently forces a cold build on every run"
 fi
 
 # --- S1b: the cross-platform matrix is push-only, by design (#2342) ----------
@@ -642,12 +655,12 @@ fi
 # expected version) went green. The script now requires the tag it verified to
 # be the `v<workspace version>` this tree expects.
 VERIFY_TAG_SH="${CI_GATE_STRUCTURE_VERIFY_TAG:-$SCRIPT_DIR/../scripts/verify-release-tag.sh}"
-# shellcheck disable=SC2016  # the second pattern is literal source text, not a shell expansion
-if grep -qF 'EXPECTED_TAG' "$VERIFY_TAG_SH" \
-  && grep -qF '"${trusted[0]}" != "$EXPECTED_TAG"' "$VERIFY_TAG_SH"; then
-  ok "the release-plz tolerance is gated on the expected tag, not on any trusted tag"
+# shellcheck disable=SC2016  # the patterns are literal source text, not shell expansions
+if grep -qF 'EXPECTED_TAGS' "$VERIFY_TAG_SH" \
+  && grep -qF 'sort -u)" != "$EXPECTED_TAGS"' "$VERIFY_TAG_SH"; then
+  ok "the release-plz tolerance compares the whole expected tag SET, not any single trusted tag"
 else
-  bad "scripts/verify-release-tag.sh no longer compares the verified tag against the workspace version: a non-zero release-plz exit would be reported as the duplicate-tag 422 for ANY trusted tag at HEAD (measured green lie, round 4)"
+  bad "scripts/verify-release-tag.sh no longer compares the verified tags against the workspace version's expected set: a non-zero release-plz exit would be reported as the duplicate-tag 422 for ANY trusted tag at HEAD (measured green lie, round 4)"
 fi
 
 # --- S8: the nextest flaky policy is a decision, so it is pinned -------------
@@ -894,11 +907,10 @@ unset CI_GATE_STRUCTURE_YML CI_PLAN CI_FAST_GATE_COVERAGE CI_FAST_GATE NEXTEST_T
 # regardless, so a red assertion or a red self-test was MASKED: every consumer
 # (repo-guards, the local fast gate, pre-commit) read it as green. Demonstrated
 # on `origin/main` by forcing one `bad()`: 27 assertions, "All ... passed", rc 0.
-if [ "$fail" -ne 0 ]; then
-  echo "FAILED: at least one check or self-test went red; see the FAIL lines above." >&2
-  exit 1
-fi
-
+# The check MUST stay after the last self-test: it used to sit before cases
+# 19-24, so those six could print `FAIL:` and the harness still exited 0
+# (measured round 6: `FAIL: self-test 'cache path moves away from the
+# consumers'` followed by "All ... passed (59 assertions, 23 self-tests)", rc 0).
 # Case 19: the extractor cache Restore loses the build's condition.
 sed '/^      - name: Restore intra-crate-lint cache$/,/^        uses: / s|^        if: .*$||' "$CI_YML" > "$SELF/ci.yml"
 if cmp -s "$SELF/ci.yml" "$CI_YML"; then
@@ -934,7 +946,7 @@ export NEXTEST_TOML="$SCRIPT_DIR/../.config/nextest.toml"
 
 # Case 23: verify-release-tag stops comparing against the workspace version.
 # shellcheck disable=SC2016  # the sed script matches source text containing ${...}
-sed 's/if \[\[ -n "\$EXPECTED_TAG" && "${trusted\[0\]}" != "\$EXPECTED_TAG" \]\]; then/if false; then/' "$SCRIPT_DIR/../scripts/verify-release-tag.sh" > "$SELF/verify-tag.sh"
+sed 's/sort -u)" != "\$EXPECTED_TAGS"/sort -u)" != ""/' "$SCRIPT_DIR/../scripts/verify-release-tag.sh" > "$SELF/verify-tag.sh"
 if cmp -s "$SELF/verify-tag.sh" "$SCRIPT_DIR/../scripts/verify-release-tag.sh"; then
   bad "self-test 'release-plz tolerance loses the expected-tag check': the mutation did not apply"
   exit 1
@@ -953,5 +965,9 @@ export CI_GATE_STRUCTURE_YML="$SELF/ci.yml"
 expect_fail "cache path moves away from the consumers"
 unset CI_GATE_STRUCTURE_YML
 
+if [ "$fail" -ne 0 ]; then
+  echo "FAILED: at least one check or self-test went red; see the FAIL lines above." >&2
+  exit 1
+fi
 echo "All ci_gate_structure checks passed ($PASSED assertions, 23 self-tests)."
 exit 0

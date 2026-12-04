@@ -752,6 +752,13 @@ jobs:
       # explicit --tag for frozen pre-migration tags, new tags rejected.
       - name: Release signature identity semantics
         run: bash scripts/test_verify_release_signatures.sh
+      # Release workflow shape: release.yml only runs on a tag push or a manual
+      # dispatch, so nothing on main, on a PR or in the merge queue can see it
+      # break. Measured (round 6): deleting the cosign signing step, removing
+      # `id-token: write`, or changing the macOS image left every gate GREEN.
+      # Text-parse, no cargo, no network.
+      - name: Release workflow shape (signing surface and macOS leg)
+        run: bash scripts/test_release_workflow_shape.sh
       # Semantics harness for the CI Health close path (slice4-branch-guard):
       # proves on a fake gh that the shared close_mine closes exactly the
       # labeled tracking issues, skips unlabeled lookalikes visibly, treats an
