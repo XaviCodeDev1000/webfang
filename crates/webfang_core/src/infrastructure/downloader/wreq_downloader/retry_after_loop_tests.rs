@@ -12,6 +12,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use tracing_subscriber::layer::SubscriberExt;
 use wiremock::matchers::method;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -286,4 +287,113 @@ async fn the_real_loop_sleeps_exactly_the_waits_the_model_declares() {
         budget.worst_case_wait_sum_ms(),
         budget.ladder_ceiling(FETCH)
     );
+}
+
+/// The cheap pin for AGENTS.md's "WARN only when a retry actually happened"
+/// (#3293 review): the retry-ladder event is captured in-process, in
+/// milliseconds, instead of inferred from a 15 s spawned binary.
+///
+/// The guard under test lives in `fetch_inner`: the `warn!` sits INSIDE
+/// `if attempt < self.max_retries`, so the final attempt — which has no next
+/// request — must stay silent. A one-retry budget makes the difference exactly
+/// one event: attempt 0 retries and announces it, attempt 1 exhausts the ladder
+/// and must not.
+#[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
+#[tokio::test]
+async fn only_a_retry_that_runs_announces_itself() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "0"))
+        .mount(&server)
+        .await;
+
+    // One retry, zero backoff: two attempts and one real retry, no wall clock.
+    let downloader = test_downloader_with_backoff(1, 0, 0);
+    let url: url::Url = format!("{}/warn", server.uri())
+        .parse()
+        .expect("valid fixture URL");
+
+    let log = Arc::new(RetryWarnLog::default());
+    let outcome = {
+        let _guard = tracing::subscriber::set_default(
+            tracing_subscriber::registry().with(WarnLayer(Arc::clone(&log))),
+        );
+        downloader.fetch(&url).await
+    };
+    assert!(outcome.is_err(), "two 429s must exhaust a one-retry budget");
+
+    let events = log.events();
+    assert_eq!(
+        events.len(),
+        1,
+        "one retry happened, so exactly one retry WARN; the final attempt must stay silent. \
+         captured: {events:?}"
+    );
+    assert_eq!(
+        events[0].1,
+        Some(0),
+        "the single WARN must name the attempt that actually retries (0)"
+    );
+}
+
+/// Captured retry-ladder events: `(message, attempt)`.
+#[derive(Default)]
+struct RetryWarnLog {
+    events: Mutex<Vec<(String, Option<u64>)>>,
+}
+
+impl RetryWarnLog {
+    fn events(&self) -> Vec<(String, Option<u64>)> {
+        self.events
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone()
+    }
+}
+
+/// The message this test counts; every other event is ignored.
+const RETRY_WARN: &str = "retrying after HTTP status";
+
+/// A `Layer` that keeps only the retry-ladder WARN.
+struct WarnLayer(Arc<RetryWarnLog>);
+
+impl<S: tracing::Subscriber> tracing_subscriber::layer::Layer<S> for WarnLayer {
+    fn on_event(
+        &self,
+        event: &tracing::Event<'_>,
+        _context: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        let mut fields = EventFields::default();
+        event.record(&mut fields);
+        if fields.message.as_deref() == Some(RETRY_WARN) {
+            self.0
+                .events
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .push((RETRY_WARN.to_string(), fields.attempt));
+        }
+    }
+}
+
+/// Pulls `message` and `attempt` out of an event.
+#[derive(Default)]
+struct EventFields {
+    message: Option<String>,
+    attempt: Option<u64>,
+}
+
+impl tracing::field::Visit for EventFields {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "message" {
+            // `record_debug` hands the message as `format_args!`, whose Debug
+            // output may carry quotes depending on the caller's format string.
+            self.message = Some(format!("{value:?}").trim_matches('"').to_string());
+        }
+    }
+
+    fn record_u64(&mut self, field: &tracing::field::Field, value: u64) {
+        if field.name() == "attempt" {
+            self.attempt = Some(value);
+        }
+    }
 }

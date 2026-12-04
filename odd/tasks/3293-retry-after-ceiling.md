@@ -25,7 +25,7 @@ One reviewable slice; one PR. `Risk: item 3` (a bound another component now assu
 
 ## Log
 
-- **L1** (owner, verbatim): «OK Delega la implementación, luego verific tu cada entrega, y no encols nada sin mi permiso.»
+- **L1** (owner request): "Delegate the implementation, then verify each delivery yourself, and enqueue nothing without my permission." Rendered in English per this repository's English-only rule for repository-facing artifacts; the owner wrote it in Spanish and the original lives in the session transcript.
 - **L2** (2026-12-04, coordinator) — Slice opened from `origin/main` `6ce02d30`. This is the highest-risk of the ten pending issues: the no-progress bound added by #3271 assumes a worst case a hostile or merely slow server can exceed. Recorded by the independent audit of the remediation plan.
 - **L3** (coordinator) — No dependency is added. The three ceilings already exist twice in the tree; the slice unifies the *shape*, not the numbers (S4).
 - **L4** (coordinator, round 2) — The original S2/S5 premise was wrong twice, and both errors were found by measurement rather than by review. First, the page ladder already slept `min(Retry-After, backoff_max_ms)`, so the **bound** was the lie: `ladder_ceiling` charged `1+2+4 s` of exponential backoff while a 429-heavy page could spend 10 s per sleep. Second, the bound also never charged the **403 UA-rotation request**: `fetch_inner` guards the rotation on `attempt == 0` and, on a non-2xx rotated answer, falls through into the 429/5xx branch instead of `continue`-ing, so one page can issue **5** requests, not 4.

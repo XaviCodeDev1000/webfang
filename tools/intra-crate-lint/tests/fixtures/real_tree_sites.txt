@@ -2180,8 +2180,8 @@ infrastructure/downloader/wreq_downloader.rs	390	inline	crate::domain::error::ma
 infrastructure/downloader/wreq_downloader/dns_budget.rs	17	use	crate::domain::downloader_port::DownloadError
 infrastructure/downloader/wreq_downloader/dns_budget.rs	47	inline	crate::domain::error::mapping::is_resolution_failure
 infrastructure/downloader/wreq_downloader/retry.rs	12	use	crate::domain::site::RetryBudget
-infrastructure/downloader/wreq_downloader/retry_after_loop_tests.rs	19	use	crate::domain::site::RetryBudget
-infrastructure/downloader/wreq_downloader/retry_after_loop_tests.rs	20	use	crate::infrastructure::downloader::Downloader
+infrastructure/downloader/wreq_downloader/retry_after_loop_tests.rs	20	use	crate::domain::site::RetryBudget
+infrastructure/downloader/wreq_downloader/retry_after_loop_tests.rs	21	use	crate::infrastructure::downloader::Downloader
 infrastructure/downloader/wreq_downloader/retry_after_tests.rs	30	use	crate::domain::site::RETRY_AFTER_CEILING_MS
 infrastructure/downloader/wreq_downloader/retry_after_tests.rs	30	use	crate::domain::site::RetryBudget
 infrastructure/downloader/wreq_downloader/test_support.rs	20	inline	crate::domain::downloader_factory::DEFAULT_MAX_PAGE_BYTES
