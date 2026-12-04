@@ -44,9 +44,16 @@ const SCRAPING_CEILING_MS: u64 = 10_000;
 /// than timer noise, which a 20 s cap against a 10 s ceiling was not.
 const BACKOFF_MAX_MS: u64 = 60_000;
 
-/// Wall-clock bound for the whole run: above the bounded wait (ceiling + spawn +
-/// one more request, measured at ~15 s on a loaded box) and far below the
-/// unbounded one (the operator's cap).
+/// Wall-clock bound for the whole run: above the bounded wait (the 10 s ceiling
+/// plus spawn and one more request) and far below the unbounded one (the
+/// operator's cap).
+///
+/// Measured, so nobody raises this blindly (command + commit are mandatory here):
+/// `cargo nextest run --test retry_after_ceiling_test
+/// a_hostile_retry_after_cannot_park_the_scrape` at `44e97ceb` — 41 unmutated
+/// runs, 0 failures: 10.36-10.40 s steady state (20 runs), 10.41-10.51 s with 8
+/// CPU burners (20 runs), 16.07 s on the first run after a rebuild. Worst
+/// observed 16.07 s = 1.87x this bound; steady state = 2.89x.
 const RUN_BOUND: Duration = Duration::from_secs(30);
 
 /// Kill guard only — never the discriminator: a pre-fix run sleeps the 60 s cap
