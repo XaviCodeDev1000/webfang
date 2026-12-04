@@ -4,12 +4,12 @@ description: "Trigger: architecture, system design, ADR, crate boundaries, crawl
 license: Apache-2.0
 metadata:
   author: webfang
-  version: "1.0"
+  version: "1.1"
 ---
 
 ## Activation Contract
 
-Activate when designing or extending a webfang subsystem (sitemap discovery, downloader, extractor, AI cleaner, export, observability, MCP/TUI), changing crate boundaries or inter-crate dependencies, choosing infrastructure (storage, queues, caching, ONNX serving), or requesting an ADR or system review. Skip for trivial edits or syntax-only fixes.
+Activate when designing or extending a webfang subsystem (sitemap discovery, downloader, extractor, AI cleaner, export, observability, MCP), changing crate boundaries or inter-crate dependencies, choosing infrastructure (storage, queues, caching, embedding serving), or requesting an ADR or system review. Skip for trivial edits or syntax-only fixes.
 
 ## Hard Rules
 
@@ -19,7 +19,7 @@ Activate when designing or extending a webfang subsystem (sitemap discovery, dow
 - Filter strictly to webfang: allow only tutorials 02,05,06,07,10,12,13,32,33; templates search-engine, rag-knowledge-base, vector-database, inference-serving, cloud-storage; case documind-rag. EXCLUDE payment-system/stripe, ecommerce, social-feed, ticketing, and all other unlisted templates.
 - Cut scope aggressively: propose the smallest viable slice; defer the rest to ADRs.
 - Log every decision as an ADR (context, decision, consequences, alternatives rejected).
-- Enforce crate direction (`cli -> tui -> core <- ai`, `cli/mcp -> core`): reject violations of `AGENTS.md` allow-matrix and `scripts/check_dependency_direction.sh`.
+- Enforce crate direction (`cli -> core`, `mcp -> core`, `sandbox_wrapper -> core`): reject violations of the `AGENTS.md` allow-matrix and `scripts/check_dependency_direction.sh`.
 
 ## Decision Gates
 
@@ -29,7 +29,7 @@ Activate when designing or extending a webfang subsystem (sitemap discovery, dow
 | Request maps to an excluded template (payment-system, ecommerce, etc.) | Reject with reason "out-of-scope for webfang" and redirect to closest filtered template |
 | Dimension answer is vague or missing | Ask exactly one focused question for that dimension; do not advance |
 | Scope exceeds minimal slice | Propose cut scope + ADR for deferred work; require explicit confirmation to expand |
-| Cross-crate import needed | Verify against allow-matrix via `codedb_deps` or CodeGraph `explore` before approving |
+| Cross-crate import needed | Verify against the allow-matrix via `codedb deps` or CodeGraph `explore` before approving |
 
 ## Execution Steps
 

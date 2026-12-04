@@ -37,7 +37,7 @@ Everything not here is searched in Engram: `mem_search` (MCP) or `engram search 
 | Engram project identity | `.engram/config.json` (`project_name`), ahead of git remote detection |
 | Support-line state | `.github/support.json` (`jq`), rendered into `SUPPORT.md` |
 | Inter-crate dependency graph | `cargo metadata` + `scripts/check_dependency_direction.sh` |
-| MCP tool count | `crates/webfang_mcp/tests/stdio_handshake.rs` |
+| MCP tool count | `crates/webfang_mcp/tests/common/mcp_contract.rs` (`PINNED_TOOL_COUNT`) |
 | Admitted branch topology | `scripts/check-topology.sh` |
 | PR rules CI enforces | `.github/workflows/pr-validation.yml` |
 | Version pins in docs | `scripts/check_docs_version_pins.sh` |
@@ -70,7 +70,6 @@ scripts/check_windows_platform.sh           # type-check cfg(windows) arms cross
 
 What the compiler **cannot** catch; the rest comes from the harness or the tables above.
 
-- **Never `.unwrap()` in production** — use `?`, `match` or `.context()`.
 - **`cfg(windows)` arms are invisible to every Linux gate.** Run `scripts/check_windows_platform.sh`
   on any hand-touched `cfg(windows)` arm (the fast gate runs it when `infrastructure/platform/`
   changes): it type-checks for `x86_64-pc-windows-msvc` in a throwaway crate mirroring the
@@ -108,16 +107,17 @@ The declaration is `scripts/ci_fast_gate_coverage.tsv`, kept in sync with `gate.
 
 ## 🏗️ Architecture
 
-### Workspace map (5 crates)
+### Workspace map (6 crates)
 
 ```text
 webfang/                          # virtual workspace root (no [package])
 ├── crates/
 │   ├── webfang_core/             # domain + application + infrastructure + cli
-│   ├── webfang_mcp/              # MCP server (tool count pinned by stdio_handshake.rs)
+│   ├── webfang_mcp/              # MCP server (tool count pinned by mcp_contract.rs)
 │   ├── webfang_cli/              # the `webfang` binary (main.rs)
 │   ├── webfang_test_utils/       # shared test harness (not published)
-│   └── webfang_benchmark/        # benchmark harness (leaf, tooling)
+│   ├── webfang_benchmark/        # benchmark harness (leaf, tooling)
+│   └── webfang_sandbox_wrapper/  # sandbox seam (browser subprocess wrapper)
 ```
 
 - **The CLI code lives in `crates/webfang_core/src/cli/`** (`error.rs`, `scrape_flow.rs`,
@@ -211,7 +211,7 @@ before validating, or pacing after dialing, is rejected in review even if its te
 ### MCP server
 
 - Canonical location: `crates/webfang_mcp/src/mcp_server/` — **never** create code in that
-  crate's root `src/`. Tool count is pinned by `crates/webfang_mcp/tests/stdio_handshake.rs`.
+  crate's root `src/`. Tool count is pinned by `crates/webfang_mcp/tests/common/mcp_contract.rs`.
 - Transport: Streamable HTTP (`rmcp`) on `127.0.0.1:8080/mcp`, plus stdio via `webfang-mcp-stdio`.
 - Every tool result is neutralized and provenance-wrapped (Layer 1, `mcp_server/provenance.rs`);
   the rules for *consuming* it are Layer 2 (`docs/security/prompt-injection-policy.md`) — read
@@ -481,7 +481,6 @@ gated — you can walk into a rewrite and only discover at the end that the push
 ### Never
 
 - Commit secrets, `.env` or credentials.
-- `.unwrap()` in production.
 - Force-push to main.
 - Modify `target/`, `dist/`, `build/`.
 - `git checkout` / `git switch` to change branches (use `git worktree add`).

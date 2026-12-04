@@ -4,7 +4,7 @@ description: "Trigger: worktree, bootstrap, .envrc, identity gate, manifest, tar
 license: Apache-2.0
 metadata:
   author: webfang
-  version: "1.2"
+  version: "1.3"
 ---
 
 ## Activation Contract
@@ -21,7 +21,7 @@ intelligence tools appear to resolve to `main`. Skip for trivial in-place edits.
   quota kills the build with an empty log).
 - `.envrc` is exactly 5 lines, written from the tree's own name with `$TREE` substituted; a
   literal `$TREE` left in the file makes the isolation guard reject the build.
-- `.envrc` is **gitignored** (`.gitignore:144`): it is per-worktree and never travels with the
+- `.envrc` is **gitignored** (`.gitignore`): it is per-worktree and never travels with the
   branch. A worktree without one inherits the parent shell's `CARGO_TARGET_DIR` — almost always
   `main`'s — and silently compiles into main's target. Isolation is never inherited.
 - `direnv allow` is part of bootstrap, not optional: without it direnv blocks the rc and the
@@ -92,8 +92,9 @@ codedb "$W" status | grep -E 'root|files|head'               # root=<tree>, head
 
 Two traps in the check itself:
 
-- `direnv exec "$W" …` forces the load even when direnv would block the rc, so it proves the
-  FILE is right, never that it is ACTIVE.
+- `direnv exec "$W" …` loads the rc only when it is already allowed; a blocked rc prints
+  `is blocked` and runs the command WITHOUT it. Its output therefore never proves the rc is
+  active in your shell — check 1 is the activation proof.
 - `direnv status` is not a discriminator: it prints `Found RC allowed 0` in `main` too, which is
   loaded and working.
 
