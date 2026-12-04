@@ -25,15 +25,29 @@ fn abandoned_artifact() -> (TempDir, std::path::PathBuf) {
     (dir, artifact)
 }
 
-/// The seam makes the backup write fail: the artifact is recorded as unbacked
-/// and no `.bak` appears, so nothing on disk pretends those bytes are safe.
-#[test]
-fn a_failing_backup_write_records_the_artifact_as_unbacked() {
-    let (_dir, artifact) = abandoned_artifact();
+/// An artifact whose ONE abandonment already failed to back up.
+///
+/// The fuse is armed inside the block and released on exit, so the marker is
+/// armed and a later backup of the same artifact can still succeed. This is the
+/// shared Arrange of every test that starts from a failed backup write.
+fn abandoned_with_a_failed_backup() -> (TempDir, std::path::PathBuf) {
+    let (dir, artifact) = abandoned_artifact();
     {
         let _fuse = FailingBackup::arm(&artifact);
         preserve_abandoned_bytes(&artifact, b"abandoned bytes", "seam_test");
     }
+    assert!(
+        unbacked_abandoned_bytes(&artifact).is_some(),
+        "the failed backup must arm the refusal"
+    );
+    (dir, artifact)
+}
+
+/// The seam makes the backup write fail: the artifact is recorded as unbacked
+/// and no `.bak` appears, so nothing on disk pretends those bytes are safe.
+#[test]
+fn a_failing_backup_write_records_the_artifact_as_unbacked() {
+    let (_dir, artifact) = abandoned_with_a_failed_backup();
     assert!(
         !backup_sibling(&artifact).exists(),
         "an injected failure writes no backup"
@@ -117,15 +131,7 @@ fn a_preexisting_backup_still_allows_the_destructive_step() {
 /// the ledger must come out of it exactly as it went in (#3292).
 #[test]
 fn a_readable_backup_does_not_disarm_a_refusal_armed_for_other_bytes() {
-    let (_dir, artifact) = abandoned_artifact();
-    {
-        let _fuse = FailingBackup::arm(&artifact);
-        preserve_abandoned_bytes(&artifact, b"abandoned bytes", "seam_test");
-    }
-    assert!(
-        unbacked_abandoned_bytes(&artifact).is_some(),
-        "the failed backup arms the refusal"
-    );
+    let (_dir, artifact) = abandoned_with_a_failed_backup();
     let backup = backup_sibling(&artifact);
     fs::write(&backup, b"bytes an even earlier abandonment left").expect("seed an older backup");
 
@@ -157,12 +163,7 @@ fn rereading_the_same_abandoned_bytes_does_not_arm_a_false_refusal() {
 /// forgets the artifact and the next destructive step is allowed again.
 #[test]
 fn a_later_successful_backup_clears_the_refusal() {
-    let (_dir, artifact) = abandoned_artifact();
-    {
-        let _fuse = FailingBackup::arm(&artifact);
-        preserve_abandoned_bytes(&artifact, b"abandoned bytes", "seam_test");
-    }
-    assert!(unbacked_abandoned_bytes(&artifact).is_some());
+    let (_dir, artifact) = abandoned_with_a_failed_backup();
 
     preserve_abandoned_or_refuse(&artifact, b"abandoned bytes", "seam_test")
         .expect("the fuse is released, so the backup succeeds and the step is allowed");

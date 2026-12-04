@@ -47,6 +47,19 @@ fn backup_of(path: &Path) -> PathBuf {
     PathBuf::from(format!("{}.bak", path.display()))
 }
 
+/// A torn JSONL export: one durable record plus an unterminated tail.
+///
+/// Returns the `TempDir` that owns the file, the file, the durable prefix that
+/// survives recovery, and the abandoned tail that recovery destroys.
+fn seed_torn_jsonl() -> (TempDir, PathBuf, String, String) {
+    let dir = TempDir::new().expect("temp dir");
+    let path = dir.path().join("torn.jsonl");
+    let prefix = "{\"n\":1,\"checksum_sha256\":\"hash-1\"}\n".to_string();
+    let abandoned = "{\"n\":2,\"checksum_sha256\":\"ha".to_string();
+    fs::write(&path, format!("{prefix}{abandoned}")).expect("seed the torn file");
+    (dir, path, prefix, abandoned)
+}
+
 /// `state.json` in a fresh temp dir, seeded with abandoned bytes. The returned
 /// `TempDir` owns the directory; the fuse is armed by the caller BEFORE the
 /// reader runs, so the backup it attempts fails.
@@ -168,11 +181,7 @@ fn checkpoint_save_refuses_to_overwrite_unbacked_abandoned_bytes() {
 
 #[tokio::test]
 async fn torn_tail_recovery_refuses_to_truncate_unbacked_abandoned_bytes() {
-    let dir = TempDir::new().expect("temp dir");
-    let path = dir.path().join("torn.jsonl");
-    let prefix = "{\"n\":1,\"checksum_sha256\":\"hash-1\"}\n";
-    let abandoned = "{\"n\":2,\"checksum_sha256\":\"ha";
-    fs::write(&path, format!("{prefix}{abandoned}")).expect("seed the torn file");
+    let (_dir, path, prefix, abandoned) = seed_torn_jsonl();
     let _fuse = arm_failing_backup(&path);
 
     let error = JsonlSession::open(&path)
@@ -200,11 +209,7 @@ async fn torn_tail_recovery_refuses_to_truncate_unbacked_abandoned_bytes() {
 /// is truncated, and the earlier backup is not clobbered.
 #[tokio::test]
 async fn a_torn_tail_reopens_when_a_backup_already_exists() {
-    let dir = TempDir::new().expect("temp dir");
-    let path = dir.path().join("torn.jsonl");
-    let prefix = "{\"n\":1,\"checksum_sha256\":\"hash-1\"}\n";
-    let abandoned = "{\"n\":2,\"checksum_sha256\":\"ha";
-    fs::write(&path, format!("{prefix}{abandoned}")).expect("seed the torn file");
+    let (_dir, path, prefix, _abandoned) = seed_torn_jsonl();
     let backup = backup_of(&path);
     fs::write(&backup, "the first run's abandoned tail").expect("seed the earlier backup");
 
