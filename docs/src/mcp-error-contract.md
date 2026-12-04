@@ -60,14 +60,18 @@ caller changing anything.** Anything else is a caller change, not a retry.
 | :--- | :--- | :--- | :--- | :--- |
 | **0** — transport | bare status, usually no JSON-RPC body (T9 is the exception) | 401/406/408/413/415/422/429/500 | a request that never reached a tool | none (T9 adds a `-32603` body) |
 | **A** — protocol error | `{"error": {"code": …, "message": …, "data": …}}` | 200 | the call was unroutable, or its arguments were refused **by the handler body** | `-32601` / `-32602` / `-32603` |
-| **B** — tool error | `result.isError = true` | 200 | the tool ran and the job failed — *or* its arguments never deserialized | none |
+| **B** — tool error | `result.isError = true` | 200 | the tool ran and the job failed — *or* its arguments never deserialized | none — except `feature_gated` in `result.structuredContent` (B6.4) |
 | **C** — success-shaped diagnostic | `result`, no `isError` | 200 | the tool ran; the body describes a non-success outcome | none |
 
 Channel A is the only channel with a machine-readable `code` **and** a machine-readable
 `data.reason` slug (see [the reason taxonomy](#the-reason-slug-taxonomy--the-machine-readable-contract)).
-Channel B carries **no code**: the only machine-readable signal is the boolean, and the
-reason is free text. Channel C has the same gap, which is the whole reason it is listed
-separately — see row C1.
+Channel B carries **no code but one**: the refusal of a tool whose cargo feature this
+build lacks answers `isError: true` with `result.structuredContent`
+`{"code": "feature_gated", "tool": …, "feature": …}` (row B6.4) — a field of the tool
+result, never a JSON-RPC error code, so an unknown tool name still arrives as `-32602`
+with no `result` member at all. Every other Channel B row carries only the boolean, and
+its reason is free text. Channel C has the same gap, which is the whole reason it is
+listed separately — see row C1.
 
 ## Channel overlap — the text is not the discriminator
 
@@ -250,7 +254,7 @@ the scheme allow-list is the only reachable cause and the precise slug is the tr
 
 | # | Condition | Code | Retriable | Agent should | Source |
 | :-: | :--- | :-: | :-: | :--- | :-: |
-| A18 | Unknown JSON-RPC method (e.g. a tool name that is not registered) | `-32601` | No | Call a name from `tools/list`. | rmcp; not constructed here — `mcp_server/server.rs:166-177`, pinned by `tests/mcp_transport_contract_test.rs:138` |
+| A18 | Unknown JSON-RPC method. An unregistered *tool* name is not this row: it answers `-32602` invalid-params (`"tool not found"`) and carries no `result` at all. | `-32601` | No | Call a name from `tools/list`. | rmcp; not constructed here — `mcp_server/server.rs:166-177`, pinned by `tests/mcp_transport_contract_test.rs:138` |
 | A19 | A panic escapes the HTTP request path | `-32603` body, HTTP 500 | No | Report it. The body echoes the JSON-RPC `id` the client sent whenever one can be recovered (see the rules below). The tool-level panic path (B1) is the one that keeps the session alive. | `mcp_server/panic_containment.rs` (`jsonrpc_internal_error_response`), outermost backstop in `mcp_server/server.rs` (`jsonrpc_panic_response`) |
 
 #### Which `id` a contained panic echoes
@@ -382,6 +386,11 @@ Every row here is built by `provenance::neutralized_error`
 (`mcp_server/handlers/ai.rs:38-42`, `mcp_server/handlers/axtree.rs:25-28`). Text is
 neutralized (ANSI + C0/DEL stripped, fence sentinels escaped) and capped, but **no
 provenance envelope and no code is added** — the reason is the text and nothing else.
+The one exception is row B6.4: `FeatureGate::error_result` (`mcp_server/feature_gate.rs`)
+keeps that same neutralized text and attaches a `structuredContent` object carrying the
+code, the tool and the feature — "this build lacks the feature" is a fact about the
+binary, not a sentence to parse. It is still a tool result (`isError: true` plus
+`structuredContent`), never a JSON-RPC `error` code.
 
 Slice 4 moved four conditions *into* this channel from Channel C: three
 serialization-failure classes that used to return a placeholder body as a success (now
@@ -454,7 +463,7 @@ the text.
 | B6.1 | AI tool called with no embeddings provider configured | none | No | Configure a remote embeddings provider (`--embedding-provider <id>` or `WEBFANG_EMBEDDING_PROVIDER`); there is no local model and no flag that turns one on. | `mcp_server/handlers/ai.rs:58-64` (`ai_unavailable`), used at `mcp_server/handlers/ai.rs:137`, `mcp_server/handlers/ai.rs:206-208`, `mcp_server/handlers/ai.rs:216` |
 | B6.2 | ~~AI not compiled into the binary~~ **retired** (the `ai` feature is gone since `v3.0.0`; the AI tools are always compiled in and resolve their `EmbeddingPort` remotely via `--embedding-provider`) | none | No | none — rebuild advice no longer applies; see [ai-onnx-migration.md](ai-onnx-migration.md). | same helper, `mcp_server/handlers/ai.rs` (line numbers may move) | <!-- version-stale:allow -->
 | B6.3 | Vault note repository not configured | none | No | Operator must configure persistence. | `mcp_server/handlers/ai.rs:201-204` |
-| B6.4 | `chromium` not compiled (axtree tool) | none | No | Rebuild with `--features chromium`. | `mcp_server/handlers/axtree.rs:185-197` |
+| B6.4 | `chromium` not compiled (axtree tool) — decided at the dispatch choke point, before the tool body is entered | `feature_gated`, carried as `result.structuredContent` `{"code": "feature_gated", "tool": "get_accessibility_snapshot", "feature": "chromium"}` — **no** JSON-RPC `error` code | No | Rebuild with `--features chromium`. Branch on `structuredContent.code`: the text repeats the same refusal in prose. | `mcp_server/feature_gate.rs` (`FeatureGate::error_result`), consulted by `McpHandler::call_tool` in `crates/webfang_mcp/src/mcp_server/mod.rs`; the handler's own feature-off arm calls `feature_gate::axtree_gate()` in `mcp_server/handlers/axtree.rs` |
 | B6.5 | Semantic cleaner / inference / embedding failed | none | No | Report it; this is a server-side AI fault. | `mcp_server/handlers/ai.rs:144-147`, `270` |
 | B6.6 | Response serialization failed (AI + axtree) | none | No | Report it; the payload could not be built. | `mcp_server/handlers/ai.rs:161-168`, `263-268`; `mcp_server/handlers/axtree.rs:121-133` |
 

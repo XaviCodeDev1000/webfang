@@ -18,6 +18,9 @@
 #[macro_use]
 pub mod macros;
 pub mod auth;
+/// Which registered tools this build advertises without the cargo feature their
+/// body needs, and the structured error that says so (#3296, T10 E14).
+pub mod feature_gate;
 pub mod handlers;
 pub mod metrics;
 // Crate-internal: the id-echoing panic containment layer and the JSON-RPC
@@ -396,7 +399,26 @@ impl ServerHandler for McpHandler {
         // The dispatch runs INSIDE the call's cancellation scope: a tool that
         // starts a run reads the token there and stops before its next fetch
         // (cooperative, never an abort — #3145 S7).
-        let dispatch = AssertUnwindSafe(self.tool_router.call(tcc)).catch_unwind();
+        //
+        // #3296 (T10 E14): a tool whose BODY needs a cargo feature this build
+        // was compiled without answers from HERE, before the body is entered —
+        // and inside the same supervision as any other dispatch, so the
+        // cancellation/deadline/panic envelope is identical. Why the dispatch
+        // choke point and not the handler: the answer is a fact about the
+        // binary, the same for every gated tool, and asking before the body
+        // means a call that cannot succeed never spends an SSRF check, a rate
+        // limit token or a network round trip. `feature_gate` owns the rows;
+        // this match keeps zero knowledge of which tools they are. The gate is
+        // also asked before argument deserialization (rmcp parses inside
+        // `tool_router.call`): no argument can make an uncompiled feature work,
+        // so that is the answer the caller needs first.
+        let dispatch = AssertUnwindSafe(async {
+            if let Some(gate) = feature_gate::blocking_gate(&tool_name) {
+                return Ok(gate.error_result().into());
+            }
+            self.tool_router.call(tcc).await
+        })
+        .catch_unwind();
         // #3253: the budget belongs to the tool that is about to run, not to the
         // server that hosts it. An undeclared tool answers `None` here, which is
         // the pre-#3203 behaviour; `tests/mcp_tool_budget_registry_test.rs` is
