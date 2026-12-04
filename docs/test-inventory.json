@@ -1262,6 +1262,15 @@
       "tier": "integration_mock"
     },
     {
+      "path": "crates/webfang_core/tests/retry_after_ceiling_test.rs",
+      "crate": "webfang_core",
+      "area": "core",
+      "test_count": 1,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "integration_mock"
+    },
+    {
       "path": "crates/webfang_core/tests/robots_cache_integration.rs",
       "crate": "webfang_core",
       "area": "core",

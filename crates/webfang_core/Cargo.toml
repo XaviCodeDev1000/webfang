@@ -188,6 +188,12 @@ chromiumoxide = { workspace = true, optional = true }
 rayon = "1.10"
 
 [dev-dependencies]
+# `test-util` is what `#[tokio::test(start_paused = true)]` needs (#3293): the
+# paused clock lets a retry-ladder test advance virtual time through the sleeps
+# instead of spending them. Dev-only by construction — a dev-dependency's
+# features never enter the release graph, so `cargo build --release` cannot see
+# it. Same shape `webfang_mcp` already uses for its own paused tests.
+tokio = { workspace = true, features = ["test-util"] }
 assert_cmd = { workspace = true }
 predicates = { workspace = true }
 tempfile = { workspace = true }
