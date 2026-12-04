@@ -19,7 +19,7 @@ pub(super) fn make_ai_chunk(url: &str, title: &str, content: &str) -> crate::dom
         title: title.to_string(),
         content: content.to_string(),
         metadata: HashMap::new(),
-        timestamp: chrono::Utc::now(),
+        timestamp: jiff::Timestamp::now(),
         embeddings: None,
         correlation_id: None,
         _state: std::marker::PhantomData,

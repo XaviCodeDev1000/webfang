@@ -127,6 +127,9 @@ pub(crate) mod record_transition;
 pub mod semantic_cleaner;
 pub mod semantic_inspector;
 pub mod text_chunker;
+/// UTC timestamp helpers: the `jiff` types plus the exact wire bytes
+/// `chrono` produced (migration `deps-chrono-jiff`).
+pub mod timestamp;
 
 // Re-exports for backward compatibility (crate::domain::X)
 pub use clock::{Clock, MockClock, MockUtcClock, SystemClock, SystemUtcClock, UtcClock};

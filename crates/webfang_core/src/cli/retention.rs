@@ -18,7 +18,7 @@
 use std::path::Path;
 use std::time::SystemTime;
 
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::application::crawl_options::CrawlOptions;
 
@@ -44,7 +44,13 @@ pub(crate) async fn apply_retention(opts: &CrawlOptions) -> RetentionOutcome {
     if days == 0 {
         return RetentionOutcome::default();
     }
-    let cutoff = Utc::now() - Duration::days(i64::try_from(days).unwrap_or(i64::MAX / 86_400));
+    // An absurd `--retention-days` saturates at the oldest timestamp we can
+    // represent (everything is older than it) instead of overflowing.
+    let cutoff = Timestamp::now()
+        .checked_sub(SignedDuration::from_secs(
+            i64::try_from(days.saturating_mul(86_400)).unwrap_or(i64::MAX),
+        ))
+        .unwrap_or(Timestamp::MIN);
 
     let files_removed = prune_exports(&opts.export.output_dir, cutoff).await;
     let db_rows_removed = prune_vault_db(opts, cutoff).await;
@@ -77,7 +83,7 @@ pub(crate) async fn apply_retention(opts: &CrawlOptions) -> RetentionOutcome {
 
 /// Prune files under `root` (recursive) whose mtime is older than `cutoff`,
 /// then prune directories left empty (the root itself is never removed).
-async fn prune_exports(root: &Path, cutoff: DateTime<Utc>) -> u64 {
+async fn prune_exports(root: &Path, cutoff: Timestamp) -> u64 {
     if !root.exists() {
         return 0;
     }
@@ -97,7 +103,7 @@ async fn prune_exports(root: &Path, cutoff: DateTime<Utc>) -> u64 {
 /// Depth-first walk: children first (so an emptied parent can be pruned),
 /// files by mtime, directories by emptiness. `is_root` guards the export
 /// root itself — it always survives.
-fn prune_dir(dir: &Path, cutoff: DateTime<Utc>, removed: &mut u64, is_root: bool) {
+fn prune_dir(dir: &Path, cutoff: Timestamp, removed: &mut u64, is_root: bool) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         tracing::warn!(dir = %dir.display(), "retention: output dir unreadable; skipping subtree");
         return;
@@ -109,7 +115,10 @@ fn prune_dir(dir: &Path, cutoff: DateTime<Utc>, removed: &mut u64, is_root: bool
         };
         if meta.is_dir() {
             prune_dir(&path, cutoff, removed, false);
-        } else if meta.modified().is_ok_and(|m| m < SystemTime::from(cutoff)) {
+        } else if meta
+            .modified()
+            .is_ok_and(|m| SystemTime::try_from(cutoff).is_ok_and(|cutoff| m < cutoff))
+        {
             match std::fs::remove_file(&path) {
                 Ok(()) => {
                     *removed += 1;
@@ -133,7 +142,7 @@ fn prune_dir(dir: &Path, cutoff: DateTime<Utc>, removed: &mut u64, is_root: bool
 /// compiles the SQLite stack; without it no DB can exist and this is a
 /// silent `0` (the release binary ships without `persistence`).
 #[cfg(feature = "persistence")]
-async fn prune_vault_db(opts: &CrawlOptions, cutoff: DateTime<Utc>) -> u64 {
+async fn prune_vault_db(opts: &CrawlOptions, cutoff: Timestamp) -> u64 {
     use crate::infrastructure::autotuning::{env_db_path, resolve_db_path};
 
     let db_path = resolve_db_path(opts.elastic.db_path.as_deref(), env_db_path());
@@ -147,7 +156,8 @@ async fn prune_vault_db(opts: &CrawlOptions, cutoff: DateTime<Utc>) -> u64 {
             return 0;
         },
     };
-    match crate::infrastructure::persistence::prune_older_than(&pool, &cutoff.to_rfc3339()).await {
+    let cutoff = crate::domain::timestamp::rfc3339_offset(cutoff);
+    match crate::infrastructure::persistence::prune_older_than(&pool, &cutoff).await {
         Ok(n) => n,
         Err(e) => {
             tracing::warn!(error = %e, db = %db_path.display(), "retention: vault DB prune failed; continuing");
@@ -157,7 +167,7 @@ async fn prune_vault_db(opts: &CrawlOptions, cutoff: DateTime<Utc>) -> u64 {
 }
 
 #[cfg(not(feature = "persistence"))]
-async fn prune_vault_db(_opts: &CrawlOptions, _cutoff: DateTime<Utc>) -> u64 {
+async fn prune_vault_db(_opts: &CrawlOptions, _cutoff: Timestamp) -> u64 {
     0
 }
 
@@ -179,8 +189,8 @@ mod tests {
             .expect("set mtime");
     }
 
-    fn cutoff_days_ago(days_ago: u64) -> DateTime<Utc> {
-        Utc::now() - chrono::Duration::days(days_ago as i64)
+    fn cutoff_days_ago(days_ago: u64) -> Timestamp {
+        Timestamp::now() - SignedDuration::from_secs(days_ago as i64 * 86_400)
     }
 
     #[test]
@@ -200,7 +210,7 @@ mod tests {
     }
 
     /// Drive [`prune_exports`] synchronously through its blocking body.
-    fn prune_dir_and_count(root: &Path, cutoff: DateTime<Utc>) -> u64 {
+    fn prune_dir_and_count(root: &Path, cutoff: Timestamp) -> u64 {
         let mut removed = 0_u64;
         prune_dir(root, cutoff, &mut removed, true);
         removed
@@ -284,7 +294,7 @@ mod tests {
 
         let removed = crate::infrastructure::persistence::prune_older_than(
             &pool,
-            &cutoff_days_ago(7).to_rfc3339(),
+            &crate::domain::timestamp::rfc3339_offset(cutoff_days_ago(7)),
         )
         .await
         .expect("prune");

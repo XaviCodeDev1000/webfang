@@ -97,7 +97,7 @@ pub(super) async fn record_extraction_fingerprint(
         selector_signature: selector_signature.clone(),
         score_at_failure: hint.score.total,
         failure_count: 1,
-        last_seen: chrono::Utc::now().timestamp(),
+        last_seen: jiff::Timestamp::now().as_second(),
         last_note: Some(hint.message_es.clone()),
     };
 

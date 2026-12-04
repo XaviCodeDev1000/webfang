@@ -93,7 +93,7 @@ pub fn build_mcp_router(state: McpState, options: &ServerOptions) -> Router {
 /// | :--- | :--- |
 /// | `Accept` lacking both `application/json` and `text/event-stream` | `406` |
 /// | `Content-Type` not `application/json` | `415` |
-/// | body that is not a JSON-RPC 2.0 message (includes a 1.0 body) | `415` |
+/// | body that is not a JSON-RPC 2.0 message (includes a 1.0 body) | `400` + `-32600` (`415` before rmcp 3.12.1, `modelcontextprotocol/rust-sdk#1464`) |
 /// | non-`initialize` request with no `mcp-session-id` | `422` |
 ///
 /// Only after those gates does a request reach dispatch, where an unknown method

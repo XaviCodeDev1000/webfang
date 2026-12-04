@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::marker::PhantomData;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -82,7 +82,7 @@ impl DocumentChunk<Draft> {
             title: title.into(),
             content: content.into(),
             metadata: HashMap::new(),
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
             embeddings: None,
             chunk_spans: None,
             correlation_id: None,
@@ -107,7 +107,7 @@ impl DocumentChunk<Draft> {
             title: title.into(),
             content: content.into(),
             metadata: HashMap::new(),
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
             embeddings: None,
             chunk_spans: None,
             correlation_id: None,
@@ -132,7 +132,7 @@ impl DocumentChunk<Draft> {
             title: title.into(),
             content: content.into(),
             metadata,
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
             embeddings: None,
             chunk_spans: None,
             correlation_id: None,
@@ -189,8 +189,13 @@ pub struct DocumentChunk<S = Draft> {
     /// Additional metadata extracted during scraping
     /// Keys: author, date, excerpt, domain, etc.
     pub metadata: HashMap<String, String>,
-    /// Timestamp when this content was scraped (UTC)
-    pub timestamp: DateTime<Utc>,
+    /// Timestamp when this content was scraped (UTC).
+    ///
+    /// Serialized as `chrono` wrote it — RFC 3339 with a `Z` suffix and
+    /// `SecondsFormat::AutoSi` fractional digits — so every JSONL file
+    /// already exported keeps its exact bytes.
+    #[serde(with = "crate::domain::timestamp::rfc3339_z_serde")]
+    pub timestamp: Timestamp,
     /// Optional embedding vector (for vector database storage)
     /// Populated by embedding pipeline after initial scrape
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -248,7 +253,7 @@ impl From<ScrapedContent> for DocumentChunk<Draft> {
             title: scraped.title,
             content: scraped.content,
             metadata,
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
             embeddings: None,
             chunk_spans: None,
             correlation_id: scraped.correlation_id.map(|c| c.to_traceparent()),
@@ -301,7 +306,7 @@ impl DocumentChunk<Draft> {
             title: scraped.title.clone(),
             content: scraped.content.clone(),
             metadata,
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
             embeddings: None,
             chunk_spans: None,
             correlation_id: correlation_id.map(|c| c.to_traceparent()),

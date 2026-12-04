@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use chrono::Utc;
+use jiff::Timestamp;
 
 use super::proxy_auth;
 use super::render_error_chain;
@@ -63,7 +63,7 @@ impl RemoteEmbeddingAdapter {
                             .headers()
                             .get("retry-after")
                             .and_then(|v| v.to_str().ok());
-                        let retry_after = retry_after_delay(raw_retry_after, Utc::now());
+                        let retry_after = retry_after_delay(raw_retry_after, Timestamp::now());
                         if attempt >= EMBEDDING_MAX_ATTEMPTS {
                             let retry_secs = if status == 429 {
                                 retry_after.map(|delay| delay.as_secs())

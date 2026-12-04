@@ -29,7 +29,7 @@ use std::fmt;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tracing::{debug, info, instrument, warn, Instrument};
@@ -51,8 +51,9 @@ mod private {
 pub struct BannedDomain {
     /// The banned domain (e.g. "example.com").
     pub domain: String,
-    /// When the ban expires. `None` means banned until restart.
-    pub banned_until: Option<DateTime<Utc>>,
+    /// When the ban expires (`None` = until restart); chrono's RFC 3339 `Z` on the wire.
+    #[serde(default, with = "crate::domain::timestamp::rfc3339_z_serde::option")]
+    pub banned_until: Option<Timestamp>,
     /// Reason for the ban (e.g. "WAF challenge", "rate limit exceeded").
     pub reason: String,
 }
@@ -400,8 +401,7 @@ fn migrate_legacy_checkpoint(data: &[u8], path: &Path) -> Option<CrawlCheckpoint
 ///
 /// A stale version means the on-disk shape predates a schema change, so its
 /// fields cannot be interpreted. The run starts fresh; the pre-migration file
-/// is preserved as a `.bak` sibling for inspection before the next save
-/// overwrites it (#1587).
+/// is preserved as a `.bak` sibling for inspection before the next save overwrites it (#1587).
 fn accept_version(state: CrawlCheckpoint, path: &Path) -> Option<CrawlCheckpoint> {
     if state.version == CURRENT_CHECKPOINT_VERSION {
         return Some(state);

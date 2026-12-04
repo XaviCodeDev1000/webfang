@@ -18,10 +18,11 @@
 //!   `-32601` (`handler/server.rs:329`; our `McpHandler` does not override
 //!   `on_custom_request`). [`unknown_method_on_live_session_is_jsonrpc_32601`]
 //!   proves it.
-//! - **P5-2** — a JSON-RPC 1.0 body is answered `415` because rmcp maps **every**
-//!   body-deserialization failure to `UNSUPPORTED_MEDIA_TYPE`
-//!   (`server_side_http.rs:170-186`), including the missing `jsonrpc:"2.0"`
-//!   discriminator. Framework-owned; pinned, not fixed.
+//! - **P5-2** — a JSON-RPC 1.0 body is answered `400` with rmcp's own `-32600`
+//!   protocol error. rmcp 3.9.0 mapped **every** body-deserialization failure to
+//!   `UNSUPPORTED_MEDIA_TYPE` (415) including the missing `jsonrpc:"2.0"`
+//!   discriminator; rmcp 3.12.1 recognizes the version-less envelope instead
+//!   (`modelcontextprotocol/rust-sdk#1464`). Framework-owned; pinned, not fixed.
 //!
 //! Every test here is a **characterization** test: it passes against the current
 //! build and documents the framework boundary. The webfang-side defect it exposes
@@ -204,15 +205,17 @@ async fn sessionless_unknown_method_is_framework_400_before_jsonrpc() {
 // ============================================================================
 
 /// P5-2 evidence: a JSON-RPC 1.0 body (no `jsonrpc` discriminator) is answered
-/// `415` by rmcp, not a protocol error.
+/// `400` with rmcp's own `-32600` protocol error.
 ///
-/// `expect_json` (`server_side_http.rs:170-186`) funnels **every**
-/// deserialization failure — malformed JSON, unknown shape, and the missing
-/// `jsonrpc:"2.0"` version alike — into `UNSUPPORTED_MEDIA_TYPE`. 400 would be
-/// the semantically better code; it is not ours to change without a translation
-/// layer, and the approved design rules that out.
+/// rmcp 3.9.0 funnelled **every** deserialization failure — malformed JSON,
+/// unknown shape, and the missing `jsonrpc:"2.0"` version alike — into
+/// `UNSUPPORTED_MEDIA_TYPE` (415). rmcp 3.12.1 recognizes the version-less
+/// envelope as what it is and answers `400`/`-32600`
+/// (`modelcontextprotocol/rust-sdk#1464`). 400 is the semantically better code,
+/// and the S5 ruling on that bump accepts it here rather than adding a
+/// translation layer, which the approved design rules out.
 #[tokio::test]
-async fn jsonrpc_1_0_body_is_framework_415_deserialize_error() {
+async fn jsonrpc_1_0_body_is_framework_400_protocol_error() {
     let (base_url, client, _session_id, _handle) = live_session().await;
 
     // JSON-RPC 1.0: id/method/params and no `jsonrpc` field at all.
@@ -220,13 +223,16 @@ async fn jsonrpc_1_0_body_is_framework_415_deserialize_error() {
     let (status, text) = post_rpc(&client, &base_url, None, &legacy).await;
 
     assert_eq!(
-        status, 415,
-        "a version-less (1.0) body must surface rmcp's deserialize rejection as 415, got {status}: {text}"
+        status, 400,
+        "a version-less (1.0) body must surface rmcp's -32600 protocol error as 400, got {status}: {text}"
     );
     assert!(
-        text.contains("fail to deserialize request body"),
-        "the 415 must carry rmcp's own deserialization wording so the ownership is \
-         auditable, got: {text}"
+        text.contains("\"code\":-32600"),
+        "the 400 must carry rmcp's own -32600 so the ownership is auditable, got: {text}"
+    );
+    assert!(
+        text.contains("unrecognized JSON-RPC message"),
+        "the error must name the unrecognized envelope, got: {text}"
     );
 }
 
@@ -256,8 +262,9 @@ async fn accept_gate_rejects_406_when_both_media_types_are_not_advertised() {
 }
 
 /// Framework gate: a non-`application/json` Content-Type is rejected `415` by the
-/// header check itself — a *different* 415 from the deserialize one in
-/// [`jsonrpc_1_0_body_is_framework_415_deserialize_error`], which is why the body
+/// header check itself — the one 415 left at this boundary since the version-less
+/// body became rmcp's `400`/`-32600`
+/// ([`jsonrpc_1_0_body_is_framework_400_protocol_error`]), which is why the body
 /// wording is asserted too.
 #[tokio::test]
 async fn content_type_gate_rejects_415_when_not_application_json() {
@@ -280,6 +287,6 @@ async fn content_type_gate_rejects_415_when_not_application_json() {
     );
     assert!(
         text.contains("Content-Type must be application/json"),
-        "the header-gate 415 must be distinguishable from the deserialize 415, got: {text}"
+        "the header-gate 415 must be distinguishable from the protocol 400, got: {text}"
     );
 }
