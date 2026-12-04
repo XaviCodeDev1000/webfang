@@ -1,0 +1,194 @@
+#![cfg(feature = "crash-injection")]
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
+
+//! #3292 — a store whose abandoned bytes were never backed up refuses the next
+//! write, instead of renaming over them.
+//!
+//! The failure this pins is silent by construction: a `.bak` write that fails is
+//! only a `warn!` on a stream nobody is reading, and the next `save` renames a
+//! fresh artifact over the bytes that warning was about. These tests put the
+//! store in exactly that state — bytes a reader refuses, and a `.bak` that
+//! cannot be written — and demand the refusal plus the survival of the bytes.
+//!
+//! The failing backup is injected through the library's own fuse
+//! (`abandoned_bytes::arm_failing_backup`), not arranged on the filesystem: no
+//! platform can make a `.bak` sibling write fail hermetically. Permissions are
+//! bypassed by root and elevated CI runners, a dangling symlink needs elevation
+//! on Windows, a name over `NAME_MAX` collides with the 260-character `PATH_MAX`
+//! there, and a pre-existing `.bak` short-circuits `preserve_abandoned_bytes`
+//! before any write. The fuse keeps these tests running on every platform the
+//! project builds for; it exists only in `crash-injection` builds, the feature
+//! #3148 declares test-only by contract and by gate. The seam itself, and the
+//! guard's own unit coverage, live in `record_store/refusal_tests.rs` and need
+//! no feature.
+//!
+//! Every assertion drives the PUBLIC surface (`RecordStorePort`, `CheckpointStore`,
+//! `JsonlSession::open`), never internal state.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use tempfile::TempDir;
+use webfang_core::application::abandoned_bytes::arm_failing_backup;
+use webfang_core::domain::persistence::{DomainRecords, RecordStoreError};
+use webfang_core::infrastructure::export::jsonl_writer::JsonlSession;
+use webfang_core::infrastructure::export::RecordStore;
+use webfang_core::{BincodeCheckpoint, CheckpointStore, CrawlCheckpoint};
+
+/// Bytes a previous run wrote and this one refuses to read.
+const ABANDONED_STORE: &[u8] = b"{{{{not json";
+/// Bytes a previous run wrote, long enough to clear the 4-byte CRC header, with
+/// a checksum that cannot match.
+const ABANDONED_CHECKPOINT: &[u8] = b"not a checkpoint at all";
+
+/// The `.bak` sibling `preserve_abandoned_bytes` writes before a destructive
+/// rewrite (`resume::backup_sibling`, which extends the artifact's extension).
+fn backup_of(path: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.bak", path.display()))
+}
+
+/// `state.json` in a fresh temp dir, seeded with abandoned bytes. The returned
+/// `TempDir` owns the directory; the fuse is armed by the caller BEFORE the
+/// reader runs, so the backup it attempts fails.
+fn unbacked_store(domain: &str) -> (TempDir, RecordStore, PathBuf) {
+    let dir = TempDir::new().expect("temp dir");
+    let store = RecordStore::new(domain).with_state_dir(dir.path().to_path_buf());
+    let path = store.state_path();
+    fs::write(&path, ABANDONED_STORE).expect("seed the abandoned store");
+    (dir, store, path)
+}
+
+#[test]
+fn record_store_save_refuses_to_overwrite_unbacked_abandoned_bytes() {
+    let (_dir, store, path) = unbacked_store("refuse.test");
+    let _fuse = arm_failing_backup(&path);
+
+    assert!(
+        matches!(store.load(), Err(RecordStoreError::Corrupt { .. })),
+        "the abandoned bytes are still refused by the reader"
+    );
+
+    let error = store
+        .save(&DomainRecords::new())
+        .expect_err("a backup that failed must convert the next save into a refusal");
+    let message = error.to_string();
+    assert!(
+        message.contains("never backed up"),
+        "the refusal must say why it refused: {message}"
+    );
+    assert!(
+        message.contains(&path.display().to_string()),
+        "the refusal must name the path it protects: {message}"
+    );
+    assert_eq!(
+        message.matches(&path.display().to_string()).count(),
+        1,
+        "the path must appear exactly once: the outer error already names it, and the \
+         cause must not be pushed behind a repetition: {message}"
+    );
+    assert!(
+        !backup_of(&path).exists(),
+        "the refused save must not invent a backup it never wrote"
+    );
+    assert_eq!(
+        fs::read(&path).expect("read the artifact"),
+        ABANDONED_STORE,
+        "a refused save must leave the unbacked bytes as the only copy"
+    );
+    assert!(
+        store.update(&mut |_records| Ok(())).is_err(),
+        "the transactional write path must refuse too: it can never start from \
+         state it could not read"
+    );
+    assert_eq!(
+        fs::read(&path).expect("read after update"),
+        ABANDONED_STORE,
+        "no write path may destroy the unbacked bytes"
+    );
+}
+
+/// The refusal is CONDITIONAL: when the backup does succeed, the corruption
+/// policy is exactly what it was before #3292 — the bytes are preserved in the
+/// `.bak` and the next save replaces the live artifact. No fuse here: a healthy
+/// backup write is the whole point.
+#[test]
+fn a_preserved_backup_still_allows_the_next_save_to_replace_the_artifact() {
+    let (_dir, store, path) = unbacked_store("preserved.test");
+
+    assert!(matches!(
+        store.load(),
+        Err(RecordStoreError::Corrupt { .. })
+    ));
+    store
+        .save(&DomainRecords::new())
+        .expect("a preserved backup makes the rewrite legitimate");
+
+    assert_eq!(
+        fs::read(backup_of(&path)).expect("read the backup"),
+        ABANDONED_STORE,
+        "the .bak carries the exact bytes the reader abandoned"
+    );
+    assert_ne!(
+        fs::read(&path).expect("read the artifact"),
+        ABANDONED_STORE,
+        "the live artifact was replaced, as the corruption policy allows"
+    );
+}
+
+#[test]
+fn checkpoint_save_refuses_to_overwrite_unbacked_abandoned_bytes() {
+    let dir = TempDir::new().expect("temp dir");
+    let path = dir.path().join("crawl_checkpoint_ab12.json");
+    fs::write(&path, ABANDONED_CHECKPOINT).expect("seed the abandoned checkpoint");
+    let _fuse = arm_failing_backup(&path);
+    let store = BincodeCheckpoint::new();
+
+    assert!(
+        store.load(&path).is_none(),
+        "the abandoned checkpoint is still refused by the reader"
+    );
+
+    let error = store
+        .save(&CrawlCheckpoint::new(), &path)
+        .expect_err("a backup that failed must convert the next save into a refusal");
+    assert!(
+        error.contains("never backed up"),
+        "the refusal must say why it refused: {error}"
+    );
+    assert!(
+        error.contains(&path.display().to_string()),
+        "the refusal must name the path it protects: {error}"
+    );
+    assert_eq!(
+        fs::read(&path).expect("read the artifact"),
+        ABANDONED_CHECKPOINT,
+        "a refused save must leave the unbacked bytes as the only copy"
+    );
+}
+
+#[tokio::test]
+async fn torn_tail_recovery_refuses_to_truncate_unbacked_abandoned_bytes() {
+    let dir = TempDir::new().expect("temp dir");
+    let path = dir.path().join("torn.jsonl");
+    let prefix = "{\"n\":1,\"checksum_sha256\":\"hash-1\"}\n";
+    let abandoned = "{\"n\":2,\"checksum_sha256\":\"ha";
+    fs::write(&path, format!("{prefix}{abandoned}")).expect("seed the torn file");
+    let _fuse = arm_failing_backup(&path);
+
+    let error = JsonlSession::open(&path)
+        .expect_err("a backup that failed must convert the truncation into a refusal");
+    let message = error.to_string();
+    assert!(
+        message.contains("never backed up"),
+        "the refusal must say why it refused: {message}"
+    );
+    assert!(
+        message.contains(&path.display().to_string()),
+        "the refusal must name the path it protects: {message}"
+    );
+    assert_eq!(
+        fs::read_to_string(&path).expect("read the artifact"),
+        format!("{prefix}{abandoned}"),
+        "a refused recovery must not truncate the tail it could not back up"
+    );
+}

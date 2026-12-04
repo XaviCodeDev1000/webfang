@@ -11,6 +11,8 @@
 //! records. A run without `--resume` simply never consults the skip branch;
 //! old records stay on disk and remain queryable.
 
+use std::path::Path;
+
 use url::Url;
 
 use crate::domain::page_state::Committed;
@@ -115,22 +117,28 @@ pub(crate) fn backup_sibling(path: &std::path::Path) -> std::path::PathBuf {
 /// holds the exact rejected bytes, and re-reading would race a concurrent
 /// writer into copying the REPLACEMENT instead of what was just rejected.
 ///
-/// Best-effort, same contract as [`preserve_pre_migration_backup`]: a backup
-/// failure is logged, never fatal, and an existing backup is kept as-is so the
-/// FIRST abandoned bytes win over later ones.
-pub(crate) fn preserve_abandoned_bytes(path: &std::path::Path, bytes: &[u8], stage: &'static str) {
+/// Best-effort for the caller, never fatal: a failed backup is logged AND marks
+/// the artifact as unbacked, so every later write refuses instead of destroying
+/// the only copy (#3292). An existing backup still wins over later ones.
+pub(crate) fn preserve_abandoned_bytes(path: &Path, bytes: &[u8], stage: &'static str) {
     let backup = backup_sibling(path);
     if backup.exists() {
         return;
     }
-    if let Err(e) = std::fs::write(&backup, bytes) {
-        tracing::warn!(
-            path = %path.display(),
-            backup = %backup.display(),
-            stage,
-            error = %e,
-            "abandoned state backup failed; the bytes on disk may be lost on the next save"
-        );
+    match crate::application::abandoned_bytes::write_backup(path, &backup, bytes) {
+        Ok(()) => {
+            crate::application::abandoned_bytes::clear_unbacked(path);
+        },
+        Err(e) => {
+            tracing::warn!(
+                path = %path.display(),
+                backup = %backup.display(),
+                stage,
+                error = %e,
+                "abandoned state backup failed; the bytes on disk are now the only copy and the next write is refused"
+            );
+            crate::application::abandoned_bytes::record_unbacked(path, stage);
+        },
     }
 }
 

@@ -1,0 +1,194 @@
+//! The abandoned-bytes refusal shared by every destructive writer (#3292).
+//!
+//! A reader that refuses persisted bytes (a corrupt envelope, a stale-version
+//! discard, a torn tail) drops them and the caller starts fresh. The last moment
+//! those bytes are provably the ones on disk is that decision point, so
+//! `resume::preserve_abandoned_bytes` copies them to a `.bak` sibling first.
+//!
+//! That backup is best-effort and its failure used to be a `warn!` on a stream
+//! nobody reads — after which the next `save` renamed a fresh artifact over the
+//! only copy. This module is the missing memory of that failure: the artifact is
+//! recorded as UNBACKED for the rest of the process, and every write that would
+//! rename, truncate or wipe it asks `unbacked_abandoned_bytes` first and
+//! refuses with `UnbackedAbandonedBytes` naming the path instead.
+//!
+//! The record lives in this process, not on disk, on purpose: writing a marker
+//! file needs the same directory the backup just failed to write to, so it would
+//! fail exactly when it is needed.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+/// Typed refusal: the bytes on disk were abandoned and their backup failed.
+///
+/// The artifact is then the ONLY copy of what a previous run wrote, so every
+/// writer that would rename or truncate over it returns this (#3292).
+#[derive(Debug)]
+pub(crate) struct UnbackedAbandonedBytes {
+    path: PathBuf,
+    stage: &'static str,
+}
+
+impl UnbackedAbandonedBytes {
+    /// The refusal WITHOUT the path: for a caller whose own error names it.
+    ///
+    /// [`RecordStoreError`](crate::domain::persistence::RecordStoreError)
+    /// already renders the path in its own variant, and an operator must not
+    /// read the same path twice with the cause pushed to the end of the line.
+    pub(crate) fn cause(&self) -> String {
+        format!(
+            "its abandoned bytes were never backed up (stage {}), so the write is refused",
+            self.stage
+        )
+    }
+}
+
+impl std::fmt::Display for UnbackedAbandonedBytes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "refusing to overwrite {}: its abandoned bytes were never backed up (stage {})",
+            self.path.display(),
+            self.stage
+        )
+    }
+}
+
+impl std::error::Error for UnbackedAbandonedBytes {}
+
+/// Abandoned-byte backup failures, per artifact, for the rest of the process.
+///
+/// Process-scoped on purpose: the refusal has to outlive the read that
+/// abandoned the bytes, because the write that destroys them happens in a
+/// different function, thread or store instance (`load_preserving` → `save`).
+static UNBACKED_ABANDONED: Mutex<BTreeMap<PathBuf, &'static str>> = Mutex::new(BTreeMap::new());
+
+/// The ledger; a poisoned lock is recovered, never escalated: the map is still
+/// consistent, and a panic in one writer must not silence the other refusals.
+fn ledger() -> MutexGuard<'static, BTreeMap<PathBuf, &'static str>> {
+    UNBACKED_ABANDONED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Ledger key: the artifact's canonical path, so two spellings agree.
+fn ledger_key(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Remember that `path`'s abandoned bytes could not be backed up (#3292).
+pub(crate) fn record_unbacked(path: &Path, stage: &'static str) {
+    ledger().insert(ledger_key(path), stage);
+}
+
+/// Forget the refusal: a backup for `path` finally succeeded.
+pub(crate) fn clear_unbacked(path: &Path) {
+    ledger().remove(&ledger_key(path));
+}
+
+/// The refusal `path` is under, if its abandoned bytes were never backed up;
+/// every write that would replace those bytes consults this first (#3292).
+pub(crate) fn unbacked_abandoned_bytes(path: &Path) -> Option<UnbackedAbandonedBytes> {
+    let key = ledger_key(path);
+    ledger().get(&key).map(|&stage| UnbackedAbandonedBytes {
+        path: key.clone(),
+        stage,
+    })
+}
+
+/// [`preserve_abandoned_bytes`](crate::application::resume::preserve_abandoned_bytes)
+/// for a caller whose NEXT step destroys the bytes: a backup failure becomes an
+/// error instead of a log line (#3292).
+///
+/// # Errors
+///
+/// [`std::io::ErrorKind::InvalidData`] naming the artifact, whose bytes on
+/// disk are the only copy left.
+pub(crate) fn preserve_abandoned_or_refuse(
+    path: &Path,
+    bytes: &[u8],
+    stage: &'static str,
+) -> std::io::Result<()> {
+    crate::application::resume::preserve_abandoned_bytes(path, bytes, stage);
+    unbacked_abandoned_bytes(path).map_or(Ok(()), |refusal| {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            refusal,
+        ))
+    })
+}
+
+/// The `.bak` write itself: the single place the test seam can fail on purpose.
+pub(crate) fn write_backup(artifact: &Path, backup: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if backup_write_injected(artifact) {
+        return Err(std::io::Error::other("injected backup failure"));
+    }
+    std::fs::write(backup, bytes)
+}
+
+/// Artifacts whose backup write the test seam must fail (#3292, S3).
+#[cfg(any(test, feature = "crash-injection"))]
+static FAILING_BACKUPS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Backup-write fuse: keeps one artifact's backup failing while it lives.
+///
+/// Keyed by artifact (parallel tests never share a fuse) and released on drop.
+/// Present only in this crate's own unit tests and in `crash-injection` builds,
+/// the feature #3148 already declares test-only by contract and by gate.
+#[cfg(any(test, feature = "crash-injection"))]
+#[doc(hidden)]
+pub struct FailingBackup(PathBuf);
+
+#[cfg(any(test, feature = "crash-injection"))]
+impl FailingBackup {
+    /// Make every backup write for `artifact` fail until the guard drops.
+    pub(crate) fn arm(artifact: &Path) -> Self {
+        let key = ledger_key(artifact);
+        FAILING_BACKUPS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(key.clone());
+        Self(key)
+    }
+}
+
+#[cfg(any(test, feature = "crash-injection"))]
+impl Drop for FailingBackup {
+    fn drop(&mut self) {
+        FAILING_BACKUPS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|armed| armed != &self.0);
+    }
+}
+
+/// Arm the backup-write fuse for one artifact (#3292).
+///
+/// Exists for this guard's own behavioural tests in `tests/`: no platform can
+/// make a `.bak` sibling write fail hermetically (permissions are bypassed by
+/// root, a symlink needs elevation, a name over `NAME_MAX` collides with
+/// `PATH_MAX` on Windows), so the failure is injected here instead of arranged
+/// on the filesystem. Reachable only with `crash-injection`, the feature #3148
+/// declares test-only by contract and by gate.
+#[cfg(feature = "crash-injection")]
+#[doc(hidden)]
+pub fn arm_failing_backup(artifact: &Path) -> FailingBackup {
+    FailingBackup::arm(artifact)
+}
+
+/// Whether the test seam armed a backup-write failure for `artifact`.
+#[cfg(any(test, feature = "crash-injection"))]
+fn backup_write_injected(artifact: &Path) -> bool {
+    let key = ledger_key(artifact);
+    FAILING_BACKUPS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains(&key)
+}
+
+/// A build without the test fuse can only fail a backup write for real.
+#[cfg(not(any(test, feature = "crash-injection")))]
+fn backup_write_injected(_artifact: &Path) -> bool {
+    false
+}

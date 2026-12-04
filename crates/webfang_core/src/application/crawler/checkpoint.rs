@@ -225,7 +225,8 @@ pub trait CheckpointStore: private::Sealed {
     ///
     /// # Errors
     ///
-    /// Returns `Err` on serialization failure or I/O error during write.
+    /// Returns `Err` on serialization failure, on a refused write over bytes
+    /// whose backup failed (#3292), or on an I/O error during write.
     fn save(&self, state: &CrawlCheckpoint, path: &Path) -> Result<(), String>;
 
     /// Load checkpoint state from persistent storage.
@@ -287,15 +288,16 @@ impl private::Sealed for BincodeCheckpoint {}
 impl CheckpointStore for BincodeCheckpoint {
     #[instrument(skip(self, state), fields(path = %path.display()))]
     fn save(&self, state: &CrawlCheckpoint, path: &Path) -> Result<(), String> {
-        // Serialize to JSON
+        // #3292: the read that abandoned this file could not back it up.
+        if let Some(refusal) = crate::application::abandoned_bytes::unbacked_abandoned_bytes(path) {
+            return Err(refusal.to_string());
+        }
         let payload = serde_json::to_string(state)
             .map_err(|e| format!("checkpoint serialization failed: {e}"))?
             .into_bytes();
 
-        // Compute CRC32 of the payload
         let checksum = crc32fast::hash(&payload);
 
-        // Write to .tmp file first
         let tmp_path = tmp_path_for(path);
         {
             let mut file = std::fs::File::create(&tmp_path)
@@ -308,9 +310,7 @@ impl CheckpointStore for BincodeCheckpoint {
                 .map_err(|e| format!("sync checkpoint file: {e}"))?;
         }
 
-        // Atomic rename
         if let Err(e) = std::fs::rename(&tmp_path, path) {
-            // Clean up tmp file on rename failure
             let _ = std::fs::remove_file(&tmp_path);
             return Err(format!("atomic rename checkpoint: {e}"));
         }
