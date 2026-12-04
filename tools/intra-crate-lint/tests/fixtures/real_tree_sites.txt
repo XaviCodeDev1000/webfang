@@ -487,7 +487,7 @@ application/crawler/engine/lifecycle.rs	24	use	crate::domain::site::RetryBudget
 application/crawler/engine/lifecycle.rs	25	use	crate::domain::CrawlError
 application/crawler/engine/lifecycle.rs	25	use	crate::domain::CrawlResult
 application/crawler/engine/lifecycle.rs	25	use	crate::domain::CrawlerConfig
-application/crawler/engine/lifecycle.rs	152	inline	crate::application::url_filter::is_allowed
+application/crawler/engine/lifecycle.rs	161	inline	crate::application::url_filter::is_allowed
 application/crawler/engine/options.rs	13	use	crate::application::crawler::content_sink::CrawlContentSink
 application/crawler/engine/options.rs	14	use	crate::application::rate_limiter::SharedRateLimiter
 application/crawler/engine/options.rs	15	use	crate::domain::downloader_factory::DEFAULT_OBSCURA_BINARY
@@ -836,6 +836,7 @@ application/http_client/retry.rs	38	use	crate::domain::error::mapping::url_host_
 application/http_client/retry.rs	39	use	crate::domain::http_config::HttpClientConfig
 application/http_client/retry.rs	40	use	crate::domain::http_error::HttpError
 application/http_client/retry.rs	40	use	crate::domain::http_error::HttpResult
+application/http_client/retry.rs	41	use	crate::domain::site::RETRY_AFTER_CEILING_MS
 application/http_client/scoped.rs	19	use	crate::application::http_client::session_jars::SessionJarLease
 application/http_client/scoped.rs	19	use	crate::application::http_client::session_jars::SessionJarStore
 application/http_client/scoped.rs	20	use	crate::application::http_client::HttpClient
@@ -1882,7 +1883,7 @@ domain/site/crawler_config.rs	11	use	crate::domain::pattern_matching::matches_pa
 domain/site/crawler_config.rs	12	use	crate::domain::ValidUrl
 domain/site/crawler_config.rs	65	inline	crate::error::Result
 domain/site/crawler_config.rs	70	inline	crate::ScraperError::invalid_url
-domain/site/mod.rs	98	inline	crate::domain::HttpClientConfig::default
+domain/site/mod.rs	253	inline	crate::domain::HttpClientConfig::default
 domain/ssrf_guard.rs	61	use	crate::domain::network_policy::NetworkPolicy
 domain/ssrf_guard.rs	62	use	crate::domain::providers::RedactedUrl
 domain/ssrf_guard.rs	63	use	crate::domain::proxy_config::ClientSecurityProfile
@@ -2179,6 +2180,8 @@ infrastructure/downloader/wreq_downloader.rs	380	inline	crate::domain::error::ma
 infrastructure/downloader/wreq_downloader/dns_budget.rs	17	use	crate::domain::downloader_port::DownloadError
 infrastructure/downloader/wreq_downloader/dns_budget.rs	47	inline	crate::domain::error::mapping::is_resolution_failure
 infrastructure/downloader/wreq_downloader/retry.rs	12	use	crate::domain::site::RetryBudget
+infrastructure/downloader/wreq_downloader/retry_after_tests.rs	30	use	crate::domain::site::RETRY_AFTER_CEILING_MS
+infrastructure/downloader/wreq_downloader/retry_after_tests.rs	30	use	crate::domain::site::RetryBudget
 infrastructure/downloader/wreq_downloader/test_support.rs	20	inline	crate::domain::downloader_factory::DEFAULT_MAX_PAGE_BYTES
 infrastructure/downloader/wreq_downloader/test_support.rs	46	inline	crate::domain::downloader_factory::DEFAULT_MAX_PAGE_BYTES
 infrastructure/downloader/wreq_downloader/test_support.rs	67	inline	crate::domain::downloader_factory::DEFAULT_MAX_PAGE_BYTES
