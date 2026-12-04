@@ -494,6 +494,18 @@ step_if() {
     inside && /^[[:space:]]*if:/ { sub(/^[[:space:]]*if:[[:space:]]*/, ""); print; exit }
   ' "$CI_YML"
 }
+# step_body <name> -> that step's own lines, from its `- name:` to the next one.
+# Scoping matters: the Restore and the Save steps carry the same `path:` line, so
+# a whole-file grep cannot tell a Restore-only move from an intact pair. Measured
+# (round 6): a moved Restore path still matched the whole-file assertion, and the
+# harness stayed green.
+step_body() {
+  awk -v s="      - name: $1" '
+    $0 == s { inside = 1; print; next }
+    inside && /^      - name: / { exit }
+    inside { print }
+  ' "$CI_YML"
+}
 MUTATION_WINDOW="github.event_name != 'pull_request' && github.event_name != 'merge_group'"
 PRODUCER_IF="$(step_if 'Build the intra-crate lint tool')"
 MUTATION_IF="$(step_if 'Guard coverage meta-guard (full mutation run)')"
@@ -550,10 +562,11 @@ if [[ "$RESTORE_IF" == "$PRODUCER_IF" ]]; then
 else
   bad "the extractor cache Restore if: drifted (got '$RESTORE_IF', producer is '$PRODUCER_IF'): a Restore that runs where the Build may skip hydrates a cache for a tree that was never built"
 fi
-if grep -qF 'path: tools/intra-crate-lint/target' "$CI_YML"; then
-  ok "the extractor cache path is still tools/intra-crate-lint/target"
+RESTORE_BODY="$(step_body 'Restore intra-crate-lint cache')"
+if printf '%s\n' "$RESTORE_BODY" | grep -qE '^[[:space:]]*path: tools/intra-crate-lint/target$'; then
+  ok "the extractor cache Restore still publishes tools/intra-crate-lint/target"
 else
-  bad "the extractor cache path drifted away from tools/intra-crate-lint/target: the consumers read that directory, so a move silently forces a cold build on every run"
+  bad "the extractor cache Restore path drifted away from tools/intra-crate-lint/target: the consumers read that directory, so a move silently forces a cold build on every run"
 fi
 
 # --- S1b: the cross-platform matrix is push-only, by design (#2342) ----------
@@ -894,11 +907,10 @@ unset CI_GATE_STRUCTURE_YML CI_PLAN CI_FAST_GATE_COVERAGE CI_FAST_GATE NEXTEST_T
 # regardless, so a red assertion or a red self-test was MASKED: every consumer
 # (repo-guards, the local fast gate, pre-commit) read it as green. Demonstrated
 # on `origin/main` by forcing one `bad()`: 27 assertions, "All ... passed", rc 0.
-if [ "$fail" -ne 0 ]; then
-  echo "FAILED: at least one check or self-test went red; see the FAIL lines above." >&2
-  exit 1
-fi
-
+# The check MUST stay after the last self-test: it used to sit before cases
+# 19-24, so those six could print `FAIL:` and the harness still exited 0
+# (measured round 6: `FAIL: self-test 'cache path moves away from the
+# consumers'` followed by "All ... passed (59 assertions, 23 self-tests)", rc 0).
 # Case 19: the extractor cache Restore loses the build's condition.
 sed '/^      - name: Restore intra-crate-lint cache$/,/^        uses: / s|^        if: .*$||' "$CI_YML" > "$SELF/ci.yml"
 if cmp -s "$SELF/ci.yml" "$CI_YML"; then
@@ -953,5 +965,9 @@ export CI_GATE_STRUCTURE_YML="$SELF/ci.yml"
 expect_fail "cache path moves away from the consumers"
 unset CI_GATE_STRUCTURE_YML
 
+if [ "$fail" -ne 0 ]; then
+  echo "FAILED: at least one check or self-test went red; see the FAIL lines above." >&2
+  exit 1
+fi
 echo "All ci_gate_structure checks passed ($PASSED assertions, 23 self-tests)."
 exit 0
