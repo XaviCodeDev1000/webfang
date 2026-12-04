@@ -168,7 +168,9 @@ impl RecordStore {
     ///
     /// Returns [`RecordStoreError`] if directory creation, serialization,
     /// writing, or the final rename fails. The previous state file (if any)
-    /// is never partially modified.
+    /// is never partially modified. It also refuses, without touching the
+    /// file, when the read that abandoned the bytes on disk could not back
+    /// them up (#3292).
     pub fn save(&self, records: &DomainRecords) -> Result<(), RecordStoreError> {
         let path = self.state_path();
         // #3292: the read that abandoned these bytes could not back them up, so

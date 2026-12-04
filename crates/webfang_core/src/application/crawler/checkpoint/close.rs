@@ -14,7 +14,23 @@ use super::{BincodeCheckpoint, CheckpointStore, CrawlCheckpoint};
 /// since P6-2 slice 2 (the engine's own close branch retired in slice 4).
 /// A missing file is a no-op; any other failure is logged, never fatal — the
 /// crawl result was already produced.
+///
+/// One exception, and it is not a failure: a checkpoint whose abandoned bytes
+/// were never backed up (#3292) is kept, with a `warn!`. Deleting it would
+/// destroy the operator's only copy in the same process that recorded the
+/// failed backup.
 pub(crate) fn delete_checkpoint_file(path: &Path) {
+    // #3292: a fully-completed crawl deletes the checkpoint, but a checkpoint
+    // whose abandoned bytes were never backed up is the operator's only copy.
+    // Deleting it here would destroy it in the same process that recorded the
+    // failure, so keep it and say why.
+    if crate::application::abandoned_bytes::unbacked_abandoned_bytes(path).is_some() {
+        warn!(
+            path = %path.display(),
+            "checkpoint kept after a fully-completed crawl: its unreadable bytes were never backed up"
+        );
+        return;
+    }
     match std::fs::remove_file(path) {
         Ok(()) => {
             debug!(path = %path.display(), "checkpoint removed after successful crawl");

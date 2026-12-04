@@ -8,9 +8,22 @@
 //! That backup is best-effort and its failure used to be a `warn!` on a stream
 //! nobody reads — after which the next `save` renamed a fresh artifact over the
 //! only copy. This module is the missing memory of that failure: the artifact is
-//! recorded as UNBACKED for the rest of the process, and every write that would
-//! rename, truncate or wipe it asks `unbacked_abandoned_bytes` first and
-//! refuses with `UnbackedAbandonedBytes` naming the path instead.
+//! recorded as UNBACKED for the rest of the process, and the writers that would
+//! destroy it consult `unbacked_abandoned_bytes` first:
+//!
+//! - [`RecordStore::save`](crate::infrastructure::export::RecordStore::save)
+//!   refuses with [`RecordStoreError`](crate::domain::persistence::RecordStoreError);
+//! - `BincodeCheckpoint::save` returns `Err`;
+//! - `delete_checkpoint_file` keeps the checkpoint instead of deleting it at
+//!   the end of a completed crawl;
+//! - `preserve_abandoned_or_refuse` (this module) turns the failure into an
+//!   error for the torn-tail recovery, which truncates or wipes a JSONL export.
+//!
+//! Two classes are NOT covered, both tracked in #3308: a `.bak` that already
+//! holds DIFFERENT bytes from an earlier run (the readable-backup path keeps
+//! "first bytes win", so it cannot tell whether those are the bytes about to be
+//! destroyed), and `preserve_pre_migration_backup`, whose failed copy is still
+//! only a warning.
 //!
 //! The record lives in this process, not on disk, on purpose: writing a marker
 //! file needs the same directory the backup just failed to write to, so it would

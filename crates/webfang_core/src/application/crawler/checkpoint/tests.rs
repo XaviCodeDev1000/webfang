@@ -343,6 +343,41 @@ fn test_stale_version_preserves_bak() {
     );
 }
 
+/// #3292: a fully-completed crawl deletes the checkpoint, but a checkpoint
+/// whose abandoned bytes were never backed up is the operator's only copy —
+/// the same process that recorded the failed backup must not destroy it.
+#[test]
+fn a_completed_crawl_keeps_a_checkpoint_whose_bytes_were_never_backed_up() {
+    let tmp = TempDir::new().expect("temp dir");
+    let path = tmp.path().join("crawl_checkpoint_ab12.json");
+    let abandoned: &[u8] = b"not a checkpoint at all";
+    fs::write(&path, abandoned).expect("seed the abandoned checkpoint");
+    let store = BincodeCheckpoint::new();
+    {
+        let _fuse = crate::application::abandoned_bytes::FailingBackup::arm(&path);
+        assert!(
+            store.load(&path).is_none(),
+            "the reader still abandons the bytes it cannot read"
+        );
+    }
+    assert!(
+        crate::application::abandoned_bytes::unbacked_abandoned_bytes(&path).is_some(),
+        "the failed backup is recorded for the rest of the process"
+    );
+
+    delete_checkpoint_file(&path);
+
+    assert_eq!(
+        fs::read(&path).expect("read the checkpoint"),
+        abandoned,
+        "the delete must not destroy the only copy of the abandoned bytes"
+    );
+    assert!(
+        crate::application::abandoned_bytes::unbacked_abandoned_bytes(&path).is_some(),
+        "the refusal survives the close: the bytes are still unbacked"
+    );
+}
+
 #[test]
 fn test_checkpoint_path_helper() {
     let tmp = TempDir::new().unwrap();
