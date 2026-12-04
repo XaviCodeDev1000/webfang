@@ -2,9 +2,13 @@
 //!
 //! The tool is always registered. With the `chromium` feature it returns a
 //! compact interactive AXTree snapshot (CDP `Accessibility.getFullAXTree`);
-//! without it, an honest Spanish feature-gated error (ai.rs pattern, #386).
+//! without it, the structured feature-gated error built by
+//! [`crate::mcp_server::feature_gate`] — a machine-readable code naming this
+//! tool and the feature it needs (#3296), not prose.
 
 use super::McpHandler;
+#[cfg(not(feature = "chromium"))]
+use crate::mcp_server::feature_gate;
 use crate::mcp_server::params::*;
 use crate::mcp_server::provenance;
 use rmcp::handler::server::tool::ToolRouter;
@@ -182,7 +186,8 @@ async fn fetch_snapshot(
     }
 }
 
-/// Feature-off path: honest Spanish error (ai.rs pattern, #386).
+/// Feature-off path: the SAME structured error the dispatch path answers, so a
+/// direct (non-dispatch) invocation cannot produce a different shape.
 #[cfg(not(feature = "chromium"))]
 async fn fetch_snapshot(
     _url: &url::Url,
@@ -191,9 +196,7 @@ async fn fetch_snapshot(
     _format: SnapshotFormatParams,
     _correlation: &CorrelationId,
 ) -> Result<CallToolResult, McpError> {
-    Ok(honest_error(
-        "funcionalidad no disponible: captura del árbol de accesibilidad. Reconstruye con --features chromium para habilitarla.",
-    ))
+    Ok(feature_gate::axtree_gate().error_result())
 }
 
 /// Build the accessibility-tools router (get_accessibility_snapshot).
@@ -237,15 +240,15 @@ mod tests {
     }
 
     #[cfg(not(feature = "chromium"))]
-
-    /// Feature-off contract: a valid URL without the `chromium` feature maps
-    /// to an honest Spanish `isError:true` envelope — never a false success
-    /// (ai.rs pattern). Only meaningful when the feature is off (with
-    /// `chromium` enabled this path launches a real browser — untestable here).
+    /// Feature-off contract: a valid URL without the `chromium` feature maps to
+    /// the structured feature-gated error — never a false success, and never an
+    /// error a caller could confuse with a runtime failure (#3296). Only
+    /// meaningful when the feature is off (with `chromium` enabled this path
+    /// launches a real browser — untestable here).
     #[tokio::test]
     #[cfg(not(feature = "chromium"))]
     #[serial] // WEBFANG_MCP_DISABLE_SSRF is process-global — see ai.rs
-    async fn get_accessibility_snapshot_feature_off_is_honest_error() {
+    async fn get_accessibility_snapshot_feature_off_is_a_structured_error() {
         // Lift the guard for this test only; EnvGuard restores the original
         // on drop, so the "1" cannot leak into sibling tests in a shared
         // process (#1126).
@@ -270,10 +273,21 @@ mod tests {
             "feature-off must set isError:true, got: {json}"
         );
         let text = result_text(&res);
-        assert!(
-            text.contains("--features chromium") && text.contains("árbol de accesibilidad"),
-            "Spanish feature-gated message expected, got: {text}"
+        // The machine-readable half is the contract; the prose repeats the same
+        // two facts for a client that only renders text.
+        assert_eq!(
+            json.get("structuredContent")
+                .and_then(|s| s.get("code"))
+                .and_then(|c| c.as_str()),
+            Some("feature_gated"),
+            "the feature-off answer must carry the machine-readable code, got: {json}"
         );
+        for named in ["get_accessibility_snapshot", "--features chromium"] {
+            assert!(
+                text.contains(named),
+                "the feature-off message must name {named:?}, got: {text}"
+            );
+        }
     }
 
     /// #1116: a malformed URL is unrepresentable — `McpUrl` rejects it at
