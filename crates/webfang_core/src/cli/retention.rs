@@ -206,6 +206,53 @@ mod tests {
         removed
     }
 
+    /// A fixed instant, read through the serde boundary the resume files use,
+    /// so this golden pin names no timestamp type and calls no clock: the same
+    /// bytes must hold before and after the clock-type migration.
+    const FIXED_STATE_JSON: &str = r#"{"version":1,"domain":"retention.test","processed_urls":[],"last_export":"2025-01-01T00:00:00Z"}"#;
+
+    /// `2025-01-01T00:00:00Z` as epoch seconds — the same instant as
+    /// [`FIXED_STATE_JSON`]'s `last_export`, spelled this way so the file
+    /// mtimes need no timestamp type either.
+    const CUTOFF_EPOCH_SECOND: u64 = 1_735_689_600;
+
+    #[test]
+    fn cutoff_boundary_keeps_the_file_that_is_exactly_at_the_cutoff() {
+        let cutoff = serde_json::from_str::<crate::domain::entities::ExportState>(FIXED_STATE_JSON)
+            .expect("fixture parses")
+            .last_export
+            .expect("fixture carries an instant");
+        let at_cutoff = SystemTime::UNIX_EPOCH + Duration::from_secs(CUTOFF_EPOCH_SECOND);
+        let one_second_older = at_cutoff - Duration::from_secs(1);
+
+        let tmp = tempfile::TempDir::new().expect("tmp");
+        let root = tmp.path().join("out");
+        std::fs::create_dir_all(&root).expect("dir");
+        write_with_mtime(&root.join("at-cutoff.json"), at_cutoff);
+        write_with_mtime(&root.join("one-second-older.json"), one_second_older);
+
+        let removed = prune_dir_and_count(&root, cutoff);
+
+        assert_eq!(removed, 1, "only the strictly older file is pruned");
+        assert!(
+            root.join("at-cutoff.json").exists(),
+            "the cutoff comparison is strict: a file exactly at the cutoff survives"
+        );
+        assert!(!root.join("one-second-older.json").exists());
+    }
+
+    /// Write `path` and pin its mtime to `modified` — the boundary case needs
+    /// an exact instant, which [`age_file`] cannot express.
+    fn write_with_mtime(path: &Path, modified: SystemTime) {
+        std::fs::write(path, "x").expect("write");
+        let file = File::options()
+            .append(true)
+            .open(path)
+            .expect("open for times");
+        file.set_times(std::fs::FileTimes::new().set_modified(modified))
+            .expect("set mtime");
+    }
+
     #[test]
     fn emptied_directories_are_removed_but_never_the_root() {
         let tmp = tempfile::TempDir::new().expect("tmp");
