@@ -15,6 +15,7 @@ use webfang_core::application::crawl_options::CrawlOptions;
 use webfang_core::cli::url_discovery::{discover_urls_unified, DiscoveryRetry};
 use webfang_core::domain::budget::{BudgetOverrides, CrawlConcurrency};
 use webfang_core::domain::persistence::PersistenceMode;
+use webfang_core::domain::url_validation::DedupQueryPolicy;
 use webfang_core::domain::{CorrelationId, CrawlerConfig, DiscoveredUrl, ValidUrl};
 use webfang_core::infrastructure::crawler::url_queue::{PrioritizedUrl, UrlQueue};
 
@@ -61,7 +62,7 @@ async fn frontier_same_input_same_order() {
     ];
 
     async fn drain_in_order() -> Vec<String> {
-        let queue = UrlQueue::new();
+        let queue = UrlQueue::with_dedup_query_policy(DedupQueryPolicy::Drop);
         for path in PATHS {
             assert!(
                 queue.push(queue_url(path)).await,

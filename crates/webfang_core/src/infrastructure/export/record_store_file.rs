@@ -13,8 +13,11 @@ use serde::{Deserialize, Serialize};
 use crate::domain::exporter::{DomainRecords, RawRecord, RecordStoreError};
 use crate::domain::page_state::{PageStatus, MIGRATED_V1_RUN_ID};
 use crate::domain::record_transition;
+use crate::domain::url_validation::DedupQueryPolicy;
 
-use super::{now_millis, unique_suffix, RecordStore};
+use super::record_store_alignment::{align_records, report_alignment_once, PolicyAlignment};
+
+use super::RecordStore;
 
 /// Versioned on-disk envelope (D2, frozen).
 #[derive(Debug, Serialize, Deserialize)]
@@ -23,6 +26,23 @@ pub(super) struct StoreFile {
     pub(super) domain_key: String,
     pub(super) created_at: i64,
     pub(super) updated_at: i64,
+    /// The dedup identity policy that produced the `records` keys ON DISK
+    /// (#3185, S4).
+    ///
+    /// `#[serde(default)]` IS the upgrade migration, and it is sound because the
+    /// default is what every pre-slice file meant: nothing was ever written
+    /// under any other policy, so a file with no field was keyed under `drop`.
+    /// Deliberately NOT a version bump — an unknown version is a hard read
+    /// failure (exit 74), and refusing the operator's own opt-in is exactly the
+    /// story S4 rejects.
+    ///
+    /// The field stays TRUE after every write: a load under another identity
+    /// re-keys the records in memory ([`align_records`]) before anything is
+    /// handed to the resume gate, and the next write persists both the aligned
+    /// keys and this value. It is therefore never "the policy of the run that
+    /// opened the file", only the policy of the bytes on disk.
+    #[serde(default)]
+    pub(super) dedup_query_policy: DedupQueryPolicy,
     pub(super) records: DomainRecords,
 }
 
@@ -168,7 +188,65 @@ impl Drop for StoreLock {
     }
 }
 
+/// Wall-clock milliseconds (the envelope's `created_at` / `updated_at`).
+pub(super) fn now_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or_default()
+}
+
+/// Monotonic per-process suffix for crash-sensitive sibling filenames.
+///
+/// A clock reading can repeat and a PID is not unique inside one process, so
+/// both the temp file and the v1 backup name use this counter instead.
+pub(super) fn unique_suffix() -> String {
+    static NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nonce = NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("{}-{}", std::process::id(), nonce)
+}
+
 impl RecordStore {
+    /// Declare the dedup identity this store's keys are produced under
+    /// (#3185, S2/S4). The composition root passes the run's ONE
+    /// [`DedupQueryPolicy`] value, so the keys this store records and the keys
+    /// the resume gate looks up come from the same value.
+    #[must_use]
+    pub fn with_dedup_query_policy(mut self, dedup_query_policy: DedupQueryPolicy) -> Self {
+        self.dedup_query_policy = dedup_query_policy;
+        self
+    }
+
+    /// The dedup identity this store's keys are produced under.
+    #[must_use]
+    pub fn dedup_query_policy(&self) -> DedupQueryPolicy {
+        self.dedup_query_policy
+    }
+
+    /// Report the in-memory re-key ONCE per store instance (#3185, S4).
+    ///
+    /// The alignment is recomputed on every load until a write persists it, so
+    /// the flag keeps a run with N loads from logging N times. `merged` is the
+    /// one lossy outcome: the active identity cannot tell those records apart,
+    /// so it gets a `warn` naming the count. Nothing here fails the run — the
+    /// records themselves are preserved or merged, never silently re-driven.
+    pub(super) fn report_policy_alignment(
+        &self,
+        alignment: PolicyAlignment,
+        stored: DedupQueryPolicy,
+        path: &std::path::Path,
+        records: usize,
+    ) {
+        report_alignment_once(
+            &self.policy_alignment_reported,
+            alignment,
+            stored,
+            self.dedup_query_policy,
+            path,
+            records,
+        );
+    }
+
     /// Explicit v1→v2 migration (Gate 2/SC5): backup FIRST, map every
     /// `processed_urls[i]` to a Committed record under
     /// [`MIGRATED_V1_RUN_ID`], then save v2 atomically. The original v1
@@ -265,6 +343,13 @@ impl RecordStore {
                 source,
             })?;
         }
+        // A v1 file has no policy field and was written before the query policy
+        // could be chosen: its keys mean the default identity. Align them with
+        // the ACTIVE one BEFORE the save, so the envelope never claims a policy
+        // its bytes do not use — and so a legacy URL that was never normalized
+        // starts matching the key the resume gate computes.
+        let records = Self::validate_and_quarantine(records, path);
+        let (records, alignment) = align_records(records, self.dedup_query_policy);
         self.save_locked(&records, created_at, updated_at)?;
         tracing::info!(
             domain = %self.domain_key,
@@ -272,8 +357,9 @@ impl RecordStore {
             backup = %backup_path.display(),
             "v1 state file migrated to v2 record store"
         );
+        self.report_policy_alignment(alignment, DedupQueryPolicy::default(), path, records.len());
         Ok(LoadedStore {
-            records: Self::validate_and_quarantine(records, path),
+            records,
             created_at,
         })
     }

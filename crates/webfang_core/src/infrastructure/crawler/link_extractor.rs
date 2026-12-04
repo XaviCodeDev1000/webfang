@@ -12,7 +12,7 @@ use scraper::{Html, Selector};
 use tracing::debug;
 use url::Url;
 
-use crate::domain::url_validation::{NormalizeConfig, RemoveQueryParameters};
+use crate::domain::url_validation::{DedupQueryPolicy, NormalizeConfig};
 use crate::domain::LinkExtractor;
 
 /// Extract all crawlable links from HTML content
@@ -90,13 +90,8 @@ pub fn extract_links(html: &str, base_url: &str) -> Result<Vec<String>, crate::d
                     // fetching; only use the canonical (query-stripped) form as
                     // the dedup key so paginated variants still collapse (#651).
                     let fetch_url = absolute_url.as_str().to_string();
-                    let dedup_key = normalize_url(
-                        &fetch_url,
-                        &NormalizeConfig {
-                            strip_www: true,
-                            query_policy: RemoveQueryParameters::All,
-                        },
-                    );
+                    let dedup_key =
+                        normalize_url(&fetch_url, &NormalizeConfig::dedup(DedupQueryPolicy::Drop));
                     if !links.contains(&dedup_key) {
                         links.push(fetch_url);
                     }
@@ -263,20 +258,14 @@ mod tests {
         assert_eq!(
             normalize_url(
                 "https://example.com/page#section",
-                &NormalizeConfig {
-                    strip_www: true,
-                    query_policy: RemoveQueryParameters::All
-                }
+                &NormalizeConfig::dedup(DedupQueryPolicy::Drop)
             ),
             "https://example.com/page"
         );
         assert_eq!(
             normalize_url(
                 "https://example.com/page#top",
-                &NormalizeConfig {
-                    strip_www: true,
-                    query_policy: RemoveQueryParameters::All
-                }
+                &NormalizeConfig::dedup(DedupQueryPolicy::Drop)
             ),
             "https://example.com/page"
         );
@@ -287,20 +276,14 @@ mod tests {
         assert_eq!(
             normalize_url(
                 "https://example.com/page/",
-                &NormalizeConfig {
-                    strip_www: true,
-                    query_policy: RemoveQueryParameters::All
-                }
+                &NormalizeConfig::dedup(DedupQueryPolicy::Drop)
             ),
             "https://example.com/page/"
         );
         assert_eq!(
             normalize_url(
                 "https://example.com/page/#section",
-                &NormalizeConfig {
-                    strip_www: true,
-                    query_policy: RemoveQueryParameters::All
-                }
+                &NormalizeConfig::dedup(DedupQueryPolicy::Drop)
             ),
             "https://example.com/page/"
         );
@@ -311,10 +294,7 @@ mod tests {
         assert_eq!(
             normalize_url(
                 "https://example.com/page",
-                &NormalizeConfig {
-                    strip_www: true,
-                    query_policy: RemoveQueryParameters::All
-                }
+                &NormalizeConfig::dedup(DedupQueryPolicy::Drop)
             ),
             "https://example.com/page"
         );
@@ -324,10 +304,7 @@ mod tests {
     fn test_normalize_url_invalid() {
         let result = normalize_url(
             "not-a-valid-url",
-            &NormalizeConfig {
-                strip_www: true,
-                query_policy: RemoveQueryParameters::All,
-            },
+            &NormalizeConfig::dedup(DedupQueryPolicy::Drop),
         );
         assert_eq!(result, "not-a-valid-url");
     }
@@ -337,20 +314,14 @@ mod tests {
         assert_eq!(
             normalize_url(
                 "https://www.example.com/page",
-                &NormalizeConfig {
-                    strip_www: true,
-                    query_policy: RemoveQueryParameters::All
-                }
+                &NormalizeConfig::dedup(DedupQueryPolicy::Drop)
             ),
             "https://example.com/page"
         );
         assert_eq!(
             normalize_url(
                 "https://www.example.com/page/",
-                &NormalizeConfig {
-                    strip_www: true,
-                    query_policy: RemoveQueryParameters::All
-                }
+                &NormalizeConfig::dedup(DedupQueryPolicy::Drop)
             ),
             "https://example.com/page/"
         );
@@ -361,10 +332,7 @@ mod tests {
         assert_eq!(
             normalize_url(
                 "https://www.example.com/page",
-                &NormalizeConfig {
-                    strip_www: false,
-                    query_policy: RemoveQueryParameters::All
-                }
+                &NormalizeConfig::dedup_keeping_www(DedupQueryPolicy::Drop)
             ),
             "https://www.example.com/page"
         );
@@ -375,20 +343,14 @@ mod tests {
         assert_eq!(
             normalize_url(
                 "https://example.com:443/page",
-                &NormalizeConfig {
-                    strip_www: true,
-                    query_policy: RemoveQueryParameters::All
-                }
+                &NormalizeConfig::dedup(DedupQueryPolicy::Drop)
             ),
             "https://example.com/page"
         );
         assert_eq!(
             normalize_url(
                 "http://example.com:80/page",
-                &NormalizeConfig {
-                    strip_www: true,
-                    query_policy: RemoveQueryParameters::All
-                }
+                &NormalizeConfig::dedup(DedupQueryPolicy::Drop)
             ),
             "http://example.com/page"
         );
@@ -405,10 +367,7 @@ mod tests {
         assert_eq!(
             normalize_url(
                 "https://example.com/index.html",
-                &NormalizeConfig {
-                    strip_www: true,
-                    query_policy: RemoveQueryParameters::All
-                }
+                &NormalizeConfig::dedup(DedupQueryPolicy::Drop)
             ),
             "https://example.com"
         );
@@ -419,10 +378,7 @@ mod tests {
         assert_eq!(
             normalize_url(
                 "https://example.com/index.htm",
-                &NormalizeConfig {
-                    strip_www: true,
-                    query_policy: RemoveQueryParameters::All
-                }
+                &NormalizeConfig::dedup(DedupQueryPolicy::Drop)
             ),
             "https://example.com"
         );
@@ -434,10 +390,7 @@ mod tests {
         assert_eq!(
             normalize_url(
                 "https://example.com/docs/index.html",
-                &NormalizeConfig {
-                    strip_www: true,
-                    query_policy: RemoveQueryParameters::All
-                }
+                &NormalizeConfig::dedup(DedupQueryPolicy::Drop)
             ),
             "https://example.com/docs/"
         );
@@ -448,10 +401,7 @@ mod tests {
         assert_eq!(
             normalize_url(
                 "https://example.com/INDEX.HTML",
-                &NormalizeConfig {
-                    strip_www: true,
-                    query_policy: RemoveQueryParameters::All
-                }
+                &NormalizeConfig::dedup(DedupQueryPolicy::Drop)
             ),
             "https://example.com"
         );
@@ -462,29 +412,17 @@ mod tests {
         // "/" and "/index.html" canonicalize to the SAME string (dedup, #344).
         let root = normalize_url(
             "https://example.com/",
-            &NormalizeConfig {
-                strip_www: true,
-                query_policy: RemoveQueryParameters::All,
-            },
+            &NormalizeConfig::dedup(DedupQueryPolicy::Drop),
         );
         let from_index = normalize_url(
             "https://example.com/index.html",
-            &NormalizeConfig {
-                strip_www: true,
-                query_policy: RemoveQueryParameters::All,
-            },
+            &NormalizeConfig::dedup(DedupQueryPolicy::Drop),
         );
         assert_eq!(root, "https://example.com");
         assert_eq!(from_index, root);
 
         // Normalizing an already-normalized URL is a no-op (idempotent).
-        let again = normalize_url(
-            &from_index,
-            &NormalizeConfig {
-                strip_www: true,
-                query_policy: RemoveQueryParameters::All,
-            },
-        );
+        let again = normalize_url(&from_index, &NormalizeConfig::dedup(DedupQueryPolicy::Drop));
         assert_eq!(again, from_index);
     }
 
@@ -493,10 +431,7 @@ mod tests {
         assert_eq!(
             normalize_url(
                 "https://example.com/index.php",
-                &NormalizeConfig {
-                    strip_www: true,
-                    query_policy: RemoveQueryParameters::All
-                }
+                &NormalizeConfig::dedup(DedupQueryPolicy::Drop)
             ),
             "https://example.com/index.php"
         );
@@ -507,10 +442,7 @@ mod tests {
         assert_eq!(
             normalize_url(
                 "https://example.com/my-index.html",
-                &NormalizeConfig {
-                    strip_www: true,
-                    query_policy: RemoveQueryParameters::All
-                }
+                &NormalizeConfig::dedup(DedupQueryPolicy::Drop)
             ),
             "https://example.com/my-index.html"
         );

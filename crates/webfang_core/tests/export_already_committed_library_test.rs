@@ -23,6 +23,12 @@ use webfang_core::domain::page_state::PageStatus;
 use webfang_core::infrastructure::export::RecordStore;
 use webfang_core::ExportFormat;
 
+/// A resumed context under the store's OWN dedup identity — the only
+/// construction a run that persists through this store may use.
+fn resumed(store: &RecordStore) -> ResumeContext<'_> {
+    ResumeContext::for_store(store, store.dedup_query_policy()).with_resume(true)
+}
+
 #[test]
 fn fully_committed_list_skips_without_reexport_and_stays_committed() {
     let url = "https://exp.test/already-done";
@@ -32,8 +38,7 @@ fn fully_committed_list_skips_without_reexport_and_stays_committed() {
         .save(&BTreeMap::from([(url.to_string(), committed_record(url))]))
         .expect("seed committed record");
 
-    let ctx_store = store.clone();
-    let ctx = ResumeContext::new(&ctx_store).with_resume(true);
+    let ctx = resumed(&store);
     let outcome = process_results(
         &[mock_scraped_content(
             url,
@@ -73,8 +78,7 @@ fn mixed_batch_drives_only_the_fresh_item() {
         )]))
         .expect("seed committed record");
 
-    let ctx_store = store.clone();
-    let ctx = ResumeContext::new(&ctx_store).with_resume(true);
+    let ctx = resumed(&store);
     let outcome = process_results(
         &[
             mock_scraped_content(committed, "T", "stale body"),
