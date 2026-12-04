@@ -5,7 +5,9 @@ Branch: `feat/remediation-plan` · Worktree: `~/Projects/Rust/webfang-worktrees/
 
 ## Current state / handoff (authoritative)
 
-- Status: EXECUTING. "Solo preparado" was lifted by the owner and 12 of the 27 slices are merged (`main = 3b2aad3b`). D3 is decided and exercised (SIGINT 130, SIGTERM 143, SIGHUP 0 — #3162); D6 is decided (obs 3660: no third deny-set, the deliverable is proof — issue #3179); `docs/` is unfrozen for the four anchors in #3181; T1B is authorized for `.github/workflows/ci.yml` and `mutants.yml`.
+- Status: EXECUTING. **19 tasks are fully in `main`** (`T17` is half: `T17a` merged, `T17b` in a PR), reconciled 2026-12-04 against `origin/main` by an independent task-by-task audit (see the Ledger at the end). 4 tasks have a PR that completes them (`T2a-2` #3319, `T12` #3214, `T13` #3188, `T17b`+`T18` #3201), `T5` has half (#3250), and **3 slices have no code**: `T5`'s policy half (#3297), `T10` (#3139 + #3296) and `T20` (#3010).
+- Three PRs opened by the audit are NOT plan tasks: #3316 (an unbacked store is no longer overwritten), #3318 (the scraping `Retry-After` ceiling and a bound that counts it), #3319 (= `T2a-2`). 13 further issues carry debt the plan exposed: #3308, #3309, #3311-#3315, #3320, #3323.
+- Supersedes the per-task `PREPARED`/`BLOQUEADO`/`BACKLOG` labels and the 2026-11-30 ledger, both of which described a tree that no longer exists.
 - Plan-owner decisions (L19): T2a/T2b split accepted; T2a split into T2a-1/T2a-2 accepted; D1, D2, D5, D7 and D8 closed as working defaults; `session` confirmed as the target, with the default flip in T2b. D3, D4 and D6 remain open until their own slice.
 - Governance: these are plan-owner decisions, NOT maintainer approval. Every slice still needs a linked issue with maintainer-set `status:approved`; if the maintainer disagrees, only the affected slice is rewritten. T2b is presented in the issue as a proposal with its revert cost: own PR, revertible alone.
 - Task count: 27 (`T0`, `T1A`, `T1B`, `T2a-1`, `T2a-2`, `T2b`, `T3`, `T3B`, `T4`, `T4B`, `T5`, `T6`, `T7A`, `T7B`, `T8`, `T9`, `T10`–`T20`). Detailed now: nine.
@@ -99,36 +101,36 @@ Source of truth remains `scripts/breaking_surface_lib.sh`: the `!` must land on 
 
 ## Tasks
 
-Default route is inline, re-evaluated per slice. Nine slices are detailed (`T1A`, `T2a-1`, `T2a-2`, `T2b`, `T3B`, `T4B`, `T4`, `T6`, `T7A`); `T2b` is detailed but `BLOQUEADO` until T2a-2. `PREPARED` = detailed and executable now. `BLOQUEADO` = awaiting authorization or decision. `BACKLOG` = short stub with an issue stub, detailed only when its turn arrives; no code is written for it now.
+Status per task, reconciled 2026-12-04 against `origin/main` and the open pull requests.
+The `S#` column is kept where the pre-execution plan had one; the status and the evidence are new.
 
-- `T0` · PR-0 (reduced) · S14,S9,S3 · inline · BACKLOG · commit `-` · stub: permanent `RecordStore::update` benchmark; probes move to each PR's RED commit; release build needs authorization; detailed when its turn arrives
-- `T1A` · PR-1a (new, executable) · S4,S9,S12,S15 · inline · PREPARED · commit `-` · one-time warning for SSRF entry hatch stating literal-IP-only scope; keep hatch in release; test localhost and 302→metadata still exit 69 with hatch on; verified: `arm_from_env()` runs at CLI main before `init_logging_dual`, so the warning must be emitted after subscriber install or via stderr, never a bare early `warn!`; independent of T4B, can run in parallel with it
-- `T1B` · PR-1b (new) · S9,S15 · inline · BLOQUEADO · commit `-` · crash points behind `crash-injection` feature + test that fails if crash matrix runs without it; touches the CI crash matrix (`.github/`), coupled with T3; T4B and T9 do NOT depend on it (both use the current unconditional mechanism); T1B must later cover the T4B `crawl_loop` point and the T9 crash-matrix points once crash points move behind the feature; placed after T4B; if T1B merges before T9, T9 writes against the gated mechanism, otherwise T1B covers T9; the second merge owns the adaptation; gates feature flag
-- `T2a-1` · PR-2a-1 (ADDITIVE: option + decorator + `operation`/`shared`, default `shared`, zero observable change) · S4,S7,S16,S17,S18 · inline · PREPARED · commit `-` · server-level config + flag only, never a per-tool parameter (T14 pins inputSchema) and never a 37th tool (T14 pins 36); FIRST COMMIT IS THE RED VERIFICATION, before fix code: (1) decide the `ScopedHttpClient` decorator — implements `HttpClientPort` around the shared client, injects the scoped jar, jar type lives in infra while `domain` sees only the trait, no signature change to crawler/robots/sitemap/adapters/mocks, `repo-guards` verifies the direction; (2) `cookie_provider` compiles against the version pinned that day — 0.16.5 release notes cite "Request specific cookie store override (#171)", but the PINNED 0.16.0 SOURCE already exposes `RequestBuilder::cookie_provider` (`src/client/request.rs`) and `ClientBuilder::cookie_provider` (`src/client.rs`), so the note is cumulative, not a version bump; the "both jars act at once" hypothesis is READ AS NOT HOLDING in `client/layer/client.rs`, but NOT EXECUTED — label it "read, not executed" until this test confirms it; (3) a `Set-Cookie` on a 302 hop reaches the next hop with the per-request provider; (4) `RetryLayer` resends with the same provider; (5) the operator `--cookie` seed and a server `Set-Cookie` coexist in the chosen scope — `fresh_scrape_cookie_set` returns its own `wreq::cookie::Jar` (`crates/webfang_core/src/application/container.rs`), so the decorator must merge, not replace, that seed; (6) strict `value_enum` plus an explicit warning/error for an unknown value of THIS key while T17 is pending; (7) measure how many handlers/consumers obtain the HTTP client from the `Container` and must receive the scoped client (robots, sitemap, crawler, MCP handlers); if the plumbing exceeds one PR's 500-line/review budget, split T2a-1 again before writing fix code; tools are GET-only, so a login cookie must arrive via `Set-Cookie` on a GET response — the owner's real flow is NOT verified; named tests: `operation` does not survive a call, `shared` matches current behavior, 302 hop, retry, intra-crawl page-1→page-2, `--cookie`+server cookie; no `!` because additive
-- `T2a-2` · PR-2a-2 (ADDITIVE: `session` scope) · S4,S7,S16,S17,S18 · inline · PREPARED · commit `-` · `Mcp-Session-Id` via `http::request::Parts` in tool extensions (rmcp 3.9.0 `transport-streamable-http-server` implies the session feature); no `Mcp-Session-Id` → behavior fixed by test (hypothesis: `operation` or `shared`) and logged at startup; jar LRU cap, per-jar size cap and expiry aligned with rmcp; tests: negative A→B for `scrape_url` and `scrape_batch`, positive call-1→call-2 inside one session, no-session-id, jar release/cap/expiry, `--cookie`+server cookie in `session`; stdio = one session per process (document the long-lived IDE process; `operation` is the deterministic escape); no `!`
-- `T2b` · PR-2b (default flip `shared` → `session`, OWN PR) · S4,S7,S17 · inline · BLOQUEADO · commit `-` · blocked until T2a-2 is merged and proven; the observable change lands here, with `!` on the PR title per the repo decision matrix; revert T2b alone if it harms users; no plumbing in this slice — only the default and its test; maintainer confirms the breaking marker here, not at T2a-1/T2a-2
-- `T3` · PR-3 (unchanged) · S9,S13 · inline · BLOQUEADO · commit `-` · release `needs:` gate, SSRF mutation globs, coverage floor; gates `.github/`
-- `T3B` · PR-3B (new) · S5,S12 · inline · PREPARED · commit `-` · permanent `wreq 0.16.0` invariants: `Resolve` counts (3 keep-alive → 1, new client → 1), connect to returned `SocketAddr`, shared cookie jar, `RetryLayer` on real `wreq`; note Happy Eyeballs timeout change; write these tests at the `wreq` level, not through the `Container`, so the T2b flip cannot break them
-- `T4B` · PR-4B (new, top priority) · S20,S5,S16 · inline · PREPARED · commit `-` · E13: starting formula `pendientes = (visited − committed) ∪ queued` with `committed` from `RecordStore` by `canonical_key`; PRE-DESIGN DECISION before coding: if `visited` does mix terminal failures, choose a terminal marker or a different source of truth (the checkpoint format is frozen); the first RED commit carries that decision, either as a short design note or as test plus decision in commit 1; VERIFIED CONFLICT: `next_url` marks a URL visited at dispatch (`next_url_marks_returned_as_visited`) while `CrawlCheckpoint.visited` claims "fully processed", so the formula also re-drives terminal non-success URLs; first RED question is whether `visited` mixes terminal failures, with a 404 URL that must not be retried; the checkpoint format is frozen, so if it does, the fix needs a terminal marker or a different source of truth; new crash point in `crawl_loop` after periodic checkpoint using the CURRENT unconditional `arm_from_env()` mechanism (verified: no feature gate today); T1B must later cover this point when crash points move behind `crash-injection`; truthful resume count; binary tests: interval 2 + SIGKILL → 11 pages no duplicates, default interval >100 pages to confirm inference; T5 must revalidate old `canonical_key` values if identity changes, otherwise `committed` stops matching on resumed runs; OWNS the definition of what counts as pending and the truthful resume count; T4 owns only the user-facing text and breakdown; T4 code is cut from `main` only after T4B merges (no stacked PRs)
-- `T4` · PR-4 (expanded) · S3,S5,S6,S7,S16,S17 · inline · PREPARED · commit `-` · E5/E6: binary tests with default checkpoint, user-facing discovery message text and breakdown only (pending-count semantics belong to T4B; T4 code is cut from `main` only after T4B merges, no stacked PRs), D2; `--output` mismatch → exit 64 is the contract change carried by the `!`
-- `T5` · PR-5 (backlog stub) · S4,S7,S16,S17 · inline · BACKLOG · commit `-` · visibility first, query policy after; E8/D8; `drop` key bit-for-bit identical; CONDITION FROM T4B: any identity change requires revalidating `canonical_key` values stored by older runs, or T4B's `committed` set no longer matches and pages are re-driven; detail when its turn arrives
-- `T6` · PR-6 (unchanged) · S4,S11,S16,S17,S18 · inline · PREPARED · commit `-` · degradation marker in JSONL and `RecordStore`, correct WARN per variant, D1
-- `T7A` · PR-7a (new, no break) · S3,S12,S18 · inline · PREPARED · commit `-` · HYPOTHESIS restored as a RED gate: the cancellation token may not reach `WreqDownloader::fetch_inner`; the first RED test must prove that before changing `sleep_before_retry` via `select!` (HEAD: 29,1 s after SIGINT); then second signal forces exit and stderr interruption summary; coordinate #2948 and #2823 in `fetch_inner`
-- `T7B` · PR-7b (new, depends on D3) · S7,S16,S17 · inline · BLOQUEADO · commit `-` · `CliExit::Interrupted` 130/143 in own commit, update `cancelled_maps_to_success_exit_0_before_classification` (#840), `!` surface
-- `T8` · PR-8 (backlog stub, corrected figures) · S14,S15,S16 · inline · BACKLOG · commit `-` · pass `created_at` from `load_under_lock` → 2 reads/update → 1, 4/commit → 2; optional compact JSON in separate commit; acceptance is a NUMERIC threshold fixed after T0, not "must drop" — decide T8 vs going straight to T9 batch commits once T0's release numbers are known; crash matrix green; code in `record_store_file.rs` after `b80247e1`
-- `T9` · PR-9 (backlog stub) · S9,S15,S16 · inline · BACKLOG · commit `-` · first re-verify four corruption policies in HEAD (inventory predates #3051); remove items S12 already did (sidecar fsync, unique tmp, `.v1.bak`, `filter_committed` fail-closed); keep batch vs append-only decision; crash-matrix tests use the CURRENT unconditional mechanism and do NOT depend on T1B; T1B later covers these points when they move behind the feature; details when its turn arrives
-- `T10` · PR-10 · BACKLOG · stub: E14 honest error, Obscura deny-set contract, D6 after step 2; CDP postponed; issue stub required
-- `T11` · PR-11 · BACKLOG · stub: robots typed result, TTL/cap, D4; issue stub required
-- `T12` · PR-12 · BACKLOG · stub: crawl-delay + per-host limiter, new dependency; issue stub required
-- `T13` · PR-13 · BACKLOG · stub: crawler robustness; issue stub required
-- `T14` · PR-14 · BACKLOG · stub: MCP contract, E14, 36 pinned tool names; issue stub required
-- `T15` · PR-15 · BACKLOG · stub: MCP cancellation/deadlines, D5, needs T7A; issue stub required
-- `T16` · PR-16 · BACKLOG · stub: token from file/env, pin P40 cases, no Host/Origin work; issue stub required
-- `T17` · PR-17 · BACKLOG · stub: config/CLI honesty with #3074, needs T2a-1 (the new option/config key); issue stub required
-- `T18` · PR-18 · BACKLOG · stub: writes, secrets, proxy; issue stub required
-- `T19` · PR-19 · BACKLOG · stub: charset detection; issue stub required
-- `T20` · PR-20 · BACKLOG · stub: hygiene, process tests, #3010; needs all prior slices
-
+- `T0` · PR-0 (reduced) · S14,S9,S3 · **MERGED** · #3094 · permanent RecordStore::update benchmark; probes in each PR's RED
+- `T1A` · PR-1a (new, executable) · S4,S9,S12,S15 · **MERGED** · #3088 · entry SSRF hatch notice
+- `T1B` · PR-1b (new) · S9,S15 · **MERGED** · #3180 · crash points behind the crash-injection feature
+- `T2a-1` · PR-2a-1 (ADDITIVE: option + decorator + `operation`/`shared`, default `shared`, zero observable change) · S4,S7,S16,S17,S18 · **MERGED** · #3102 · jar scope option + decorator
+- `T2a-2` · PR-2a-2 (ADDITIVE: `session` scope) · S4,S7,S16,S17,S18 · **IN PR** · #3319 · CLI consumer; the MCP half landed in #3127
+- `T2b` · PR-2b (default flip `shared` → `session`, OWN PR) · S4,S7,S17 · **MERGED** · #3146 · default flipped to session
+- `T3` · PR-3 (unchanged) · S9,S13 · **MERGED** · #3114 · release needs gate, mutation globs, coverage floor
+- `T3B` · PR-3B (new) · S5,S12 · **MERGED** · #3089 · wreq 0.16.0 invariants
+- `T4B` · PR-4B (new, top priority) · S20,S5,S16 · **MERGED** · #3086 · resume must not treat dispatched pages as processed
+- `T4` · PR-4 (expanded) · S3,S5,S6,S7,S16,S17 · **MERGED** · #3106 · truthful resume notice, exit 64 on output mismatch
+- `T5` · PR-5 (backlog stub) · S4,S7,S16,S17 · **PARTIAL** · #3250 + #3297 · visibility in a PR; the policy half has no code
+- `T6` · PR-6 (unchanged) · S4,S11,S16,S17,S18 · **MERGED** · #3122 · degradation marker end to end
+- `T7A` · PR-7a (new, no break) · S3,S12,S18 · **MERGED** · #3145 · backoff cut on shutdown, forced exit on 2nd signal
+- `T7B` · PR-7b (new, depends on D3) · S7,S16,S17 · **MERGED** · #3176 · exit 130/143
+- `T8` · PR-8 (backlog stub, corrected figures) · S14,S15,S16 · **MERGED** · #3113 · one state read per update
+- `T9` · PR-9 (backlog stub) · S9,S15,S16 · **MERGED** · #3192 · corruption policies re-verified at HEAD
+- `T10` · PR-10 · **PARTIAL** · #3189 · ranges merged; deny-set #3139 and E14 #3296 have no code
+- `T11` · PR-11 · **MERGED** · #3156 · robots fails closed with a typed verdict
+- `T12` · PR-12 · **IN PR** · #3214 · per-origin floor, opt-in Crawl-delay
+- `T13` · PR-13 · **IN PR** · #3188 · lost pages, poisoned locks, failed checkpoints
+- `T14` · PR-14 · **MERGED** · #3100 · 36 MCP tools pinned by name
+- `T15` · PR-15 · **MERGED** · #3197 + #3253 · tool cancellation and call deadlines
+- `T16` · PR-16 · **MERGED** · #3202 · token from a file, four auth behaviours pinned
+- `T17` · PR-17 · **PARTIAL** · #3168 / #3201 · a merged (config honesty); b in a PR (wire shape)
+- `T18` · PR-18 · **FOLDED** · #3201 · folded into T17 by owner decision, no code of its own
+- `T19` · PR-19 · **MERGED** · #3194 · charset label decoded as servers write it
+- `T20` · PR-20 · **PARTIAL** · #3177 + #3170 · b and c merged; #3010 (as_any panics) has no code
 ## Log
 
 **L1** — Original request, verbatim:
@@ -255,76 +257,46 @@ Record corrections applied: added the authoritative Current state/handoff sectio
 
 **L26** — Merge discipline learned the hard way: a queue runner that read an empty GraphQL response as "already enqueued" slept 60 minutes on a PR it had never enqueued. Empty is not an answer — retry the query, and enqueue unless the entry is genuinely `QUEUED`/`AWAITING_CHECKS`. The shared golden means the train is strictly serial: each PR needs `git merge origin/main` plus `./scripts/refresh_real_tree_golden.sh` immediately before its own turn.
 
-## Ledger — verified against `origin/main` (2026-11-30)
+## Ledger — reconciled 2026-12-04
 
-The per-task lines above still carry their PRE-EXECUTION status (`PREPARED`,
-`BLOQUEADO`, `BACKLOG`). They were never updated as slices merged, so they no
-longer answer "what is left". This table is the answer, and it is the one to
-read. Every MERGED row was confirmed from the squash subject of a commit on
-`origin/main`; every IN PR row from an open pull request; every OPEN row from
-an issue carrying `status:approved`.
+Sources: the independent audit of the plan against `origin/main`, task by task; `gh pr list --state open`;
+`gh issue view` for every gap. Every MERGED row was proved by the squash subject of a commit on
+`origin/main` **and** at least one artefact the task promised (a symbol, a test by name, a record).
 
-### MERGED (18)
+### MERGED — 19 whole tasks, plus `T17a`
 
-`T0` #3094 · `T1A` #3088 · `T2a-1` #3102 · `T2a-2` #3127 · `T2b` #3146 ·
-`T3` #3114 · `T3B` #3089 · `T4` #3106 · `T4B` #3086 · `T6` #3122 ·
-`T7A` #3145 · `T7B` #3176 · `T8` #3113 · `T11` #3156 · `T14` #3100 ·
-`T20a` #3121 · `T20b` #3177 · `T20c` #3170
+`T0` #3094 · `T1A` #3088 · `T1B` #3180 · `T2a-1` #3102 · `T2b` #3146 · `T3` #3114 · `T3B` #3089 ·
+`T4` #3106 · `T4B` #3086 · `T6` #3122 · `T7A` #3145 · `T7B` #3176 · `T8` #3113 · `T9` #3192 ·
+`T11` #3156 · `T14` #3100 · `T15` #3197 + #3253 · `T16` #3202 · `T17a` #3168 · `T19` #3194
 
-### IN PR (4 slices, 5 pull requests)
+### IN PR — 4 complete, 1 half
 
-| Slice | PR | State |
+| Slice | PR | Completes the task? |
 |---|---|---|
-| `T1B` | #3180 | `clean`, native review running |
-| `T10` | #3186 + #3189 | #3186 queued, #3189 open |
-| `T13` | #3188 | resyncing after a 10-commit drift |
+| `T2a-2` | #3319 | yes — the CLI consumer that made the flag inert |
+| `T12` | #3214 | yes |
+| `T13` | #3188 | yes |
+| `T17b` + `T18` | #3201 | yes — `T18` is folded here by owner decision |
+| `T5` | #3250 | **no** — visibility only; the policy half is #3297 |
 
-### OPEN — issue approved, no code yet (9)
+### NO CODE — 3 slices
 
-| Slice | Issue | Note |
+| Slice | Issue | What is missing |
 |---|---|---|
-| `T5` | #3185 | full slice: visibility **and** policy; the policy half carries the T4B identity condition |
-| `T9` | #3184 | re-verification plus the batch-vs-append-only go/no-go |
-| `T12` | #3138 | per-origin politeness; no new dependency needed (governor `keyed`) |
-| `T15` | — | MCP cancellation: no issue yet |
-| `T16` | — | token source: no issue yet |
-| `T17b` | #3173 | `show`/`doctor` report the effective wire values |
-| `T19` | #3183 | the charset label parse defect |
-| docs | #3181 | the four anchors; cut from `main` after the code train |
-| — | #3178 | the T13 disproof record |
-| `T18` | — | folded into `T17` by owner decision, no code of its own |
+| `T5` policy half | #3297 | the query-collapse decision and the T4B identity condition |
+| `T10` remainder | #3139 + #3296 | the SSRF deny-set proof, and E14 (orphaned by #3098) |
+| `T20` remainder | #3010 | `EmbeddingPort::as_any` panics by default |
 
 ### What actually gates the finish
 
-Not effort. Two things:
+Not effort — merges. Seven pull requests carry the rest of the plan and four of them are written
+already. Nothing lands until the owner queues them, and each rebase must regenerate
+`docs/test-inventory.json` and the intra-crate golden **against the new `main`**: the numbers are
+per-tree, so a figure predicted from another branch is wrong by construction.
 
-1. **The shared golden is serial by construction.** `tools/intra-crate-lint/tests/fixtures/real_tree_sites.txt` is regenerated by every slice, so two PRs that both touch `crates/` conflict on it and the queue ejects the second. One entry at a time, 6-45 minutes each.
-2. **Nine slices have no code**, and three of those (`T15`, `T16`, `T18`) have no issue at all. They cannot finish without an owner decision on scope.
-
-The count is therefore: **18 merged, 4 in flight, 9 to start.**
-
-**L27** — Worktree bootstrap is delegated to the `opencode` agent, by owner instruction (2026-11-30). Every new worktree needs its per-tree environment declaration plus the copied env file, and the agent safety policy forbids the implementation lanes — and the coordinator — from reading or writing that declaration. The recipe, proven on `fix-3183-charset-label` in about two minutes:
-
-- Start or reuse an `opencode` pane, name it `bootstrap` so the status vigil can see it, and give it one flat instruction.
-- Template: copy the declaration of an already-bootstrapped sibling worktree, then **substitute the tree identity with the destination directory's literal name** — both the tree variable and the target-dir path. Never derive it from `main`: a `sed` over main's file silently points at main's target, the identity gate then denies every commit in that tree, and the symptom appears far from the cause.
-- State every time: exactly five lines, only `$HOME` stays literal, and the target-dir must end in `/<tree-directory>`. Then `direnv allow` inside that worktree, and copy main's env file to its root.
-- Ask for three things only in the report: the file exists, the resulting target-dir line, and the `direnv allow` exit. Never ask it to print the contents of either file.
-- The lane then polls for the declaration's existence itself instead of waiting for a message: an existence check is not a read, so it does not violate the guard, and it removes a round trip per worktree.
-
-**L28** — Mission split by owner instruction (2026-11-30): the coordinator orchestrates implementation up to an open, green pull request; a separate agent owns the merge mission and the queue. The handoff record is `odd/tasks/merge-handoff.md`, and the merge agent runs in its own pane. The coordinator does not enqueue, does not track the queue and does not perform post-merge cleanup.
-
-**L30** — Two owner decisions that make `T15` and `T16` writable, both taken 2026-11-30 after an evidence inventory:
-
-- **D5 means "no new resume surface", not "remove resume".** The plan recorded "no MCP resume", but MCP already resumes and the behaviour is documented (`params.rs:505-507`) and green-tested (`mcp_crawl_checkpoint_resume_roundtrip`). Removing it would be a breaking change colliding with T4B, which owns what counts as pending. So `checkpoint_dir` stays exactly as it is, and the rule is testable instead of rhetorical: no tool input schema gains a `resume` field and the 36-tool count does not move. Issue #3196.
-- **`T16` pins the four S19 behaviours, not five.** The plan asks to "pin P40 cases", but no P40 enumeration exists in `docs/`, `odd/`, `.atl/` or `scripts/`, and S19 names four behaviours, not five: no token → 401, foreign Host → 403, preflight → 401 without CORS headers, startup without a token on a non-loopback bind → exit 1. The fifth is not invented. Issue #3195.
-
-Both issues carry their own evidence: the cancellation token arrives on `RequestContext.ct` and is ignored today; `McpState.cancel_token` feeds only axum's graceful shutdown; the existing `TimeoutLayer` cannot bound a streaming body and its own comment says so; HTTP MCP reads its token from the flag or the env and has no file source anywhere. Cooperative cancellation is chosen for both, because T7A's S7 records that wrapping the whole future loses the drain of the item in flight.
-
-**L29** — Scope rule, owner instruction (2026-11-30): anything that is not in the plan and is not related to the plan is declared OUT of the plan; anything related to implementing the plan is declared INSIDE it. Applied:
-
-- **INSIDE, already merged (18):** `T0`, `T1A`, `T2a-1`, `T2a-2`, `T2b`, `T3`, `T3B`, `T4`, `T4B`, `T6`, `T7A`, `T7B`, `T8`, `T11`, `T14`, `T20a`, `T20b`, `T20c`.
-- **INSIDE, in flight (4 slices / 5 PRs):** `T1B` #3180, `T10` #3186 + #3189, `T13` #3188 and its record #3178.
-- **INSIDE, issue approved, no code (7):** `T5` #3185, `T9` #3184, `T12` #3138, `T17a` #3129, `T17b` #3173, `T19` #3183, docs #3181.
-- **INSIDE, no issue yet (2):** `T15` and `T16`. The plan's own lines say "issue stub required", so they are inside the plan and the missing artefact is the issue, not a scope decision. An inventory is running to write both with a testable acceptance criterion.
-- **OUT:** every other open issue in the repository — the CI refactor #3187 that landed unasked, the mbrustdoc/mbx toolchain items, the file-size programme #2584, the staleness sweep #1817, and the rest of the backlog. None of them block this plan.
-- **INSIDE as recorded debt, not as slices:** the two process defects the plan's own execution exposed — the per-tree environment declaration that the agent safety policy forbids agents to write (solved procedurally, L27), and the merge-runner defects (empty API response read as an answer, silent watcher, verify-before-last-change). They block delivery, so they belong inside the plan; they are recorded in `odd/tasks/merge-handoff.md` rather than opened as slices, because each is already paid for.
+**L31** — Reconciliation by owner instruction (2026-12-04). The per-task lines and the 2026-11-30
+ledger described a tree that no longer existed: they still said PREPARED/BACKLOG with `commit -` for
+tasks that had been in `main` for days. Every line above was rebuilt from the audit, the open PRs and
+the open issues, not from the plan's own prose. Two consequences worth keeping: `T18` has no code
+because it was folded into `T17b`, and `T10`/`T20` are PARTIAL rather than open — their first halves
+shipped and the remainders carry their own issues.
