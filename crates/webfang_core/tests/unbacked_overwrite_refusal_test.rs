@@ -15,8 +15,8 @@
 //! platform can make a `.bak` sibling write fail hermetically. Permissions are
 //! bypassed by root and elevated CI runners, a dangling symlink needs elevation
 //! on Windows, a name over `NAME_MAX` collides with the 260-character `PATH_MAX`
-//! there, and a pre-existing `.bak` short-circuits `preserve_abandoned_bytes`
-//! before any write. The fuse keeps these tests running on every platform the
+//! there, and a readable pre-existing `.bak` short-circuits
+//! `preserve_abandoned_bytes` before any write. The fuse keeps these tests running on every platform the
 //! project builds for; it exists only in `crash-injection` builds, the feature
 //! #3148 declares test-only by contract and by gate. The seam itself, and the
 //! guard's own unit coverage, live in `record_store/refusal_tests.rs` and need
@@ -191,4 +191,34 @@ async fn torn_tail_recovery_refuses_to_truncate_unbacked_abandoned_bytes() {
         format!("{prefix}{abandoned}"),
         "a refused recovery must not truncate the tail it could not back up"
     );
+}
+
+/// The mirror of the refused truncation above, and the PRODUCTION behaviour
+/// that "arm the marker whenever a `.bak` exists" would have broken: a second
+/// tear on an export that already carries the first run's backup must still
+/// open. A readable backup protects the bytes, so no refusal is armed, the tail
+/// is truncated, and the earlier backup is not clobbered.
+#[tokio::test]
+async fn a_torn_tail_reopens_when_a_backup_already_exists() {
+    let dir = TempDir::new().expect("temp dir");
+    let path = dir.path().join("torn.jsonl");
+    let prefix = "{\"n\":1,\"checksum_sha256\":\"hash-1\"}\n";
+    let abandoned = "{\"n\":2,\"checksum_sha256\":\"ha";
+    fs::write(&path, format!("{prefix}{abandoned}")).expect("seed the torn file");
+    let backup = backup_of(&path);
+    fs::write(&backup, "the first run's abandoned tail").expect("seed the earlier backup");
+
+    let session = JsonlSession::open(&path).expect("a readable backup must not refuse the reopen");
+
+    assert_eq!(
+        fs::read_to_string(&path).expect("read the recovered file"),
+        prefix,
+        "the torn tail is still truncated back to the last valid newline"
+    );
+    assert_eq!(
+        fs::read_to_string(&backup).expect("read the backup"),
+        "the first run's abandoned tail",
+        "the earlier backup still wins over the bytes abandoned now"
+    );
+    session.close().await.expect("clean exit");
 }

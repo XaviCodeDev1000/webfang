@@ -71,6 +71,62 @@ fn the_fail_closed_conversion_carries_the_path() {
     );
 }
 
+/// A `.bak` that cannot hold the abandoned bytes is NOT a backup (#3292): a
+/// directory wearing the backup name passes `Path::exists()` and never stores
+/// a byte, so the early return it used to cause disarmed the guard on exactly
+/// the artifacts whose bytes are the only copy.
+#[test]
+fn a_directory_wearing_the_backup_name_arms_the_refusal() {
+    let (_dir, artifact) = abandoned_artifact();
+    fs::create_dir(backup_sibling(&artifact)).expect("a directory where the backup would be");
+
+    preserve_abandoned_bytes(&artifact, b"abandoned bytes", "seam_test");
+
+    assert!(
+        unbacked_abandoned_bytes(&artifact).is_some(),
+        "a backup that cannot hold the bytes must arm the refusal"
+    );
+}
+
+/// The mirror case, and the reason arming on ANY `.bak` is wrong (the rejected
+/// Option A): an artifact that already carries a readable backup keeps the
+/// documented corruption policy — first bytes win, the rewrite is legitimate.
+/// Arming here would turn every second tear on the same export into a refusal.
+#[test]
+fn a_preexisting_backup_still_allows_the_destructive_step() {
+    let (_dir, artifact) = abandoned_artifact();
+    let backup = backup_sibling(&artifact);
+    fs::write(&backup, b"first abandoned bytes").expect("seed a readable backup");
+
+    preserve_abandoned_bytes(&artifact, b"later abandoned bytes", "seam_test");
+
+    assert_eq!(
+        fs::read(&backup).expect("read the backup"),
+        b"first abandoned bytes",
+        "the first abandoned bytes still win over later ones"
+    );
+    assert!(
+        unbacked_abandoned_bytes(&artifact).is_none(),
+        "a readable backup protects the bytes, so no refusal is armed"
+    );
+}
+
+/// Re-reading the SAME abandoned bytes is what a caller does when it consults
+/// the file twice; the second read sees the backup its own first read wrote and
+/// must not turn that into a refusal of a legitimate write.
+#[test]
+fn rereading_the_same_abandoned_bytes_does_not_arm_a_false_refusal() {
+    let (_dir, artifact) = abandoned_artifact();
+
+    preserve_abandoned_bytes(&artifact, b"abandoned bytes", "seam_test");
+    preserve_abandoned_bytes(&artifact, b"abandoned bytes", "seam_test");
+
+    assert!(
+        unbacked_abandoned_bytes(&artifact).is_none(),
+        "identical bytes re-read must never refuse a legitimate write"
+    );
+}
+
 /// The refusal is not sticky: once a backup write finally succeeds, the ledger
 /// forgets the artifact and the next destructive step is allowed again.
 #[test]
