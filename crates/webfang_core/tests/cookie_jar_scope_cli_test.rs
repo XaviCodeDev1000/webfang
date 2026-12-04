@@ -241,6 +241,48 @@ fn stderr_of(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
+/// The run succeeded, or the case reports the run's own explanation.
+fn assert_run_succeeded(output: &Output, what: &str) {
+    assert!(output.status.success(), "{what}: {}", stderr_of(output));
+}
+
+/// The crawl stack's arrival at the single link the seed publishes.
+///
+/// One page is enough for the scope question: `/seed` and `/page2` are two
+/// operations, so what `/page2` carried is the answer.
+async fn page2_arrivals(site: &Site) -> Vec<Option<String>> {
+    let observed = site.cookies_at("/page2").await;
+    assert!(
+        !observed.is_empty(),
+        "the crawl must fetch `/page2` (the link the seed publishes)"
+    );
+    observed
+}
+
+/// `operation`'s answer, whichever stack fetched: every operation starts from
+/// its own jar, so no arrival carries a cookie.
+fn assert_no_cookie_crossed(observed: &[Option<String>], output: &Output) {
+    assert_eq!(
+        observed,
+        vec![None; observed.len()],
+        "an `operation`-scoped run must not offer one operation's cookie to the \
+         next; stderr: {}",
+        stderr_of(output)
+    );
+}
+
+/// The scrape stack's two arrivals, in order: the sitemap names both pages and
+/// discovery never fetches them, so this is the run's scrape phase alone.
+async fn sitemap_arrivals(site: &Site) -> Vec<Option<String>> {
+    let observed = site.cookies_in_arrival_order(&["/seed", "/page2"]).await;
+    assert_eq!(
+        observed.len(),
+        2,
+        "the scrape phase must fetch both pages the sitemap names; got {observed:?}"
+    );
+    observed
+}
+
 /// `operation` buys isolation: one fresh jar per operation, so the cookie
 /// `/seed` set is not offered at `/page2`, whatever fetch path the run takes.
 #[tokio::test]
@@ -248,24 +290,8 @@ async fn operation_scope_gives_every_operation_its_own_jar() {
     let site = Site::start().await;
 
     let output = run(&site, None, Some("operation"));
-
-    assert!(
-        output.status.success(),
-        "the crawl must succeed: {}",
-        stderr_of(&output)
-    );
-    let observed = site.cookies_at("/page2").await;
-    assert!(
-        !observed.is_empty(),
-        "the crawl must fetch `/page2` (the link the seed publishes)"
-    );
-    assert_eq!(
-        observed,
-        vec![None; observed.len()],
-        "an `operation`-scoped run must not offer `/seed`'s cookie at `/page2`; \
-         stderr: {}",
-        stderr_of(&output)
-    );
+    assert_run_succeeded(&output, "the crawl must succeed");
+    assert_no_cookie_crossed(&page2_arrivals(&site).await, &output);
 }
 
 /// `session` keeps one jar for the run: `/seed`'s cookie IS offered at
@@ -275,17 +301,8 @@ async fn session_scope_keeps_the_jar_inside_the_run() {
     let site = Site::start().await;
 
     let output = run(&site, None, Some("session"));
-
-    assert!(
-        output.status.success(),
-        "the crawl must succeed: {}",
-        stderr_of(&output)
-    );
-    let observed = site.cookies_at("/page2").await;
-    assert!(
-        !observed.is_empty(),
-        "the crawl must fetch `/page2` (the link the seed publishes)"
-    );
+    assert_run_succeeded(&output, "the crawl must succeed");
+    let observed = page2_arrivals(&site).await;
     assert!(
         observed.iter().any(|cookie| cookie.is_some()),
         "a `session`-scoped run must offer `/seed`'s cookie at `/page2`; \
@@ -307,25 +324,8 @@ async fn the_scrape_stack_keeps_operations_apart() {
     site.publish_sitemap().await;
 
     let output = run_sitemap(&site, "operation");
-
-    assert!(
-        output.status.success(),
-        "the sitemap run must succeed: {}",
-        stderr_of(&output)
-    );
-    let observed = site.cookies_in_arrival_order(&["/seed", "/page2"]).await;
-    assert_eq!(
-        observed.len(),
-        2,
-        "the scrape phase must fetch both pages the sitemap names; got {observed:?}"
-    );
-    assert_eq!(
-        observed,
-        vec![None; observed.len()],
-        "an `operation`-scoped scrape must not offer the first operation's \
-         cookie to the second; stderr: {}",
-        stderr_of(&output)
-    );
+    assert_run_succeeded(&output, "the sitemap run must succeed");
+    assert_no_cookie_crossed(&sitemap_arrivals(&site).await, &output);
 }
 
 /// The preserve half of the same stack: with `session` the two pages ARE one
@@ -337,18 +337,8 @@ async fn the_scrape_stack_keeps_one_jar_for_the_run() {
     site.publish_sitemap().await;
 
     let output = run_sitemap(&site, "session");
-
-    assert!(
-        output.status.success(),
-        "the sitemap run must succeed: {}",
-        stderr_of(&output)
-    );
-    let observed = site.cookies_in_arrival_order(&["/seed", "/page2"]).await;
-    assert_eq!(
-        observed.len(),
-        2,
-        "the scrape phase must fetch both pages the sitemap names; got {observed:?}"
-    );
+    assert_run_succeeded(&output, "the sitemap run must succeed");
+    let observed = sitemap_arrivals(&site).await;
     assert_eq!(
         observed[0], None,
         "the first operation starts from a jar with nothing stored"
@@ -370,23 +360,9 @@ async fn the_flag_outranks_the_config_file() {
     let (_config_dir, config) = config_file(r#"cookie_jar_scope = "session""#);
 
     let output = run(&site, Some(&config), Some("operation"));
-
-    assert!(
-        output.status.success(),
-        "the crawl must succeed: {}",
-        stderr_of(&output)
-    );
-    let observed = site.cookies_at("/page2").await;
-    assert!(
-        !observed.is_empty(),
-        "the crawl must fetch `/page2` (the link the seed publishes)"
-    );
-    assert_eq!(
-        observed,
-        vec![None; observed.len()],
-        "the flag's `operation` must outrank the file's `session`; stderr: {}",
-        stderr_of(&output)
-    );
+    assert_run_succeeded(&output, "the crawl must succeed");
+    // The flag's `operation` must outrank the file's `session`.
+    assert_no_cookie_crossed(&page2_arrivals(&site).await, &output);
 }
 
 /// Rank 2: `cookie_jar_scope = "operation"` in the config file outranks the
@@ -397,24 +373,9 @@ async fn the_config_file_outranks_the_default() {
     let (_config_dir, config) = config_file(r#"cookie_jar_scope = "operation""#);
 
     let output = run(&site, Some(&config), None);
-
-    assert!(
-        output.status.success(),
-        "the crawl must succeed: {}",
-        stderr_of(&output)
-    );
-    let observed = site.cookies_at("/page2").await;
-    assert!(
-        !observed.is_empty(),
-        "the crawl must fetch `/page2` (the link the seed publishes)"
-    );
-    assert_eq!(
-        observed,
-        vec![None; observed.len()],
-        "the config file's `operation` must outrank the `session` default; \
-         stderr: {}",
-        stderr_of(&output)
-    );
+    assert_run_succeeded(&output, "the crawl must succeed");
+    // The file's `operation` must outrank the `session` default.
+    assert_no_cookie_crossed(&page2_arrivals(&site).await, &output);
 }
 
 /// The file route is the parser's route: a valid value is APPLIED (not reported

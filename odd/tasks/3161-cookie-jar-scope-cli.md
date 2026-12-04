@@ -130,3 +130,25 @@ T2b made the jar default `session`. The CLI ignored the flag and ran `shared`. M
   `cli/config.rs` stays at its **787** baseline and `cli/url_discovery.rs` at **599**, both of which
   bought room by compressing comment prose (no behaviour, no assertion) instead of widening a
   baseline. No commit, no push, no PR, no `!`.
+
+- **L8** (writer, the duplication ratchet — the only CI failure on #3319) — measured, attributed,
+  removed. The +54 was MINE, not pre-existing: the same detector over `git archive 6ce02d30 crates/`
+  (the slice base) reads **8212 / 790 clones / 950 rust files**, and over `origin/main` (`cf60b0e6`)
+  reads **8212** too, so the merge was not the cause; the branch read 8266. Two causes, both
+  deduplicated by extraction: (a) the five `build_fetch_router(...)` literals in
+  `fetch_router/router_tests.rs` were pre-existing self-clones that my `JarScope::Shared` line
+  lengthened (16L→19L and friends, ~+9 lines), fixed by extracting `router_for(strategy,
+  post_load_wait, chrome_binary)` — one eighteen-argument literal instead of five, which also
+  removes ~91 pre-existing duplicated lines; (b) the three assertion blocks my new CLI e2e file
+  repeated verbatim (15L each, 45 lines), fixed by four shared helpers (`assert_run_succeeded`,
+  `page2_arrivals`, `assert_no_cookie_crossed`, `sitemap_arrivals`). After: `bash
+  scripts/check_duplication.sh` → **`Duplicated lines (rust): 8121  (baseline: 8212)`** and
+  `OK: duplication at or below baseline.` — a DESCENDING step (8266 → 8121), no baseline touched.
+  Re-verified after the edit: `cargo check --workspace --all-targets` rc=0, `cargo clippy
+  --workspace --all-targets --all-features -- -D warnings -W clippy::cognitive_complexity
+  -W clippy::too_many_lines` rc=0, focused 31/31, core lib 3289/3289, the five integration suites +
+  two MCP cookie suites 86/86, `webfang_mcp --lib` 392/392, `webfang_benchmark` 97/97, fmt,
+  file-size and `real_tree` 2/2 green (the golden did not move: the extractor excludes test regions,
+  and both files this edit touches are test regions).
+  Authored size after the dedup: source unchanged in shape (that edit touched only tests), tests
+  424-line new file (down from 463) + 1 fixture line, plus `router_tests.rs` −51 lines.
