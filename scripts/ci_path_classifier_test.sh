@@ -442,7 +442,13 @@ expect_kv docs_only false "the local main is not a substitute for the requested 
 #     merge_group.
 # ---------------------------------------------------------------------------
 for ci_markdown in scripts/queue-metrics-baseline.md .github/PULL_REQUEST_TEMPLATE.md; do
-  OUT="$(bash "$CLASSIFIER" --files "$ci_markdown" 2>"$T/stderr")" || true
+  # `--github-output` is mandatory here: the classifier writes to $GITHUB_OUTPUT
+  # when that variable exists (every CI step has one), so a bare call has empty
+  # stdout in CI and these assertions read '' — measured on PR #3305, Repo guards.
+  : >"$T/classifier-out.env"
+  bash "$CLASSIFIER" --files "$ci_markdown" --github-output "$T/classifier-out.env" \
+    2>"$T/stderr" || true
+  OUT="$(cat "$T/classifier-out.env")"
   SUM="$(cat "$T/stderr")"
   expect_kv docs_only false "$ci_markdown is CI-only, not a docs-only diff"
   expect_kv ci_only true "$ci_markdown belongs to the CI surface"
