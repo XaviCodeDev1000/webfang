@@ -18,7 +18,7 @@ use super::{
     LADDER_BOUNDARY_MARGIN, TERMINATION_REGISTRATION_REJECTED,
 };
 use crate::application::crawler::ports::TerminationSource;
-use crate::application::crawler::session::{CheckpointAction, CrawlExec};
+use crate::application::crawler::session::{CheckpointAction, CrawlExec, SessionClose};
 use crate::application::rate_limiter::SharedRateLimiter;
 use crate::domain::crawler_port::UrlSource;
 use crate::domain::site::RetryBudget;
@@ -268,10 +268,23 @@ impl Engine {
         self.log_crawl_summary(total_pages, errors, start);
         // P6-2: the session close carries the run label and the F-01
         // verdict so `--trace-file` shows what happened to resume state.
-        // NOTE: distinct message from the canonical `crawl completed`
-        // summary above — the benchmark aggregator keys on that message
-        // and a second line with the same message but fewer numeric
-        // fields breaks its parse (P6-2 slice 1 CI).
+        self.log_session_close(&close, total_pages);
+
+        Ok(summary)
+    }
+
+    /// Emit the session close event for a decided close (#3163).
+    ///
+    /// Extracted from [`run`](Self::run) so the event itself is testable:
+    /// the checkpoint count an operator reads has to include the close-time
+    /// write, which happens inside `CrawlSession::finish` and outside the
+    /// engine's own counter.
+    ///
+    /// NOTE: the message stays distinct from the canonical `crawl completed`
+    /// summary — the benchmark aggregator keys on that message and a second
+    /// line with the same message but fewer numeric fields breaks its parse
+    /// (P6-2 slice 1 CI).
+    pub(super) fn log_session_close(&self, close: &SessionClose, total_pages: usize) {
         let checkpoint_action = match close.action {
             CheckpointAction::Delete => "deleted",
             CheckpointAction::Write => "wrote",
@@ -284,12 +297,15 @@ impl Engine {
         info!(
             run_label = %close.run_label,
             checkpoint_action = %checkpoint_action,
-            checkpoint_save_failures = self.checkpoint_write_failures(),
+            // Counted together with the engine's own failed saves: the close
+            // write belongs to the verdict, and the engine's counter alone
+            // paired `checkpoint_action = "failed"` with
+            // `checkpoint_save_failures = 0` in the same event (#3163).
+            checkpoint_save_failures = self.checkpoint_write_failures()
+                + usize::from(close.action == CheckpointAction::WriteFailed),
             total_pages = total_pages,
             "crawl session closed"
         );
-
-        Ok(summary)
     }
 
     /// Collect what the run completed and wrap `err` so the partial results

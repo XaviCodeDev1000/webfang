@@ -54,3 +54,41 @@ fn write_tmp(tmp_path: &Path, payload: &[u8]) -> Result<(), String> {
 fn remove_tmp(tmp_path: &Path) {
     let _ = std::fs::remove_file(tmp_path);
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use tempfile::TempDir;
+
+    use super::super::tmp_path_for;
+    use crate::application::crawler::checkpoint::CheckpointStore;
+    use crate::{BincodeCheckpoint, CrawlCheckpoint};
+
+    /// #3163 (finding 3): a CREATE failure leaves nothing behind either.
+    ///
+    /// The `/dev/full` case in `tests.rs` pins the WRITE arm, and only on
+    /// Linux. Here the tmp path sits under a regular file, so `create` fails
+    /// with `ENOTDIR` on every host: the save never starts, no tmp file may
+    /// appear, and no checkpoint may be renamed into place — the other half
+    /// of "old content or new content, never a leftover".
+    #[test]
+    fn issue_3163_create_failure_leaves_no_orphan_tmp() {
+        let tmp = TempDir::new().unwrap();
+        let parent = tmp.path().join("not_a_dir");
+        fs::write(&parent, b"file").unwrap();
+        let path = parent.join("checkpoint.json");
+        let tmp_path = tmp_path_for(&path);
+
+        let err = BincodeCheckpoint::new()
+            .save(&CrawlCheckpoint::new(), &path)
+            .expect_err("no tmp file can be created under a regular file");
+
+        assert!(err.contains("create checkpoint tmp file"), "got: {err}");
+        assert!(!tmp_path.exists(), "a failed create must leave no .tmp");
+        assert!(
+            !path.exists(),
+            "no checkpoint may exist after a failed create"
+        );
+    }
+}

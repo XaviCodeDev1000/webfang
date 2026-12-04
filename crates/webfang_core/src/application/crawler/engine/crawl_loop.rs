@@ -227,6 +227,14 @@ impl Engine {
                 // "autoscale held the crawl at Critical", a throttle that never
                 // existed. Only a NON-empty frontier leaves the autoscale level
                 // as the last thing that can move the engine.
+                // Anchors the order the frontier test depends on: the loop
+                // drains before dispatching, and an idle tick owns no worker,
+                // so nothing can have enqueued since. A reorder that decided
+                // "idle" over an undrained queue would drop work (#2313).
+                debug_assert!(
+                    self.scheduler.queue().is_empty().await,
+                    "idle with an undrained discovery queue: drain before deciding the run is idle"
+                );
                 if !self.scheduler.has_pending_work() {
                     return Ok(());
                 }

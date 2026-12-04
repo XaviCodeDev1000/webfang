@@ -100,3 +100,46 @@ async fn issue_3163_mid_batch_checkpoint_write_failure_is_observable() {
         "the failure must be counted instead of swallowed"
     );
 }
+
+/// #3163 (finding 5): the close event counts the close write it reports.
+///
+/// `checkpoint_save_failures` counted only the saves the ENGINE performs
+/// itself, so a run whose close-time write failed logged
+/// `checkpoint_action = "failed"` beside `checkpoint_save_failures = 0` — two
+/// facts that contradict each other inside the same event.
+#[tokio::test]
+#[cfg_attr(
+    miri,
+    ignore = "btls-sys FFI (wreq Client via session_engine) not supported by Miri: TLS_method"
+)]
+async fn issue_3163_close_write_failure_is_counted_in_the_close_event() {
+    use crate::application::crawler::session::{CheckpointAction, SessionClose};
+    use crate::infrastructure::observability::test_log_capture::LogBuffer;
+
+    let seed = Url::parse("http://127.0.0.1:9/").expect("valid seed URL");
+    let engine = session_engine(CrawlerConfig::builder(seed).build());
+    let failed = SessionClose {
+        run_label: "seed".to_string(),
+        action: CheckpointAction::WriteFailed,
+    };
+
+    let logs = LogBuffer::run(|| engine.log_session_close(&failed, 1));
+    let text = logs.text();
+
+    assert!(
+        text.contains("checkpoint_save_failures=1"),
+        "the failed close write must be in the count the event reports: {text}"
+    );
+
+    let written = SessionClose {
+        run_label: "seed".to_string(),
+        action: CheckpointAction::Write,
+    };
+    let logs = LogBuffer::run(|| engine.log_session_close(&written, 1));
+
+    assert!(
+        logs.text().contains("checkpoint_save_failures=0"),
+        "a close write that reached the disk adds nothing to the count: {}",
+        logs.text()
+    );
+}

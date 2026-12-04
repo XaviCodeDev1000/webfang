@@ -449,7 +449,13 @@ proptest! {
 /// never replaced. The injection is a REAL write failure — the tmp path is a
 /// symlink to `/dev/full`, which accepts `create` and rejects every write with
 /// ENOSPC, so the failure happens exactly where the orphan was born.
-#[cfg(unix)]
+///
+/// Linux-only on purpose: `/dev/full` is the device that makes the WRITE fail
+/// on its own, and it does not exist on macOS — there the symlink is fine but
+/// `create` fails with `EACCES`, so this assertion would report a create-arm
+/// failure and the arm it names would never run. The host-independent
+/// counterpart is `issue_3163_create_failure_leaves_no_orphan_tmp`.
+#[cfg(target_os = "linux")]
 #[test]
 fn issue_3163_write_failure_removes_its_orphan_tmp() {
     let tmp = TempDir::new().unwrap();

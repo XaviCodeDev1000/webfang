@@ -169,10 +169,14 @@ impl ResultsCollector {
         &self,
         msg: CrawlMessage,
     ) -> Result<(), Box<mpsc::error::SendError<CrawlMessage>>> {
-        // Every message on this channel is a success URL; update the counter
-        // synchronously for is_full() checks.
+        self.tx.send(msg).await.map_err(Box::new)?;
+        // Counted only once the channel ACCEPTED the message, so `len`/`is_full`
+        // track what the worker was actually handed. Counting the attempt first
+        // inflated `handed` by every send a closed channel refused, and that
+        // inflated `never_collected` by URLs the worker was never given
+        // (#3163).
         self.counter.fetch_add(1, Ordering::Relaxed);
-        self.tx.send(msg).await.map_err(Box::new)
+        Ok(())
     }
 
     /// Test-only seam: a collector whose worker panics (#3163).

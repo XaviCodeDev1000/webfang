@@ -113,3 +113,49 @@ fn issue_3163_panicking_crawl_worker_names_the_url_it_lost() {
         "the report must name the page that vanished ({seed}): {text}"
     );
 }
+
+/// #3163 (finding 4): a REFUSED hand-off is not an accepted URL.
+///
+/// `send` counted the URL before awaiting the channel, so every message a
+/// closed channel refused still raised `len()` — and, at close, the reported
+/// `never_collected`. After the worker panics its receiver is gone for good,
+/// so the refused send must leave the tally where the accepted one left it.
+#[tokio::test]
+async fn issue_3163_a_refused_hand_off_is_not_counted() {
+    use crate::application::crawler::collector::CrawlMessage;
+    use crate::domain::DiscoveredUrl;
+    use url::Url;
+
+    let parent = Url::parse("https://example.com/").expect("valid parent URL");
+    let page = |path: &str| {
+        let url = Url::parse(&format!("https://example.com{path}")).expect("valid URL");
+        DiscoveredUrl::html(url, 0, parent.clone())
+    };
+
+    let collector = ResultsCollector::with_panicking_worker(8, 1);
+    let sender = collector.clone();
+    sender
+        .send(CrawlMessage::success(page("/accepted")))
+        .await
+        .expect("the live worker accepts the first URL");
+
+    // Joining the worker means its receiver is already gone when this
+    // returns, so every later send is refused — deterministically.
+    collector
+        .collect()
+        .await
+        .expect_err("the injected panic must fail the run");
+
+    assert!(
+        sender
+            .send(CrawlMessage::success(page("/refused")))
+            .await
+            .is_err(),
+        "a closed channel must refuse the hand-off"
+    );
+    assert_eq!(
+        sender.len(),
+        1,
+        "only the accepted URL may be counted; counting the attempt inflated the reported loss"
+    );
+}

@@ -239,7 +239,14 @@ impl CrawlScheduler {
         self.pending.append(&mut self.queue.drain_all().await);
     }
 
-    /// Whether there are URLs left to schedule.
+    /// Whether the LOCAL buffer still holds URLs to schedule.
+    ///
+    /// This is not the whole frontier: links a worker pushed onto the shared
+    /// queue stay invisible here until [`Self::drain_discovered`] moves them
+    /// into `pending`. Every caller that decides the run has nothing left must
+    /// therefore drain FIRST — `crawl_loop` does, and the idle arm of
+    /// `wait_or_stop` asserts the order, because a decision taken before the
+    /// drain drops the last page's links silently (#2313, #3163).
     #[must_use]
     pub(crate) fn has_pending_work(&self) -> bool {
         !self.pending.is_empty()
