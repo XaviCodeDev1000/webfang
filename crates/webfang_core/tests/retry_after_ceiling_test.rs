@@ -48,13 +48,17 @@ const BACKOFF_MAX_MS: u64 = 60_000;
 /// plus spawn and one more request) and far below the unbounded one (the
 /// operator's cap).
 ///
-/// Measured, so nobody raises this blindly (command + commit are mandatory here):
-/// `cargo nextest run --test retry_after_ceiling_test
-/// a_hostile_retry_after_cannot_park_the_scrape` at `44e97ceb` — 41 unmutated
-/// runs, 0 failures: 10.36-10.40 s steady state (20 runs), 10.41-10.51 s with 8
-/// CPU burners (20 runs), 16.07 s on the first run after a rebuild. Worst
-/// observed 16.07 s = 1.87x this bound; steady state = 2.89x.
-const RUN_BOUND: Duration = Duration::from_secs(30);
+/// DERIVED from the ceiling under test, never a hand-pinned number: three of the
+/// honoured wait, which is one ceiling slept plus spawn and one more request.
+///
+/// Measured, so nobody re-tunes this blindly (command + commit are mandatory
+/// here): `cargo nextest run --test retry_after_ceiling_test
+/// -E 'test(=a_hostile_retry_after_cannot_park_the_scrape)'` — 41 unmutated runs
+/// at `44e97ceb`, 0 failures: 10.36-10.40 s steady state (20 runs, ~1.04x the
+/// ceiling), 10.41-10.51 s with 8 CPU burners (20 runs), 16.07 s on the first
+/// run after a rebuild (1.61x the ceiling). The bound is 3x the ceiling, i.e.
+/// 2.89x the steady state and 1.87x the worst observed.
+const RUN_BOUND: Duration = Duration::from_millis(SCRAPING_CEILING_MS * 3);
 
 /// Kill guard only — never the discriminator: a pre-fix run sleeps the 60 s cap
 /// and lands far below it once the header is cut.
@@ -135,6 +139,16 @@ async fn a_hostile_retry_after_cannot_park_the_scrape() {
         stderr.matches("retrying after HTTP status").count(),
         1,
         "one retry happened, so exactly one retry WARN\nstderr: {stderr}"
+    );
+
+    // The honoured header must be SLEPT, not merely reported. Without this floor a
+    // run that skips the wait entirely passes every other assertion in this test:
+    // M10 (`sleep_before_retry`'s early return inverted) finished in 0.32 s with
+    // the clamp event present, one retry WARN and two arrivals — and was green.
+    assert!(
+        elapsed >= Duration::from_millis(SCRAPING_CEILING_MS),
+        "the honoured Retry-After must be slept: the run finished in {elapsed:?}, below the \
+         {SCRAPING_CEILING_MS} ms the origin asked for and this stack granted"
     );
 
     assert!(
