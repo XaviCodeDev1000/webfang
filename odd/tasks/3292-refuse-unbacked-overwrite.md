@@ -26,7 +26,7 @@ One reviewable slice; one PR. `Risk: item 1` (data that cannot be rebuilt is des
 
 ## Log
 
-- **L1** (owner, verbatim): «OK Delega la implementación, luego verific tu cada entrega, y no encols nada sin mi permiso.»
+- **L1** (owner request): "Delegate the implementation, then verify each delivery yourself, and enqueue nothing without my permission." Rendered in English per this repository's English-only rule for repository-facing artifacts; the owner wrote it in Spanish and the original lives in the session transcript.
 - **L2** (2026-12-04, coordinator) — Slice opened from `origin/main` `6ce02d30`. PR #3192's own body proposed this as a follow-up and the issue was never opened; it stayed a `warn!` for the whole plan.
 - **L3** (coordinator) — The failure mode is silent by construction: a warning on a stream nobody is reading, followed by a destructive rename. A refusal is worth more than a better log line, and S5 exists because the issue's "four call sites" is a number from a conversation, not a measurement.
 - **L4** (coordinator, round 1 review) — Verified independently: GREEN 4/4 reproduced, `git diff` touched **no existing test file** (S4 honest), no forbidden surface, and the measured call-site count reconciled — 7 production sites (5 read-only, 2 destructive) plus 2 tests, against the issue's unevidenced "four". **Destruction observed before the fix** on this tree: a probe test asserted the then-current behaviour and passed — the record store replaced `{{{{not json` with an empty envelope, the checkpoint replaced `not a checkpoint at all`, and the torn-tail truncation dropped row 2 while `backup_exists=false` in all three.
