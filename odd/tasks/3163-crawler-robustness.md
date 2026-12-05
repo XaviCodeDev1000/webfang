@@ -126,3 +126,20 @@ stays: it is a pre-existing name (its lineage reaches the #2856 file split) whos
 moved lines resurfaced it as "added", and giving it an issue number would fabricate
 traceability — the new #3163 regression already carries its own properly named test.
 A fresh native review of the current tip runs before the next push (L10).
+
+L10 — 2026-12-04. Fresh native review of the current tip, lineage
+`review-3c3361637c35b4e1`, candidate = the committed slice against the merge-base
+with `main` (`8582338b`, 27 files, +1289/−234). Verdict: **approved and
+acknowledged** (authority burned, `gentle-ai.review-acknowledged/v1`); no finding
+opened a correction. Lenses: risk, resilience, reliability (three reviewer runs).
+The first attempt started against `origin/main`'s tip and was refused with
+`lens_context_budget_exceeded` — that base pulls main's post-merge commits
+(skills, MCP, runbooks) into the candidate; the merge-base is the PR's real diff.
+Four advisory, non-blocking findings were returned and are relayed, not worked:
+`R3-collector-worker-loss-count-window` (a statistics-count window, not a
+regression), `R3-sink-inline-panic-seam` (the test's coupling to inline capture
+deserves a comment), `R4-dispatch-ledger-leak-on-aborted-idle-arm` (a bounded
+ledger entry on the early-return idle arm), and
+`R4-poison-recovery-hides-state-loss` (recovery overwrites a mid-write poisoned
+list, already the baseline's behaviour; the provider truncated this claim at 1024
+UTF-8 bytes). None reopens this review; any of them is separate later work.
