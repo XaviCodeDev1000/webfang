@@ -5,7 +5,7 @@ Branch: `feat/remediation-plan` · Worktree: `~/Projects/Rust/webfang-worktrees/
 
 ## Current state / handoff (authoritative)
 
-- Status: EXECUTING. **19 tasks are fully in `main`** (`T17` is half: `T17a` merged, `T17b` in a PR), reconciled 2026-12-04 against `origin/main` by an independent task-by-task audit (see the Ledger at the end). 4 tasks have a PR that completes them (`T2a-2` #3319, `T12` #3214, `T13` #3188, `T17b`+`T18` #3201), `T5` has half (#3250), and **3 slices have no code**: `T5`'s policy half (#3297), `T10` (#3139 + #3296) and `T20` (#3010).
+- Status: EXECUTING. **19 tasks are fully in `main`** (`T17` is half: `T17a` merged, `T17b` in a PR), reconciled 2026-12-04 by an independent audit. Updated 2026-12-04 (evening): the audit's own three unwritten slices resolved — `T10`'s proof shipped earlier as #3189 (issue #3139 closed with evidence), `T20`'s required `as_any` shipped in #3029 (PR #3331 adds the missing coverage, CI CLEAN, native review approved), `E14` is PR #3332 (CI CLEAN, native review approved), and the `T5` policy half is written and committed locally as `8ef6c7af` on `feat/t5-policy-half`, waiting only for #3250 to merge.
 - Three PRs opened by the audit are NOT plan tasks: #3316 (an unbacked store is no longer overwritten), #3318 (the scraping `Retry-After` ceiling and a bound that counts it), #3319 (= `T2a-2`). 13 further issues carry debt the plan exposed: #3308, #3309, #3311-#3315, #3320, #3323.
 - Supersedes the per-task `PREPARED`/`BLOQUEADO`/`BACKLOG` labels and the 2026-11-30 ledger, both of which described a tree that no longer exists.
 - Plan-owner decisions (L19): T2a/T2b split accepted; T2a split into T2a-1/T2a-2 accepted; D1, D2, D5, D7 and D8 closed as working defaults; `session` confirmed as the target, with the default flip in T2b. D3, D4 and D6 remain open until their own slice.
@@ -114,13 +114,13 @@ The `S#` column is kept where the pre-execution plan had one; the status and the
 - `T3B` · PR-3B (new) · S5,S12 · **MERGED** · #3089 · wreq 0.16.0 invariants
 - `T4B` · PR-4B (new, top priority) · S20,S5,S16 · **MERGED** · #3086 · resume must not treat dispatched pages as processed
 - `T4` · PR-4 (expanded) · S3,S5,S6,S7,S16,S17 · **MERGED** · #3106 · truthful resume notice, exit 64 on output mismatch
-- `T5` · PR-5 (backlog stub) · S4,S7,S16,S17 · **PARTIAL** · #3250 + #3297 · visibility in a PR; the policy half has no code
+- `T5` · **WRITTEN, waiting on #3250** · #3250 + local `8ef6c7af` · visibility in #3250; policy half (decision + binary tests) committed locally, PR opens after the merge · visibility in a PR; the policy half has no code
 - `T6` · PR-6 (unchanged) · S4,S11,S16,S17,S18 · **MERGED** · #3122 · degradation marker end to end
 - `T7A` · PR-7a (new, no break) · S3,S12,S18 · **MERGED** · #3145 · backoff cut on shutdown, forced exit on 2nd signal
 - `T7B` · PR-7b (new, depends on D3) · S7,S16,S17 · **MERGED** · #3176 · exit 130/143
 - `T8` · PR-8 (backlog stub, corrected figures) · S14,S15,S16 · **MERGED** · #3113 · one state read per update
 - `T9` · PR-9 (backlog stub) · S9,S15,S16 · **MERGED** · #3192 · corruption policies re-verified at HEAD
-- `T10` · PR-10 · **PARTIAL** · #3189 · ranges merged; deny-set #3139 and E14 #3296 have no code
+- `T10` · **DONE via #3189** · #3189 (`086f02bc`) + #3139 closed · deny-set proof in main; E14 was the orphaned half, now PR #3332 · ranges merged; deny-set #3139 and E14 #3296 have no code
 - `T11` · PR-11 · **MERGED** · #3156 · robots fails closed with a typed verdict
 - `T12` · PR-12 · **IN PR** · #3214 · per-origin floor, opt-in Crawl-delay
 - `T13` · PR-13 · **IN PR** · #3188 · lost pages, poisoned locks, failed checkpoints
@@ -130,7 +130,7 @@ The `S#` column is kept where the pre-execution plan had one; the status and the
 - `T17` · PR-17 · **PARTIAL** · #3168 / #3201 · a merged (config honesty); b in a PR (wire shape)
 - `T18` · PR-18 · **FOLDED** · #3201 · folded into T17 by owner decision, no code of its own
 - `T19` · PR-19 · **MERGED** · #3194 · charset label decoded as servers write it
-- `T20` · PR-20 · **PARTIAL** · #3177 + #3170 · b and c merged; #3010 (as_any panics) has no code
+- `T20` · **IN PR** · #3331 (`7393584f`) · required `as_any` landed in #3029; PR adds the 10-implementor coverage, CI CLEAN 0/39, native review approved · b and c merged; #3010 (as_any panics) has no code
 ## Log
 
 **L1** — Original request, verbatim:
@@ -279,13 +279,14 @@ Sources: the independent audit of the plan against `origin/main`, task by task; 
 | `T17b` + `T18` | #3201 | yes — `T18` is folded here by owner decision |
 | `T5` | #3250 | **no** — visibility only; the policy half is #3297 |
 
-### NO CODE — 3 slices
+### RESOLVED SINCE THE AUDIT (2026-12-04 evening)
 
-| Slice | Issue | What is missing |
+| Slice | How it closed | Evidence |
 |---|---|---|
-| `T5` policy half | #3297 | the query-collapse decision and the T4B identity condition |
-| `T10` remainder | #3139 + #3296 | the SSRF deny-set proof, and E14 (orphaned by #3098) |
-| `T20` remainder | #3010 | `EmbeddingPort::as_any` panics by default |
+| `T10` deny-set | shipped as #3189 (`086f02bc`) before this audit ran; #3139 closed with the mutation battery | 5 tests in `main`, call site in `obscura_downloader/mod.rs`; M1/M2 killed, M3 survivor recorded |
+| `T10` E14 | PR #3332 open, CI CLEAN 0/39, native review approved | `feature_gated` + `structuredContent`, gate at the dispatch choke point, local gate PASS=50 FAIL=0 |
+| `T20` `as_any` | required method landed in #3029 (`876d108f`); PR #3331 open, CI CLEAN 0/39, native review approved | 10/10 implementors covered; mutation `exit 100` proved the tests discriminate |
+| `T5` policy half | written and committed locally `8ef6c7af` on `feat/t5-policy-half` (based on #3250's head `fd9d4933`, `main` merged forward to `4465f729`, `cargo check` 0 errors, 27/27 tests) | PR opens the moment #3250 merges; no stacked PRs in this repo |
 
 ### What actually gates the finish
 
@@ -300,3 +301,17 @@ tasks that had been in `main` for days. Every line above was rebuilt from the au
 the open issues, not from the plan's own prose. Two consequences worth keeping: `T18` has no code
 because it was folded into `T17b`, and `T10`/`T20` are PARTIAL rather than open — their first halves
 shipped and the remainders carry their own issues.
+
+
+**L32** — Evening reconciliation, 2026-12-04. The owner is reviewing #3250 himself and will merge it; nothing is
+enqueued without his explicit order. Since L31: `T10`'s proof was already in `main` via #3189 (#3139 closed with the
+mutation evidence; the 2 GB mutation scratch was collected); `T20`'s panic-free required `as_any` was already in
+`main` via #3029, and PR #3331 closes the coverage gap (the census is the compiler: 10 implementors, two of them in
+webfang_cli/webfang_mcp that a first pass missed); `E14` is PR #3332 with the local gate at PASS=50 FAIL=0 and
+duplication back at the 8212 baseline; the `T5` policy half is `8ef6c7af`, based on #3250 with `main` merged forward
+(`4465f729`) and green (`cargo check` 0 errors, 27/27 in the new binary test). Both new PRs passed native RDD review
+(lineages `review-9d27908ccb33bd82`, `review-2e9b3671940d474e`, both approved and acknowledged); their advisory
+findings are queued as follow-up work, not reopened. Traps measured this session: `cargo check` without
+`--all-targets` never compiles test targets; jscpd credits a clone block once, not once per side; CI runs nextest
+only with `--all-features`, so `#![cfg(not(feature = "chromium"))]` suites compile to zero tests there; a fresh
+worktree inherits the parent shell's `CARGO_TARGET_DIR` unless direnv is loaded.
