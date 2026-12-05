@@ -6,10 +6,15 @@
 //!
 //! # The numbers, as they stand after #3293
 //!
-//! - bound: `Engine::worker_wait_bound` =
-//!   `(1 + max_retries) * timeout_secs + worst_case_wait_sum + margin`, i.e.
-//!   `4 * 30 s + 3 * 10 s + 1 s` = **151 s** at production defaults;
-//! - ladder: `WreqDownloader::fetch_inner` = 4 attempts, each capped by the
+//! - bound: `Engine::worker_wait_bound` = `ladder_ceiling + delay + margin`,
+//!   with `ladder_ceiling` = `(1 + max_retries + UA_ROTATION_ATTEMPTS) *
+//!   timeout_secs + worst_case_wait_sum`: `5 * 30 s + 3 * 10 s + 1 s` =
+//!   **181 s** at production defaults — FIVE request ceilings (four attempts
+//!   plus the 403 UA rotation) plus three waits. The `delay` term is
+//!   `delay_ms / 1000`, zero both at the 500 ms default and in this fixture,
+//!   which sets `delay_ms(0)`;
+//! - ladder: `WreqDownloader::fetch_inner` = `1 + max_retries` = 4 attempts, plus
+//!   the one 403 UA-rotation request the bound charges, each capped by the
 //!   TOTAL request timeout (`--timeout`, 30 s; `.connect_timeout()` is a
 //!   sub-limit INSIDE it, so it does not add up) plus the waits between them.
 //!   Each wait is now `max(step, Retry-After ceiling)` (#3293), not the
@@ -34,10 +39,10 @@
 //! mock server's own thread and runtime, i.e. real time, and a paused clock
 //! auto-advances on any park, including while awaiting real I/O.
 //!
-//! So the same shape is exercised at 1/3 scale: `timeout_secs = 10` gives
-//! `4 * 10 + 3 * 10 + 1` = 71 s of bound, and the page spends
-//! `3 * 10 + (1 + 2 + 4)` = 37 s before its answer (it is answered with a slow
-//! 200, never a 429, so it sleeps the exponential steps). The mechanism, the
+//! So the same shape is exercised with `timeout_secs` at a third of production:
+//! `timeout_secs = 10` gives `5 * 10 + 3 * 10 + 1` = 81 s of bound, and the page
+//! spends `3 * 10 + (1 + 2 + 4)` = 37 s before its answer (it is answered with a
+//! slow 200, never a 429, so it sleeps the exponential steps). The mechanism, the
 //! shape and the sign are production's, and the wall clock stays ~37 s instead
 //! of ~97 s.
 
@@ -114,8 +119,11 @@ const fn worst_case_wait_sum_ms() -> u64 {
 }
 
 /// The bound `Engine::worker_wait_bound` derives for this configuration:
-/// `(1 + max_retries) * fetch_ceiling + worst_case_wait_sum + delay_ms + margin`
-/// — DERIVED here from the same knobs the engine is given, not remembered.
+/// `ladder_ceiling + delay + margin`, with `ladder_ceiling` =
+/// `(1 + max_retries + UA_ROTATION_ATTEMPTS) * fetch_ceiling +
+/// worst_case_wait_sum` and `delay` = `delay_ms / 1000`, i.e. 0 both at the
+/// production default and in this fixture (which sets `delay_ms(0)`) — DERIVED
+/// here from the same knobs the engine is given, not remembered.
 const ENGINE_WAIT_BOUND: Duration = Duration::from_secs(
     (MAX_RETRIES as u64 + 1 + UA_ROTATION_ATTEMPTS as u64) * REQUEST_TIMEOUT_SECS
         + worst_case_wait_sum_ms() / 1_000
