@@ -66,8 +66,10 @@ pub use state::McpState;
 /// DERIVED from the router itself (#1817, #S14): the figure is never written
 /// down twice, so it cannot drift from the registry it describes. Every caller
 /// that has to agree with the registry — the binaries' about text, the
-/// provenance gate — reads it from here; the EXTERNAL pin a human audits lives
-/// in `tests/stdio_handshake.rs`, where a missing or extra tool fails.
+/// provenance gate — reads it from here; the pin literal a human audits lives
+/// in `tests/common/mcp_contract.rs` (`PINNED_TOOL_COUNT`), and
+/// `tests/stdio_handshake.rs` verifies it over the wire, where a missing or
+/// extra tool fails.
 ///
 /// The env-gated panic probe (`WEBFANG_MCP_TEST_PANIC_TOOL`, #1626 PC-3) is
 /// included only when it is registered, which requires a development build.
