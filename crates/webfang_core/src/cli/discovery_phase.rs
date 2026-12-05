@@ -406,8 +406,8 @@ mod tests {
             .expect_err("invalid sitemap URL must fail the projection");
         match err {
             CliExit::ConfigError(msg) => assert!(
-                msg.contains("sitemap") && msg.contains("inválida"),
-                "rejection must name the sitemap URL in Spanish, got: {msg}"
+                msg.contains("sitemap") && msg.contains("invalid"),
+                "rejection must name the sitemap URL, got: {msg}"
             ),
             other => panic!("expected ConfigError, got: {other:?}"),
         }
