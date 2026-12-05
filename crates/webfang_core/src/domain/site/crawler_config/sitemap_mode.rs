@@ -52,7 +52,7 @@ impl SitemapConfig {
             (_, Some(raw)) => {
                 let url = ValidUrl::parse(raw).map_err(|e| {
                     crate::ScraperError::invalid_url(format!(
-                        "URL de sitemap inválida {raw:?}: {e}"
+                        "invalid sitemap URL {raw:?}: {e}"
                     ))
                 })?;
                 Ok(Self::Enabled { url: Some(url) })
