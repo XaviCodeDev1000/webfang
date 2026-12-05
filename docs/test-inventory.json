@@ -1523,6 +1523,15 @@
       "tier": "integration_mock"
     },
     {
+      "path": "crates/webfang_core/tests/unbacked_overwrite_refusal_test.rs",
+      "crate": "webfang_core",
+      "area": "core",
+      "test_count": 5,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "integration_mock"
+    },
+    {
       "path": "crates/webfang_core/tests/vault_redirect_test.rs",
       "crate": "webfang_core",
       "area": "core",
