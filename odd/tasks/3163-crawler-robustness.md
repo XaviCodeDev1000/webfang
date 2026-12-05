@@ -117,3 +117,12 @@ this workspace. The user's instruction, verbatim: "continua tu el trabajo pendie
 errors detectados y carga las skills apropiadas y si todo sale bien push". T8 is this record plus
 the refreshed PR body. The unlabelled findings stay a declared gap: nothing in the tree names
 them, and no labels are invented here.
+
+L9 — 2026-12-04. The local gate's regression-naming advisory flagged two added
+functions in `crawl_task_fetch_tests.rs`. `waf_context` was a helper carrying the
+`waf_*` prefix the convention reserves for behavior tests; it is renamed
+`ctx_with_waf_challenge`, out of the test namespace. `test_fetch_waf_error_bans_domain`
+stays: it is a pre-existing name (its lineage reaches the #2856 file split) whose
+moved lines resurfaced it as "added", and giving it an issue number would fabricate
+traceability — the new #3163 regression already carries its own properly named test.
+A fresh native review of the current tip runs before the next push (L10).

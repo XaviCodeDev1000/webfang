@@ -67,7 +67,7 @@ async fn test_fetch_success_increments_pages_crawled() {
 
 /// Test helper: a task context whose fetcher answers with a WAF challenge —
 /// the arrange every WAF test shares.
-fn waf_context() -> Arc<CrawlTaskCtx> {
+fn ctx_with_waf_challenge() -> Arc<CrawlTaskCtx> {
     let (collector, _) = mock_collector();
     TestCtxBuilder::new(collector)
         .fetcher(Arc::new(MockPageFetcher {
@@ -79,7 +79,7 @@ fn waf_context() -> Arc<CrawlTaskCtx> {
 
 #[tokio::test]
 async fn test_fetch_waf_error_bans_domain() {
-    let ctx = waf_context();
+    let ctx = ctx_with_waf_challenge();
     let banned = Arc::clone(&ctx.banned_domains);
 
     let result = run_crawl_task(ctx, test_url("https://protected.com/page", 0)).await;
@@ -91,7 +91,7 @@ async fn test_fetch_waf_error_bans_domain() {
 
 #[tokio::test]
 async fn test_fetch_waf_error_returns_err() {
-    let ctx = waf_context();
+    let ctx = ctx_with_waf_challenge();
 
     let result = run_crawl_task(ctx, test_url("https://protected.com/", 0)).await;
     assert!(result.is_err());
@@ -122,7 +122,7 @@ fn poison_banned_domains(list: &Arc<std::sync::RwLock<Vec<BannedDomain>>>) {
 /// challenge, with nothing in the checkpoint naming the domain (#3163).
 #[tokio::test]
 async fn issue_3163_fetch_waf_error_bans_domain_despite_poisoned_lock() {
-    let ctx = waf_context();
+    let ctx = ctx_with_waf_challenge();
     let banned = Arc::clone(&ctx.banned_domains);
     poison_banned_domains(&banned);
 
