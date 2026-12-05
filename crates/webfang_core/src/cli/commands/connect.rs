@@ -2,7 +2,7 @@
 //! write its config so a later `webfang --embedding-provider <id>` (or the
 //! vault-search path) resolves it with no further setup.
 //!
-//! Contract (issue #1933, ADR-0004 step 4):
+//! Contract (issue #1933):
 //! - **Detect + validate**: build a real `RemoteEmbeddingAdapter` against the
 //!   endpoint and run its startup `probe_dim`. The adapter POSTs a probe
 //!   embedding and reads the served dimension; a pin that disagrees fails
@@ -75,8 +75,18 @@ pub async fn run(base_url: &url::Url, id: &str, model: &str, path: &Path) -> Cli
         allow_loopback: false,
         network_policy: NetworkPolicy::default(),
         // `connect` writes a direct-egress record: proxy support is opt-in
-        // per provider in config (ADR-0021), never synthesized here.
+        // per provider in config (the `[[proxies]]` catalog), never
+        // synthesized here.
         proxy: None,
+        // The wizard cannot know vendor-specific fields; it writes none and
+        // leaves the operator to add them after connecting (#3074).
+        extra_body: serde_json::Map::new(),
+        query_extra_body: serde_json::Map::new(),
+        send_encoding_format: false,
+        // Completion-only wire options (#3092): `connect` registers an
+        // embedding provider, so both stay at their defaults.
+        response_format_mode: Default::default(),
+        max_tokens_parameter: Default::default(),
     };
 
     register(&provider, path).await

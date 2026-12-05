@@ -6,7 +6,7 @@
 //!
 //! `remote_embedding.rs` already has a unit-test module covering the pure layer
 //! (body parsing, backoff policy) and several wire rows. What it **did not**
-//! cover — and what ADR-0004 requires — is the server-side half of the guard
+//! cover — and what the `EmbeddingPort` contract requires — is the server-side
 //! chain: retry classification when the endpoint answers 429 with
 //! `Retry-After`, sustained 5xx, a degenerate body, batch order and an
 //! unreadable name. These rows enter through the public port (`EmbeddingPort`
@@ -14,7 +14,7 @@
 //! regression in the signature or on the wire breaks them even while the
 //! internal module stays green.
 //!
-//! ## What these rows pin (ADR-0004 §Review condition, PR-8 wiremock suite)
+//! ## What these rows pin (retry classification, PR-8 wiremock suite)
 //!
 //! 1. 429 with `Retry-After` in seconds → recovers after honoring it.
 //! 2. 429 with `Retry-After` as an HTTP date → honored on the wire: an
@@ -35,8 +35,7 @@
 
 use std::time::Duration;
 
-use webfang_core::domain::auth_source::AuthSource;
-use webfang_core::domain::providers::{Capability, ProviderConfig, ProviderKind};
+use webfang_core::domain::providers::ProviderConfig;
 use webfang_core::domain::EmbeddingPort;
 use webfang_core::error::SemanticError;
 use webfang_core::infrastructure::llm::remote_embedding::RemoteEmbeddingAdapter;
@@ -63,18 +62,13 @@ fn anonymous_config(base_url: String) -> ProviderConfig {
     ProviderConfig {
         id: "resilience-endpoint".to_string(),
         display_name: "Resilience Endpoint".to_string(),
-        kind: ProviderKind::OpenAiCompatible,
         base_url: url::Url::parse(&base_url).expect("base_url parses"),
-        auth: AuthSource::None,
-        capabilities: vec![Capability::Embedding],
-        model: Some("nomic-embed-text".to_string()),
         // T7: a cold adapter now fails closed before dialing. These cases
         // use the one-dimensional `one_d` fixture, so the contract width is 1.
         embedding_dim: Some(1),
         // Loopback is the wiremock; the config opt-in is what allows it.
         allow_loopback: true,
-        network_policy: webfang_core::domain::network_policy::NetworkPolicy::default(),
-        proxy: None,
+        ..webfang_test_utils::test_provider_config()
     }
 }
 

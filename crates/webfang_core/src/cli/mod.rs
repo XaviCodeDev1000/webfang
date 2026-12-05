@@ -7,6 +7,7 @@ pub mod args;
 pub mod batch_flow;
 pub mod batch_flush;
 pub mod batch_summary;
+pub mod clean_ai_egress_notice;
 pub mod commands;
 pub mod completions;
 pub mod config;
@@ -25,6 +26,7 @@ pub mod retention;
 pub mod scrape_flow;
 pub mod shutdown;
 pub(crate) mod spec_command;
+pub mod ssrf_hatch_notice;
 pub mod summary;
 pub mod url_discovery;
 

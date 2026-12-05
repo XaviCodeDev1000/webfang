@@ -1,4 +1,4 @@
-//! ADR-0021 constructors for `RemoteEmbeddingAdapter` that resolve the
+//! Proxy-aware constructors for `RemoteEmbeddingAdapter` that resolve the
 //! provider's optional proxy before building the guarded client.
 //!
 //! Inherent impls may live in any module of the same crate; keeping these here
@@ -75,6 +75,9 @@ impl RemoteEmbeddingAdapter {
             auth_source,
             proxy_auth_configured,
             provider_id: config.id.clone(),
+            extra_body: config.extra_body.clone(),
+            query_extra_body: config.query_extra_body.clone(),
+            send_encoding_format: config.send_encoding_format,
             pinned_dim: config.embedding_dim,
             dim: OnceLock::new(),
             usage_prompt_tokens: std::sync::atomic::AtomicU64::new(0),

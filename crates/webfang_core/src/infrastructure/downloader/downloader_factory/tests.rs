@@ -41,27 +41,43 @@ fn skip_reason_names_each_missing_prerequisite() {
         task_id: "webfang-1".into(),
         cgroup_delegated: true,
     };
-    assert_eq!(
-        missing_arapuca.skip_reason(),
+    // S3 rule 5: the wrapper is Linux-only, so non-Linux runners skip before
+    // resolving prerequisites and report the platform reason instead. That short
+    // circuit runs FIRST, so every expectation below (not just the first one)
+    // branches on the target OS: a Linux-only expectation here failed every macOS
+    // and Windows CI leg. `cfg!` is a runtime boolean present on all targets, so
+    // the Linux gate still type-checks both arms.
+    let non_linux = !cfg!(target_os = "linux");
+    let expected_missing_arapuca = if non_linux {
+        Some("non-linux platform")
+    } else {
         Some("arapuca binary not found")
-    );
+    };
+    assert_eq!(missing_arapuca.skip_reason(), expected_missing_arapuca);
 
     let missing_cgroup = SandboxConfig {
         arapuca: Some(PathBuf::from("/usr/bin/arapuca")),
         task_id: "webfang-1".into(),
         cgroup_delegated: false,
     };
-    assert_eq!(
-        missing_cgroup.skip_reason(),
+    let expected_missing_cgroup = if non_linux {
+        Some("non-linux platform")
+    } else {
         Some("cgroup controllers not delegated")
-    );
+    };
+    assert_eq!(missing_cgroup.skip_reason(), expected_missing_cgroup);
 
     let available = SandboxConfig {
         arapuca: Some(PathBuf::from("/usr/bin/arapuca")),
         task_id: "webfang-1".into(),
         cgroup_delegated: true,
     };
-    assert_eq!(available.skip_reason(), None);
+    let expected_available = if non_linux {
+        Some("non-linux platform")
+    } else {
+        None
+    };
+    assert_eq!(available.skip_reason(), expected_available);
 }
 
 #[test]
@@ -111,6 +127,9 @@ fn arapuca_args_follow_the_exact_spec_order() {
     );
 }
 
+// S3 rule 5 makes the wrapper Linux-only: the argv/spawn contracts below only
+// exist where `SandboxConfig::skip_reason` can return None.
+#[cfg(target_os = "linux")]
 #[tokio::test]
 #[cfg_attr(miri, ignore = "posix_spawnattr_init unsupported by Miri")]
 async fn sandbox_passes_exact_arapuca_argv_and_preserves_the_fetch() {
@@ -174,6 +193,7 @@ async fn sandbox_passes_exact_arapuca_argv_and_preserves_the_fetch() {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 #[cfg_attr(miri, ignore = "posix_spawnattr_init unsupported by Miri")]
 async fn missing_cgroup_delegation_skips_the_wrapper() {
@@ -209,6 +229,7 @@ fn wrapper_path_resolves_explicit_override() {
 
 /// The default configuration names a bare binary (`obscura`); the sandbox
 /// mount must be the directory that actually holds it.
+#[cfg(target_os = "linux")]
 #[tokio::test]
 #[cfg_attr(miri, ignore = "posix_spawnattr_init unsupported by Miri")]
 async fn bare_binary_name_mounts_the_directory_that_actually_holds_it() {

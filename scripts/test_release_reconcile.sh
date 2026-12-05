@@ -67,9 +67,33 @@ case "${1:-}" in
     exit 1
     ;;
   api)
-    path="${2:-}"
+    # Parse flags generically instead of assuming `<path> --jq <expr>` order.
+    # The sweep now pages the asset list (`--paginate`, `?per_page=100`, #3149
+    # H-03), and an exact-argv fake hid that behind a fabricated 404 — the test
+    # was pinning the call shape, not the behaviour it exists to protect.
+    shift # drop 'api'
+    path=""
     jq_expr=""
-    [[ "${3:-}" == "--jq" ]] && jq_expr="${4:-}"
+    paginate="no"
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+      --jq)
+        jq_expr="${2:-}"
+        shift 2 || shift
+        ;;
+      --paginate)
+        paginate="yes"
+        shift
+        ;;
+      --* | -X)
+        shift
+        ;;
+      *)
+        path="${1%%\?*}" # drop the query string: the fixture is keyed by path
+        shift
+        ;;
+      esac
+    done
     not_found() {
       # Faithful to real gh (measured): body on stdout, error on stderr, rc=1.
       printf '{"message":"Not Found","status":"404"}\n'
@@ -102,6 +126,14 @@ case "${1:-}" in
             tag="${id#fixture-}"
             if [[ -f "$state/assets-$tag" ]]; then
               cat "$state/assets-$tag"
+              # A paged fixture: <file>.page2 holds the rest of the inventory.
+              # `gh api --paginate` emits one JSON array per page, so this second
+              # cat is what the sweep's `jq -s ... | add` folds. Without the flag
+              # the second page is invisible, which is the silent truncation the
+              # REST default page size produces for a 30-asset inventory.
+              if [[ -f "$state/assets-$tag.page2" && "$paginate" == "yes" ]]; then
+                cat "$state/assets-$tag.page2"
+              fi
               exit 0
             fi
             ;;
@@ -440,7 +472,13 @@ git init -q --bare -b main "$BUG_A_BARE"
 git init -q -b main "$BUG_A_SRC"
 git -C "$BUG_A_SRC" config user.email tester@example.com
 git -C "$BUG_A_SRC" config user.name tester
-git -C "$BUG_A_SRC" commit -q --allow-empty -m "chore: init"
+# The manifest travels with the commit: verify-release-tag.sh now decides the
+# duplicate-tag 422 by comparing the verified tag against the workspace version,
+# and the real repository always has a Cargo.toml at HEAD. A fixture without one
+# would exercise a state no release ever has.
+printf '[workspace]\nversion = "9.9.9"\n' >"$BUG_A_SRC/Cargo.toml"
+git -C "$BUG_A_SRC" add Cargo.toml
+git -C "$BUG_A_SRC" commit -q -m "chore: init"
 git -C "$BUG_A_SRC" remote add origin "$BUG_A_BARE"
 git -C "$BUG_A_SRC" push -q -u origin main
 # The clone stands in for actions/checkout: taken BEFORE the tag exists.
@@ -637,6 +675,87 @@ WF_LIST="$(awk '/RELEASE_EXPECTED_ASSETS: \|/{f=1;next} f&&/^[A-Za-z.#-]/{exit} 
 SC_LIST="$(sed -n '/^EXPECTED_ASSETS=(/,/^)/p' "$REPO_ROOT/scripts/ensure-release.sh" | grep -E '^  [a-zA-Z0-9]' | tr -d ' "' | sort)"
 check "wiring: release.yml inventory == ensure-release.sh inventory" "" "$(diff <(printf '%s\n' "$WF_LIST") <(printf '%s\n' "$SC_LIST") | grep . || true)"
 check "wiring: inventory is not empty on either side" "15 15" "$(printf '%s\n' "$WF_LIST" | grep -c .) $(printf '%s\n' "$SC_LIST" | grep -c .)"
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# 12. A tag whose OWN rust-toolchain.toml pins a channel the pipeline does not
+#     install is a permanent gap, not a pending dispatch (#3149, H-04, review
+#     R3-01). rustup lets the tree's channel file outrank the toolchain the
+#     workflow installs, so such a tag builds its cross targets where they never
+#     were and dies with E0463 — three times a day, forever. The static floor
+#     ($REBUILDABLE_FROM_TAG) cannot see this: v7.5.0 is ABOVE the floor and
+#     still unbuildable, which is exactly the drift the constant recorded.
+# ═══════════════════════════════════════════════════════════════════════════════
+mkdir -p "$FIXTURE/.github/workflows"
+printf '      toolchain: 1.100.0\n' >"$FIXTURE/.github/workflows/release.yml"
+printf 'channel = "1.88.0"\n' >"$FIXTURE/rust-toolchain.toml"
+# `git add -A` is load-bearing: rust-toolchain.toml is a NEW file, and `commit -a`
+# only stages tracked paths, so without this the tag's tree has no channel file
+# and the guard silently finds nothing to compare.
+git -C "$FIXTURE" add -A
+git -C "$FIXTURE" -c user.email=fixture@example.invalid -c user.name=fixture -c commit.gpgsign=false \
+  commit -q -m "fixture: pin an older channel"
+git -C "$FIXTURE" tag -a v7.5.0 -m "v7.5.0"
+
+# Precondition, asserted rather than assumed: the tag's tree must really carry
+# the older channel, or the case below would pass by luck.
+check "12 fixture tag carries the channel file" 'channel = "1.88.0"' \
+  "$(git -C "$FIXTURE" show v7.5.0:rust-toolchain.toml 2>/dev/null | head -1)"
+check "12 fixture pipeline pin is readable" "1.100.0" \
+  "$(sed -n 's/^[[:space:]]*toolchain:[[:space:]]*\([^[:space:]]*\).*/\1/p' "$FIXTURE/.github/workflows/release.yml" | head -1)"
+
+reset_state
+out="$(run_fixture ensure-release.sh v7.5.0 2>&1)"
+rc=$?
+check "12 tag pinning an older channel -> exit 0 (permanent gap, not a failure)" "0" "$rc"
+if grep -qi 'cannot be rebuilt by the current pipeline' <<<"$out"; then
+  check "12 older channel -> announces a permanent gap" "yes" "yes"
+else
+  check "12 older channel -> announces a permanent gap" "yes" "no"
+fi
+check "12 older channel -> dispatched nothing" "" "$(dispatched)"
+
+# Control: the same tag geography with a matching channel DOES dispatch. Without
+# this the case above would pass for the wrong reason (any early exit).
+printf 'channel = "1.100.0"\n' >"$FIXTURE/rust-toolchain.toml"
+git -C "$FIXTURE" add -A
+git -C "$FIXTURE" -c user.email=fixture@example.invalid -c user.name=fixture -c commit.gpgsign=false \
+  commit -q -m "fixture: match the pipeline channel"
+git -C "$FIXTURE" tag -a v7.6.0 -m "v7.6.0"
+reset_state
+run_fixture ensure-release.sh v7.6.0 >/dev/null 2>&1 || true
+check "12 matching channel -> dispatches (control)" "v7.6.0" "$(dispatched)"
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# 13. A paged asset inventory (#3149, H-03). The REST default page is 30 items and
+#     the current-era inventory IS 30, so a sweep that reads only page 1 calls a
+#     COMPLETE release incomplete — and, once an artifact is added, a TRUNCATED
+#     one complete. Both directions dispatch a rebuild of something already there.
+# ═══════════════════════════════════════════════════════════════════════════════
+PAGED="$STATE/assets-v8.0.0"
+jq -c '.[0:14]' "$COMPLETE_ASSETS" >"$PAGED"
+jq -c '.[14:]' "$COMPLETE_ASSETS" >"$PAGED.page2"
+check "13 the inventory really is split in two pages" "14" \
+  "$(jq 'length' "$PAGED")"
+
+reset_state
+out="$(run_fixture ensure-release.sh v8.0.0 2>&1)"
+rc=$?
+check "13 two pages folded -> exit 0" "0" "$rc"
+if grep -q 'already complete' <<<"$out"; then
+  check "13 two pages folded -> release seen as complete" "yes" "yes"
+else
+  check "13 two pages folded -> release seen as complete" "yes" "no"
+fi
+check "13 two pages folded -> dispatched nothing" "" "$(dispatched)"
+
+# Control: with page 2 unavailable the same release looks incomplete and the
+# sweep dispatches — the failure mode pagination fixes. Without this the case
+# above could pass on any other early exit.
+reset_state
+mv "$PAGED.page2" "$PAGED.page2.off"
+run_fixture ensure-release.sh v8.0.0 >/dev/null 2>&1 || true
+mv "$PAGED.page2.off" "$PAGED.page2"
+check "13 page 2 unavailable -> dispatches (control)" "v8.0.0" "$(dispatched)"
 
 echo "test_release_reconcile: PASS=$PASS FAIL=$FAIL"
 if (( FAIL > 0 )); then

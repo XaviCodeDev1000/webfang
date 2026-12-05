@@ -1,6 +1,6 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
-//! CLI↔MCP parity table generated from OptionsSpec (#940, ADR-002 slice 4).
+//! CLI↔MCP parity table generated from OptionsSpec (#940).
 //!
 //! Proves that EVERY MCP parameter overlapping an OptionsSpec entry advertises
 //! exactly the SSOT rendering ([`OptionSpec::json_schema`]) in its tool's
@@ -470,7 +470,7 @@ fn slice5a_cli_only_groups_cover_their_specs() {
         "duplicate spec id across slice 5a groups"
     );
 
-    // AI gating (ADR-0004, slice C): NO entry in the AI group is feature-gated.
+    // AI gating (slice C): NO entry in the AI group is feature-gated.
     //
     // It used to be a pair: everything except the chunk-size guard carried
     // `feature_gate: Some("ai")`. That is gone, and the ungated
@@ -488,7 +488,7 @@ fn slice5a_cli_only_groups_cover_their_specs() {
     expected_ungated.sort_unstable();
     assert_eq!(
         ungated, expected_ungated,
-        "every AI spec must be ungated (ADR-0004 slice C): the semantic cleaner \
+        "every AI spec must be ungated (slice C): the semantic cleaner \
          needs no ONNX build, so no AI flag may disappear from one configuration"
     );
     for entry in AI_GROUP {

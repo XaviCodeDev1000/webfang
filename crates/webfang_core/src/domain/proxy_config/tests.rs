@@ -1,4 +1,4 @@
-//! Unit tests for the ADR-0021 domain types. They live in this submodule
+//! Unit tests for the proxy-config domain types. They live in this submodule
 //! (same crate, `use super::*`) so the assertions reach the private surface
 //! exactly like an in-file `mod tests` would, keeping `proxy_config.rs` under
 //! the 500-line file ceiling.
@@ -246,15 +246,9 @@ fn profile_pairing_sets_the_proxy_hop() {
     let destination = EndpointPolicy::from(&crate::domain::providers::ProviderConfig {
         id: "p".to_string(),
         display_name: "p".to_string(),
-        kind: crate::domain::providers::ProviderKind::OpenAiCompatible,
-        base_url: Url::parse("https://api.example.com/v1").expect("url"),
-        auth: crate::domain::auth_source::AuthSource::None,
         capabilities: vec![],
         model: None,
-        embedding_dim: None,
-        allow_loopback: false,
-        network_policy: NetworkPolicy::default(),
-        proxy: None,
+        ..crate::domain::providers::test_provider_config()
     });
     let direct = ClientSecurityProfile::direct(destination.clone());
     assert!(direct.via_proxy.is_none());

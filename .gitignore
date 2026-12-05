@@ -21,6 +21,18 @@ test-output/
 *.gcda
 **/mutants.out*/
 
+# Coverage / profile artefacts (llvm-cov, llvm-profdata, lcov). This is the
+# INDEPENDENT net of #3133 S2: it must hold even when the producer is
+# misconfigured or invoked by hand, so it never depends on LLVM_PROFILE_FILE or
+# CARGO_LLVM_COV_TARGET_DIR being set. An instrumented binary with no
+# LLVM_PROFILE_FILE writes `default_<pid>_<n>.profraw` into its CWD (which for
+# nextest is the package root), and `cargo llvm-cov nextest ... --lcov
+# --output-path lcov.info` writes lcov.info at the repository root. The
+# pre-commit guard scripts/githooks/artifact-ignore-guard.sh names the SAME two
+# classes, so ignoring a file never means leaving it unmentioned.
+*.profraw
+lcov.info
+
 # Fuzzing (cargo-fuzz)
 fuzz/corpus/
 fuzz/artifacts/
@@ -78,6 +90,13 @@ STATE.md
 !.agents/skills/webfang-testing/
 !.agents/skills/webfang-fetch-path/
 !.agents/skills/webfang-file-splits/
+# Rust skills adopted from upstream. One owner for writing/reviewing code
+# (BeautifulRust: rust-best-practices + rust-review); rust-skills is the
+# opt-in granular reference. Do not re-add the actionbook corpus without an
+# explicit decision — it competes for skill selection.
+!.agents/skills/rust-best-practices/
+!.agents/skills/rust-review/
+!.agents/skills/rust-skills/
 .agent/
 /skills/
 .opencode/

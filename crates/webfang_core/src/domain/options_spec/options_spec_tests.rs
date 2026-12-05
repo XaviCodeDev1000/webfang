@@ -83,7 +83,7 @@ fn non_integer_kinds_have_no_integer_parser() {
 
 #[test]
 fn crawler_group_covers_every_non_deferred_crawler_args_field() {
-    assert_eq!(crawler::GROUP.len(), 43);
+    assert_eq!(crawler::GROUP.len(), 44);
     for opt in crawler::GROUP {
         assert!(
             opt.id
@@ -100,10 +100,10 @@ fn feature_gated_entries_mirror_the_compile_time_cfg() {
     // A gate that DECLARES itself must name a real cargo feature, and
     // `active()` must agree with the actual compilation configuration.
     //
-    // `CLEAN_AI` left this loop in ADR-0004 slice C: the semantic cleaner no
+    // `CLEAN_AI` left this loop when the `ai` feature was dropped: the cleaner no
     // longer needs ONNX to exist, so `--clean-ai` is ungated and renders in
     // every build. Its capability half has no cargo feature left to name
-    // (step 6 removes the `ai` feature): a requested `--clean-ai` whose
+    // (the `ai` feature is gone): a requested `--clean-ai` whose
     // cleaner wiring failed surfaces at run time as the export flow's
     // ConfigError naming `--embedding-provider` (exit 78).
     let gated: Vec<&'static super::OptionSpec> = crawler::GROUP
@@ -113,7 +113,7 @@ fn feature_gated_entries_mirror_the_compile_time_cfg() {
         .filter(|s| s.feature_gate.is_some())
         .collect();
 
-    // Derived, not hard-coded: the ungating in ADR-0004 slice C removed
+    // Derived, not hard-coded: the ungating removed
     // entries from this set, so a fixed list would rot silently. Asserting
     // it is NON-EMPTY is what stops the loop from passing vacuously if a
     // future ungating empties it — that is the one failure mode a
@@ -131,7 +131,7 @@ fn feature_gated_entries_mirror_the_compile_time_cfg() {
         assert_eq!(
             opt.active(),
             match gate {
-                // Same FIXED value as `gate_active` (ADR-0004 step 6):
+                // Same FIXED value as `gate_active`:
                 // the `ai` feature no longer exists, so the gate is
                 // inactive in EVERY configuration.
                 "ai" => false,
@@ -148,7 +148,7 @@ fn feature_gated_entries_mirror_the_compile_time_cfg() {
         );
     }
 
-    // The NEW contract, asserted rather than assumed (ADR-0004): the
+    // The NEW contract, asserted rather than assumed: the
     // cleaner is OFFERED without the `ai` cargo feature. This is stronger
     // than the entry's absence from the loop above — it pins both halves,
     // that `clean_ai` declares no gate and that it is therefore active in
@@ -157,7 +157,7 @@ fn feature_gated_entries_mirror_the_compile_time_cfg() {
     assert_eq!(
         crawler::CLEAN_AI.feature_gate,
         None,
-        "CLEAN_AI must stay ungated (ADR-0004 slice C): the semantic cleaner \
+        "CLEAN_AI must stay ungated: the semantic cleaner \
          needs no ONNX build, so the flag must render in every configuration"
     );
     assert!(

@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use tokio_util::sync::CancellationToken;
 use wreq_util::Profile;
 
 use crate::application::crawler::content_sink::CrawlContentSink;
@@ -91,8 +92,9 @@ pub struct EngineOptions {
     /// caller that needs `Hybrid` or `Full` rendering MUST inject a factory —
     /// the only production implementation lives in
     /// [`crate::infrastructure::downloader::fetch_router::DefaultDownloaderFactory`],
-    /// so wiring it is a `cli`/composition-root responsibility (`cli` is
-    /// exempt from the ADR-0010 direction gate).
+    /// so wiring it is a `cli`/composition-root responsibility (`cli` is the
+    /// composition edge outside the intra-crate direction gate's layer ranks,
+    /// `scripts/check_intra_crate_direction.sh`).
     pub downloader_factory: Option<Arc<dyn DownloaderFactory>>,
     /// Optional sink capturing every fetched page body (F-05, #1229).
     ///
@@ -111,6 +113,22 @@ pub struct EngineOptions {
     /// structurally impossible. Carried by `Clone` (one `Arc` clone per
     /// task), exactly like `content_sink`.
     pub rate_limiter: Option<SharedRateLimiter>,
+    /// The CALLER's cancellation authority for this run (T15, #3196).
+    ///
+    /// `Some(token)` makes the run adopt `token` as its single cancellation
+    /// authority instead of minting one: the session stores it, the engine
+    /// adopts it (`Engine::from_session`), and every observation point T7A
+    /// built reads it — the pacing wait (`until_ready_or_cancel_observed`), the
+    /// pre-fetch gate, the retry backoff (`sleep_before_retry`) and the
+    /// governor permit waits. `None` (the default) keeps the historical
+    /// per-run token, which is what the CLI, the batch and the benchmark use.
+    ///
+    /// This is a LIFECYCLE handle, not configuration: an MCP tool call carries
+    /// `RequestContext.ct`, cancelled when the client sends
+    /// `notifications/cancelled`. A caller that shares a long-lived token
+    /// across runs violates the same contract `DownloaderFactory::build`
+    /// documents for its own `cancel_token` parameter.
+    pub cancel_token: Option<CancellationToken>,
 }
 
 impl std::fmt::Debug for EngineOptions {
@@ -137,6 +155,7 @@ impl std::fmt::Debug for EngineOptions {
             .field("downloader_factory", &self.downloader_factory)
             .field("content_sink", &self.content_sink)
             .field("rate_limiter_shared", &self.rate_limiter.is_some())
+            .field("caller_cancel_token", &self.cancel_token.is_some())
             .finish()
     }
 }
@@ -165,6 +184,7 @@ impl Default for EngineOptions {
             downloader_factory: None,
             content_sink: None,
             rate_limiter: None,
+            cancel_token: None,
         }
     }
 }

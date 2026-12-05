@@ -67,13 +67,14 @@ impl Engine {
         let error_breakdown = Arc::new(std::array::from_fn(|_| AtomicUsize::new(0)));
         let transport_cause = Arc::new(std::sync::OnceLock::new());
         let resolution_failures = Arc::new(AtomicUsize::new(0));
+        let robots_unreachable = Arc::new(AtomicUsize::new(0));
         let pages_crawled = Arc::new(AtomicU64::new(0));
         let shutdown = Arc::new(AtomicBool::new(false));
 
         // Robots.txt port — shares the crawl's TLS fingerprint so the
         // robots.txt request is indistinguishable from a page fetch (#337).
         // Built through the composition-root helper (trait in domain,
-        // concrete in infra — ADR-0012-B post-narrow robots slice).
+        // concrete in infra, injected through the `Container`).
         let robots_fetcher = crate::application::container::build_robots_fetcher(
             config_clone.tls_emulation,
             config_clone.timeout_secs,
@@ -92,6 +93,7 @@ impl Engine {
             error_breakdown,
             transport_cause,
             resolution_failures,
+            robots_unreachable,
             checkpoint_store: BincodeCheckpoint::new(),
             checkpoint_state: None,
             checkpoint_path: None,
@@ -117,7 +119,7 @@ impl Engine {
             // wired without any extra setup. Tests inject a fake via
             // `Engine::with_ram_probe` (no real sysinfo reads in unit tests).
             // The factory is domain-side: `application` must not name the
-            // infrastructure concrete (ADR-0012-B cheap win).
+            // infrastructure concrete (`scripts/check_intra_crate_direction.sh`).
             ram_probe: system_default(),
             // Ctrl+C only until the composition root injects the real source:
             // `build_machinery` is application-local and cannot know the

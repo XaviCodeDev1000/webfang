@@ -18,9 +18,20 @@ on:
   pull_request:
     paths:
       - 'docs/**'
+      # The mdBook config lives at docs/book.toml; a root book.toml does not
+      # exist, so naming one matched nothing (#3154 S6). docs/** already covers
+      # it — the explicit entry keeps the file that decides what gets built
+      # visible in the list that decides whether docs are validated.
+      - 'docs/book.toml'
       - 'README.md'
-      - 'book.toml'
       - '*.md'
+      # The inputs the jobs below actually consume: this workflow's own
+      # definition, the LLM artifact producer run by `deploy`, and the mise
+      # pins mdBook is installed from. A change to any of them changes what
+      # "docs validate" means, so it must trigger the validation.
+      - '.github/workflows/docs.yml'
+      - 'scripts/build-llm-artifact.sh'
+      - 'mise.toml'
   workflow_dispatch:
 
 permissions:
@@ -44,7 +55,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # rust-toolchain.toml pins 1.91.1; install it FIRST so cargo-based steps
+      # rust-toolchain.toml pins 1.100.0; install it FIRST so cargo-based steps
       # (rustdoc) never race toolchain bootstrap with the runner's sccache
       # rustc-wrapper. mdbook-linkcheck comes from a prebuilt release binary.
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
@@ -61,8 +72,30 @@ jobs:
       - name: Install mdbook-linkcheck (prebuilt binary)
         run: |
           set -euo pipefail
-          curl -fsSL -o /tmp/mdbook-linkcheck.zip \
-            https://github.com/Michael-F-Bryan/mdbook-linkcheck/releases/download/v0.7.7/mdbook-linkcheck.x86_64-unknown-linux-gnu.zip
+          # The download retries the network (#3119 S5) and, once the retries
+          # are spent, fails this step with a message that names the tool and
+          # the network (#3119 S6/S8): a release outage must never read like a
+          # broken link or a bad docs build — mdbook-linkcheck never ran.
+          url=https://github.com/Michael-F-Bryan/mdbook-linkcheck/releases/download/v0.7.7/mdbook-linkcheck.x86_64-unknown-linux-gnu.zip
+          if ! curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 \
+              --connect-timeout 20 -o /tmp/mdbook-linkcheck.zip "$url"; then
+            printf '::error title=Download failed::mdbook-linkcheck v0.7.7 could not be fetched from %s after 5 retries.\n' "$url" >&2
+            printf '::error::NETWORK/DEPENDENCY FAILURE — NOT a docs or broken-link finding: mdbook-linkcheck never ran, so no link was checked.\n' >&2
+            exit 1
+          fi
+          # The digest is pinned and checked BEFORE the archive is unpacked —
+          # the same shape shellcheck, zizmor and obscura use in ci.yml. The
+          # v0.7.7 release publishes no checksums asset, so the digest was
+          # computed from the pinned release asset itself (5228777 bytes) and
+          # pinned here: this is a tripwire against a swapped or truncated
+          # download, and it fails closed naming the expected value (#3154 S6).
+          MDL_SHA256=18cebca9493804b307b39a44af2664cdfa881e84b8d92a94205d6c51572318ef
+          ACTUAL_SHA256="$(sha256sum /tmp/mdbook-linkcheck.zip | cut -d' ' -f1)"
+          if [ "$ACTUAL_SHA256" != "$MDL_SHA256" ]; then
+            printf '::error title=Checksum mismatch::mdbook-linkcheck v0.7.7 expects sha256 %s; the downloaded asset hashes to %s.\n' "$MDL_SHA256" "$ACTUAL_SHA256" >&2
+            printf '::error::INTEGRITY FAILURE — NOT a docs or broken-link finding: mdbook-linkcheck never ran, so no link was checked. Verify the release asset before updating the pin.\n' >&2
+            exit 1
+          fi
           unzip -o /tmp/mdbook-linkcheck.zip -d "$HOME/.cargo/bin"
           chmod +x "$HOME/.cargo/bin/mdbook-linkcheck"
           mdbook-linkcheck --version
@@ -72,12 +105,6 @@ jobs:
         with:
           install: false
       - run: mise install aqua:rust-lang/mdBook
-
-      # Version pinned for reproducibility. The tool auto-installs its own
-      # pinned nightly (nightly-2025-11-27) on first run — requires rustup +
-      # network, both present on ubuntu-latest.
-      - name: Install rustdoc-markdown (LLM artifact renderer)
-        run: cargo install rustdoc-markdown --version 0.91.0 --locked
 
       - name: mdBook build (narrative docs must be valid)
         run: mdbook build docs
@@ -127,7 +154,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # rust-toolchain.toml pins 1.91.1; install it FIRST so cargo-based steps
+      # rust-toolchain.toml pins 1.100.0; install it FIRST so cargo-based steps
       # (rustdoc) never race toolchain bootstrap with the runner's sccache
       # rustc-wrapper. mdbook-linkcheck comes from a prebuilt release binary.
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
@@ -144,8 +171,30 @@ jobs:
       - name: Install mdbook-linkcheck (prebuilt binary)
         run: |
           set -euo pipefail
-          curl -fsSL -o /tmp/mdbook-linkcheck.zip \
-            https://github.com/Michael-F-Bryan/mdbook-linkcheck/releases/download/v0.7.7/mdbook-linkcheck.x86_64-unknown-linux-gnu.zip
+          # The download retries the network (#3119 S5) and, once the retries
+          # are spent, fails this step with a message that names the tool and
+          # the network (#3119 S6/S8): a release outage must never read like a
+          # broken link or a bad docs build — mdbook-linkcheck never ran.
+          url=https://github.com/Michael-F-Bryan/mdbook-linkcheck/releases/download/v0.7.7/mdbook-linkcheck.x86_64-unknown-linux-gnu.zip
+          if ! curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 \
+              --connect-timeout 20 -o /tmp/mdbook-linkcheck.zip "$url"; then
+            printf '::error title=Download failed::mdbook-linkcheck v0.7.7 could not be fetched from %s after 5 retries.\n' "$url" >&2
+            printf '::error::NETWORK/DEPENDENCY FAILURE — NOT a docs or broken-link finding: mdbook-linkcheck never ran, so no link was checked.\n' >&2
+            exit 1
+          fi
+          # The digest is pinned and checked BEFORE the archive is unpacked —
+          # the same shape shellcheck, zizmor and obscura use in ci.yml. The
+          # v0.7.7 release publishes no checksums asset, so the digest was
+          # computed from the pinned release asset itself (5228777 bytes) and
+          # pinned here: this is a tripwire against a swapped or truncated
+          # download, and it fails closed naming the expected value (#3154 S6).
+          MDL_SHA256=18cebca9493804b307b39a44af2664cdfa881e84b8d92a94205d6c51572318ef
+          ACTUAL_SHA256="$(sha256sum /tmp/mdbook-linkcheck.zip | cut -d' ' -f1)"
+          if [ "$ACTUAL_SHA256" != "$MDL_SHA256" ]; then
+            printf '::error title=Checksum mismatch::mdbook-linkcheck v0.7.7 expects sha256 %s; the downloaded asset hashes to %s.\n' "$MDL_SHA256" "$ACTUAL_SHA256" >&2
+            printf '::error::INTEGRITY FAILURE — NOT a docs or broken-link finding: mdbook-linkcheck never ran, so no link was checked. Verify the release asset before updating the pin.\n' >&2
+            exit 1
+          fi
           unzip -o /tmp/mdbook-linkcheck.zip -d "$HOME/.cargo/bin"
           chmod +x "$HOME/.cargo/bin/mdbook-linkcheck"
           mdbook-linkcheck --version
@@ -156,9 +205,12 @@ jobs:
           install: false
       - run: mise install aqua:rust-lang/mdBook
 
-      # Version pinned for reproducibility. The tool auto-installs its own
-      # pinned nightly (nightly-2025-11-27) on first run — requires rustup +
-      # network, both present on ubuntu-latest.
+      # Version pinned for reproducibility. The tool brings and auto-installs its
+      # own pinned nightly (nightly-2025-11-27 = rustc 1.93.0-nightly), which is
+      # BELOW this workspace's `rust-version` (1.100): `cargo rustdoc` rejects the
+      # invocation before rustdoc runs, so build-llm-artifact.sh publishes the
+      # artifact with an explicit API-unavailable note instead of the API chapters.
+      # Upstream issue: https://github.com/puddlers/rustdoc-markdown/issues/1
       - name: Install rustdoc-markdown (LLM artifact renderer)
         run: cargo install rustdoc-markdown --version 0.91.0 --locked
 
@@ -184,10 +236,13 @@ jobs:
       #   llms.txt             small index (H1 + blockquote + word-counted file
       #                        lists) pointing at the Pages-hosted sources.
       #   00-narrative.md      mdBook chapters (single H1, chapters as H2).
-      #   01..05-<crate>.md    per-crate API rendered by rustdoc-markdown
+      #   01..04-<crate>.md    per-crate API rendered by rustdoc-markdown
       #                        v0.91.0 (rustdoc JSON backend; single H1 each,
-      #                        headings demoted one level uniformly). The tool
-      #                        auto-installs its pinned nightly on first run.
+      #                        headings demoted one level uniformly). OPTIONAL:
+      #                        the tool's pinned nightly is below this workspace's
+      #                        rust-version, so today the section degrades whole
+      #                        and llms.txt + the monolith carry an explicit
+      #                        unavailability note (never a partial API set).
       #   06-cli-reference.md  CLI flag reference chapter (#733; its help block
       #                        is CI drift-checked by the validate job).
       #   webfang-docs-full.md back-compat monolith with the pre-#734

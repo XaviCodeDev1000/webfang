@@ -4,7 +4,7 @@
 //! actually use?* — and until #2106 they answered it with two different
 //! blocks: `doctor` named the resolved embeddings provider, `show` named a
 //! **model profile**. The profile layer (`[[model_profiles]]`) describes the
-//! LOCAL ONNX models that ADR-0004 step 6 retired, and no run consumes it
+//! LOCAL ONNX models the retired inference stack served, and no run consumes it
 //! any more, so presenting `granite-97m` as "the profile of the run" was a
 //! false provenance claim (the same class of defect as #1933).
 //!
@@ -118,7 +118,8 @@ pub fn print_provider_block(provider: &ProviderConfig, explicit: bool) {
     }
 }
 
-/// Render the shared proxy posture lines (ADR-0021 Slice 3).
+/// Render the shared proxy posture lines (the per-provider `[[proxies]]` catalog,
+/// `AGENTS.md` § *Semantic cleaning*).
 ///
 /// Ambient proxy variables are ALWAYS ignored (#2500). With no configured
 /// proxy the two legacy lines are preserved verbatim; with one, the effective
@@ -169,7 +170,7 @@ pub fn proxy_posture_lines(
     lines
 }
 
-/// Print the shared proxy posture line (#2500, ADR-0021 Slice 3).
+/// Print the shared proxy posture line (#2500, per-provider `[[proxies]]` catalog).
 pub fn print_proxy_posture(
     provider: Option<&crate::domain::providers::ProviderConfig>,
     registry: &crate::domain::proxy_config::ProxyRegistry,
@@ -236,22 +237,16 @@ mod tests {
     use super::*;
     use crate::domain::auth_source::AuthSource;
     use crate::domain::network_policy::NetworkPolicy;
-    use crate::domain::providers::{Capability, ProviderKind};
     use crate::domain::proxy_config::{ProxyAuth, ProxyDefinition, ProxyRegistry, ProxySpec};
 
     fn provider(proxy: Option<ProxySpec>) -> crate::domain::providers::ProviderConfig {
         crate::domain::providers::ProviderConfig {
             id: "diag".to_string(),
             display_name: "Diag".to_string(),
-            kind: ProviderKind::OpenAiCompatible,
             base_url: url::Url::parse("https://api.example.test/v1").expect("url"),
-            auth: AuthSource::None,
-            capabilities: vec![Capability::Embedding],
             model: Some("m".to_string()),
-            embedding_dim: None,
-            allow_loopback: false,
-            network_policy: NetworkPolicy::default(),
             proxy,
+            ..crate::domain::providers::test_provider_config()
         }
     }
 

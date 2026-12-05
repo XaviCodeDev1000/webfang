@@ -35,7 +35,7 @@ use std::sync::Arc;
 #[cfg(feature = "adaptive-selectors")]
 use webfang_core::application::adaptive_engine::{AdaptiveSelectorEngine, AdaptiveSelectorOptions};
 use webfang_core::application::crawl_options::CrawlOptions;
-use webfang_core::cli::config::{load_config_defaults, resolve_config_path, ConfigDefaults};
+use webfang_core::cli::config::load_run_defaults_or_exit;
 use webfang_core::cli::error::{CliError, CliExit};
 use webfang_core::cli::parse::subcommand_args;
 use webfang_core::cli::preflight;
@@ -129,7 +129,7 @@ async fn __main() -> CliExit {
     }
 
     // 2. Handle subcommands. `connect` / `doctor` / `show` (issue #1933,
-    //    ADR-0004 step 4) run BEFORE URL resolution: they do not touch the
+    //    via `dispatch_subcommand`) run BEFORE URL resolution: never touch the
     //    scrape path, and `connect`/`doctor` legitimately run with no URL.
     if args.subcommand.is_some() {
         return dispatch_subcommand(&args).await;
@@ -142,10 +142,12 @@ async fn __main() -> CliExit {
 
     // 5. Load config file. The platform default may be absent (silent
     //    defaults); an explicit WEBFANG_CONFIG must be usable or the run stops
-    //    here — a typo must not read as "ran with your config" (#1659).
-    let config_defaults = match load_config_defaults() {
+    //    here — a typo must not read as "ran with your config" (#1659). A
+    //    FOUND-but-unusable file stops the run too, however it was found
+    //    (#3129).
+    let config_defaults = match load_run_defaults_or_exit() {
         Ok(config) => config,
-        Err(e) => return CliExit::ConfigError(e.to_string()),
+        Err(exit) => return exit,
     };
 
     // 5a. S10/T2b: ONE governing character budget. An explicit
@@ -178,7 +180,7 @@ async fn __main() -> CliExit {
         Ok(n) => n,
         Err(e) => return e,
     };
-    // ADR-0004 step 5: capture the deprecation verdict BEFORE `args` is
+    // The orphan-threshold notice: capture the deprecation verdict BEFORE `args` is
     // consumed by the projection below. The trigger is a parse-time fact (two
     // env vars clap never sees, plus a `value_source` distinction that does
     // not survive into `AiConfig`), while the emission needs a live subscriber
@@ -249,7 +251,7 @@ async fn __main() -> CliExit {
         return CliExit::ConfigError(e.to_string());
     }
 
-    // ADR-0004 step 5, the orphan-threshold announcement (spec T5). Split out
+    // The orphan-threshold announcement (spec T5) below. Split out
     // of `__main` for the same reason `dispatch_subcommand` is: the complexity
     // and length ratchets (#516) apply per function, and the `if` block plus
     // its comment belong in a function named after what it does.
@@ -323,7 +325,10 @@ async fn build_and_run(opts: CrawlOptions) -> CliExit {
     // This is NOT gated by the `ai` feature — the remote provider port lives
     // in webfang_core unconditionally (docs/architecture/ai-providers-design.md §8).
     let llm_port = if opts.extract_with_llm {
-        let providers_cfg = ConfigDefaults::load(&resolve_config_path());
+        let providers_cfg = match load_run_defaults_or_exit() {
+            Ok(config) => config,
+            Err(exit) => return exit,
+        };
         let registry = webfang_core::domain::providers::ProviderRegistry::new(
             webfang_core::domain::providers::ProvidersConfig {
                 providers: providers_cfg.providers.clone(),
@@ -368,7 +373,7 @@ async fn build_and_run(opts: CrawlOptions) -> CliExit {
         None
     };
 
-    // Resolve the embedding slot ONCE (ADR-0004 step 6): the vault-search
+    // Resolve the embedding slot ONCE (`resolve_remote_embedding`): the vault-search
     // slot and the `--clean-ai` cleaner are the SAME port, so the endpoint
     // is probed once per run instead of twice.
     let embedding_port = match resolve_remote_embedding(&opts).await {
@@ -419,7 +424,7 @@ async fn build_and_run(opts: CrawlOptions) -> CliExit {
         // (`Tier2EmbeddingPort` vs `Option<Arc<dyn EmbeddingPort>>`), so
         // `vault_ports.embedding_port` cannot reach `semantic_inspector` even
         // by accident. The local ONNX pool that used to serve this slot is
-        // gone (ADR-0004 step 6), so the explicit remote is the only producer.
+        // gone (no local adapter), so the explicit remote is the only producer.
         let semantic = semantic_inspector(tier2_remote.clone(), &engine_options);
         // Build adaptive engine inside the cfg block so semantic and engine_options are in scope
         let adaptive_engine = build_adaptive_engine(&opts, semantic, engine_options);

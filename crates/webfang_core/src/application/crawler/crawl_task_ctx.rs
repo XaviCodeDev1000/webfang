@@ -33,7 +33,7 @@ pub struct CrawlTaskCtx {
     /// so all pages share one `trace_id` (issue #356).
     pub(crate) correlation_id: CorrelationId,
     /// Shared discovery queue — tasks push discovered links here. Erased
-    /// behind the domain port (ADR-0012-B unit 8); `Arc`-shared with the
+    /// behind the domain [`UrlQueuePort`]; `Arc`-shared with the
     /// scheduler so dedup state stays global.
     pub(crate) queue: Arc<dyn UrlQueuePort>,
     pub(crate) rate_limiter: SharedRateLimiter,
@@ -49,6 +49,11 @@ pub struct CrawlTaskCtx {
     /// Per-category error counters indexed by `CrawlErrorCategory::index()` (issue #374).
     pub(crate) error_breakdown: Arc<[AtomicUsize; 8]>,
     pub(crate) pages_crawled: Arc<AtomicU64>,
+    /// Links deferred because the origin's robots.txt was UNREACHABLE at
+    /// vetting time (D4 #3137) — fail-closed, counted apart from errors: the
+    /// crawl summary reports them so a robots outage is visible without
+    /// mislabeling defers as failures.
+    pub(crate) robots_unreachable: Arc<AtomicUsize>,
 
     // --- Infrastructure (port-based) ---
     pub(crate) collector: Arc<dyn CrawlResultCollector>,

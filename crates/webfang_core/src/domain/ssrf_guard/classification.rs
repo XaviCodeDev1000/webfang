@@ -4,15 +4,18 @@ use super::*;
 ///
 /// Covers:
 /// - IPv4: loopback (127.0.0.0/8), private (10/8, 172.16/12, 192.168/16),
-///   link-local (169.254/16), the "this network on this host" family
-///   (0.0.0.0/8 — reserved and never globally routable, RFC 1122 §3.2.1.3),
-///   broadcast (255.255.255.255), reserved (240.0.0.0/4), CGNAT
-///   (100.64.0.0/10).
+///   link-local (169.254/16), multicast (224.0.0.0/4, RFC 5771 §2), the "this
+///   network on this host" family (0.0.0.0/8 — reserved and never globally
+///   routable, RFC 1122 §3.2.1.3), broadcast (255.255.255.255), reserved
+///   (240.0.0.0/4), CGNAT (100.64.0.0/10), the three documentation ranges
+///   (TEST-NET-1/2/3, RFC 5737) and the benchmarking range 198.18.0.0/15
+///   (RFC 2544 §3).
 /// - IPv6: loopback (::1), unspecified (::), unique-local (fc00::/7),
-///   unicast link-local (fe80::/10), IPv4-mapped and IPv4-compatible
-///   (re-validated as IPv4), NAT64 well-known prefix 64:ff9b::/96,
-///   6to4 2002::/16 and ISATAP (RFC 5214 §6.1, ATOP identifier 0x5efe)
-///   (embedded IPv4 re-validated as IPv4), the NAT64
+///   unicast link-local (fe80::/10), the deprecated site-local prefix
+///   fec0::/10 (RFC 3879), the discard-only prefix 100::/64 (RFC 6666),
+///   IPv4-mapped and IPv4-compatible (re-validated as IPv4), NAT64 well-known
+///   prefix 64:ff9b::/96, 6to4 2002::/16 and ISATAP (RFC 5214 §6.1, ATOP
+///   identifier 0x5efe) (embedded IPv4 re-validated as IPv4), the NAT64
 ///   Network-Specific Prefixes (the rest of 64:ff9b::/32, fail-closed),
 ///   Teredo 2001:0000::/32 (fail-closed).
 #[must_use]
@@ -22,6 +25,10 @@ pub fn is_forbidden_ip(ip: &IpAddr) -> bool {
             v4.is_loopback()
                 || v4.is_private()
                 || v4.is_link_local()
+                // 224.0.0.0/4, IPv4 multicast (RFC 5771 §2): a group address
+                // is never a fetch target — the only host a dial can reach
+                // through one is a local listener that joined the group.
+                || v4.is_multicast()
                 // 0.0.0.0/8 ("this network on this host", RFC 1122
                 // §3.2.1.3): the whole family is reserved and never globally
                 // routable, and 0.0.0.0 is the unspecified address — a
@@ -31,6 +38,11 @@ pub fn is_forbidden_ip(ip: &IpAddr) -> bool {
                 || v4.is_broadcast()
                 || is_reserved_v4(v4)
                 || is_cgnat(v4)
+                // TEST-NET-1/2/3 (RFC 5737) and 198.18.0.0/15 (RFC 2544 §3):
+                // reserved for documentation and benchmarking, never globally
+                // routed, so no real target lives there.
+                || is_rfc5737_documentation_v4(v4)
+                || is_rfc2544_benchmark_v4(v4)
         },
         IpAddr::V6(v6) => {
             // Native IPv6 special ranges first: `::1` and `::` also carry
@@ -40,6 +52,13 @@ pub fn is_forbidden_ip(ip: &IpAddr) -> bool {
                 || v6.is_unspecified()
                 || is_ipv6_unique_local(v6)
                 || is_ipv6_link_local(v6)
+                // fec0::/10, the deprecated site-local prefix (RFC 3879): not
+                // globally routable, and OUTSIDE fc00::/7 — the unique-local
+                // mask cannot see it, so it needs a check of its own.
+                || is_ipv6_site_local(v6)
+                // 100::/64, the discard-only prefix (RFC 6666): packets are
+                // dropped by design, so a dial to it never reaches a peer.
+                || is_ipv6_discard_only(v6)
             {
                 return true;
             }
@@ -196,7 +215,7 @@ pub fn is_always_denied_ip(ip: &IpAddr) -> bool {
     }
 }
 
-/// Policy-parameterized verdict (B2, ADR-0004, issue #1947):
+/// Policy-parameterized verdict (B2, issue #1947):
 /// [`is_forbidden_ip`] plus a per-provider [`NetworkPolicy`] allowlist.
 ///
 /// Evaluation order is security-first:
@@ -294,6 +313,63 @@ pub fn is_reserved_v4(v4: &Ipv4Addr) -> bool {
 #[must_use]
 pub fn is_ipv4_this_network(v4: &Ipv4Addr) -> bool {
     v4.octets()[0] == 0
+}
+
+/// Returns `true` if `v4` is inside one of the three RFC 5737 documentation
+/// ranges: TEST-NET-1 192.0.2.0/24, TEST-NET-2 198.51.100.0/24 and TEST-NET-3
+/// 203.0.113.0/24.
+///
+/// All three are reserved for documentation and are never globally routed, so
+/// no real target lives there: the only host a dial reaches is one whose
+/// operator mis-numbered its own network. A vendor example or a copy-pasted
+/// README URL is exactly what lands on them, which is why the guard refuses
+/// the family instead of letting a stray probe out.
+#[must_use]
+pub fn is_rfc5737_documentation_v4(v4: &Ipv4Addr) -> bool {
+    let octets = v4.octets();
+    matches!(
+        (octets[0], octets[1], octets[2]),
+        (192, 0, 2) | (198, 51, 100) | (203, 0, 113)
+    )
+}
+
+/// Returns `true` if `v4` is inside the benchmarking range 198.18.0.0/15
+/// (RFC 2544 §3), i.e. the two /16s 198.18.0.0/16 and 198.19.0.0/16.
+///
+/// RFC 2544 carves it out for inter-network device benchmarking and it is
+/// never deployed on the public Internet, so a dial into it reaches either a
+/// lab network or nothing at all — never the target the URL claims.
+#[must_use]
+pub fn is_rfc2544_benchmark_v4(v4: &Ipv4Addr) -> bool {
+    let octets = v4.octets();
+    octets[0] == 198 && matches!(octets[1], 18 | 19)
+}
+
+/// Returns `true` if `v6` is within the deprecated site-local prefix
+/// fec0::/10 (fec0:: – feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff, RFC 3879).
+///
+/// RFC 3879 deprecated site-local addresses because their scope was
+/// ambiguous; the prefix is not globally routable and never will be. It is
+/// NOT covered by [`is_ipv6_unique_local`]: that mask is 0xfe00 (fc00::/7),
+/// which cannot see 0xfec0, so without this check the whole /10 fell through
+/// to the public verdict. The neighbouring blocks are unicast link-local
+/// (fe80::/10) and multicast (ff00::/8), which is why nothing else caught it.
+#[must_use]
+pub fn is_ipv6_site_local(v6: &Ipv6Addr) -> bool {
+    v6.segments()[0] & 0xffc0 == 0xfec0
+}
+
+/// Returns `true` if `v6` is within the discard-only prefix 100::/64
+/// (RFC 6666): the first 64 bits are `0100:0000:0000:0000`.
+///
+/// RFC 6666 reserves it as a black hole — a router or host that receives a
+/// packet for it drops it by design, so a dial can never reach a peer. Only
+/// the /64 is reserved; the rest of 0100::/16 is ordinary global unicast and
+/// must stay reachable.
+#[must_use]
+pub fn is_ipv6_discard_only(v6: &Ipv6Addr) -> bool {
+    let segments = v6.segments();
+    segments[0] == 0x0100 && segments[1..4].iter().all(|&s| s == 0)
 }
 
 /// Returns `true` if `v6` is within the unique-local range fc00::/7

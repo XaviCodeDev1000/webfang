@@ -1,12 +1,12 @@
 //! Static HTTP fetch port — domain seam for the non-JS fetch fallback
-//! (ADR-0012-B unit 7).
+//! (allowlist removal, #994).
 //!
 //! `application::crawler::ports::ProductionPageFetcher` fell back to the free
 //! fn `infrastructure::crawler::http_client::fetch_url` when no JS-rendering
 //! downloader is injected — an `application→infrastructure` edge absorbed by
 //! an allowlist entry. This port inverts it (asset_downloader_factory
 //! precedent): application consumes [`StaticFetchPort`], the wreq concrete
-//! stays in infrastructure per ADR-0012-B §2.1, and the composition root
+//! stays in infrastructure (trait here, concrete there), and the composition root
 //! (`application::container::build_static_fetcher`) names the concrete.
 //!
 //! [`HttpFetchResult`] moved here verbatim: it is pure domain vocabulary
@@ -54,7 +54,7 @@ pub struct HttpFetchResult {
 /// Implemented in `infrastructure::crawler::http_client` over the wreq
 /// client stack (rate-limited, TLS-fingerprinted); consumed by
 /// `application::crawler::ports::ProductionPageFetcher` as the fallback when
-/// no dynamic [`Downloader`](crate::domain::downloader_port::Downloader) is
+/// no dynamic [`crate::domain::downloader_port::Downloader`] is
 /// injected.
 pub trait StaticFetchPort: Send + Sync {
     /// Fetch `url` with a rate-limited wreq client under `config` policy.

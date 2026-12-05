@@ -11,6 +11,7 @@ use crate::domain::config::{
     ConcurrencyConfig, ElasticOverrides, ExportFormat, OutputFormat, PipelineOutputFormat,
 };
 use crate::domain::post_load_wait::PostLoadWait;
+use crate::domain::JarScope;
 use crate::domain::JsStrategy;
 
 // ============================================================================
@@ -32,6 +33,10 @@ pub struct AiConfig {
     /// No local model since 3.0.0: the flag gates the semantic-cleaning
     /// providers only, not the crawler's network (#2166).
     pub offline: bool,
+    /// `--strict-clean-ai` (T6, issue #3117): ANY degraded page fails the run
+    /// with exit 78 instead of exporting the raw fallback. `false` keeps
+    /// today's all-or-nothing behaviour as the compatibility contract.
+    pub strict_clean_ai: bool,
 }
 
 impl Default for AiConfig {
@@ -40,6 +45,7 @@ impl Default for AiConfig {
             threshold: 0.3,
             max_chars: crate::domain::options_spec::ai::DEFAULT_MAX_CHARS,
             offline: false,
+            strict_clean_ai: false,
         }
     }
 }
@@ -101,15 +107,17 @@ pub struct CrawlOptions {
     pub llm_provider: Option<String>,
     /// Provider id selected for the embedding slot (`--embedding-provider`).
     /// `None` picks the first provider declaring the `embedding` capability.
-    /// With no embedding provider at all the slot stays empty: ADR-0004 paso 6
-    /// removed the local pool adapter that used to fill it (#1462).
+    /// With no embedding provider at all the slot stays empty: AI egress is
+    /// remote-only (`AGENTS.md` § *Semantic cleaning*), and the local pool adapter
+    /// that used to fill it was removed (#1462).
     pub embedding_provider: Option<String>,
     /// Provider id selected for the Tier 2 semantic inspector embedding slot
     /// (`--tier2-embedding-provider`). `None` leaves the slot empty — it
     /// deliberately does NOT fall back to the first provider declaring the
     /// `embedding` capability, so the vault-search provider is never adopted
-    /// for DOM inspection (issue #1977, #1981), and ADR-0004 paso 6 removed
-    /// the local pool that used to serve it. Separate from
+    /// for DOM inspection (issue #1977, #1981), and the local pool that used to
+    /// serve it went with local inference — AI egress is remote-only
+    /// (`AGENTS.md` § *Semantic cleaning*). Separate from
     /// `embedding_provider` on purpose: distinct privacy domains.
     pub tier2_embedding_provider: Option<String>,
     /// Explicit consent for Tier 2 remote embeddings egress
@@ -255,6 +263,9 @@ pub struct NetworkOptions {
     /// Populated from `--cookie`/`WEBFANG_COOKIE`. The domain is derived from
     /// the seed URL at request time (the CLI provides bare `name=value` pairs).
     pub initial_cookies: Vec<(String, String)>,
+    /// How long a cookie jar lives: one per process (the historical behavior)
+    /// or one per operation.
+    pub cookie_jar_scope: JarScope,
 }
 
 /// Output format, export format, and Obsidian integration settings.
@@ -406,6 +417,7 @@ impl Default for NetworkOptions {
             chrome_binary: None,
             custom_headers: Vec::new(),
             initial_cookies: Vec::new(),
+            cookie_jar_scope: JarScope::default(),
         }
     }
 }

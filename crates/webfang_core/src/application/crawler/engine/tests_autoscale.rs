@@ -2,7 +2,7 @@ use super::tests_common::session_engine;
 use super::*;
 use url::Url;
 
-/// ADR-0012 sub-slice 3.B-1c — the autoscale loop MUST read RAM via the
+/// The autoscale loop MUST read RAM via the
 /// injected [`RamProbePort`], not via a hardcoded `ResourceGovernor` static
 /// call. This test injects a high-pressure reading, runs the autoscale
 /// background task, and asserts the shared concurrency level reaches

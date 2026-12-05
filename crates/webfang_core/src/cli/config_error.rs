@@ -5,11 +5,14 @@
 //! `cli::config` has always rendered, re-exported from `cli::config` so every
 //! caller keeps the same path.
 
-/// Why a configuration file could not be used (#1659).
+/// Why a configuration file could not be used (#1659, #3129).
 ///
-/// `ConfigDefaults::load` degrades on
-/// `NotFound` only; every other variant is reported. Messages are user-facing
-/// and therefore in English, as are the `tracing` events that accompany them.
+/// Every variant is reported: since #3129 a file that exists but cannot be read
+/// or parsed ends the run with [`CliExit::ConfigError`](crate::cli::error::CliExit),
+/// whichever loader found it — discovered, `WEBFANG_CONFIG`, startup or reload.
+/// Only [`NotFound`](Self::NotFound) degrades to the defaults: a missing
+/// discovered file means "no config yet". Messages are user-facing and are
+/// therefore in English, as are the `tracing` events that accompany them.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigLoadError {
     /// `WEBFANG_TENANT_ID` was set to a value that cannot be one path
@@ -42,8 +45,9 @@ pub enum ConfigLoadError {
         #[source]
         source: std::io::Error,
     },
-    /// The file was read but is not valid TOML.
-    #[error("the configuration file {path} is not valid TOML: {source}")]
+    /// The file was read but the TOML document could not be deserialized —
+    /// a syntax error or an unknown key. The source carries the exact line.
+    #[error("the configuration file {path} could not be loaded: {source}")]
     Malformed {
         /// The path that was parsed.
         path: String,

@@ -1,4 +1,4 @@
-//! ADR-0014 record state-transition machine (pure, deterministic).
+//! Persisted-record state-transition machine (pure, deterministic).
 //!
 //! This module owns THE RULES that govern a persisted [`RawRecord`]'s
 //! lifecycle state — previously scattered across `record_store.rs`:
@@ -16,7 +16,7 @@
 //! The machine is PURE: no filesystem, no locks, no clock, no tracing. All
 //! I/O (reading, writing, locking, warning, migrating) stays in
 //! `record_store.rs`, which delegates its rule checks here. This is the
-//! binding model for ADR-0014: the `loom_tests` module below model-checks
+//! binding model for the commit point: the `loom_tests` module below model-checks
 //! the concurrent COMMITTED transition (exactly-once) over every interleaving.
 //!
 //! No new states, verbs, or flags were invented: this is a pure extraction of
@@ -171,6 +171,7 @@ mod tests {
             last_error: None,
             output_location: Some("out/example.md".to_string()),
             updated_at: 1_760_000_000_000,
+            degraded_reason: None,
         }
     }
 
@@ -451,7 +452,7 @@ mod tests {
 
 // --- loom model: concurrent transition of one record --------------------
 //
-// ADR-0014 hybrid strategy: loom owns the IN-MEMORY transition protocol.
+// Commit-point strategy: loom owns the IN-MEMORY transition protocol.
 // The race to model is the application-level pattern at `export_factory`
 // (D3 step 4): two workers observe the same EXPORTED record and both
 // attempt the COMMITTED transition behind a shared mutex. The worker body
@@ -461,19 +462,17 @@ mod tests {
 // exactly-once, and the derived counter must observe exactly one COMMITTED
 // record across every loom interleaving.
 //
-// Run with:
-//   cargo nextest run -p webfang_core --features loom-model --lib record_transition
-// (build.rs emits cfg(loom) crate-scoped under the `loom-model` feature —
-// NOT RUSTFLAGS, whose global cfg breaks tokio/wiremock/concurrent-queue;
-// production code stays loom-free.)
+// Run with: cargo nextest run -p webfang_core --features loom-model --lib record_transition
+// (build.rs emits cfg(loom) crate-scoped under `loom-model`, NOT RUSTFLAGS —
+// whose global cfg breaks tokio/wiremock/concurrent-queue; production stays loom-free.)
 #[cfg(all(test, loom))]
 mod loom_tests {
     use super::*;
     use crate::domain::error::ErrorClass;
     use crate::domain::persistence::LastError;
 
-    /// An EXPORTED record that satisfies the invariant table, ready to
-    /// commit: attempts >= 1, output_location + content_hash set.
+    /// An EXPORTED record satisfying the invariant table (attempts >= 1,
+    /// output_location + content_hash set), ready to commit.
     fn exportable(url: &str) -> RawRecord {
         RawRecord {
             url: url.to_string(),
@@ -485,14 +484,14 @@ mod loom_tests {
             last_error: None,
             output_location: Some("out/example.md".to_string()),
             updated_at: 1_760_000_000_000,
+            degraded_reason: None,
         }
     }
 
-    /// The commit point one worker performs: production's own
-    /// [`swap_to_committed`] over the map, inside the locked window.
-    /// Returns whether THIS worker performed the transition; the slot
-    /// status re-check the helper runs under the lock is what makes it
-    /// exactly-once.
+    /// The commit point one worker performs: production's [`swap_to_committed`]
+    /// over the map, inside the locked window. Returns whether THIS worker
+    /// performed the transition; the slot status re-check the helper runs under
+    /// the lock is what makes it exactly-once.
     fn attempt_commit(slot: &loom::sync::Mutex<DomainRecords>, key: &str) -> bool {
         let mut guard = slot.lock().unwrap();
         swap_to_committed(&mut guard, key)

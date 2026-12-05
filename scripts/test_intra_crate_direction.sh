@@ -93,10 +93,14 @@ EMPTY_ALLOW="$T/empty.txt"
 PREFLIGHT_ROOT="$T/preflight_root"
 mkdir -p "$PREFLIGHT_ROOT"
 preflight_out="$(run_gate_at "$PREFLIGHT_ROOT" "$EMPTY_ALLOW")"
-if printf '%s\n' "$preflight_out" | grep -q "extractor was not found\|INTRA_CRATE_LINT_BIN is set"; then
-  echo "FAIL: the intra-crate lint extractor is not available — the gate cannot run."
-  echo "      build it with: cargo build --manifest-path tools/intra-crate-lint/Cargo.toml --locked"
-  exit 1
+# The guard now reports this through the shared vocabulary
+# (prerequisite-missing: ... — scripts/lib/guard_prerequisites.sh); the legacy
+# strings stay matched so a stale build of the guard cannot slip past.
+if printf '%s\n' "$preflight_out" | grep -qE "prerequisite-missing:|extractor was not found|INTRA_CRATE_LINT_BIN is set"; then
+  # shellcheck source=scripts/lib/guard_prerequisites.sh
+  . "$SCRIPT_DIR/lib/guard_prerequisites.sh"
+  prereq_require "intra-crate lint extractor" \
+    "cargo build --manifest-path tools/intra-crate-lint/Cargo.toml --locked"
 fi
 
 # ---------------------------------------------------------------------------
@@ -197,14 +201,35 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 7. An allowlist entry without an ADR reason is rejected
+# 7. Every allowlist entry must justify itself with a STRUCTURED reason: an
+#    `ADR-NNNN` reference, or an anchor into the decision index that survived the
+#    corpus retirement. A bare "adr" substring is not a reason (#3147).
 # ---------------------------------------------------------------------------
 printf '%s\n' 'infrastructure::export::StateStore' > "$T/unreasoned.txt"
 out="$(run_gate "$T/unreasoned.txt")"
-if printf '%s\n' "$out" | grep -qi "must contain ADR reason"; then
-  ok "allowlist entry without an ADR reason is rejected (#1032 prose rot)"
+if printf '%s\n' "$out" | grep -qi "must cite its reason"; then
+  ok "allowlist entry without a reason is rejected (#1032 prose rot)"
 else
   bad "unreasoned allowlist entry was accepted"
+fi
+
+# 7b. The index that outlived the numbered records is an accepted justification.
+printf '%s\n' 'infrastructure::export::StateStore # docs/adr/README.md, routing table: export seam' > "$T/index_reasoned.txt"
+out="$(run_gate "$T/index_reasoned.txt")"
+if printf '%s\n' "$out" | grep -qi "must cite its reason"; then
+  bad "an entry anchored in docs/adr/README.md was rejected as unreasoned"
+else
+  ok "docs/adr/README.md is accepted as an entry's reason"
+fi
+
+# 7c. A word that merely contains "adr" is not a reason: the old check was a
+#     case-insensitive substring match, so "quadrant" satisfied it.
+printf '%s\n' 'infrastructure::export::StateStore # quadrant cleanup' > "$T/substring_adr.txt"
+out="$(run_gate "$T/substring_adr.txt")"
+if printf '%s\n' "$out" | grep -qi "must cite its reason"; then
+  ok "a bare 'adr' substring is not a reason (#3147 closed the substring hole)"
+else
+  bad "an entry whose only 'adr' is a substring was accepted as reasoned"
 fi
 
 # ---------------------------------------------------------------------------
@@ -302,14 +327,19 @@ for tool in bash env mktemp sed grep rm dirname; do
   fi
 done
 ISOLATED="$T/isolated"
-mkdir -p "$ISOLATED/scripts"
+mkdir -p "$ISOLATED/scripts/lib"
 cp "$GATE" "$ISOLATED/scripts/check_intra_crate_direction.sh"
+# The gate sources the shared vocabulary (scripts/lib/guard_prerequisites.sh),
+# so the isolated copy needs it too: without it the gate dies on a missing
+# source line instead of on the missing extractor, and this case would be
+# asserting the wrong failure.
+cp "$SCRIPT_DIR/lib/guard_prerequisites.sh" "$ISOLATED/scripts/lib/guard_prerequisites.sh"
 # `env -u` so an INTRA_CRATE_LINT_BIN inherited from the environment cannot
 # make this case find a binary: the point is that NO candidate exists.
 OUT="$(cd "$T" && env -u INTRA_CRATE_LINT_BIN PATH="$MINBIN" INTRA_CRATE_ROOT="$T" \
       INTRA_CRATE_ALLOWLIST="$EMPTY_ALLOW" \
       bash "$ISOLATED/scripts/check_intra_crate_direction.sh" 2>&1)" && RC=0 || RC=$?
-if [ "$RC" -ne 0 ] && printf '%s\n' "$OUT" | grep -q "extractor was not found"; then
+if [ "$RC" -ne 0 ] && printf '%s\n' "$OUT" | grep -qE "prerequisite-missing:|extractor was not found"; then
   ok "with no extractor anywhere the gate fails closed and says so (rc=$RC)"
 else
   bad "with no extractor anywhere the gate did not fail closed (rc=$RC): $OUT"

@@ -46,7 +46,7 @@ use crate::application::crawl_result_repository::CrawlResultRepositoryImpl;
 use crate::application::crawler::ports::TerminationSource;
 use crate::application::deduplicator::UrlDeduplicator;
 use crate::application::elastic_ingestion::ElasticIngestion;
-use crate::application::http_client::{HttpClient, HttpClientConfig};
+use crate::application::http_client::{HttpClient, HttpClientConfig, ScopedHttpClient};
 use crate::application::rate_limiter::{RateLimiterConfig, SharedRateLimiter};
 use crate::domain::clock::SystemClock;
 use crate::domain::config::ScraperConfig;
@@ -61,6 +61,7 @@ use crate::domain::repository::{DynVectorRepository, MultiVectorRepository};
 use crate::domain::semantic_cleaner::SemanticCleaner;
 use crate::domain::session_port::{SessionPoolConfig, SessionPort};
 use crate::domain::text_chunker::TextChunker;
+use crate::domain::JarScope;
 use crate::domain::{repositories::CrawlResultRepository, CrawlerConfig};
 use crate::infrastructure::autotuning::ElasticConfig;
 use crate::infrastructure::bridge::CpuBridge;
@@ -95,8 +96,11 @@ pub struct Container {
     pub scraper_config: ScraperConfig,
 
     // --- Port-trait objects (domain abstractions) ---
-    /// HTTP client behind port trait — application code depends on the trait, not wreq
-    http_client: Arc<dyn HttpClientPort>,
+    /// HTTP port facade — application code depends on the trait, not wreq. The
+    /// concrete type is the scope-aware wrapper, which owns the hardened client
+    /// (connection pool, session health, pacing) AND the jar policy, so
+    /// [`Container::with_cookie_jar_scope`] rebuilds a facade over the SAME client.
+    http_client: Arc<ScopedHttpClient>,
 
     // --- Application services (concrete, Arc-shared) ---
     /// Rate limiter for crawl operations
@@ -138,7 +142,7 @@ pub struct Container {
     /// search is not configured.
     note_repository: OnceCell<Arc<dyn NoteRepository>>,
 
-    /// Vault note reader port (ADR-0012-B sub-slice 3.I, #1071). Unset until
+    /// Vault note reader port (#1071). Unset until
     /// injected — callers fall back to a default-constructed fs adapter.
     /// Always compiled: the trait is a domain port.
     vault_note_reader: OnceCell<Arc<dyn VaultNoteReader>>,
@@ -174,13 +178,13 @@ pub struct VaultAiPorts {
     pub cleaner: Option<Arc<dyn SemanticCleaner>>,
 }
 
-/// Composition-root factory for the crawl session pool (ADR-0012-B 3.F, #1075).
+/// Composition-root factory for the crawl session pool (#1075).
 ///
 /// `application::crawler::engine` must not construct the infrastructure
 /// concrete `DomainSessionPool` — the layering rule is trait-in-domain,
-/// concrete-in-infra, DI-via-Container (ADR-0012-B §2.1), and this file is
-/// the permanent allowlist entry that owns the `application → infrastructure`
-/// edge. The engine's options flow (`crawl_site_with_options` with
+/// concrete-in-infra, DI-via-Container (`AGENTS.md` § *Intra-crate layers*),
+/// and this file is the permanent allowlist entry that owns the
+/// `application → infrastructure` edge. The engine's options flow (`crawl_site_with_options` with
 /// `session_pool_enabled`) calls this helper with the domain
 /// [`SessionPoolConfig`] DTO and receives the pool erased to the domain
 /// [`SessionPort`].
@@ -202,14 +206,13 @@ pub(crate) fn build_crawl_session_pool(config: SessionPoolConfig) -> Arc<dyn Ses
     Arc::new(pool)
 }
 
-/// Composition-root factory for the sitemap parser port (ADR-0012-B sitemap
-/// port, follow-up of #1082).
+/// Composition-root factory for the sitemap parser port (#1082 follow-up).
 ///
 /// `application::crawler::sitemap_discovery` must not construct the
 /// infrastructure concrete `SitemapParser` — the layering rule is
-/// trait-in-domain, concrete-in-infra, DI-via-Container (ADR-0012-B §2.1),
-/// and this file is the permanent allowlist entry that owns the
-/// `application → infrastructure` edge. Callers pass the domain
+/// trait-in-domain, concrete-in-infra, DI-via-Container (`AGENTS.md`
+/// § *Intra-crate layers*), and this file is the permanent allowlist entry that
+/// owns the `application → infrastructure` edge. Callers pass the domain
 /// [`SitemapConfig`](crate::domain::crawler_port::SitemapConfig) DTO and a
 /// TLS/H2 profile, and receive the parser erased to the domain
 /// [`SitemapParserPort`](crate::domain::crawler_port::sitemap::SitemapParserPort)
@@ -233,8 +236,7 @@ pub(crate) fn build_sitemap_parser(
 
 /// Build the crawl robots.txt fetcher as the domain [`RobotsPort`](crate::domain::crawler_port::RobotsPort) seam.
 ///
-/// Composition-root helper (ADR-0012-B post-narrow robots slice, mirroring
-/// [`build_crawl_session_pool`]): the concrete
+/// Composition-root helper (mirroring [`build_crawl_session_pool`]): the concrete
 /// `infrastructure::crawler::robots_utils::RobotsFetcher` is named only here
 /// (and at the `cli/` construction sites, which are outside the layer gate);
 /// `application::crawler::engine` consumes the returned `Arc<dyn RobotsPort>`.
@@ -275,7 +277,7 @@ pub(crate) fn build_termination_source() -> TerminationSource {
     source
 }
 
-/// Composition-root factories for the concrete exporters (ADR-0012-B 3.H).
+/// Composition-root factories for the concrete exporters.
 ///
 /// `application::export_factory` must not construct the infrastructure
 /// concretes `jsonl_exporter::JsonlExporter` / `vector_exporter::VectorExporter`
@@ -288,8 +290,8 @@ pub(crate) fn build_jsonl_exporter(config: ExporterConfig) -> Box<dyn Exporter> 
     Box::new(JsonlExporter::new(config))
 }
 
-/// Composition-root factory for the vector exporter concrete
-/// (ADR-0012-B 3.H). Mirrors [`build_jsonl_exporter`].
+/// Composition-root factory for the vector exporter concrete, mirroring
+/// [`build_jsonl_exporter`].
 #[must_use]
 pub(crate) fn build_vector_exporter(config: ExporterConfig) -> Box<dyn Exporter> {
     Box::new(VectorExporter::new(config))
@@ -297,8 +299,7 @@ pub(crate) fn build_vector_exporter(config: ExporterConfig) -> Box<dyn Exporter>
 
 /// Build the HTML link extractor as the domain [`LinkExtractor`](crate::domain::link_extractor::LinkExtractor) seam.
 ///
-/// Composition-root helper (ADR-0012-B unit 6, mirroring
-/// [`build_binary_writer`]): the concrete
+/// Composition-root helper (mirroring [`build_binary_writer`]): the concrete
 /// `infrastructure::crawler::link_extractor::HtmlLinkExtractor` (scraper
 /// DOM parsing) is named only here; application code consumes the erased
 /// domain trait object.
@@ -309,8 +310,8 @@ pub(crate) fn build_link_extractor(
 
 /// Build the static (non-JS) HTTP fetcher as the [`StaticFetchPort`](crate::domain::crawler_port::StaticFetchPort) seam.
 ///
-/// Composition-root helper (ADR-0012-B unit 7, mirroring
-/// [`build_link_extractor`]): the wreq-backed concrete is named only here.
+/// Composition-root helper (mirroring [`build_link_extractor`]): the
+/// wreq-backed concrete is named only here.
 pub(crate) fn build_static_fetcher(
 ) -> std::sync::Arc<dyn crate::domain::crawler_port::StaticFetchPort> {
     std::sync::Arc::new(crate::infrastructure::crawler::http_client::StaticHttpFetcher)
@@ -318,9 +319,9 @@ pub(crate) fn build_static_fetcher(
 
 /// Build the discovery queue as the [`UrlQueuePort`](crate::domain::crawler_port::UrlQueuePort) seam.
 ///
-/// Composition-root helper (ADR-0012-B unit 8, mirroring
-/// [`build_static_fetcher`]): the dedup+priority concrete is named only
-/// here; scheduler and per-page tasks share the erased port object.
+/// Composition-root helper (mirroring [`build_static_fetcher`]): the
+/// dedup+priority concrete is named only here; scheduler and per-page tasks
+/// share the erased port object.
 pub(crate) fn build_url_queue() -> std::sync::Arc<dyn crate::domain::crawler_port::UrlQueuePort> {
     std::sync::Arc::new(crate::infrastructure::crawler::url_queue::UrlQueue::new())
 }
@@ -328,8 +329,7 @@ pub(crate) fn build_url_queue() -> std::sync::Arc<dyn crate::domain::crawler_por
 /// Build the default filesystem binary writer as the [`BinaryWriterPort`](crate::domain::ports::BinaryWriterPort)
 /// fallback seam.
 ///
-/// Composition-root helper (ADR-0012-B unit 4, mirroring
-/// [`build_robots_fetcher`]): the concrete
+/// Composition-root helper (mirroring [`build_robots_fetcher`]): the concrete
 /// `infrastructure::crawler::binary_writer::FsBinaryWriter` is named only
 /// here; `application::crawler::discovery` consumes the returned concrete
 /// through the domain `BinaryWriterPort` trait when no writer is injected.
@@ -339,8 +339,8 @@ pub(crate) fn build_binary_writer() -> crate::infrastructure::crawler::FsBinaryW
 
 /// Build the resume state store as the domain [`StateStorePort`] seam.
 ///
-/// Composition-root factory (ADR-0012-B 3.H, #1097, mirroring
-/// [`build_binary_writer`]): the legacy `StateStore` concrete is named only
+/// Composition-root factory (#1097, mirroring [`build_binary_writer`]): the
+/// legacy `StateStore` concrete is named only
 /// here (and at the `cli/` construction sites, which sit outside the layer
 /// gate); `cli` consumes the returned `Arc<dyn StateStorePort>`.
 ///
@@ -430,54 +430,6 @@ impl Container {
                     .unwrap_or(crate::domain::downloader_factory::DEFAULT_MAX_PAGE_BYTES),
             ),
         }
-    }
-
-    /// Fresh cookie bridge + pre-seeded wreq jar for one CLI scrape run.
-    ///
-    /// Seeds operator `--cookie` values (#890) into BOTH layers: the shared
-    /// [`CookieBridge`](crate::domain::cookie_bridge::CookieBridge) (consumed by
-    /// the Chromiumoxide L3 layer) and the wreq [`Jar`](wreq::cookie::Jar)
-    /// (shared by the Static and Hybrid-L1 layers). Returns `(bridge, None)`
-    /// when no cookies were requested or no target URL exists. A new bridge
-    /// per run — never the server's long-lived bridge.
-    ///
-    /// Cookie names/values are credentials: the debug event reports the count
-    /// and host scope only, never the secrets.
-    #[must_use]
-    pub fn fresh_scrape_cookie_set(
-        opts: &CrawlOptions,
-        urls: &[url::Url],
-    ) -> (
-        Arc<tokio::sync::RwLock<crate::domain::cookie_bridge::CookieBridge>>,
-        Option<Arc<wreq::cookie::Jar>>,
-    ) {
-        let mut bridge = crate::domain::cookie_bridge::CookieBridge::new();
-        if let Some(first_url) = urls.first() {
-            let domain = first_url.host_str().unwrap_or("").to_string();
-            if !domain.is_empty() {
-                for (name, value) in &opts.network.initial_cookies {
-                    bridge.seed(name, value, &domain);
-                }
-            }
-        }
-        let bridge = Arc::new(tokio::sync::RwLock::new(bridge));
-        let jar = if opts.network.initial_cookies.is_empty() {
-            None
-        } else {
-            urls.first().map(|first_url| {
-                let jar = wreq::cookie::Jar::default();
-                for (name, value) in &opts.network.initial_cookies {
-                    jar.add(format!("{name}={value}").as_str(), first_url.as_str());
-                }
-                tracing::debug!(
-                seeded_cookie_count = opts.network.initial_cookies.len(),
-                host = %first_url.host_str().unwrap_or(""),
-                "seeding operator cookies into the scrape client jar"
-                );
-                Arc::new(jar)
-            })
-        };
-        (bridge, jar)
     }
 
     /// Build the scrape fetch downloader through the single factory.
@@ -628,10 +580,19 @@ impl Container {
         // `HttpClient` impl is stored as the trait object. No concrete
         // `wreq::Client` is exposed — raw HTTP stays behind the port.
         let session_pool = Arc::new(DomainSessionPool::default_pool());
-        let http_client_inner = HttpClient::new(HttpClientConfig::default())?
-            .with_session_pool(session_pool as Arc<dyn crate::domain::session_port::SessionPort>);
-        let http_client: Arc<dyn HttpClientPort> = Arc::new(http_client_inner);
-
+        let http_client_concrete = Arc::new(
+            HttpClient::new(HttpClientConfig::default())?.with_session_pool(
+                session_pool as Arc<dyn crate::domain::session_port::SessionPort>,
+            ),
+        );
+        // Default jar scope is `session` (T2b): an unbound facade still forwards
+        // "no request-level jar", so the client's own jar applies exactly as before.
+        let http_client = Arc::new(cookies::facade(
+            http_client_concrete,
+            JarScope::default(),
+            None,
+            None,
+        ));
         // 2. Rate limiter (optional — failure is non-fatal)
         let rate_limiter = match SharedRateLimiter::new(&RateLimiterConfig::default()) {
             Ok(rl) => Some(Arc::new(rl)),
@@ -713,9 +674,12 @@ impl Container {
     }
 
     /// Get the HTTP client port — application code uses the trait, not wreq.
+    ///
+    /// Returns the shared `Arc` (cheap). [`Container::bind_session_cookies`] is how
+    /// a caller binds a request to its own cookie scope.
     #[must_use]
-    pub fn http_client(&self) -> &Arc<dyn HttpClientPort> {
-        &self.http_client
+    pub fn http_client(&self) -> Arc<dyn HttpClientPort> {
+        self.http_client.clone()
     }
 
     /// Get the rate limiter, if successfully initialized.
@@ -921,7 +885,7 @@ impl Container {
 
         // 2. CpuBridge wraps the Rayon pool with catch_unwind safety. The DI
         //    root keeps naming the concrete (permanent allowlist entry);
-        //    ElasticIngestion holds it behind the domain port (ADR-0012-B 3.E.2).
+        //    ElasticIngestion holds it behind the `CpuExecutorPort` domain port.
         let bridge: std::sync::Arc<dyn crate::domain::cpu_executor::CpuExecutorPort> =
             Arc::new(CpuBridge::new(
                 cpu_pool,
@@ -1066,6 +1030,8 @@ impl Container {
 
 #[cfg(test)]
 use crate::infrastructure::autotuning::ElasticOverrides;
+
+mod cookies;
 
 #[cfg(test)]
 mod tests;

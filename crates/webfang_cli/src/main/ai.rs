@@ -30,7 +30,7 @@ pub(super) fn build_adaptive_engine(
     }
 }
 
-/// Build the Tier 2 semantic inspector with an explicit embedding port (ADR-0004).
+/// Build the Tier 2 semantic inspector with an explicit `Tier2EmbeddingPort`.
 ///
 /// The slot holds the provider resolved for the Tier 2 semantic repair — the
 /// remote adapter built when `--tier2-embedding-provider` IS set. Without that
@@ -59,11 +59,11 @@ pub(super) fn semantic_inspector(
     })
 }
 
-/// Build the AI semantic cleaner and the vault-search ports (ADR-0004 step 6).
+/// Build the AI semantic cleaner and the vault-search ports over one `EmbeddingPort`.
 ///
 /// `--clean-ai` carries no local ONNX model: the cleaner is built over
-/// whatever `EmbeddingPort` the run resolved — remote only, since ADR-0004
-/// removed the local stack. The port is the SAME one the vault slot gets
+/// whatever `EmbeddingPort` the run resolved — remote only, because the
+/// local ONNX stack is gone. The port is the SAME one the vault slot gets
 /// (ONE resolution, ONE probe dial per run), resolved with the pattern that
 /// already fills that slot: `--embedding-provider` (flag) >
 /// `WEBFANG_EMBEDDING_PROVIDER` (env) > the configured default embedding
@@ -127,15 +127,23 @@ pub(super) fn build_ai_cleaner(
 ///
 /// Shared by the vault and Tier 2 embedding resolvers, which otherwise repeat
 /// this prologue verbatim — the duplication ratchet (`scripts/check_duplication.sh`)
-/// counts it against a DESCENDING baseline, so it lives here once.
-pub(super) fn load_providers() -> webfang_core::domain::providers::ProvidersConfig {
-    let providers_cfg = ConfigDefaults::load(&resolve_config_path());
-    webfang_core::domain::providers::ProvidersConfig {
+/// counts it against a DESCENDING baseline, so it lives here once. An
+/// unusable config file stops the run (#3129): silent defaults here would
+/// resolve to NO providers and the `--clean-ai` error would blame the flag
+/// instead of the file.
+///
+/// # Errors
+///
+/// [`CliExit::ConfigError`] when the config file cannot be loaded.
+pub(super) fn load_providers() -> Result<webfang_core::domain::providers::ProvidersConfig, CliExit>
+{
+    let providers_cfg = load_run_defaults_or_exit()?;
+    Ok(webfang_core::domain::providers::ProvidersConfig {
         providers: providers_cfg.providers,
-    }
+    })
 }
 
-/// Resolve the embedding port for the whole run (ADR-0004 step 6).
+/// Resolve the embedding port for the whole run.
 ///
 /// An explicit `--embedding-provider` always resolves (fail fast even
 /// without `--clean-ai`, so vault search works with no local model); with
@@ -154,7 +162,7 @@ pub(super) async fn resolve_remote_embedding(
     if opts.embedding_provider.is_none() && !opts.ai {
         return Ok(None);
     }
-    let providers = load_providers();
+    let providers = load_providers()?;
     let proxy_registry = proxy_wire::load_proxy_registry()?;
     webfang_core::cli::llm_wire::build_embedding_provider_with_registry(
         opts,
@@ -169,13 +177,13 @@ pub(super) async fn resolve_remote_embedding(
     })
 }
 
-/// Resolve the remote embedding adapter for the Tier 2 semantic inspector (ADR-0004).
+/// Resolve the remote embedding adapter for the Tier 2 semantic inspector.
 ///
 /// Separate from `resolve_remote_embedding` on purpose: vault search and
 /// Tier 2 repair are distinct privacy domains (issue #1977). An explicit
 /// `--tier2-embedding-provider` always resolves (fail fast even without
 /// `--clean-ai`). Without it, Tier 2 has NO provider at all: the local ONNX
-/// pool that used to serve this slot is gone (ADR-0004 step 6), and the
+/// pool that used to serve this slot is gone (no local adapter), and the
 /// vault slot's default embedding provider is never adopted, so a remote
 /// provider configured for vault search cannot open a Tier 2 egress (#1981).
 /// `None` with no config load and no probe — plain runs never dial an
@@ -201,7 +209,7 @@ pub(super) async fn resolve_tier2_remote_embedding(
     if opts.tier2_embedding_provider.is_none() {
         return Ok(None);
     }
-    let providers = load_providers();
+    let providers = load_providers()?;
     // By the time this returns an adapter, the remote endpoint was authorized
     // first and probed second, in that order.
     let adapter = webfang_core::cli::llm_wire::build_tier2_embedding_provider(

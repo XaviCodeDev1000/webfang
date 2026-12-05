@@ -1,5 +1,5 @@
-//! Resume/cancellation tests: SC7/E8 drain ordering and P8-6 (ADR-0016
-//! §4) failed-record re-drive semantics.
+//! Resume/cancellation tests: SC7/E8 drain ordering and P8-6
+//! failed-record re-drive semantics.
 
 use super::tests_common::RecordStore;
 use super::tests_common::*;
@@ -158,7 +158,7 @@ fn resume_after_cancellation_re_drives_non_committed_exactly_once() {
 }
 
 // =========================================================================
-// P8-6 (ADR-0016 §4): failed records re-drive; the classified error
+// P8-6: failed records re-drive; the classified error
 // survives crash + resume and is cleared on success.
 // =========================================================================
 
@@ -192,6 +192,7 @@ fn p86_failed_record_is_redriven_and_error_cleared_on_success() {
             }),
             output_location: None,
             updated_at: 1_760_000_000_000,
+            degraded_reason: None,
         },
     );
     store.save(&seeded).unwrap();

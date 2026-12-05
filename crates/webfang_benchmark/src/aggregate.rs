@@ -13,6 +13,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{BenchmarkError, Result};
+use crate::measurements::from_spans;
 use webfang_core::domain::JsStrategy;
 
 /// Lenient stage-1 model: every FileTraceLayer line deserializes into this.
@@ -80,6 +81,11 @@ pub struct CrawlSummary {
     pub succeeded: u64,
     /// Total error count across all buckets.
     pub errors: u64,
+    /// Links deferred by an UNREACHABLE robots.txt at vetting time (D4
+    /// #3137) — counted APART from `errors`: a robots outage defers pages,
+    /// it does not fail them. Defaults to 0 for traces written before D4.
+    #[serde(default)]
+    pub robots_unreachable: u64,
     /// Errors attributed to WAF challenges / banned domains.
     pub errors_waf: u64,
     /// Errors attributed to HTTP-level failures.
@@ -248,6 +254,12 @@ fn lift_summary(
         total_pages: get_u64("total_pages")?,
         succeeded: get_u64("succeeded")?,
         errors: get_u64("errors")?,
+        // Tolerant read: traces written before D4 (#3137) carry no
+        // robots_unreachable field — 0 is the honest reading for them.
+        robots_unreachable: fields
+            .get("robots_unreachable")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0),
         errors_waf: get_u64("errors_waf")?,
         errors_http: get_u64("errors_http")?,
         errors_timeout: get_u64("errors_timeout")?,
@@ -317,6 +329,15 @@ pub struct StrategyMetrics {
     /// declared estimate this is a measurement, so it is volatile and never
     /// rendered in the byte-compared Block A.
     pub measured_rss_bytes: Option<u64>,
+    /// Challenge events divided by attempted pages. The challenge forms are
+    /// `WafTier::Challenge`, `DownloadError::WafChallenge` and
+    /// `ScraperError::WafBlocked`, counted in the engine's WAF bucket; a
+    /// presence flag such as `errors_waf > 0` is deliberately NOT a rate.
+    pub challenge_rate: f64,
+    /// Nearest-rank 50th percentile of open-loop latency, ms (volatile).
+    pub open_loop_p50_ms: f64,
+    /// Nearest-rank 95th percentile of open-loop latency, ms (volatile).
+    pub open_loop_p95_ms: f64,
 }
 
 /// Compute metrics from classified records for one strategy run.
@@ -346,8 +367,6 @@ pub fn compute(
             _ => None,
         })
         .collect();
-    durations.sort_by(f64::total_cmp);
-
     // Review M2: a crawled-pages summary without span samples means the
     // trace lost its per-page spans (e.g. off-thread emission). Silent
     // p50/p95 = 0.0 would corrupt the report; fail loudly instead.
@@ -357,6 +376,12 @@ pub fn compute(
             path: "<records>".to_string(),
         });
     }
+
+    // Open-loop percentiles use the unsorted samples and the fixed-rate
+    // timeline derived from the engine's throughput, never the wall clock.
+    // Computed AFTER the MissingSpans tripwire so that contract stays intact.
+    let open_loop = from_spans(summary.pages_per_sec, &durations)?;
+    durations.sort_by(f64::total_cmp);
 
     Ok(StrategyMetrics {
         strategy,
@@ -377,13 +402,22 @@ pub fn compute(
         },
         ram_cost_bytes: declared_ram_cost_bytes,
         measured_rss_bytes: webfang_core::infrastructure::observability::memory_probe::rss_bytes(),
+        challenge_rate: summary.errors_waf as f64 / summary.total_pages as f64,
+        open_loop_p50_ms: open_loop.p50_ms,
+        open_loop_p95_ms: open_loop.p95_ms,
     })
 }
 
 /// Nearest-rank percentile over ascending-sorted values (ADR-B3):
 /// 1-based `idx = ceil(p / 100 * n)`, no interpolation. Empty input yields 0.0
 /// (no samples ⇒ no percentile); callers gate meaningful runs via EmptyCrawl.
-fn nearest_rank(sorted: &[f64], pct: u32) -> f64 {
+///
+/// Public because it is the house convention: the permanent
+/// `RecordStore::update` benchmark ([`crate::record_store_update`]) reports
+/// its latency through this same function instead of defining a second
+/// percentile style.
+#[must_use]
+pub fn nearest_rank(sorted: &[f64], pct: u32) -> f64 {
     if sorted.is_empty() {
         return 0.0;
     }

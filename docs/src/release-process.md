@@ -81,7 +81,7 @@ run of the workflow.
 With `release_commits` active, a commit that changes **only** `Cargo.lock` reports
 `no commit matches the 'release_commits' regex` and does not release — even when its subject
 matches (`chore(deps):`, or `fix:`). Measured on release-plz 0.3.168 and 0.3.169, with a clean
-window (a single lock-only commit on top of `v9.2.4`): without `release_commits` the same
+window (a single lock-only commit on top of `v11.0.1`): without `release_commits` the same
 commit produces `next version is 7.7.2`; with the filter, nothing. `release-plz` decides by the
 files of each package, and `Cargo.lock` lives at the workspace root, outside every package.
 
@@ -163,7 +163,8 @@ decision facts — the workspace version, the toolchain channel, the support lin
 from `Cargo.toml`, `rust-toolchain.toml`, `.github/support.json` and `README.md`, and compares them
 with the frozen snapshot in the active evidence directory. A release bumps the version and rotates
 the support lines, so that comparison fails by construction. While `TRAIN_OPEN` exists in that
-directory the drift is **blocking**, not a `NOTE`:
+directory the drift is **blocking**, not a `NOTE`; with the marker removed it is a `NOTE` on every
+branch (the F0-F3 train is closed):
 
 ```text
 DERIVA DE DECISIÓN; re-corre --write, actualiza §7 y re-aprueba: workspace_version: '…' -> '…' | …
@@ -221,7 +222,7 @@ declined in #2911, because it removes the human re-approval by construction.
 The **reviewer of the release PR**, reading the `baseline.json` diff in that PR.
 
 The rows in §7 render from the baseline through `{{BASELINE.decisions.*}}` placeholders —
-`major_target`, `backport_line`, the Miri wording, the `TRAIN_OPEN` rule — so the document carries no
+`major_target`, `backport_line`, the Miri wording, the drift severity — so the document carries no
 second copy to edit, and nothing it says can drift from the snapshot. `baseline.json` also keeps
 **no machine-verifiable approval record**: no signature, no approver field, no hash of a review.
 CI therefore proves that the snapshot matches the tree, and cannot prove that a human read it.

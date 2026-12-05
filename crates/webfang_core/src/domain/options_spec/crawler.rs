@@ -1,4 +1,4 @@
-//! Crawler flag group (ADR-002 slice 2): mirrors `cli::args::CrawlerArgs`
+//! Crawler flag group: mirrors `cli::args::CrawlerArgs`
 //! field-by-field for every option whose surface is spec-compatible. The
 //! parity tests in that module enforce lockstep.
 //!
@@ -498,100 +498,9 @@ pub const DOWNLOAD_CONCURRENCY: OptionSpec = OptionSpec {
     value_delimiter: None,
 };
 
-/// `--max-retries <MAX_RETRIES>` — metadata-only (no bound today).
-pub const MAX_RETRIES: OptionSpec = OptionSpec {
-    id: "max_retries",
-    value_name: "MAX_RETRIES",
-    long: "max-retries",
-    short: None,
-    aliases: &[],
-    env: Some("WEBFANG_MAX_RETRIES"),
-    default: Some(DefaultValue::Uint(3)),
-    nullable: false,
-    description_override: None,
-    help: "Maximum number of retry attempts",
-    heading: Some("HTTP Client Settings"),
-    kind: ValueKind::uint_unbounded(),
-    visible_aliases: &[],
-    feature_gate: None,
-    value_delimiter: None,
-};
-
-/// `--backoff-base-ms <BACKOFF_BASE_MS>` — metadata-only (no bound
-/// today).
-pub const BACKOFF_BASE_MS: OptionSpec = OptionSpec {
-    id: "backoff_base_ms",
-    value_name: "BACKOFF_BASE_MS",
-    long: "backoff-base-ms",
-    short: None,
-    aliases: &[],
-    env: Some("WEBFANG_BACKOFF_BASE_MS"),
-    default: Some(DefaultValue::Uint(1000)),
-    nullable: false,
-    description_override: None,
-    help: "Base delay for exponential backoff (ms)",
-    heading: Some("HTTP Client Settings"),
-    kind: ValueKind::uint_unbounded(),
-    visible_aliases: &[],
-    feature_gate: None,
-    value_delimiter: None,
-};
-
-/// `--backoff-max-ms <BACKOFF_MAX_MS>` — metadata-only (no bound today).
-pub const BACKOFF_MAX_MS: OptionSpec = OptionSpec {
-    id: "backoff_max_ms",
-    value_name: "BACKOFF_MAX_MS",
-    long: "backoff-max-ms",
-    short: None,
-    aliases: &[],
-    env: Some("WEBFANG_BACKOFF_MAX_MS"),
-    default: Some(DefaultValue::Uint(10000)),
-    nullable: false,
-    description_override: None,
-    help: "Maximum delay for exponential backoff (ms)",
-    heading: Some("HTTP Client Settings"),
-    kind: ValueKind::uint_unbounded(),
-    visible_aliases: &[],
-    feature_gate: None,
-    value_delimiter: None,
-};
-
-/// `--accept-language <ACCEPT_LANGUAGE>`
-pub const ACCEPT_LANGUAGE: OptionSpec = OptionSpec {
-    id: "accept_language",
-    value_name: "ACCEPT_LANGUAGE",
-    long: "accept-language",
-    short: None,
-    aliases: &[],
-    env: Some("WEBFANG_ACCEPT_LANGUAGE"),
-    default: Some(DefaultValue::Str("en-US,en;q=0.9")),
-    help: "Accept-Language header value",
-    heading: Some("HTTP Client Settings"),
-    kind: ValueKind::Text,
-    visible_aliases: &[],
-    nullable: false,
-    description_override: None,
-    feature_gate: None,
-    value_delimiter: None,
-};
-
-/// `--user-agent <USER_AGENT>`
-pub const USER_AGENT: OptionSpec = OptionSpec {
-    id: "user_agent",
-    value_name: "USER_AGENT",
-    long: "user-agent",
-    short: None,
-    aliases: &[],
-    env: Some("WEBFANG_USER_AGENT"),
-    default: None,
-    help: "Custom User-Agent header value (overrides Chrome 145 default)",
-    heading: Some("HTTP Client Settings"),
-    kind: ValueKind::Text,
-    visible_aliases: &[],
-    nullable: false,
-    description_override: None,
-    feature_gate: None,
-    value_delimiter: None,
+mod http_client;
+pub use http_client::{
+    ACCEPT_LANGUAGE, BACKOFF_BASE_MS, BACKOFF_MAX_MS, COOKIE_JAR_SCOPE, MAX_RETRIES, USER_AGENT,
 };
 
 /// `--max-file-size <MAX_FILE_SIZE>` — metadata-only (no bound today).
@@ -873,7 +782,7 @@ pub const DOM_PREPRUNE: OptionSpec = OptionSpec {
     value_delimiter: None,
     };
 
-/// `--clean-ai` (alias `--ai`) — UNGATED (ADR-0004, slice C).
+/// `--clean-ai` (alias `--ai`) — UNGATED.
 ///
 /// Used to materialize only under the `ai` cargo feature, leaving a hidden
 /// compatibility placeholder in every other build. That placeholder made the
@@ -881,7 +790,7 @@ pub const DOM_PREPRUNE: OptionSpec = OptionSpec {
 /// the missing feature, but `--help` never told them the flag existed.
 ///
 /// Now that the semantic cleaner needs no ONNX build, the flag renders in
-/// EVERY configuration. Post-ADR-0004 step 6 there is no cargo feature left
+/// EVERY configuration. There is no cargo feature left
 /// to reject by name: a requested `--clean-ai` whose cleaner wiring failed
 /// surfaces at run time as the export flow's ConfigError naming
 /// `--embedding-provider` (exit 78), so the failure stays named and
@@ -971,4 +880,5 @@ pub const GROUP: &[OptionSpec] = &[
     JS_WAIT,
     OBSCURA_BINARY,
     DOM_PREPRUNE,
+    COOKIE_JAR_SCOPE,
 ];

@@ -88,6 +88,14 @@ defaults:
   run:
     shell: bash
 
+# One release per tag at a time (#3149, H-03). A `push: tags` run and a manual or
+# `release-reconcile` dispatch used to race for the same Release, competing to
+# create it and issuing duplicate attestations. Queue, never cancel: a release
+# killed mid-publish leaves a half-populated Release that nothing repairs.
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   # ============================================================================
   # PREFLIGHT: L1 Provenance Gate + Release Channel + Version Match
@@ -103,6 +111,7 @@ jobs:
   # ============================================================================
   preflight:
     name: L1 Provenance Preflight
+    timeout-minutes: 10
     permissions:
       # GITHUB_TOKEN has no `administration` scope (docs.github.com workflow-syntax
       # #permissions table; actionlint rejects it). Ruleset reads are
@@ -111,6 +120,12 @@ jobs:
       # optionally via RULESET_READER_TOKEN secret (fine-grained PAT,
       # Metadata:read) — optional, no secret wiring added here.
       contents: read
+      # The L1.6 check-runs step below reads the commit's check runs from the
+      # API. Without `checks: read` that read answers 403 and the step blocks
+      # the release as cannot-tell (exit 2): fail-closed, but the gate could
+      # never pass. This permission is what makes the answer readable at all;
+      # the script's 403 branch names this exact declaration as its remedy.
+      checks: read
     runs-on: ubuntu-latest
     outputs:
       validated_commit: ${{ steps.prov.outputs.validated_commit }}
@@ -159,6 +174,29 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/check_release_provenance.sh ruleset
+      # L1.6 Check Runs AFTER L1.5 and BEFORE build: a tag can resolve to a
+      # perfect descendant of main and still carry a red `CI Gate`, and no step
+      # before this one ever asked the API what that commit's check runs were.
+      # Exit 0 = the aggregate gate is green on the validated commit; 1 = it is
+      # not; 2 = cannot tell (token, permission, network, unparsable answer).
+      # Both non-zero exits block the release — exit 2 MUST stay blocking, or a
+      # token that can never read check runs would certify a release it never
+      # checked. Required set and its reasoning: scripts/check_release_checks.sh
+      # (PR-scoped contexts cannot appear on a squash-merge commit, so they are
+      # named as informational warnings instead of being required).
+      - name: L1.6 Check Runs Gate
+        env:
+          # The check-runs API needs an explicit token (runners have no ambient
+          # gh auth), and `checks: read` above is what lets it answer.
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          # The commit preflight VALIDATED, not the tag ref: a tag can resolve to
+          # an ancestor of main, and the question is about the bytes being
+          # published.
+          PROV_VALIDATED_COMMIT: ${{ steps.prov.outputs.validated_commit }}
+        run: |
+          set -euo pipefail
+          bash scripts/check_release_checks.sh checks
 
   # ============================================================================
   # BUILD: Cross-compile for all platforms at the VALIDATED commit
@@ -166,6 +204,7 @@ jobs:
   build:
     needs: [preflight]
     name: Build ${{ matrix.target }}
+    timeout-minutes: 90
     permissions:
       contents: read
     runs-on: ${{ matrix.os }}
@@ -206,8 +245,8 @@ jobs:
           # fails any step that installs `targets:` without it. The version
           # used to live only inside the action's own action.yml, invisible to
           # grep, which is how v7.0.0 lost its aarch64 build: the target landed
-          # on 1.88.0 while rust-toolchain.toml made cargo resolve 1.91.1.
-          toolchain: 1.91.1
+          # on 1.88.0 while rust-toolchain.toml made cargo resolve 1.100.0.
+          toolchain: 1.100.0
           targets: ${{ matrix.target }}
 
       # zizmor: ignore[cache-poisoning] — save-if ensures cache writes ONLY happen on git tags, not manual dispatches.
@@ -242,19 +281,19 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Build release binary
-        # dtolnay/rust-toolchain@1.91.1 (not @stable): the repo pins 1.91.1 via
+        # dtolnay/rust-toolchain@<pinned-sha> (not @stable): the repo pins 1.100.0 via
         # rust-toolchain.toml, which takes precedence over rustup's default
         # toolchain (rustup docs: overrides rank 4 > 5). Installing the cross
         # target on `stable` leaves the pinned toolchain without it ->
-        # E0463 "can't find crate for `core`". The @1.91.1 rev installs the
-        # target on the SAME toolchain cargo resolves via the toolchain file.
+        # E0463 "can't find crate for `core`". The pinned action rev must match
+        # the toolchain cargo resolves via the toolchain file.
         #
-        # DRIFT TRAP: this action rev does not take a `toolchain:` input. The
-        # version is hardcoded inside the action's own action.yml, so it is
-        # invisible to `grep 1.91.1` in this repo — repointing the SHA is the
-        # ONLY way to change it, and every toolchain bump must update it here
-        # AND in the attest job below. v7.0.0 shipped nothing because a bump to
-        # 1.91.1 (#2310) left this SHA on the 1.88.0 branch.
+        # DRIFT TRAP: this pinned action rev does not take a `toolchain:` input.
+        # The version it installs is hardcoded in that rev's own action.yml,
+        # not in this repo: grepping the version here cannot reveal it, so
+        # repointing the SHA is the ONLY way to change it, and every toolchain
+        # bump must update it here AND in the attest job below. v7.0.0 shipped
+        # nothing because a bump to 1.91.1 (#2310) left this SHA on the 1.88.0 branch.
         # webfang#2428: ONE invocation builds the CLI and both MCP binaries, and
         # that is load-bearing rather than tidy. `webfang_cli`'s `mcp` feature is
         # an EXPLICIT EMPTY MARKER with no edge to `webfang_mcp`, so on its own
@@ -461,6 +500,7 @@ jobs:
   # because "smoke tested" must not be read as "all four targets executed".
   mcp-smoke:
     name: Smoke the published MCP binary
+    timeout-minutes: 15
     needs: [preflight, build]
     runs-on: ubuntu-latest
     permissions:
@@ -516,6 +556,7 @@ jobs:
   # ============================================================================
   checksums:
     name: Generate checksums
+    timeout-minutes: 10
     needs: [build]
     runs-on: ubuntu-latest
     permissions:
@@ -557,6 +598,7 @@ jobs:
   # ============================================================================
   attest:
     name: Attest provenance + SBOM
+    timeout-minutes: 20
     needs: [build, checksums, mcp-smoke, preflight]
     runs-on: ubuntu-latest
     permissions:
@@ -575,14 +617,14 @@ jobs:
           persist-credentials: false
 
       # `cargo metadata` needs cargo, and the checked-out rust-toolchain.toml
-      # pins 1.91.1. The `toolchain:` input below is what makes this step use
+      # pins 1.100.0. The `toolchain:` input below is what makes this step use
       # that version rather than the rev's `stable` default — the version is
       # named here, not inherited from whichever branch the SHA belongs to.
       # The SBOM is therefore generated by the toolchain that built the
       # artifacts. No target is needed: nothing is compiled here.
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
         with:
-          toolchain: 1.91.1
+          toolchain: 1.100.0
 
       # One glob per download step: download-artifact builds a SINGLE Minimatch
       # over the whole `pattern` input, so a multiline pattern matches nothing
@@ -701,6 +743,7 @@ jobs:
   # ============================================================================
   sign:
     name: Sign every published asset (keyless)
+    timeout-minutes: 15
     needs: [attest]
     runs-on: ubuntu-latest
     permissions:
@@ -781,6 +824,7 @@ jobs:
   # ============================================================================
   publish:
     name: L1 Publish + Release
+    timeout-minutes: 20
     needs: [build, checksums, mcp-smoke, preflight, sign]
     runs-on: ubuntu-latest
     permissions:
@@ -977,7 +1021,7 @@ jobs:
             echo ""
             echo "### From source"
             echo ""
-            echo "Requires Rust 1.91, a C/C++ compiler, and **\`cmake\`**. The HTTP client \`wreq\` → \`btls\` → \`btls-sys\` (formerly \`boring2\`/\`boring-sys2\`) compiles BoringSSL from C++ on first build, and without \`cmake\` the failure surfaces deep inside a build script with an error that never mentions the real cause."
+            echo "Requires Rust 1.100, a C/C++ compiler, and **\`cmake\`**. The HTTP client \`wreq\` → \`btls\` → \`btls-sys\` (formerly \`boring2\`/\`boring-sys2\`) compiles BoringSSL from C++ on first build, and without \`cmake\` the failure surfaces deep inside a build script with an error that never mentions the real cause."
             echo ""
             echo '```bash'
             echo "git clone https://github.com/XaviCodeDev1000/webfang"
@@ -1065,11 +1109,25 @@ jobs:
           if [ "$PRERELEASE" = "true" ]; then
             prerelease_args+=(--prerelease)
           fi
-          gh release create "$TAG" \
-            --title "WebFang $TAG" \
-            --notes-file /tmp/release-notes.md \
-            "${upload[@]}" \
-            "${prerelease_args[@]}"
+          # Idempotent publish (#3149, H-03). `scripts/ensure-release.sh` detects a
+          # Release that exists but is incomplete and re-dispatches this workflow;
+          # before this branch existed the repair path died here with HTTP 422
+          # (already_exists) after rebuilding all four targets. Create once, then
+          # edit + upload --clobber on every later attempt.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists — editing and re-uploading instead of creating."
+            gh release edit "$TAG" \
+              --title "WebFang $TAG" \
+              --notes-file /tmp/release-notes.md \
+              "${prerelease_args[@]}"
+            gh release upload "$TAG" "${upload[@]}" --clobber
+          else
+            gh release create "$TAG" \
+              --title "WebFang $TAG" \
+              --notes-file /tmp/release-notes.md \
+              "${upload[@]}" \
+              "${prerelease_args[@]}"
+          fi
           # Bundles last, and separately, so the asset list `gh` receives for
           # the release body is exactly the list that was verified above.
           gh release upload "$TAG" artifacts/*.sigstore.json --clobber

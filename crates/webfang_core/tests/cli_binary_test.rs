@@ -62,7 +62,7 @@ fn assert_malformed_config_refused(output: &std::process::Output, stdout: &str, 
         "a malformed config is a configuration error (exit 78), got:\n{stdout}\n{stderr}"
     );
     assert!(
-        stderr.contains("is not valid TOML"),
+        stderr.contains("could not be loaded"),
         "the error must name the file's own problem, got:\n{stderr}"
     );
     assert!(
@@ -115,8 +115,8 @@ fn test_invalid_url_shows_error() {
 /// `--features adaptive-selectors`).
 ///
 /// The AI flags (`--clean-ai`, `--threshold`, `--max-chars`, `--max-tokens`,
-/// `--ai-model`, `--offline`) render in EVERY configuration since ADR-0004
-/// removed the `ai` Cargo feature, so they no longer discriminate the
+/// `--ai-model`, `--offline`) render in EVERY configuration: the `ai` Cargo
+/// feature is gone, so they no longer discriminate the
 /// snapshot between two builds.
 #[cfg(feature = "adaptive-selectors")]
 #[test]
@@ -174,12 +174,12 @@ fn test_dry_run_with_url() {
 // ============================================================================
 
 /// `webfang --help` must NOT promise that `show` dumps what a run will use:
-/// ADR-0004 wires `[[model_profiles]]` into the cleaner in Tramo D, so the
+/// `[[model_profiles]]` is not wired into the cleaner (Tramo D), so the
 /// help text describes a configured budget, not a consumed one. The snapshot
 /// in `test_help_contains_scraper` baked in the old, false wording; this
 /// asserts the corrected contract directly against the binary.
 ///
-/// Issue #1933 (ADR-0004 step 4).
+/// Issue #1933.
 #[test]
 fn test_issue_1933_show_about_does_not_claim_the_run_uses_the_profile() {
     let output = cmd().args(["show", "--help"]).output().expect("run binary");
@@ -208,7 +208,7 @@ fn test_issue_1933_show_about_does_not_claim_the_run_uses_the_profile() {
 /// run's identity. Captured from the real binary so the assertion is on what
 /// the operator actually sees, not on an in-source string mirrored by the test.
 ///
-/// Issue #1933 (ADR-0004 step 4).
+/// Issue #1933.
 #[test]
 fn test_issue_1933_doctor_budget_discloses_the_tramo_d_boundary() {
     let (_dir, config) = seeded_config(KNOWN_PROVIDER_TOML);
@@ -254,8 +254,8 @@ fn test_issue_2500_doctor_states_the_proxy_posture() {
 ///
 /// This replaces the contract that made the problem invisible: until 3.0.0 the
 /// binary exited 0 here, because `ProviderKind::LocalOnnx` mapped to
-/// `Ok(None)` and `doctor` read that as "the local pool serves". ADR-0004
-/// step 6 removed the pool, so the same input must now be a hard failure —
+/// `Ok(None)` and `doctor` read that as "the local pool serves". The local
+/// pool is gone, so the same input must now be a hard failure —
 /// never a run without embeddings, never a green diagnostic.
 #[test]
 fn issue_2099_config_with_the_removed_local_onnx_kind_is_rejected() {
@@ -281,7 +281,7 @@ fn issue_2099_config_with_the_removed_local_onnx_kind_is_rejected() {
 }
 
 // ============================================================================
-// Tests: show / doctor rendered output (issue #1933, ADR-0004 step 4)
+// Tests: show / doctor rendered output (issue #1933)
 //
 // The unit tests in `cli::commands::show` match `CliExit` variants only. The
 // RENDERED contract — provenance labels, the citation, the budget origins and
@@ -313,7 +313,7 @@ fn show_default_render_names_the_repo_verified_profiles_as_history() {
         "the historical profile must carry its repo-verified provenance, got:\n{stdout}"
     );
     assert!(
-        stdout.contains("citation: docs/adr/0004-onnx-local-removal.md"),
+        stdout.contains("citation: docs/adr/README.md"),
         "the profile must cite its repo source, got:\n{stdout}"
     );
     assert!(

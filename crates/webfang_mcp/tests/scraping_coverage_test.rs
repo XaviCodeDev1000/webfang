@@ -102,6 +102,21 @@ async fn ssrf_guards_off() -> webfang_test_utils::EnvGuard {
     ])
 }
 
+/// This suite's request-future timeout, in seconds
+/// (`ServerOptions::request_timeout_secs`).
+///
+/// It is NOT the tool call's budget: #3253 moved that onto each tool
+/// (`handlers::tool_budget`), and `crawl_*`/`crawl_with_sitemap` declare none,
+/// so these calls are unbounded here regardless of this value. What it still
+/// bounds is the router's `TimeoutLayer` — the REQUEST future — and this suite
+/// keeps it large because its sitemap fixtures deliberately name unroutable
+/// targets (`https://external.example/x`) and a forbidden literal
+/// (`http://10.0.0.5/forbidden`) whose connect timeouts the suite then excludes
+/// from the RESULT. What this file asserts is that post-hoc filter, never a
+/// deadline; #3203's 30 s dispatch deadline used to answer it instead, and that
+/// deadline is gone for these tools.
+const SUITE_CALL_BUDGET_SECS: u64 = 600;
+
 // Server prologue — stays local: unlike `common::start_test_server`, this
 // harness declares the SYSTEM temp dir as its export root so absolute
 // `checkpoint_dir` (and `TempDir`) paths under it stay reachable now that
@@ -130,6 +145,9 @@ async fn start_test_server() -> (String, tokio::task::JoinHandle<()>) {
             // #1611 G-18: anonymous operation is an explicit opt-in now,
             // and this suite is one of the places that makes it.
             allow_anonymous: true,
+            // See `SUITE_CALL_BUDGET_SECS`: the unroutable fixtures in this file
+            // outlive the 30 s default request-future timeout by design.
+            request_timeout_secs: SUITE_CALL_BUDGET_SECS,
             ..Default::default()
         },
     );
@@ -689,7 +707,17 @@ async fn test_scrape_batch_partial_results_on_failure() {
     // Shape pin (XC-2, slice-2 contract): canonicalized success record —
     // timestamp, content, checksum and the wiremock port are the only
     // non-deterministic parts; the FIELD SET is the contract.
-    let mut canonical: Value = success_records[0].clone();
+    // Results arrive in completion order, so pin the /a record explicitly:
+    // taking [0] made the snapshot flaky whenever /b finished first.
+    let mut canonical: Value = success_records
+        .iter()
+        .find(|record| {
+            record["url"]
+                .as_str()
+                .is_some_and(|url| url.ends_with("/a"))
+        })
+        .expect("the /a success record must be present")
+        .clone();
     if let Some(obj) = canonical.as_object_mut() {
         for key in ["timestamp_utc", "content", "checksum_sha256"] {
             obj.insert(key.to_string(), json!("[REDACTED]"));
@@ -1289,8 +1317,15 @@ async fn mcp_crawl_full_network_hydration_settles_before_capture() {
 
 /// #1343: an MCP crawl writes a checkpoint that a subsequent run resumes.
 /// Run 1 is truncated by `max_pages` (Write branch — the file must exist);
-/// run 2 with the same directory resumes past the processed page (fewer pages
-/// than a fresh full crawl) and a fully-completed run deletes the file.
+/// run 2 with the same directory resumes and a fully-completed run deletes
+/// the file.
+///
+/// #3079: the resumed run RE-DRIVES the seed instead of skipping it. An MCP
+/// crawl hands its pages back in the tool response and commits no record, so
+/// nothing about them is durable: a checkpoint marks a URL at DISPATCH, and
+/// treating that as "processed" was E13 — the run silently lost every page
+/// still in memory when it died. The accepted cost of the fix is that a
+/// resume may re-fetch a page it already returned; it never drops one.
 #[tokio::test]
 async fn mcp_crawl_checkpoint_resume_roundtrip() {
     // #1355: static crawls now run through the guarded FetchRouter, so the
@@ -1336,7 +1371,8 @@ async fn mcp_crawl_checkpoint_resume_roundtrip() {
         "truncated MCP crawl must write exactly one checkpoint file"
     );
 
-    // Run 2: same directory → resumes past the processed page, then completes
+    // Run 2: same directory → resumes, and because the seed was never durably
+    // settled it is dispatched again (#3079), then the run completes
     // (Delete branch — the directory is empty again).
     let second = crawl_tool_parsed(
         "crawl_site",
@@ -1347,9 +1383,10 @@ async fn mcp_crawl_checkpoint_resume_roundtrip() {
         .get("total_pages")
         .and_then(Value::as_u64)
         .expect("total_pages present");
-    assert!(
-        total < 3,
-        "resumed MCP crawl must skip the already-processed page (fresh crawl visits 3), got: {second}"
+    assert_eq!(
+        total, 3,
+        "a visited-but-unsettled page must be re-driven on resume (#3079): the \
+         MCP crawl commits no record, so nothing it returned is durable; got: {second}"
     );
     assert_eq!(
         count_files(),

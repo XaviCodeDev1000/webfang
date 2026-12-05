@@ -42,7 +42,7 @@ Ignored tests (e.g. optional live-site checks) are excluded by default; run them
 
 ## Mocking a remote embeddings provider
 
-`--clean-ai` needs a **configured remote** embedding provider: ADR-0004 retired the
+`--clean-ai` needs a **configured remote** embedding provider: `v3.0.0` retired the <!-- version-stale:allow -->
 local ONNX stack, and `--export-format vector` needs `--clean-ai` (preflight #796).
 So a test that exercises the vector export has to provide one.
 

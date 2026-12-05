@@ -327,8 +327,8 @@ fn test_args_to_crawl_options_full_parity() {
 
 /// EVERY AI flag reaches `AiConfig` in EVERY cargo configuration.
 ///
-/// ADR-0004 step 6 removed the `ai` Cargo feature and the whole local-ONNX
-/// stack with it, so there is no configuration left where the semantic
+/// The `ai` Cargo feature and the whole local-ONNX stack are gone, so there is
+/// no configuration left where the semantic
 /// cleaner is unreachable: the cleaner runs over whatever `EmbeddingPort` the
 /// run built, remote included. The `AiConfig` projection is therefore ONE
 /// reader, not a `cfg`-gated pair, and this test pins the projection in the
@@ -358,6 +358,7 @@ fn test_ai_config_parity_with_flags() {
             threshold: 0.5,
             max_chars: 1024,
             offline: true,
+            strict_clean_ai: false,
         }
     );
 }
@@ -390,6 +391,7 @@ fn test_ai_config_parity_no_flags() {
             threshold: 0.3,
             max_chars: 98_304,
             offline: false,
+            strict_clean_ai: false,
         }
     );
     assert_eq!(
@@ -400,7 +402,7 @@ fn test_ai_config_parity_no_flags() {
     );
 }
 
-/// `--max-chars` renders in EVERY cargo configuration (ADR-0004), so its value
+/// `--max-chars` renders in EVERY cargo configuration, so its value
 /// is carried in every configuration: a flag that parses and is then dropped
 /// would be exactly the silent loss the retirement of the token-budget shim
 /// was meant to avoid.
@@ -852,6 +854,7 @@ fn prop_crawler_args() -> CrawlerArgs {
         autoscale: false,
         h2_profile: "Chrome145".into(),
         js_strategy: webfang_core::domain::JsStrategy::Static,
+        cookie_jar_scope: webfang_core::domain::JarScope::Shared,
         obscura_binary: "obscura".into(),
         post_load_wait: webfang_core::domain::PostLoadWait::Idle,
         asset_naming: "hash".into(),

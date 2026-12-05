@@ -337,6 +337,46 @@ check "the sweep closes with the close key" "yes" \
 check "no close path uses the origin-qualified title" "" \
   "$(grep -nE 'close_mine +"\$CI_TITLE"' "$WORKFLOW" || true)"
 
+# 9b. The advisory Miri tracker is NOT a CI tracker (#3149, H-02).
+#     ci.yml's `notify` job opens its own tracker under its own title. If that
+#     title satisfies EVERY term of CI_CLOSE_KEY, GitHub's `in:title` search
+#     (which ANDs its terms) hands the issue to close_mine on the next green
+#     run, and the advisory Miri signal dies minutes after it was written.
+#     Structural on purpose: the two workflows never meet at runtime, so no
+#     fixture here can observe the cross-workflow sweep. The invariant is a
+#     property of the two titles, so it is checked as one.
+CI_YML="$REPO_ROOT/.github/workflows/ci.yml"
+check "ci.yml declares exactly one notify TITLE" "1" \
+  "$(grep -cE '^ +TITLE: ' "$CI_YML" || true)"
+NOTIFY_TITLE="$(sed -nE 's/^ +TITLE: *"(.*)"$/\1/p' "$CI_YML" | head -1)"
+check "notify TITLE read out of ci.yml (not hardcoded here)" "yes" \
+  "$([[ -n "$NOTIFY_TITLE" ]] && echo yes || echo no)"
+NOTIFY_TERMS_SATISFIED="yes"
+while read -r term; do
+  [[ -n "$term" ]] || continue
+  printf '%s' "$NOTIFY_TITLE" | tr '[:upper:]' '[:lower:]' | grep -qF "$term" || NOTIFY_TERMS_SATISFIED="no"
+done < <(printf '%s' "$CI_CLOSE_KEY" | tr '[:upper:]' '[:lower:]' | grep -oE '[a-z0-9]+')
+check "the notify title does not satisfy every close-key term" "no" "$NOTIFY_TERMS_SATISFIED"
+check "the notify title is not the retired key" "yes" \
+  "$([[ "$NOTIFY_TITLE" != "$RETIRED_TITLE" ]] && echo yes || echo no)"
+
+# 9c. The cross-workflow sweep, EXECUTED (#3149, H-02). 9b proves the two
+#     titles are disjoint; this proves the CONSEQUENCE with the fake `gh`: an
+#     issue opened under ci.yml's notify title, carrying the labels that job
+#     sets, must SURVIVE the observer's CI close, while a CI-keyed tracker in
+#     the same state must still be swept. Without this, 9b is a string check:
+#     it cannot tell a working sweep from a broken one.
+#     (grep -qF is deliberately STRICTER than GitHub's word-AND search — it can
+#     false-FAIL on a title like "Recife failed on main", never false-PASS —
+#     so a green 9b is a safe direction, not an exact emulation.)
+ci_health_reset_all "$STATE"
+printf '61\t%s\tci-health,automated\n' "$NOTIFY_TITLE" >"$STATE/issues"
+printf '62\t%s\tci-health,automated\n' "$RETIRED_TITLE" >>"$STATE/issues"
+ci_health_run close "$CI_CLOSE_KEY" "$URL"
+check "the notify tracker survives the CI close sweep" "no" "$(ci_health_is_closed "$STATE" 61)"
+check "a CI-keyed tracker is still swept (control)" "yes" "$(ci_health_is_closed "$STATE" 62)"
+check "the sweep closed exactly the control issue" "1" "$(ci_health_closed_count "$STATE")"
+
 # 10. SCOPE (#1714). Two paths could open an issue for a pull_request run and
 #     BOTH must be closed. The event path is closed at the job gate, so the
 #     behavior to prove here is structural: the gate exists, it is on the JOB

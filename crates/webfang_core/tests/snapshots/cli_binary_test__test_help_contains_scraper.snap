@@ -330,6 +330,18 @@ Cleanup:
           [default: true]
           [possible values: true, false]
 
+Cookies:
+      --cookie-jar-scope <COOKIE_JAR_SCOPE>
+          Cookie jar scope: session (one jar per MCP session, the default), shared (one jar for the whole process) or operation (one fresh jar per operation)
+
+          Possible values:
+          - shared:    One jar for the whole process: cookies survive across operations
+          - operation: One fresh jar per operation: cookies never survive past the operation
+          - session:   One jar per caller session: cookies survive across that session's calls
+          
+          [env: WEBFANG_COOKIE_JAR_SCOPE=]
+          [default: session]
+
 Output:
   -o, --output <OUTPUT>
           Output directory for scraped content
@@ -487,6 +499,11 @@ AI Settings:
           Reject every embeddings provider (remote or loopback) with exit 78: no local model since 3.0.0
           
           [env: WEBFANG_OFFLINE=]
+
+      --strict-clean-ai
+          Fail with exit 78 when --clean-ai degrades ANY page to the raw fallback (default: export it with a degraded_reason marker and exit 0)
+          
+          [env: WEBFANG_STRICT_CLEAN_AI=]
 
 LLM Extraction:
       --extract-with-llm

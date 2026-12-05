@@ -69,9 +69,18 @@ pub enum BenchmarkError {
     #[error("cost config invalid: {0}")]
     CostConfig(String),
 
+    /// The deterministic open-loop timeline could not be built.
+    #[error("invalid open-loop schedule: {0}")]
+    Schedule(String),
+
     /// The final Markdown/HTML report could not be rendered.
     #[error("report render failed: {0}")]
     Render(String),
+
+    /// A `RecordStore` operation failed (or a measurement input was invalid)
+    /// during the permanent `RecordStore::update` benchmark (T0, #3081).
+    #[error("record store measurement failed: {0}")]
+    RecordStore(String),
 
     /// Tier B live-run gate refusal (NFR-4, fail-closed): a live competitor
     /// run requires BOTH a non-empty provider API key in the environment

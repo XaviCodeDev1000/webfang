@@ -216,7 +216,7 @@ at connect time by `webfang_core::domain::ssrf_guard` (literal-IP redirect polic
 validating resolver), so A6/A9 are fast-fail UX and defense in depth. See
 `docs/ssrf-layers.md` for the full layer matrix.
 
-### A10–A17 · handler-local protocol errors
+### A10–A18 · handler-local protocol errors
 
 | # | Condition | Code | `data.reason` | Retriable | Agent should | Source |
 | :-: | :--- | :-: | :-: | :-: | :--- | :-: |
@@ -228,12 +228,15 @@ validating resolver), so A6/A9 are fast-fail UX and defense in depth. See
 | A15 | Per-category semaphore closed or poisoned | `-32603` | none — `data` is `null` | No | Report it; the server is unhealthy. | `mcp_server/macros.rs:16` |
 | A16 | Record conversion failed: `DocumentChunk::validate()` or metadata serialization | `-32603` | none — `data` is `null` | No | Report it; the payload was not produced. | `mcp_server/handlers/scraping.rs:106, 109, 212, 215, 1121, 1127` |
 | A17 | SSRF pre-check failure on the axtree tool (re-raised unchanged) | as A5–A9 | as A5–A9 | as A5–A9 | As A5–A9 — read `data.reason`, the code is the SSRF channel's. | `mcp_server/handlers/axtree.rs:66-74` |
+| A18 | The tool call exceeded the deadline it was dispatched under (`WEBFANG_MCP_TOOL_DEADLINE_SECS`, or the tool's own declared budget) | `-32603` | `deadline_exceeded` | **Yes** — nothing was wrong with the call; the server ran out of its own budget and cancelled the work cooperatively | Retry, or ask for a smaller job (fewer `max_pages`, fewer `urls`). `data` is `{reason, tool, deadline_ms}`: branch on `reason`, and read `tool` to see which budget was spent. Raise the cap rather than retrying blindly if the same tool keeps answering this. | `mcp_server/handlers/call_cancel.rs` (`deadline_exceeded_error`), armed in `McpHandler::call_tool` |
 
-A15, A16 and the two SSRF DNS branches (A7, A8) are the only `-32603` values this crate
-constructs for a tool call. They are server faults, not caller mistakes, and must not be
-retried — which is also why they are the only Channel A rows with **no** `data` at all:
-there is nothing for the caller to branch on. A17 is a *forwarding* site, not a construction:
-it re-raises whatever `validate_url_no_ssrf` produced, so its code and slug are inherited.
+A15, A16, A18 and the two SSRF DNS branches (A7, A8) are the only `-32603` values this crate
+constructs for a tool call. A15 and A16 are server faults with **no** `data` at all: there is
+nothing for the caller to branch on. A18 is the exception that carries one — a deadline is a
+server-side budget running out, so the caller gets `data.reason`, `data.tool` and
+`data.deadline_ms`, and it is the only `-32603` here that is worth retrying. A17 is a
+*forwarding* site, not a construction: it re-raises whatever `validate_url_no_ssrf` produced,
+so its code and slug are inherited.
 
 **Two slug choices in this table are not mechanical**, and both are deliberate. A12 reports
 `malformed`, not `unsupported_scheme`: the scheme there is *server-built*
@@ -449,7 +452,7 @@ the text.
 | # | Condition | Code | Retriable | Agent should | Source |
 | :-: | :--- | :-: | :-: | :-: | :-: |
 | B6.1 | AI tool called with no embeddings provider configured | none | No | Configure a remote embeddings provider (`--embedding-provider <id>` or `WEBFANG_EMBEDDING_PROVIDER`); there is no local model and no flag that turns one on. | `mcp_server/handlers/ai.rs:58-64` (`ai_unavailable`), used at `mcp_server/handlers/ai.rs:137`, `mcp_server/handlers/ai.rs:206-208`, `mcp_server/handlers/ai.rs:216` |
-| B6.2 | ~~AI not compiled into the binary~~ **retired** (ADR-0004 paso 6: the `ai` feature is gone; the AI tools are always compiled in and resolve their `EmbeddingPort` remotely via `--embedding-provider`) | none | No | none — rebuild advice no longer applies; see [ai-onnx-migration.md](ai-onnx-migration.md). | same helper, `mcp_server/handlers/ai.rs` (line numbers may move) |
+| B6.2 | ~~AI not compiled into the binary~~ **retired** (the `ai` feature is gone since `v3.0.0`; the AI tools are always compiled in and resolve their `EmbeddingPort` remotely via `--embedding-provider`) | none | No | none — rebuild advice no longer applies; see [ai-onnx-migration.md](ai-onnx-migration.md). | same helper, `mcp_server/handlers/ai.rs` (line numbers may move) | <!-- version-stale:allow -->
 | B6.3 | Vault note repository not configured | none | No | Operator must configure persistence. | `mcp_server/handlers/ai.rs:201-204` |
 | B6.4 | `chromium` not compiled (axtree tool) | none | No | Rebuild with `--features chromium`. | `mcp_server/handlers/axtree.rs:185-197` |
 | B6.5 | Semantic cleaner / inference / embedding failed | none | No | Report it; this is a server-side AI fault. | `mcp_server/handlers/ai.rs:144-147`, `270` |

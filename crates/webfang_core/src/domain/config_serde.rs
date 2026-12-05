@@ -72,7 +72,7 @@ const PROXY_NO_NULL_MSG: &str =
     "proxy: null explícito no permitido; omití el campo, o referenciá un id de [[proxies]] o escribí la tabla inline";
 
 /// Reject an explicit `null` for the per-provider `proxy` reference while
-/// keeping the absent-means-direct-egress default (ADR-0021).
+/// keeping the absent-means-direct-egress default.
 pub(crate) fn deserialize_proxy_spec_no_null<'de, D>(
     deserializer: D,
 ) -> Result<Option<crate::domain::proxy_config::ProxySpec>, D::Error>

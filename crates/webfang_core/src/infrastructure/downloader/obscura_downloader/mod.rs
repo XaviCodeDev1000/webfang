@@ -53,6 +53,9 @@ pub mod sandbox;
 
 use sandbox::{arapuca_args, resolve_executable, SandboxConfig};
 
+/// Reporting for the browser backend's private-network relaxation (#3179).
+pub mod private_network;
+
 /// Memory budget for one Obscura subprocess (~30 MB).
 const OBSCURA_MEMORY_COST: usize = 30_000_000;
 
@@ -66,7 +69,7 @@ const OBSCURA_STDERR_CAP: u64 = 64 * 1024;
 
 /// Default binary name, resolved from `PATH` at spawn time.
 ///
-/// ADR-0012 sub-slice 3.B-1b moved the canonical literal to
+/// The canonical literal lives in
 /// [`crate::domain::downloader_factory::DEFAULT_OBSCURA_BINARY`] because
 /// `application::crawler` needs it for [`EngineOptions::default`] and must
 /// not name an infrastructure downloader item. This `pub use` keeps the
@@ -347,6 +350,13 @@ impl ObscuraDownloader {
             "Obscura fetch: {url}"
         );
 
+        // #3179: the relaxation is never silent. The variable is the
+        // declaration itself, so webfang does not refuse it — a deliberate CI
+        // run and an accidental one are byte-identical in the child's
+        // environment. What is forbidden is proceeding silently: every fetch
+        // announces the relaxed layer through the trace and stderr.
+        private_network::announce_relaxation_from_env(2, &self.sandbox.task_id);
+
         let url_string = url.to_string();
 
         // Defense in depth: a typed Url always carries a scheme (e.g. https://) so it can
@@ -480,3 +490,7 @@ impl Downloader for ObscuraDownloader {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_issue_3179;
+#[cfg(test)]
+mod tests_private_network;

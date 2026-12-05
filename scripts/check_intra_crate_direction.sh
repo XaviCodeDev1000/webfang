@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # check_intra_crate_direction.sh — CI gate for the intra-crate Clean Architecture
-# layering (issue #990, ADR-0010; issue #995, ADR-0010-A). See
-# docs/adr/0010-intra-crate-direction-allowlist.md and its addendum.
+# layering (issue #990; issue #995). Policy: AGENTS.md §Intra-crate layers;
+# the allowlist is scripts/check_intra_crate_direction_allowlist.txt.
 #
 # === Architecture: the POLICY lives here, the EXTRACTION lives in the tool ===
 #
@@ -178,9 +178,14 @@ if [[ -f "$ALLOWLIST" ]]; then
     trimmed=$(echo "$line" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
     [[ -z "$trimmed" ]] && continue
     [[ "$trimmed" == \#* ]] && continue
-    # Each entry must have ADR reason (must contain "ADR" or "adr" or "#")
-    if ! echo "$trimmed" | grep -q -i "ADR"; then
-      echo "::error::allowlist entry must contain ADR reason: $line (see ADR-0010)"
+    # Each entry must justify itself with a STRUCTURED reason: an `ADR-NNNN`
+    # reference, or an anchor into `docs/adr/README.md` — the routing table that
+    # keeps the reasons now that the numbered records are retired (#3143).
+    # A match on the bare word is not a reason: the previous `grep -i ADR`
+    # accepted any word containing "adr" ("quadrant"), so an unexplained entry
+    # slipped through (#3147).
+    if ! echo "$trimmed" | grep -q -E 'ADR-[0-9]{4}|docs/adr/README\.md'; then
+      echo "::error::allowlist entry must cite its reason: an ADR-NNNN reference or an anchor into docs/adr/README.md — got: $line"
       exit 1
     fi
     # Pattern is the first whitespace-separated token of the entry.
@@ -223,8 +228,10 @@ resolve_lint_bin() {
     printf '%s' "$candidate"
     return 0
   fi
-  echo "::error::the intra-crate lint extractor was not found — the gate fails closed (there is no fallback scanner). Build it with: cargo build --manifest-path tools/intra-crate-lint/Cargo.toml --locked (when CARGO_TARGET_DIR is pinned to a shared target dir, build it with 'env -u CARGO_TARGET_DIR' so the binary lands in tools/intra-crate-lint/target, or point \$INTRA_CRATE_LINT_BIN at the binary). Searched: ${candidates[*]}, PATH: intra-crate-lint" >&2
-  return 1
+  # shellcheck source=scripts/lib/guard_prerequisites.sh
+  . "$SCRIPT_DIR/lib/guard_prerequisites.sh"
+  prereq_require "intra-crate lint extractor" \
+    "cargo build --manifest-path tools/intra-crate-lint/Cargo.toml --locked (with CARGO_TARGET_DIR pinned, build it with 'env -u CARGO_TARGET_DIR', or point INTRA_CRATE_LINT_BIN at the binary; searched: ${candidates[*]}, PATH: intra-crate-lint)"
 }
 
 if ! LINT_BIN="$(resolve_lint_bin)"; then

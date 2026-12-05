@@ -199,3 +199,35 @@ async fn test_session_pool_report_success_called() {
     assert_eq!(calls[0].0, "example.com");
     assert_eq!(calls[0].1, SessionId(0));
 }
+
+// ── Tests: caller-owned cancellation ──
+
+/// T15 (#3196): a run whose cancellation authority already fired starts NO
+/// fetch for its next page.
+///
+/// Behaviour-level on purpose: the two gates that can refuse the request — the
+/// pacing wait and the explicit pre-fetch check — are allowed to race, and
+/// whichever answers, the observable invariant is the same. `Err(Cancelled)`
+/// keeps it a control signal (`handle_task_error` never counts it as a
+/// failure) and an empty collector proves no page was fetched: a completed
+/// fetch always reaches the collector (`test_fetch_success_sends_to_collector`).
+#[tokio::test]
+async fn test_cancelled_run_starts_no_fetch() {
+    let (collector, sent) = mock_collector();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    cancel.cancel();
+    let ctx = TestCtxBuilder::new(collector).cancel_token(cancel).build();
+
+    let result = run_crawl_task(ctx, test_url("https://example.com/next", 0)).await;
+
+    assert!(
+        matches!(result, Err(CrawlError::Cancelled)),
+        "a cancelled run must report the control signal, got: {result:?}"
+    );
+    let sent = sent.lock().expect("lock not poisoned");
+    assert!(
+        sent.is_empty(),
+        "no page may be fetched after the run's cancellation fired, got: {}",
+        sent.len()
+    );
+}

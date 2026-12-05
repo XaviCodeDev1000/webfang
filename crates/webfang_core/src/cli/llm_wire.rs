@@ -10,8 +10,8 @@
 //! The embedding slot (#1462) mirrors the completion path: resolve the
 //! selected (or default embedding-capable) provider, construct the remote
 //! adapter, and verify the served dimension with a startup probe. Every
-//! resolved embedding provider is remote — ADR-0004 step 6 removed the local
-//! ONNX pool, and with it the `local_onnx` kind.
+//! resolved embedding provider is remote — the local ONNX pool is gone, and
+//! with it the `local_onnx` kind.
 
 use std::sync::Arc;
 
@@ -58,7 +58,7 @@ pub use proxy::build_llm_provider_with_registry;
 /// Sync and probe-free: returns `Ok(None)` only when no embedding provider is
 /// configured at all, and `Ok(Some(config))` when an `OpenAiCompatible`
 /// provider must be constructed + probed by [`build_embedding_provider`].
-/// There is no local arm: ADR-0004 step 6 removed the ONNX pool, and the
+/// There is no local arm: the ONNX pool is gone, and the
 /// `local_onnx` kind with it.
 ///
 /// # Errors
@@ -113,7 +113,7 @@ pub async fn build_embedding_provider(
         .await
 }
 
-/// ADR-0021: same as [`build_embedding_provider`] with the proxy catalog.
+/// Same as [`build_embedding_provider`] with the `[[proxies]]` proxy catalog.
 ///
 /// # Errors
 ///
@@ -149,6 +149,18 @@ pub async fn build_embedding_provider_with_registry(
              local ONNX inference was retired in 3.0.0."
                 .to_string(),
         ));
+    }
+    // T6 / D1 (#3117): one line telling the operator that semantic cleaning
+    // sends PAGE TEXT to this endpoint. Emitted AFTER the `--offline` guard
+    // above (a run that refuses to dial announces nothing) and BEFORE the
+    // credential is resolved and the endpoint probed, so the disclosure
+    // precedes the first byte of page text that could leave the machine. Gated
+    // on `--clean-ai`: resolving the provider for vault search embeds the
+    // operator's own notes, not scraped pages, and owes no egress notice.
+    if opts.ai {
+        crate::cli::clean_ai_egress_notice::emit_clean_ai_egress_notice(
+            config.base_url.host_str().unwrap_or("unknown"),
+        );
     }
     // Issue #1814 (slice B, AC3): `new` resolves the credential synchronously —
     // `std::fs::metadata` + file reads + `age::Decryptor` work in
@@ -241,7 +253,7 @@ pub async fn build_tier2_embedding_provider(
         ..Default::default()
     };
     // Resolution only, no I/O. An explicit id that resolves is a remote
-    // endpoint by construction: ADR-0004 step 6 removed the local pool, so
+    // endpoint by construction: the local ONNX pool is gone, so
     // there is no arm left that could serve this slot without egress.
     if resolve_embedding_config(&resolve_opts, providers)?.is_none() {
         return Err(CliExit::ConfigError(format!(

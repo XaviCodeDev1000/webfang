@@ -1,9 +1,9 @@
-//! Filename derivation port — pure filename vocabulary in domain (ADR-0012-B).
+//! Filename derivation port — pure filename vocabulary in domain (#994).
 //!
 //! Extracted from `infrastructure::crawler::binary_utils` so application code
 //! can derive download filenames from plain `HashMap<String, String>` headers
 //! (the `FetchedPage.headers` contract: lowercased keys) without an
-//! `application→infrastructure` edge (ADR-0010). Infrastructure keeps
+//! `application→infrastructure` edge. Infrastructure keeps
 //! `binary_utils` as a `pub use` shim plus the wreq `HeaderMap` adapter —
 //! `wreq` must not enter the domain.
 

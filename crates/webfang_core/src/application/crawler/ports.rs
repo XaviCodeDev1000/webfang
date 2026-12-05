@@ -18,6 +18,8 @@
 
 use std::sync::Arc;
 
+use crate::domain::crawler_port::RobotsDecision;
+
 use futures::future::BoxFuture;
 use url::Url;
 
@@ -68,8 +70,8 @@ pub(crate) trait PageFetcher: Send + Sync {
 
 /// Checks robots.txt rules for a URL.
 pub(crate) trait RobotsChecker: Send + Sync {
-    /// Returns `true` if the URL is allowed by the domain's robots.txt.
-    fn is_robots_allowed<'a>(&'a self, url: &'a str, domain: &'a str) -> BoxFuture<'a, bool>;
+    /// Returns the TYPED robots verdict (D4 #3137): denials/refusals are skips, an `Unreachable` origin is a fail-closed DEFER the caller counts and reports.
+    fn check_robots<'a>(&'a self, url: &'a str, domain: &'a str) -> BoxFuture<'a, RobotsDecision>;
 }
 
 /// Extracts links from HTML content.
@@ -110,7 +112,7 @@ pub(crate) struct ProductionPageFetcher {
     /// Optional fetch downloader for hybrid/full JS rendering.
     pub(crate) router: Option<Arc<dyn Downloader>>,
     /// Static-fetch fallback (no JS rendering); built at the composition
-    /// root (ADR-0012-B unit 7).
+    /// root (`container::build_static_fetcher`).
     pub(crate) fallback: Arc<dyn StaticFetchPort>,
 }
 
@@ -153,18 +155,15 @@ pub(crate) struct ProductionRobotsChecker {
 }
 
 impl RobotsChecker for ProductionRobotsChecker {
-    fn is_robots_allowed<'a>(&'a self, url: &'a str, domain: &'a str) -> BoxFuture<'a, bool> {
-        // The domain port already returns a boxed future — delegate directly.
-        // #1329: the typed verdict collapses to the crawler's skip semantics:
-        // `RulesDenied` and `PolicyRefused` both skip the URL (same behavior
-        // as the old bool port, where a guard cut also read as `false`).
-        // Naming the cause is the page-fetch chain's job, not the engine's.
-        Box::pin(async move { self.fetcher.is_allowed(url, domain).await.allows() })
+    fn check_robots<'a>(&'a self, url: &'a str, domain: &'a str) -> BoxFuture<'a, RobotsDecision> {
+        // Delegate directly; D4 (#3137): NOT collapsed — an `Unreachable`
+        // origin is a defer the engine counts and warns about, never allowed.
+        Box::pin(async move { self.fetcher.is_allowed(url, domain).await })
     }
 }
 
 /// Production [`LinkExtractorPort`] delegating to the composition-root
-/// [`LinkExtractor`] seam (ADR-0012-B unit 6): the scraper-backed concrete
+/// [`LinkExtractor`] seam: the scraper-backed concrete
 /// stays in infrastructure; this wrapper erases it behind the domain
 /// trait object built by `application::container::build_link_extractor`.
 pub(crate) struct ProductionLinkExtractor {
@@ -248,7 +247,7 @@ pub type TerminationWait = BoxFuture<'static, Option<&'static str>>;
 ///
 /// Two properties the design depends on:
 ///
-/// - **Never a second shutdown authority (ADR-0016).** The source *reports* an
+/// - **Never a second shutdown authority.** The source *reports* an
 ///   event name; firing the run's `CancellationToken`/atomic stays with the
 ///   awaiting site, so there is still exactly one decision per run.
 /// - **Shared, not per-engine.** The value is a cheap handle over an `Arc`;

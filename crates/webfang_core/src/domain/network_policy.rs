@@ -1,4 +1,4 @@
-//! Per-provider network allowlist policy (B2, ADR-0004, issue #1947).
+//! Per-provider network allowlist policy (B2, issue #1947).
 //!
 //! Types and config validation only. The dial-time verdict that consumes a
 //! `NetworkPolicy` lives in
@@ -94,8 +94,8 @@ const LOOPBACK_PREFIXES: &[(IpAddr, u8)] = &[
     (IpAddr::V6(Ipv6Addr::new(0, 0, 0, 0, 0, 0, 0, 1)), 128),
 ];
 
-/// Whether a provider's allowlist entries take effect at all (B2, ADR-0004
-/// Q6 option (b)). `Restricted` is today's behavior: public endpoints only,
+/// Whether a provider's allowlist entries take effect at all (B2):
+/// `Restricted` is today's behavior: public endpoints only,
 /// loopback via `allow_loopback`. Entries declared under `Restricted` are a
 /// config error, never a silent no-op.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -199,7 +199,7 @@ pub struct NetworkPolicy {
     /// Whether the entries take effect.
     pub mode: NetworkPolicyMode,
     /// Explicitly allowed networks (LAN use case: RFC1918, ULA, CGNAT —
-    /// CGNAT here IS the deliberate opt-in the ADR demands).
+    /// CGNAT here IS the deliberate opt-in the `allowlist` mode demands).
     pub allow_cidrs: Vec<CidrBlock>,
     /// Hostnames allowed to bypass the private-resolution denial once the
     /// resolver yields an allowlisted network.

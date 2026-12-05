@@ -164,52 +164,26 @@ ignore = [
     # Expires: 2027-03-20
     { id = "RUSTSEC-2026-0221", reason = "event-listener 5.4.1 unsound; !Send tags can cross thread boundaries via StackSlot, transitive via async-lock/async-process <- async-std <- chromiumoxide 0.7 and never used directly in webfang code" },
 
-    # RUSTSEC-2026-0391..0406 (zstd 0.13.3 / zstd-safe 7.2.4 only via wreq-util static emulation)
-    # Tracking: https://rustsec.org/advisories/RUSTSEC-2026-0391
-    # Expires: 2027-03-20
-    { id = "RUSTSEC-2026-0391", reason = "zstd 0.13.3 with_context not used; only remaining consumer is wreq-util static emulation compression via Encoder::new/Decoder::new, with a fresh stream context and no context reuse" },
-    # Tracking: https://rustsec.org/advisories/RUSTSEC-2026-0395
-    # Expires: 2027-03-20
-    { id = "RUSTSEC-2026-0395", reason = "zstd-safe 7.2.4 StableInBuffer parameter not used; only remaining consumer is wreq-util static emulation compression" },
-    # Tracking: https://rustsec.org/advisories/RUSTSEC-2026-0396
-    # Expires: 2027-03-20
-    { id = "RUSTSEC-2026-0396", reason = "zstd-safe 7.2.4 Seekable not used; only remaining consumer is wreq-util static emulation compression" },
-    # Tracking: https://rustsec.org/advisories/RUSTSEC-2026-0397
-    # Expires: 2027-03-20
-    { id = "RUSTSEC-2026-0397", reason = "zstd-safe 7.2.4 OutBuffer::around_pos not used; only remaining consumer is wreq-util static emulation compression" },
-    # Tracking: https://rustsec.org/advisories/RUSTSEC-2026-0398
-    # Expires: 2027-03-20
-    { id = "RUSTSEC-2026-0398", reason = "zstd-safe 7.2.4 Seekable::decompress not used; only remaining consumer is wreq-util static emulation compression" },
-    # Tracking: https://rustsec.org/advisories/RUSTSEC-2026-0399
-    # Expires: 2027-03-20
-    { id = "RUSTSEC-2026-0399", reason = "zstd-safe 7.2.4 dictionary initialization not used; only remaining consumer is wreq-util static emulation compression" },
-    # Tracking: https://rustsec.org/advisories/RUSTSEC-2026-0400
-    # Expires: 2027-03-20
-    { id = "RUSTSEC-2026-0400", reason = "zstd-safe 7.2.4 one-shot dictionary with open stream not used; only remaining consumer is wreq-util static emulation compression" },
-    # Tracking: https://rustsec.org/advisories/RUSTSEC-2026-0401
-    # Expires: 2027-03-20
-    { id = "RUSTSEC-2026-0401", reason = "zstd-safe 7.2.4 train_from_buffer not used; only remaining consumer is wreq-util static emulation compression" },
-    # Tracking: https://rustsec.org/advisories/RUSTSEC-2026-0402
-    # Expires: 2027-03-20
-    { id = "RUSTSEC-2026-0402", reason = "zstd-safe 7.2.4 CCtx::try_clone not used; only remaining consumer is wreq-util static emulation compression" },
-    # Tracking: https://rustsec.org/advisories/RUSTSEC-2026-0403
-    # Expires: 2027-03-20
-    { id = "RUSTSEC-2026-0403", reason = "legacy streaming path is not used by wreq-util static emulation compression; untrusted body decompression runs on zstd 0.14.3/zstd-safe 8.2.0 where the advisory is fixed" },
-    # Tracking: https://rustsec.org/advisories/RUSTSEC-2026-0404
-    # Expires: 2027-03-20
-    { id = "RUSTSEC-2026-0404", reason = "zstd-safe 7.2.4 DCtx::try_clone not used and the experimental feature is not enabled; only remaining consumer is wreq-util static emulation compression" },
-    # Tracking: https://rustsec.org/advisories/RUSTSEC-2026-0405
-    # Expires: 2027-03-20
-    { id = "RUSTSEC-2026-0405", reason = "zstd-safe 7.2.4 InBuffer::pos is not set out of range and the untrusted path uses zstd-safe 8.2.0; only remaining consumer is wreq-util static emulation compression" },
-    # Tracking: https://rustsec.org/advisories/RUSTSEC-2026-0406
-    # Expires: 2027-03-20
-    { id = "RUSTSEC-2026-0406", reason = "zstd-safe 7.2.4 zstdmt is not enabled; only remaining consumer is wreq-util static emulation compression" },
     # Tracking: https://rustsec.org/advisories/RUSTSEC-2026-0543
     # Expires: 2027-05-17
     { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.45 unmaintained (all versions); used directly across webfang_core (domain clock, entities, credentials, checkpoints and retention) and transitively by rmcp/schemars in webfang_mcp; maintenance-only advisory with no security finding, migration to jiff is a repo-wide change tracked separately" },
     # Tracking: https://rustsec.org/advisories/RUSTSEC-2026-0542
     # Expires: 2027-05-17
     { id = "RUSTSEC-2026-0542", reason = "humantime 2.4.0 unmaintained (all versions); only consumer is console-subscriber 0.4.1 for human-readable duration formatting in tokio-console diagnostics, never untrusted input; maintenance-only advisory with no security finding" },
+
+    # RUSTSEC-2026-0620 (curve25519-dalek 4.1.3, severity: vulnerability)
+    # Only the AVX-512 backend is affected: `serial`, `fiat` and `simd`
+    # (AVX2) are explicitly unaffected. No build in this repo enables an
+    # `avx512*` target feature — checked `.cargo/config.toml`, the root
+    # `Cargo.toml`, `.github/workflows/ci.yml` and `release.yml` — so that
+    # backend is never selected. The pin is upstream, not ours: x25519-dalek
+    # 2.0.1 requires curve25519-dalek ^4, and bumping `age` to 0.12 does not
+    # reach 5.1.0 (measured 2026-11-29: the advisory survives the bump and a
+    # second timing advisory appears). Remove when x25519-dalek/age adopt
+    # curve25519-dalek 5.
+    # Tracking: https://rustsec.org/advisories/RUSTSEC-2026-0620
+    # Expires: 2027-05-29
+    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend only, and no build enables avx512 target features; the pin is upstream because x25519-dalek 2.0.1 requires curve25519-dalek ^4 and bumping age to 0.12 was measured not to reach 5.1.0" },
 ]
 
 [licenses]

@@ -1,5 +1,5 @@
-//! SSRF guard — pure deny-list policy plus the domain port (ADR-0012
-//! sub-slice 3.C, issue #994).
+//! SSRF guard — pure deny-list policy plus the domain port (domain-owned,
+//! intra-crate direction allowlist, issue #994).
 //!
 //! Defense is layered:
 //!
@@ -22,12 +22,12 @@
 //!    resolver, closing the gap where a hostname redirect target could reach an
 //!    address that was never validated at entry (DNS rebinding / TOCTOU
 //!    included).
-//! 4. **Accepted residual (F-R3-7, ADR-0016 §6)** — hybrid escalation layers
+//! 4. **Accepted residual (F-R3-7)** — hybrid escalation layers
 //!    L2 (Obscura subprocess) and L3 (headless Chromium/CDP) perform their own
 //!    networking, so the dial-level guard above does not run inside them. An
 //!    entry-time re-check does NOT close the resulting TOCTOU window (it
 //!    re-opens between the re-check and the subprocess's own dial). The residual
-//!    is LOW and is ACCEPTED BY DESIGN — see ADR-0016 §6; re-evaluate whenever
+//!    is LOW and is ACCEPTED BY DESIGN (finding F-R3-7); re-evaluate whenever
 //!    L2/L3 networking changes.
 //! 3. **Belt-and-suspenders literal guard** — [`redirect_policy`] still stops
 //!    redirects whose target is a *literal* forbidden IP synchronously,
@@ -50,7 +50,7 @@
 //! [`downloader_factory`](crate::domain::downloader_factory) precedent
 //! (`wreq::cookie::Jar` and `tokio_util::sync::CancellationToken` there).
 //!
-//! This is a known, accepted leak, not an oversight: the ADR-0010 intra-crate
+//! This is a known, accepted leak, not an oversight: the intra-crate
 //! direction gate (`scripts/check_intra_crate_direction.sh`) only inspects
 //! `crate::<layer>::…` paths, so it cannot see third-party leakage at all. A
 //! future `domain`-owned client-builder newtype would close the gap; until
@@ -190,6 +190,26 @@ pub use ip_helpers::{
     is_ipv6_nat64_non_canonical, is_ipv6_teredo, parse_ip_literal,
 };
 
+/// Is the [`DISABLE_ENTRY_GUARD_ENV`] hatch armed right now?
+///
+/// THE single reader of that variable: only the exact value `"1"` arms it —
+/// an absent value, an empty value and every other truthy spelling leave the
+/// literal-IP entry guard active (the same rule [`disables_ssrf`] applies to
+/// the MCP variable). Read on every call rather than cached, because a test
+/// harness arms and clears it between cases (#1126, #1308).
+///
+/// Unlike its two siblings (`redirect_guard_disabled_by_env` /
+/// `validating_resolver_disabled_by_env`, both `cfg(test)`-confined), this one
+/// IS reachable from a shipped binary — by design: wiremock-bound smoke runs
+/// and self-hosted operators both need it. What it disarms is narrow: the
+/// literal-IP rejection at the ENTRY boundary, nothing else. The CLI announces
+/// that scope once per run through
+/// [`cli::ssrf_hatch_notice`](crate::cli::ssrf_hatch_notice).
+#[must_use]
+pub fn entry_guard_disabled_by_env() -> bool {
+    std::env::var(DISABLE_ENTRY_GUARD_ENV).as_deref() == Ok("1")
+}
+
 /// Pure, non-logging verdict of the literal entry guard (layer 2 of
 /// `docs/ssrf-layers.md`).
 ///
@@ -205,7 +225,7 @@ pub use ip_helpers::{
 /// connect-time validating resolver, not this one.
 #[must_use]
 pub fn seed_guard_refusal(url: &url::Url) -> Option<ForbiddenLiteral> {
-    if std::env::var(DISABLE_ENTRY_GUARD_ENV).as_deref() == Ok("1") {
+    if entry_guard_disabled_by_env() {
         return None;
     }
     let host = url.host_str().unwrap_or("");
@@ -366,7 +386,7 @@ pub fn redirect_policy_with_policy(allow_loopback: bool, policy: NetworkPolicy) 
 /// `Container`, and the spec requires them to receive the FULL guard, not a
 /// no-op stub. Applying the full guard requires the validating resolver, whose
 /// construction is infrastructure I/O that a `domain` body may not reference
-/// under the ADR-0010 gate. Same-crate impl placement solves it: Rust permits
+/// under the intra-crate direction gate. Same-crate impl placement solves it:
 /// the trait impl in any module of the defining crate, so the impl block sits
 /// next to the resolver in the infrastructure `ssrf` module (infrastructure →
 /// domain is the allowed direction) while this unit type stays
@@ -425,7 +445,7 @@ pub trait SsrfGuard: Send + Sync + sealed::Sealed {
         policy: &NetworkPolicy,
     ) -> wreq::ClientBuilder;
 
-    /// Additive profile variant (ADR-0021): the full guard with the
+    /// Additive profile variant: the full guard with the
     /// destination and proxy trust domains separated BY TYPE —
     /// `domain::proxy_config::ClientSecurityProfile` pairs the destination
     /// `domain::proxy_config::EndpointPolicy` (entry gate, redirect stops,
@@ -443,7 +463,7 @@ pub trait SsrfGuard: Send + Sync + sealed::Sealed {
     /// `ValidatedProxy::try_new` (including building the `wreq` matcher), so
     /// no wiring-time failure path exists to surface.
     ///
-    /// Additive like its siblings: the three pre-ADR-0021 methods keep their
+    /// Additive like its siblings: the three older guard methods keep their
     /// exact signatures, and every caller without a proxy declaration is
     /// untouched.
     fn secure_client_with_profile(

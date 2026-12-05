@@ -1,6 +1,8 @@
 //! The repo's shipped Granite profiles, pinned to what this repo can verify.
 //!
-//! ADR-0004 §"Perfiles de modelo" is the authority for the numbers below.
+//! `docs/adr/README.md` §"Granite embedding profile dimensions" records where
+//! the numbers below come from; the deleted implementation they were read out of
+//! is recoverable at tag `onnx-tree/pre-step5`.
 //! Extracted from `model_profile.rs` (Ola 0, #2597); behavior unchanged.
 
 use super::{ModelProfile, ProfileProvenance, PROFILE_SCHEMA_VERSION};
@@ -14,19 +16,18 @@ pub const GRANITE_311M_PROFILE_ID: &str = "granite-311m";
 /// Repo authority that pins the native dimensions and the Matryoshka behaviour
 /// of both Granite tiers.
 ///
-/// ADR-0004 §"Perfiles de modelo" is the authority that survives the removal
-/// of the local inference stack, and the recovery tag `onnx-tree/pre-step5`
+/// `docs/adr/README.md` is the authority that survives the removal of the local
+/// inference stack, and the recovery tag `onnx-tree/pre-step5`
 /// (commit `38ab6a31`) is where the deleted literals live: `AiModel::embedding_dim`
 /// returned `384` / `768` and `AiModel::output_dim` returned `384`.
 ///
-/// Naming the tag is deliberate: after ADR-0004 paso 6 no file in this repo
+/// Naming the tag is deliberate: no file in this repo
 /// defines those numbers any more, so a citation pointing at a deleted path
 /// would be a dead link in the very output it exists to make auditable. The
 /// symbol names travel with the tag on purpose — a citation that names the
 /// symbol it pins cannot silently drift onto a neighbouring comment, which is
 /// the one failure a provenance record cannot afford.
-const CITATION_DIMENSIONS: &str =
-    "docs/adr/0004-onnx-local-removal.md:87-89 (ADR-0004 §Perfiles de modelo); \
+const CITATION_DIMENSIONS: &str = "docs/adr/README.md § \"Granite embedding profile dimensions\"; \
      tag `onnx-tree/pre-step5` (commit 38ab6a31): AiModel::embedding_dim (384/768), \
      AiModel::output_dim (384)";
 

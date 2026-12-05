@@ -41,13 +41,12 @@
 # POLICY MATRIX (source of truth — keep in sync with AGENTS.md)
 #   webfang_core:       (none)
 #   webfang_mcp:        webfang_core
-#   webfang_cli:        webfang_core, webfang_mcp
+#   webfang_cli:        webfang_core
 #   webfang_test_utils: webfang_core
 #   webfang_benchmark:  webfang_core
 #   webfang_sandbox_wrapper: webfang_core (standalone wrapper reuses the shared sandbox seam)
 #
-#   webfang_ai was removed in ADR-0004 step 6 (see docs/adr/
-#   0004-onnx-local-removal.md): the crate and its ai feature no longer
+#   webfang_ai was removed in v3.0.0: the crate and its ai feature no longer
 #   exist. A surviving webfang_ai edge is now caught in three ways: it
 #   cannot be resolved by cargo (metadata fails → the gate fails closed), it
 #   becomes a workspace member the policy does not know (named error), and
@@ -100,7 +99,7 @@ set -euo pipefail
 declare -A ALLOWED=(
   [webfang_core]=""
   [webfang_mcp]="webfang_core"
-  [webfang_cli]="webfang_core webfang_mcp"
+  [webfang_cli]="webfang_core"
   [webfang_test_utils]="webfang_core"
   # webfang_benchmark: leaf harness crate (benchmark tooling, no production
   # dependents). Its [dev-dependencies] edge into webfang_test_utils is

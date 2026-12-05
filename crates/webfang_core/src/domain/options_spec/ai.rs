@@ -1,6 +1,6 @@
-//! AI flag group (ADR-002 slice 5a): mirrors `cli::args::AiArgs`
-//! field-by-field. **No entry in this group is feature-gated** (ADR-0004,
-//! slice C): the semantic cleaner no longer needs ONNX to exist, so every
+//! AI flag group: mirrors `cli::args::AiArgs`
+//! field-by-field. **No entry in this group is feature-gated**: the semantic
+//! cleaner no longer needs ONNX to exist, so every
 //! AI flag describes behavior that needs no ONNX build — a remote embedding
 //! endpoint, or nothing at all when the flag is simply off.
 //!
@@ -8,7 +8,7 @@
 //! answers "unexpected argument" (exit 64) on the other build, naming
 //! neither the capability nor how to get it. So `--clean-ai`,
 //! `--threshold` and `--offline` render in EVERY cargo
-//! configuration. Post-ADR-0004 step 6 there is no local-ONNX build any
+//! configuration. There is no local-ONNX build any
 //! more: a requested `--clean-ai` whose cleaner wiring failed surfaces at
 //! run time as the export flow's ConfigError naming
 //! `--embedding-provider` (exit 78).
@@ -29,8 +29,8 @@ use super::{DefaultValue, NumericPolicy, OptionSpec, ValueKind};
 ///
 /// **Single source of truth for the NUMBER**, the same role
 /// [`DEFAULT_CHARS_PER_TOKEN`] and [`DEFAULT_MAX_CHARS`] play for the rest of
-/// this group. Two independent `0.3` literals would let the warning ADR-0004
-/// requires ("this default is calibrated for Granite and nothing else is")
+/// this group. Two independent `0.3` literals would let the qualification
+/// warning ("this default is calibrated for Granite and nothing else is")
 /// name a different number than the one the pipeline actually runs with — the
 /// one failure mode a qualification warning cannot survive.
 ///
@@ -59,10 +59,10 @@ pub const DEFAULT_THRESHOLD: f32 = 0.3;
 /// UNGATED: the relevance filter it configures is the cleaner's own logic
 /// and computes over vectors from whatever `EmbeddingPort` the run built.
 ///
-/// # The default is orphaned (ADR-0004, "Orphaned default threshold")
+/// # The default is orphaned
 ///
 /// [`DEFAULT_THRESHOLD`] is calibrated for Granite — the local ONNX model
-/// that this ADR removes. Any remote endpoint retains differently under the
+/// that v3.0.0 removed. Any remote endpoint retains differently under the
 /// same number, so the CLI warns while the threshold is still the default and
 /// no model is calibrated (see
 /// [`crate::cli::args::ai::orphan_threshold_notice`]).
@@ -90,7 +90,7 @@ pub const THRESHOLD: OptionSpec = OptionSpec {
 /// `super::args::ai::parse_max_chars`, which
 /// `cli::spec_command::numeric_binding` binds as the clap `value_parser`.
 ///
-/// # Why characters and not tokens (ADR-0004)
+/// # Why characters and not tokens
 ///
 /// The semantic cleaner no longer tokenizes anything: it embeds each chunk
 /// through the domain [`EmbeddingPort`](crate::domain::embedding_port::EmbeddingPort),
@@ -156,8 +156,8 @@ pub const DEFAULT_MAX_CHARS: usize = 32_768 * 3;
 
 /// `--offline` (env `WEBFANG_OFFLINE`, bool SetTrue).
 ///
-/// UNGATED by decision (ADR-0004, slice C), but its effect is NOT local-ONNX:
-/// since ADR-0004 step 6 there is no local engine and no hf_hub resolver. The
+/// UNGATED by decision, but its effect is NOT local-ONNX:
+/// there is no local engine and no hf_hub resolver. The
 /// flag is read by the embeddings preflight, which rejects EVERY resolved
 /// embeddings provider — remote or loopback — with exit 78 (#2166). It gates
 /// the semantic-cleaning providers only; it does not restrict the crawler's
@@ -180,17 +180,50 @@ pub const OFFLINE: OptionSpec = OptionSpec {
     value_delimiter: None,
 };
 
+/// `--strict-clean-ai` (env `WEBFANG_STRICT_CLEAN_AI`, bool SetTrue).
+///
+/// T6 (issue #3117) / plan decision D1. Without it a partial degradation is
+/// invisible: 9 of 10 pages can fall back to raw text and the run still exits
+/// 0. The flag is the ONLY way to turn that into exit 78, and its default is
+/// `false` — the compatibility contract is today's all-or-nothing behaviour
+/// (`#543`: a run where EVERY page degrades already fails).
+///
+/// Ungated like the rest of the group: the behaviour it configures is the
+/// export flow's, which every build carries.
+///
+/// It lives in the AI group rather than next to `--clean-ai` (crawler group)
+/// only because the crawler group is a full-size SSOT surface; the help text
+/// names the flag it qualifies, and the `AI Settings` heading is where an
+/// operator reading about semantic cleaning looks.
+pub const STRICT_CLEAN_AI: OptionSpec = OptionSpec {
+    id: "strict_clean_ai",
+    value_name: "STRICT_CLEAN_AI",
+    long: "strict-clean-ai",
+    short: None,
+    aliases: &[],
+    visible_aliases: &[],
+    env: Some("WEBFANG_STRICT_CLEAN_AI"),
+    default: Some(DefaultValue::Bool(false)),
+    nullable: false,
+    description_override: None,
+    help: "Fail with exit 78 when --clean-ai degrades ANY page to the raw fallback (default: export it with a degraded_reason marker and exit 0)",
+    heading: Some("AI Settings"),
+    kind: ValueKind::Bool,
+    feature_gate: None,
+    value_delimiter: None,
+};
+
 /// All AI-group options, in `AiArgs` field-declaration order. The
 /// spec entry for `threshold` is included for parity-table completeness
 /// (so the equivalence test can iterate `GROUP`); the runtime builder
 /// substitutes it with a hand-built arg carrying the `parse_threshold`
 /// validator.
 ///
-/// **No member of this group is feature-gated** (ADR-0004, slice C) — see
+/// **No member of this group is feature-gated** — see
 /// the module docs. `webfang_mcp`'s parity test pins that by asserting the
 /// ungated set equals the WHOLE group, so a future re-gating of any entry
 /// fails there rather than shipping a flag that vanishes on one build.
-pub const GROUP: &[OptionSpec] = &[THRESHOLD, MAX_CHARS, OFFLINE];
+pub const GROUP: &[OptionSpec] = &[THRESHOLD, MAX_CHARS, OFFLINE, STRICT_CLEAN_AI];
 
 #[cfg(test)]
 mod tests {

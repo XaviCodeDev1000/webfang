@@ -15,7 +15,7 @@
 //! never imports from `crate::application::*` — the Clean Architecture rule
 //! `infrastructure → adapters → application → domain` is inward only.
 //!
-//! ADR-0014 also relocated the persistence ports and record DTOs here from
+//! The persistence unification also moved the ports and record DTOs here from
 //! `domain::exporter`, making this module the single domain-side home for
 //! persistence: the `PersistenceMode`/`ResumeConfig` resolver, the
 //! `StateStorePort`/`RecordStorePort` seams, and the
@@ -210,10 +210,10 @@ impl PersistenceMode {
 }
 
 // ---------------------------------------------------------------------------
-// Persistence ports and record DTOs (relocated from `domain::exporter` by
-// ADR-0014, Decision 1). `domain/exporter.rs` keeps `pub use` re-exports so
-// the merged public paths (ADR-0012-B 3.H, ADR-0013 consumers) keep
-// compiling for at least one release cycle.
+// Persistence ports and record DTOs (relocated from `domain::exporter` when
+// the two surfaces were unified). `domain/exporter.rs` keeps `pub use`
+// re-exports so the merged public paths (every `StateStorePort` consumer)
+// keep compiling for at least one release cycle.
 //
 // The persisted per-URL record DTOs live in the domain because both the
 // application layer (`export_factory`, `resume`) and the infra store mutate
@@ -234,8 +234,12 @@ pub struct LastError {
     pub message: String,
 }
 
-/// The persisted per-URL record — exactly the nine spec fields, no more,
-/// no less (frozen contract; unknown fields are rejected on load).
+/// The persisted per-URL record — the nine frozen spec fields plus the
+/// additive degradation marker (T6, issue #3117). `degraded_reason` is an
+/// `Option` because the marker is ADDITIVE (plan S4): a store written before
+/// it existed loads unchanged (`#[serde(default)]`) and a record that did not
+/// degrade writes no field at all (`skip_serializing_if`), so the pre-T6
+/// shape survives byte-for-byte. Unknown fields are still rejected on load.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RawRecord {
@@ -258,6 +262,16 @@ pub struct RawRecord {
     pub output_location: Option<String>,
     /// Unix millis UTC of the last persist.
     pub updated_at: i64,
+    /// Why this page's text is the RAW fallback rather than cleaned text
+    /// (T6, issue #3117 / finding E9), as the `SemanticError` variant name
+    /// (`ChunkTooLarge`, `Tokenize`, `InvalidSpan`).
+    ///
+    /// `None` means "not degraded" — the record makes no claim either way
+    /// about a page this run never cleaned, which is the honest reading for a
+    /// plain (non `--clean-ai`) run. Cleared when a later run cleans the same
+    /// URL successfully, so the field always describes the LAST write.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub degraded_reason: Option<String>,
 }
 
 impl RawRecord {
@@ -300,6 +314,7 @@ impl RawRecord {
             last_error: None,
             output_location: None,
             updated_at,
+            degraded_reason: None,
         })
     }
 }
@@ -382,7 +397,7 @@ pub enum RecordStoreError {
     },
 }
 
-/// Domain-owned seam over the JSON-per-domain record store (ADR-0012-B 3.H).
+/// Domain-owned seam over the JSON-per-domain record store (concrete in infra).
 ///
 /// `application` consumes this trait; the concrete
 /// `infrastructure::export::record_store::RecordStore` implements it. Object
