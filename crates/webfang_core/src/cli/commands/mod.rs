@@ -12,12 +12,15 @@
 //! `blocks` holds the render blocks `show` and `doctor` SHARE (the effective
 //! embeddings provider and the historical model-profile metadata, issue
 //! #2106): two commands must never disagree about the identity of the run.
+//! `wire_shape` holds the shared render of the five EFFECTIVE wire selectors
+//! (#3173) for exactly the same reason.
 
 mod blocks;
 pub mod connect;
 pub mod doctor;
 pub mod recover;
 pub mod show;
+mod wire_shape;
 
 use crate::application::crawl_options::CrawlOptions;
 use crate::cli::error::CliExit;
