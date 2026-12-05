@@ -9,6 +9,7 @@ use crate::domain::cookie_bridge::CookieBridge;
 use crate::domain::crawler_port::RobotsDecision;
 use crate::domain::downloader_port::Cookie;
 use crate::domain::session_port::{SessionId, SessionPort};
+use crate::domain::url_validation::DedupQueryPolicy;
 use crate::domain::CorrelationId;
 use std::future::Future;
 use std::pin::Pin;
@@ -145,7 +146,12 @@ pub(super) struct MockLinkExtractor {
 }
 
 impl LinkExtractorPort for MockLinkExtractor {
-    fn extract_links(&self, _html: &str, _base_url: &str) -> Result<Vec<String>, CrawlError> {
+    fn extract_links(
+        &self,
+        _html: &str,
+        _base_url: &str,
+        _policy: DedupQueryPolicy,
+    ) -> Result<Vec<String>, CrawlError> {
         match &self.behavior {
             ExtractBehavior::Links(links) => Ok(links.clone()),
             ExtractBehavior::Error(msg) => Err(CrawlError::Parse(msg.clone())),
