@@ -48,41 +48,8 @@ pub(crate) enum SitemapConfig {
     Enabled { url: Option<ValidUrl> },
 }
 
-impl SitemapConfig {
-    /// Collapse the raw pair into the validated mode.
-    ///
-    /// An explicit URL always implies intent (mirrors the CLI preflight
-    /// coercion `sitemap_url.is_some() → use_sitemap = true`): it is parsed
-    /// NOW via [`ValidUrl::parse`] instead of failing late in the crawl.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ScraperError::InvalidUrl`](crate::ScraperError::InvalidUrl)
-    /// (user-facing message) when the explicit URL is not a valid http(s) URL.
-    pub(crate) fn resolve(
-        use_sitemap: bool,
-        sitemap_url: Option<&str>,
-    ) -> crate::error::Result<Self> {
-        match (use_sitemap, sitemap_url) {
-            (false, None) => Ok(Self::Disabled),
-            (_, Some(raw)) => {
-                let url = ValidUrl::parse(raw).map_err(|e| {
-                    crate::ScraperError::invalid_url(format!(
-                        "URL de sitemap inválida {raw:?}: {e}"
-                    ))
-                })?;
-                Ok(Self::Enabled { url: Some(url) })
-            },
-            (true, None) => Ok(Self::Enabled { url: None }),
-        }
-    }
-
-    /// Whether sitemap discovery is on.
-    #[must_use]
-    pub(crate) fn is_enabled(&self) -> bool {
-        matches!(self, Self::Enabled { .. })
-    }
-}
+#[path = "crawler_config_sitemap.rs"]
+mod sitemap_mode;
 
 /// Crawler configuration with builder pattern
 ///
@@ -136,6 +103,12 @@ pub struct CrawlerConfig {
     sitemap: SitemapConfig,
     /// Skip robots.txt enforcement.
     pub ignore_robots: bool,
+    /// Honor the site's declared robots.txt `Crawl-delay` (#3138 T2), spacing
+    /// every subsequent request to that origin. OFF by default and OFF unless
+    /// the operator opts in: the directive is widely mis-grouped (Google does
+    /// not support it at all), so honoring a foreign group's value would be a
+    /// silent politeness decision the site never asked for.
+    pub honor_crawl_delay: bool,
     /// TLS/HTTP2 fingerprint emulation preset applied to the crawl HTTP client.
     ///
     /// Threaded from the CLI `--h2-profile` value. Defaults to
@@ -182,6 +155,7 @@ impl CrawlerConfig {
             timeout_secs_explicit: false,
             sitemap: SitemapConfig::Disabled,
             ignore_robots: false,
+            honor_crawl_delay: false,
             tls_emulation: Profile::Chrome145,
             budget_overrides: BudgetOverrides::default(),
             pause_alert_after_secs: 300,
@@ -240,6 +214,7 @@ pub struct CrawlerConfigBuilder {
     timeout_secs_explicit: bool,
     sitemap: SitemapConfig,
     ignore_robots: bool,
+    honor_crawl_delay: bool,
     tls_emulation: Profile,
     budget_overrides: BudgetOverrides,
     pause_alert_after_secs: u64,
@@ -263,6 +238,7 @@ impl CrawlerConfigBuilder {
             timeout_secs_explicit: false,
             sitemap: SitemapConfig::Disabled,
             ignore_robots: false,
+            honor_crawl_delay: false,
             tls_emulation: Profile::Chrome145,
             budget_overrides: BudgetOverrides::default(),
             pause_alert_after_secs: 300,
@@ -383,6 +359,15 @@ impl CrawlerConfigBuilder {
         self
     }
 
+    /// Honor the site's declared robots.txt `Crawl-delay` (#3138 T2).
+    ///
+    /// Default `false`: the crawl never reads the directive and never waits on
+    /// it unless the operator asks for it.
+    pub fn honor_crawl_delay(mut self, honor: bool) -> Self {
+        self.honor_crawl_delay = honor;
+        self
+    }
+
     /// Set the TLS/HTTP2 fingerprint emulation preset.
     pub fn tls_emulation(mut self, profile: Profile) -> Self {
         self.tls_emulation = profile;
@@ -432,6 +417,7 @@ impl CrawlerConfigBuilder {
             timeout_secs_explicit: self.timeout_secs_explicit,
             sitemap: self.sitemap,
             ignore_robots: self.ignore_robots,
+            honor_crawl_delay: self.honor_crawl_delay,
             tls_emulation: self.tls_emulation,
             budget_overrides: self.budget_overrides,
             pause_alert_after_secs: self.pause_alert_after_secs.max(1),
@@ -497,6 +483,20 @@ mod tests {
         // #2313/#2338 defaults: alert at 5 min, give up at 30 min.
         assert_eq!(config.pause_alert_after_secs, 300);
         assert_eq!(config.pause_give_up_after_secs, 1800);
+        // #3138 T2: honoring `Crawl-delay` is never a silent default.
+        assert!(!config.honor_crawl_delay);
+    }
+
+    /// #3138 / S7: the opt-in is a plain config field, so every path carrying a
+    /// [`CrawlerConfig`] reads the SAME value — engine, discovery, MCP and batch
+    /// (whose per-URL config is rebuilt from the run's base config).
+    #[test]
+    fn honor_crawl_delay_is_opt_in_only() {
+        let seed = Url::parse("https://example.com").unwrap();
+        let off = CrawlerConfig::builder(seed.clone()).build();
+        let on = CrawlerConfig::builder(seed).honor_crawl_delay(true).build();
+        assert!(!off.honor_crawl_delay);
+        assert!(on.honor_crawl_delay);
     }
 
     // -- pause watchdog thresholds (#2313 / #2338) --

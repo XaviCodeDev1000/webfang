@@ -21,10 +21,9 @@
 //! # Deferred crawler fields
 //!
 //! Six fields stay outside the spec (structurally unsuitable; see
-//! `options_spec::crawler`): `concurrency`, `rate_limit_burst`,
-//! `include_patterns`, `exclude_patterns`, `headers`, `cookies`. They are
-//! built here by hand at their exact declaration-order positions so the
-//! help listing order never changes.
+//! `options_spec::crawler`): `concurrency`, `rate_limit_burst`, `include_patterns`,
+//! `exclude_patterns`, `headers`, `cookies`. They are built here by hand at their
+//! exact declaration-order positions, so the help listing order never changes.
 
 use crate::domain::options_spec::{self, OptionSpec, ValueKind};
 use clap::builder::{ArgAction, PossibleValuesParser, ValueParser};
@@ -445,6 +444,7 @@ const CRAWLER_LAYOUT: &[CrawlerSlot] = &[
     CrawlerSlot::Spec(&options_spec::crawler::CHECKPOINT_INTERVAL),
     CrawlerSlot::Spec(&options_spec::crawler::NO_CHECKPOINT),
     CrawlerSlot::Spec(&options_spec::crawler::IGNORE_ROBOTS),
+    CrawlerSlot::Spec(&options_spec::crawl_delay::HONOR_CRAWL_DELAY),
     CrawlerSlot::Spec(&options_spec::crawler::IGNORE_WAF),
     CrawlerSlot::Spec(&options_spec::crawler::AUTOSCALE),
     CrawlerSlot::Spec(&options_spec::crawler::NO_SESSION_HEALTH),

@@ -63,6 +63,7 @@ impl From<Args> for crate::application::crawl_options::CrawlOptions {
                 checkpoint_interval: args.crawler.checkpoint_interval,
                 no_checkpoint: args.crawler.no_checkpoint,
                 ignore_robots: args.crawler.ignore_robots,
+                honor_crawl_delay: args.crawler.honor_crawl_delay,
                 ignore_waf: args.crawler.ignore_waf,
                 no_session_health: args.crawler.no_session_health,
                 autoscale_enabled: args.crawler.autoscale,

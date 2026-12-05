@@ -240,6 +240,36 @@ pub fn record_pacing_wait(ctx: &PacingContext<'_>, waited: Duration, outcome: &'
     }
 }
 
+/// Complete a cancel-aware pacing wait, emit what it cost and hand back the
+/// measured wait (#1610, #3138).
+///
+/// The ONE implementation of "wait, measure, report, hand back": the global
+/// bucket and the per-origin floor differ only in the future they hand in, so a
+/// grant and a cancellation are reported identically on both surfaces and
+/// cannot drift apart in the JSONL. Cancellation stays the future's own
+/// business — it is what guarantees a cancelled wait spends no token.
+pub(crate) async fn observe_pacing_wait<F>(
+    ctx: &PacingContext<'_>,
+    wait: F,
+) -> Result<Duration, RateLimitCancelled>
+where
+    F: std::future::Future<Output = Result<(), RateLimitCancelled>>,
+{
+    let started = std::time::Instant::now();
+    let result = wait.await;
+    let waited = started.elapsed();
+    record_pacing_wait(
+        ctx,
+        waited,
+        if result.is_ok() {
+            "granted"
+        } else {
+            "cancelled"
+        },
+    );
+    result.map(|()| waited)
+}
+
 /// Shared rate limiter for crawl operations
 #[derive(Clone)]
 pub struct SharedRateLimiter {
@@ -376,18 +406,7 @@ impl SharedRateLimiter {
         ctx: &PacingContext<'_>,
         cancel: &CancellationToken,
     ) -> Result<Duration, RateLimitCancelled> {
-        let started = std::time::Instant::now();
-        let result = self.wait_or_cancel(cancel).await;
-        let waited = started.elapsed();
-        record_pacing_wait(
-            ctx,
-            waited,
-            match result {
-                Ok(()) => "granted",
-                Err(_) => "cancelled",
-            },
-        );
-        result.map(|()| waited)
+        observe_pacing_wait(ctx, self.wait_or_cancel(cancel)).await
     }
 
     /// The permit AND the jitter slot, abandoned on cancellation
@@ -420,6 +439,21 @@ impl From<GovernorLimiter<NotKeyed, InMemoryState, GovernorClock, GovernorMiddle
 mod tests {
     use super::test_support::{capture_trace, wait_events};
     use super::*;
+
+    /// Spawn `n` tasks that each wait on `limiter`, and return the wall time
+    /// until the last one was granted — the pacing signal every spread test
+    /// asserts on. `std::time::Instant`, not governor's clock domain (#2394).
+    async fn paced_tasks_elapsed(limiter: &SharedRateLimiter, n: usize) -> std::time::Duration {
+        let start = std::time::Instant::now();
+        let handles: Vec<_> = (0..n)
+            .map(|_| {
+                let limiter = limiter.clone();
+                tokio::spawn(async move { limiter.until_ready().await })
+            })
+            .collect();
+        futures::future::join_all(handles).await;
+        start.elapsed()
+    }
 
     /// #1610 (OBS-P1-2 / OBS-M1): a paced wait emits ONE structured event
     /// carrying the identifying fields and its measured cost.
@@ -556,20 +590,7 @@ mod tests {
         let config = RateLimiterConfig::new(50, 1); // 50ms entre requests, burst=1
         let limiter = SharedRateLimiter::new(&config).unwrap();
 
-        let num_tasks = 5;
-        let start = std::time::Instant::now();
-
-        let mut handles = Vec::new();
-        for _ in 0..num_tasks {
-            let limiter = limiter.clone();
-            let handle = tokio::spawn(async move {
-                limiter.until_ready().await;
-            });
-            handles.push(handle);
-        }
-
-        futures::future::join_all(handles).await;
-        let elapsed = start.elapsed();
+        let elapsed = paced_tasks_elapsed(&limiter, 5).await;
 
         // 5 tasks con delay de 50ms → mínimo ~200ms
         // Con algo de jitter, verificamos al menos 150ms (75% de teórico)
@@ -622,20 +643,7 @@ mod tests {
         let config = RateLimiterConfig::new(10, 1); // 10ms, burst=1
         let limiter = SharedRateLimiter::new(&config).unwrap();
 
-        let num_tasks = 20;
-        let start = std::time::Instant::now();
-
-        let mut handles = Vec::new();
-        for _ in 0..num_tasks {
-            let limiter = limiter.clone();
-            let handle = tokio::spawn(async move {
-                limiter.until_ready().await;
-            });
-            handles.push(handle);
-        }
-
-        futures::future::join_all(handles).await;
-        let elapsed = start.elapsed();
+        let elapsed = paced_tasks_elapsed(&limiter, 20).await;
 
         // 20 tasks × 10ms delay = 190ms mínimo
         // Verificamos que tomó al menos 100ms (rate limiting activo)
@@ -754,20 +762,8 @@ mod tests {
         let config = RateLimiterConfig::new(100, 4); // 100ms period, burst=4
         let limiter = SharedRateLimiter::new(&config).unwrap();
 
-        let num_tasks = 16; // 4× the burst — sustained pressure
-        let start = std::time::Instant::now();
-
-        let mut handles = Vec::new();
-        for _ in 0..num_tasks {
-            let limiter = limiter.clone();
-            let handle = tokio::spawn(async move {
-                limiter.until_ready().await;
-            });
-            handles.push(handle);
-        }
-
-        futures::future::join_all(handles).await;
-        let elapsed = start.elapsed();
+        // 16 tasks: 4× the burst — sustained pressure.
+        let elapsed = paced_tasks_elapsed(&limiter, 16).await;
 
         // All 16 completed (no starvation — the join_all above would not
         // return otherwise). The last permit is gated by the 12th refill

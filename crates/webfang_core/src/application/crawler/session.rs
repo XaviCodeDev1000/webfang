@@ -27,7 +27,9 @@ use crate::application::crawler::checkpoint::{
 };
 use crate::application::crawler::collector::ResultsCollector;
 use crate::application::crawler::content_sink::CrawlContentSink;
+use crate::application::crawler::crawl_delay::{CrawlDelayPolicy, RobotsCrawlDelay};
 use crate::application::crawler::crawl_task_ctx::CrawlTaskCtx;
+use crate::application::crawler::origin_floor::PerOriginFloor;
 use crate::application::crawler::ports;
 use crate::application::pipeline::PipelineExecutor;
 use crate::application::rate_limiter::SharedRateLimiter;
@@ -327,6 +329,20 @@ impl CrawlSession {
             correlation_id: self.identity.root.clone(),
             queue: exec.queue,
             rate_limiter: exec.rate_limiter,
+            // #3138: the per-origin floor is a run fact (one period for the
+            // whole crawl), minted here so every worker of this run shares it.
+            origin_floor: PerOriginFloor::new(self.config.delay_ms),
+            // #3138 T2: the `Crawl-delay` policy is a run fact. OFF unless the
+            // operator opted in on the config, and the declared value comes
+            // from the SAME robots port that vets links (no second fetch, no
+            // second parse). Cloned before the port is moved into the checker.
+            crawl_delay: CrawlDelayPolicy::new(
+                self.config.honor_crawl_delay,
+                Arc::new(crate::domain::clock::SystemClock),
+                Arc::new(RobotsCrawlDelay {
+                    robots: Arc::clone(&exec.robots_fetcher),
+                }),
+            ),
             cancel_token: self.cancel_token.clone(),
             session_pool: self.ports.session_pool.clone(),
             ignore_robots: self.transport.ignore_robots,
