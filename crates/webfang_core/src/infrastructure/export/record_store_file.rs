@@ -357,7 +357,12 @@ impl RecordStore {
             backup = %backup_path.display(),
             "v1 state file migrated to v2 record store"
         );
-        self.report_policy_alignment(alignment, DedupQueryPolicy::default(), path, records.len());
+        // Only report an identity change that actually happened: a legacy file
+        // read under the default policy is not a change, and naming the same
+        // policy twice would read as one.
+        if self.dedup_query_policy != DedupQueryPolicy::default() {
+            self.report_policy_alignment(alignment, DedupQueryPolicy::default(), path, records.len());
+        }
         Ok(LoadedStore {
             records,
             created_at,
