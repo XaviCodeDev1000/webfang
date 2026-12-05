@@ -71,8 +71,11 @@ fn unbacked_store(domain: &str) -> (TempDir, RecordStore, PathBuf) {
     (dir, store, path)
 }
 
+/// #3292: the ledger refusal and the pre-existing corrupt-load refusal are
+/// DIFFERENT mechanisms on the two write paths, and this test names both — the
+/// `update` arm below is NOT coverage of the ledger guard.
 #[test]
-fn record_store_save_refuses_to_overwrite_unbacked_abandoned_bytes() {
+fn record_store_save_refuses_unbacked_bytes_and_update_refuses_them_as_corrupt() {
     let (_dir, store, path) = unbacked_store("refuse.test");
     let _fuse = arm_failing_backup(&path);
 
@@ -108,10 +111,18 @@ fn record_store_save_refuses_to_overwrite_unbacked_abandoned_bytes() {
         ABANDONED_STORE,
         "a refused save must leave the unbacked bytes as the only copy"
     );
+    // The transactional path refuses these bytes too, but for an OLDER reason
+    // than the ledger: `update` cannot even start from state its own load
+    // refused (P8-3), so it surfaces `Corrupt`. Asserting the VARIANT is what
+    // keeps that honest — a ledger refusal comes back as `Io`, so this assertion
+    // would not pass if the corrupt-load guard were what disappeared.
     assert!(
-        store.update(&mut |_records| Ok(())).is_err(),
-        "the transactional write path must refuse too: it can never start from \
-         state it could not read"
+        matches!(
+            store.update(&mut |_records| Ok(())),
+            Err(RecordStoreError::Corrupt { .. })
+        ),
+        "update refuses by the pre-existing P8-3 corrupt-load path, not by the \
+         #3292 ledger (whose refusal would be RecordStoreError::Io)"
     );
     assert_eq!(
         fs::read(&path).expect("read after update"),

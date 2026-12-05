@@ -464,7 +464,9 @@ impl BincodeCheckpoint {
 
 mod close;
 
-pub(crate) use close::{delete_checkpoint_file, log_checkpoint_save, persist_checkpoint_state};
+pub(crate) use close::{
+    delete_checkpoint_file, log_checkpoint_save, persist_checkpoint_state, CheckpointRemoval,
+};
 
 impl Default for BincodeCheckpoint {
     fn default() -> Self {

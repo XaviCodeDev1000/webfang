@@ -365,7 +365,11 @@ fn a_completed_crawl_keeps_a_checkpoint_whose_bytes_were_never_backed_up() {
         "the failed backup is recorded for the rest of the process"
     );
 
-    delete_checkpoint_file(&path);
+    assert_eq!(
+        delete_checkpoint_file(&path),
+        CheckpointRemoval::KeptUnbacked,
+        "the close must learn the file was kept, not only read a log line"
+    );
 
     assert_eq!(
         fs::read(&path).expect("read the checkpoint"),

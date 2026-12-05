@@ -288,12 +288,12 @@ application/crawler/checkpoint.rs	292	inline	crate::application::abandoned_bytes
 application/crawler/checkpoint.rs	375	inline	crate::application::resume::preserve_abandoned_bytes
 application/crawler/checkpoint.rs	416	inline	crate::application::resume::preserve_pre_migration_backup
 application/crawler/checkpoint.rs	442	inline	crate::application::resume::preserve_abandoned_bytes
-application/crawler/checkpoint/close.rs	27	inline	crate::application::abandoned_bytes::unbacked_abandoned_bytes
+application/crawler/checkpoint/close.rs	45	inline	crate::application::abandoned_bytes::unbacked_abandoned_bytes
 application/crawler/checkpoint/tests.rs	188	inline	crate::application::resume::backup_sibling
 application/crawler/checkpoint/tests.rs	334	inline	crate::application::resume::backup_sibling
 application/crawler/checkpoint/tests.rs	357	inline	crate::application::abandoned_bytes::FailingBackup::arm
 application/crawler/checkpoint/tests.rs	364	inline	crate::application::abandoned_bytes::unbacked_abandoned_bytes
-application/crawler/checkpoint/tests.rs	376	inline	crate::application::abandoned_bytes::unbacked_abandoned_bytes
+application/crawler/checkpoint/tests.rs	380	inline	crate::application::abandoned_bytes::unbacked_abandoned_bytes
 application/crawler/collector.rs	30	use	crate::domain::DiscoveredUrl
 application/crawler/content_sink.rs	235	inline	crate::domain::config::ScraperConfig
 application/crawler/content_sink.rs	236	inline	crate::domain::CorrelationId
@@ -601,8 +601,8 @@ application/crawler/session.rs	41	use	crate::domain::JsStrategy
 application/crawler/session.rs	42	use	crate::infrastructure::observability::log_scrape_error
 application/crawler/session.rs	347	inline	crate::application::container::build_static_fetcher
 application/crawler/session.rs	350	inline	crate::application::container::build_link_extractor
-application/crawler/session.rs	427	inline	crate::application::crawler::engine::EngineOptions
-application/crawler/session.rs	428	inline	crate::application::crawler::engine::EngineOptions
+application/crawler/session.rs	441	inline	crate::application::crawler::engine::EngineOptions
+application/crawler/session.rs	442	inline	crate::application::crawler::engine::EngineOptions
 application/crawler/session_builder.rs	12	use	crate::domain::persistence::PersistenceMode
 application/crawler/session_builder.rs	13	use	crate::domain::CrawlerConfig
 application/crawler/session_builder.rs	13	use	crate::domain::DiscoveredUrl
