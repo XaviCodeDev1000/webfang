@@ -103,16 +103,22 @@ pub(super) fn parse_set_cookie(header: &str, url: &Url) -> Option<Cookie> {
 /// grants, which an operator triaging a slow run needs to see. The
 /// multiplication saturates because `u64::MAX` seconds is a value a server can
 /// send, and it was a panic in a debug build and a wraparound in release.
+///
+/// The cut is reported only when a header was actually READ and parsed: the 1 s
+/// default an absent or unparsable header falls back to is this stack's own
+/// number, never a server instruction, so clamping IT is not a cut and must not
+/// log one — a WARN naming a `Retry-After` the server never sent is a false
+/// report that sends the operator looking for a header that does not exist.
+///
 pub(super) fn parse_retry_after_ms(response: &wreq::Response, ceiling_ms: u64) -> u64 {
-    let requested_ms = response
+    let requested_secs = response
         .headers()
         .get("retry-after")
         .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.trim().parse::<u64>().ok())
-        .unwrap_or(1)
-        .saturating_mul(1000);
+        .and_then(|s| s.trim().parse::<u64>().ok());
+    let requested_ms = requested_secs.unwrap_or(1).saturating_mul(1000);
     let honored_ms = requested_ms.min(ceiling_ms);
-    if honored_ms < requested_ms {
+    if requested_secs.is_some() && honored_ms < requested_ms {
         warn!(
             requested_ms = requested_ms,
             honored_ms = honored_ms,

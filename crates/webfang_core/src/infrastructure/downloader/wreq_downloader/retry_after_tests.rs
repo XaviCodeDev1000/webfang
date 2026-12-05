@@ -28,6 +28,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use super::test_support::test_downloader_with_backoff;
 use super::WreqDownloader;
 use crate::domain::site::{RetryBudget, RETRY_AFTER_CEILING_MS};
+use crate::infrastructure::observability::test_log_capture::LogBuffer;
 
 /// Mirrors `domain::site`'s rotation term (`pub(crate)`, so this test restates
 /// the number the bound charges — as it must, to stay independent of it).
@@ -43,6 +44,11 @@ const BACKOFF_MAX_MS: u64 = 10_000;
 /// the header at `backoff_max_ms` alone) would coincidentally agree and prove
 /// nothing. With 60 s here the two policies are distinguishable.
 const RAISED_BACKOFF_MAX_MS: u64 = 60_000;
+/// The operator's own backoff cap set BELOW this stack's 1 s `Retry-After`
+/// default — the only arrangement in which the default itself can be clamped,
+/// and therefore the only one where clamping the DEFAULT can be mistaken for
+/// clamping a server instruction (#3293).
+const SUB_DEFAULT_BACKOFF_MAX_MS: u64 = 500;
 /// The client's TOTAL request timeout (`--timeout` default).
 const FETCH_CEILING: Duration = Duration::from_secs(30);
 
@@ -349,6 +355,13 @@ async fn the_retry_after_forms_this_stack_honours_and_ignores() {
     );
 
     for raw in [
+        // NOTE: `model_honored_ms` derives the absent/unparsable default as a
+        // flat 1 000 and does NOT cut it at `ceiling_ms`, so this model is only
+        // valid while the ceiling is at or above 1 000 — which every case in
+        // this loop is. The sub-default ceiling is covered by
+        // `only_a_retry_after_the_server_sent_is_reported_as_clamped`, which
+        // asserts the concrete honoured value instead of the model.
+        //
         // Numeric, honoured and clamped.
         Some("8"),
         Some("120"),
@@ -378,4 +391,83 @@ async fn the_retry_after_forms_this_stack_honours_and_ignores() {
             "Retry-After {raw:?} must be honoured as the model derives it"
         );
     }
+}
+
+/// #3293 — the clamp WARN names a header the server ACTUALLY sent, or nothing.
+///
+/// The clamp is a report, not a delay: `parse_retry_after_ms` returns
+/// `min(requested, ceiling)` whether or not the WARN fires, so the log line is
+/// the ONLY observable the guard can change. Below this stack's own 1 s default
+/// the naive guard `honored_ms < requested_ms` is true for an ABSENT header —
+/// `requested_ms` is the stack's 1 000 default, `honored_ms` is the operator's
+/// 500 — so every bare `429` printed `Retry-After clamped to the scraping
+/// ceiling requested_ms=1000 honored_ms=500`, naming a server instruction that
+/// was never sent.
+///
+/// Both directions are pinned in one test because the negative half is only
+/// evidence when the positive half proves this harness SEES the event: same
+/// downloader, same ceiling, same capture.
+#[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
+#[tokio::test]
+async fn only_a_retry_after_the_server_sent_is_reported_as_clamped() {
+    /// The event's message text, verbatim from `parse_retry_after_ms`.
+    const CLAMP_WARN: &str = "Retry-After clamped to the scraping ceiling";
+
+    let downloader = test_downloader_with_backoff(
+        MAX_RETRIES,
+        SUB_DEFAULT_BACKOFF_MAX_MS,
+        SUB_DEFAULT_BACKOFF_MAX_MS,
+    );
+    assert_eq!(
+        downloader.retry_after_ceiling_ms(),
+        SUB_DEFAULT_BACKOFF_MAX_MS,
+        "the operator's cap must be the ceiling, or the default is never clamped"
+    );
+
+    // ── Half 1: no server instruction, so there is nothing to cut. The capture
+    // is a THREAD-LOCAL subscriber (`LogBuffer::capture` installs it with
+    // `set_default`, never `set_global_default`) and `#[tokio::test]` is a
+    // current_thread runtime, so the event is emitted on this thread.
+    for raw in [None, Some("garbage")] {
+        let (buffer, guard) = LogBuffer::capture();
+        let honored_ms = parse_for(&downloader, raw).await;
+        drop(guard);
+
+        assert_eq!(
+            honored_ms, SUB_DEFAULT_BACKOFF_MAX_MS,
+            "the delay is unchanged by this slice: the 1 s default cut at the operator's cap"
+        );
+        let out = buffer.text();
+        assert!(
+            !out.contains(CLAMP_WARN),
+            "Retry-After {raw:?} carries no server instruction — cutting the stack's own \
+             default is not a cut, and reporting one sends an operator hunting a header \
+             that was never sent. Captured: {out}"
+        );
+    }
+
+    // ── Half 2, the positive control: an instruction ABOVE the ceiling IS cut,
+    // and the cut is reported with the three numbers that were compared.
+    let (buffer, guard) = LogBuffer::capture();
+    let honored_ms = parse_for(&downloader, Some("3600")).await;
+    drop(guard);
+
+    assert_eq!(
+        honored_ms, SUB_DEFAULT_BACKOFF_MAX_MS,
+        "an hour asked for, the operator's cap granted"
+    );
+    let out = buffer.text();
+    assert!(out.contains(CLAMP_WARN), "the cut must be reported: {out}");
+    assert!(
+        out.contains("requested_ms=3600000"),
+        "the report must name what the server asked for: {out}"
+    );
+    assert!(
+        out.contains(&format!("honored_ms={SUB_DEFAULT_BACKOFF_MAX_MS}")),
+        "the report must name what was honoured: {out}"
+    );
+    assert!(
+        out.contains(&format!("ceiling_ms={SUB_DEFAULT_BACKOFF_MAX_MS}")),
+        "the report must name the ceiling that cut it: {out}"
+    );
 }
