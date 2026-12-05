@@ -27,24 +27,39 @@ const UA_ROTATION_ATTEMPTS: u32 = 1;
 /// Ceiling for a server-requested `Retry-After` on the scraping stack, in
 /// milliseconds (#3293).
 ///
-/// ONE number for the two ladders that can sleep a server-dictated delay:
-/// `WreqDownloader::fetch_inner` (pages and assets) and the hardened scrape
-/// client's `retry_with_backoff`. A `429`'s header is a hint, never a mandate —
-/// the same ceiling shape the AI stack already uses (`LLM_RETRY_AFTER_MAX_MS`
-/// 30 s, `RETRY_AFTER_MAX_MS` 60 s).
+/// ONE absolute number for the two ladders that can sleep a server-dictated
+/// delay: `WreqDownloader::fetch_inner` (pages and assets) and the hardened
+/// scrape client's `retry_with_backoff`. A `429`'s header is a hint, never a
+/// mandate — the same ceiling shape the AI stack already uses
+/// (`LLM_RETRY_AFTER_MAX_MS` 30 s, `RETRY_AFTER_MAX_MS` 60 s).
 ///
 /// # Two ceilings, deliberately, not one concept twice
 ///
 /// This is **not** a restatement of [`HttpClientConfig::backoff_max_ms`]. That
 /// knob governs OUR OWN exponential doubling; this constant is an absolute cap
 /// on a STRANGER'S instruction, and a bound the crawl engine may rely on
-/// whatever the operator typed. They compose as
+/// whatever the operator typed. On the PAGE ladder they compose as
 /// `min(backoff_max_ms, RETRY_AFTER_CEILING_MS)`
 /// ([`RetryBudget::retry_after_ceiling_ms`], the one implementation the
-/// downloader and the bound both read): the operator may TIGHTEN the cap, never
-/// widen it. An operator who raises `--backoff-max-ms` to 60 s gets a longer
-/// exponential ladder and a `Retry-After` still cut at 10 s, because the knob
-/// is about our own doubling, not about how long a stranger may park us.
+/// downloader and the bound both read): there the operator may TIGHTEN the cap,
+/// never widen it. An operator who raises `--backoff-max-ms` to 60 s gets a
+/// longer exponential ladder and a `Retry-After` still cut at 10 s, because the
+/// knob is about our own doubling, not about how long a stranger may park us.
+///
+/// # What the two ladders actually honour (measured, #3293)
+///
+/// The composition is NOT symmetric, and this doc states the measured shape
+/// instead of promising one rule to both ladders. The page ladder reads
+/// `min(backoff_max_ms, RETRY_AFTER_CEILING_MS)`
+/// ([`RetryBudget::retry_after_ceiling_ms`]); the hardened client's
+/// `application::http_client::retry::compute_backoff_delay` cuts at THIS
+/// CONSTANT alone — `secs.saturating_mul(1_000).min(RETRY_AFTER_CEILING_MS)` —
+/// and never reads `backoff_max_ms`. So with `--backoff-max-ms 500` the page
+/// ladder honours a header at 0.5 s while the hardened client still sleeps up
+/// to 10 s. That is not a regression (before #3293 the client's branch was
+/// unbounded), but it is what ships: this constant is the absolute ceiling for
+/// BOTH ladders, and the `min(backoff_max_ms, …)` tightening is what
+/// [`RetryBudget`] enforces on the page ladder only.
 ///
 /// # A ceiling on harm, not a policy (this shape is PROVISIONAL)
 ///
