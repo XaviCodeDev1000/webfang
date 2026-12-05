@@ -220,33 +220,27 @@ mod tests {
     }
 
     #[test]
-    fn test_dedup_drop_policy_collapses_query_variants() {
-        // S3 pin: `Drop` normalizes the query away, so both variants are the
-        // same document (today's bytes).
-        let processor = BatchProcessor::new();
-        let urls = vec![
-            SitemapUrl::new(Url::parse("https://example.com/list?page=1").unwrap()),
-            SitemapUrl::new(Url::parse("https://example.com/list?page=2").unwrap()),
-        ];
-        let config = SitemapConfig::builder().crawl_budget_enabled(true).build();
+    fn test_dedup_query_policy_orders_variants() {
+        // S3 pin for the default (`Drop` collapses the query away, so both
+        // variants are one document: today's bytes) and the opt-in (`Keep`
+        // keeps each variant its own document). Same arrange, one table.
+        const CASES: [(DedupQueryPolicy, usize); 2] =
+            [(DedupQueryPolicy::Drop, 1), (DedupQueryPolicy::Keep, 2)];
+        for (policy, expected) in CASES {
+            let processor = BatchProcessor::new();
+            let urls = vec![
+                SitemapUrl::new(Url::parse("https://example.com/list?page=1").unwrap()),
+                SitemapUrl::new(Url::parse("https://example.com/list?page=2").unwrap()),
+            ];
+            let config = SitemapConfig::builder().crawl_budget_enabled(true).build();
 
-        let result = processor.apply_crawl_budget(urls, &config, DedupQueryPolicy::Drop);
+            let result = processor.apply_crawl_budget(urls, &config, policy);
 
-        assert_eq!(result.len(), 1);
-    }
-
-    #[test]
-    fn test_dedup_keep_policy_keeps_query_variants() {
-        // `Keep` makes the query part of the identity: two distinct documents.
-        let processor = BatchProcessor::new();
-        let urls = vec![
-            SitemapUrl::new(Url::parse("https://example.com/list?page=1").unwrap()),
-            SitemapUrl::new(Url::parse("https://example.com/list?page=2").unwrap()),
-        ];
-        let config = SitemapConfig::builder().crawl_budget_enabled(true).build();
-
-        let result = processor.apply_crawl_budget(urls, &config, DedupQueryPolicy::Keep);
-
-        assert_eq!(result.len(), 2);
+            assert_eq!(
+                result.len(),
+                expected,
+                "{policy:?} must yield {expected} documents"
+            );
+        }
     }
 }

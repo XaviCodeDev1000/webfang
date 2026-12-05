@@ -361,7 +361,12 @@ impl RecordStore {
         // read under the default policy is not a change, and naming the same
         // policy twice would read as one.
         if self.dedup_query_policy != DedupQueryPolicy::default() {
-            self.report_policy_alignment(alignment, DedupQueryPolicy::default(), path, records.len());
+            self.report_policy_alignment(
+                alignment,
+                DedupQueryPolicy::default(),
+                path,
+                records.len(),
+            );
         }
         Ok(LoadedStore {
             records,
