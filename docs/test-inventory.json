@@ -563,7 +563,7 @@
       "path": "crates/webfang_core/tests/cleaning_pipelines_regression.rs",
       "crate": "webfang_core",
       "area": "core",
-      "test_count": 42,
+      "test_count": 43,
       "ignored_count": 0,
       "snapshot_usage": true,
       "tier": "ai_model_semantic"
@@ -1220,7 +1220,7 @@
       "path": "crates/webfang_core/tests/remote_embedding_resilience_test.rs",
       "crate": "webfang_core",
       "area": "ai",
-      "test_count": 8,
+      "test_count": 9,
       "ignored_count": 0,
       "snapshot_usage": true,
       "tier": "ai_model_semantic"
@@ -1661,7 +1661,7 @@
       "path": "crates/webfang_mcp/tests/mcp_behavioral_test.rs",
       "crate": "webfang_mcp",
       "area": "mcp",
-      "test_count": 28,
+      "test_count": 29,
       "ignored_count": 1,
       "snapshot_usage": true,
       "tier": "ai_model_semantic"

@@ -683,6 +683,20 @@ mod embedding_boundary_regression {
         }
     }
 
+    /// #3010/S3: the capturing double hands back its own type through `as_any`.
+    /// Integration tests cannot see the library's `cfg(test)` helper, so this
+    /// asserts the production expression itself — the same one the telemetry
+    /// site `print_embedding_summary` runs.
+    #[test]
+    fn as_any_downcasts_the_capturing_embedding_port() {
+        let port = CapturingPort::default();
+
+        assert!(
+            port.as_any().downcast_ref::<CapturingPort>().is_some(),
+            "as_any must return the implementor's own type"
+        );
+    }
+
     /// #3009: when `legible` finds no article the cleaner degrades to a tag
     /// stripper. That fallback must drop script/style/noscript bodies before
     /// any text reaches `embed_batch`.
