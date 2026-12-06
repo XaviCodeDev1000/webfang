@@ -128,6 +128,8 @@ fn session_with_ports(
             session_pool_enabled,
             autoscale_enabled: false,
             ignore_robots: true,
+            // #3161: tests keep the historical client-level jar.
+            cookie_jar_scope: crate::domain::JarScope::Shared,
         })
         .ports(crate::application::crawler::session::CrawlPorts {
             session_pool: pool.map(|p| p as Arc<dyn SessionPort>),

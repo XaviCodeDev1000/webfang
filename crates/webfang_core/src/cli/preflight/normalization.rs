@@ -53,6 +53,12 @@ pub(super) fn stage_defaults() -> FieldBook {
         vault: ConfigValue::new(None, ConfigSource::Default),
         quick_save: ConfigValue::new(false, ConfigSource::Default),
         ignore_waf: ConfigValue::new(false, ConfigSource::Default),
+        // #3161: the flag's own declared default, so a run that never mentions
+        // the scope and has no config key projects exactly what clap parsed.
+        cookie_jar_scope: ConfigValue::new(
+            crate::domain::JarScope::default(),
+            ConfigSource::Default,
+        ),
         budget_overrides: ConfigValue::new(BudgetOverrides::default(), ConfigSource::Default),
     }
 }

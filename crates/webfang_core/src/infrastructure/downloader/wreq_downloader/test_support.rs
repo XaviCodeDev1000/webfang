@@ -22,6 +22,9 @@ impl WreqDownloader {
             backoff_base_ms: 1000,
             backoff_max_ms: 10000,
             ignore_waf: false,
+            // #3161: test downloaders keep the historical client-level jar.
+            cookie_jar_scope: crate::domain::JarScope::Shared,
+            seed_jar: None,
             cancel: None,
             #[cfg(test)]
             observed_waits_ms: std::sync::Mutex::new(Vec::new()),

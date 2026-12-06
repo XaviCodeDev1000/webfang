@@ -243,6 +243,9 @@ pub struct Engine {
     downloader_factory: Option<Arc<dyn DownloaderFactory>>,
     /// Cookie bridge for extracting and injecting cookies.
     cookie_bridge: Arc<AsyncRwLock<CookieBridge>>,
+    /// How long the fetch stack's cookie jar lives (#3161); see
+    /// [`Self::with_cookie_jar_scope`] in `engine/build.rs`.
+    cookie_jar_scope: crate::domain::JarScope,
     /// Domains currently banned due to WAF or rate limiting.
     banned_domains: Arc<RwLock<Vec<BannedDomain>>>,
     /// Optional sink capturing every fetched page body (#631).
@@ -370,6 +373,8 @@ impl Engine {
                         custom_headers: Vec::new(),
                         accept_language: None,
                         initial_cookie_jar: None,
+                        // #3161: the scope the CLI resolved before building.
+                        cookie_jar_scope: self.cookie_jar_scope,
                         max_retries,
                         backoff_base_ms,
                         backoff_max_ms,

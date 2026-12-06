@@ -8,6 +8,27 @@ mod crawler_args;
 
 pub use crawler_args::CrawlerArgs;
 
+/// Parse the `cookie_jar_scope` config-file key through [`JarScope::FromStr`].
+///
+/// It lives in this module because the crawl arguments own the scope's other
+/// two routes: the flag below and its environment variable. Delegation is the
+/// whole point — all three accept exactly the scopes
+/// [`crate::domain::JarScope`] accepts, with exactly its message when a value
+/// names none. A present-but-invalid key fails the load (exit 78, #3129); a
+/// tolerant fallback would turn "your config was wrong" back into "your config
+/// was ignored".
+pub(crate) fn deserialize_jar_scope<'de, D>(
+    deserializer: D,
+) -> Result<Option<crate::domain::JarScope>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw: String = serde::Deserialize::deserialize(deserializer)?;
+    raw.parse::<crate::domain::JarScope>()
+        .map(Some)
+        .map_err(serde::de::Error::custom)
+}
+
 /// Validate `--download-concurrency`: must be >= 1. A value of 0 would make
 /// `buffer_unordered(0)` hang forever (deadlock, D1). Rejecting here satisfies
 /// the "Zero Silent Loss" philosophy with a clear CLI error instead of a hang.
