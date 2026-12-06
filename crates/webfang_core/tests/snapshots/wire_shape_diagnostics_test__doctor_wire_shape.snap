@@ -1,0 +1,15 @@
+---
+source: crates/webfang_core/tests/wire_shape_diagnostics_test.rs
+expression: "redact_nondeterministic(dir.path(), &doctor_added_section(&doctor))"
+---
+Wire shape — effective values this provider's requests carry:
+  extra_body: 3 key(s), flattened at the body root of every /embeddings and /chat/completions request
+    dimensions: 512
+    input_type: "passage"
+    truncate: "END"
+  query_extra_body: 1 key(s), overlaid on extra_body for vault-search queries
+    input_type: "query"
+    vault query body keys: dimensions, input_type, truncate
+  encoding_format: sent as "float" on /embeddings (send_encoding_format = true)
+  response_format_mode: json_object — /chat/completions sends response_format {"type":"json_object"}
+  max_tokens_parameter: max_tokens — the completion budget travels as `max_tokens`
