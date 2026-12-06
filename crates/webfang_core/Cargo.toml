@@ -379,6 +379,13 @@ required-features = ["console"]
 name = "adaptive_selector_integration"
 path = "tests/adaptive_selector_integration.rs"
 required-features = ["adaptive-selectors"]
+
+# #3292: the abandoned-bytes refusals need the `crash-injection` fuse to make a
+# `.bak` write fail on every platform, so the whole file is gated on it.
+[[test]]
+name = "unbacked_overwrite_refusal_test"
+path = "tests/unbacked_overwrite_refusal_test.rs"
+required-features = ["crash-injection"]
 # Credential store (keyring). `keyring` 3 is GONE: every version of it
 # declares the secret-service back ends as optional dependencies, and
 # `Cargo.lock` records optional dependencies — so the unmaintained `zbus 4`

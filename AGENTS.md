@@ -37,7 +37,7 @@ Everything not here is searched in Engram: `mem_search` (MCP) or `engram search 
 | Engram project identity | `.engram/config.json` (`project_name`), ahead of git remote detection |
 | Support-line state | `.github/support.json` (`jq`), rendered into `SUPPORT.md` |
 | Inter-crate dependency graph | `cargo metadata` + `scripts/check_dependency_direction.sh` |
-| MCP tool count | `crates/webfang_mcp/tests/stdio_handshake.rs` |
+| MCP tool count | `crates/webfang_mcp/tests/common/mcp_contract.rs` (`PINNED_TOOL_COUNT`) |
 | Admitted branch topology | `scripts/check-topology.sh` |
 | PR rules CI enforces | `.github/workflows/pr-validation.yml` |
 | Version pins in docs | `scripts/check_docs_version_pins.sh` |
@@ -70,7 +70,6 @@ scripts/check_windows_platform.sh           # type-check cfg(windows) arms cross
 
 What the compiler **cannot** catch; the rest comes from the harness or the tables above.
 
-- **Never `.unwrap()` in production** — use `?`, `match` or `.context()`.
 - **`cfg(windows)` arms are invisible to every Linux gate.** Run `scripts/check_windows_platform.sh`
   on any hand-touched `cfg(windows)` arm (the fast gate runs it when `infrastructure/platform/`
   changes): it type-checks for `x86_64-pc-windows-msvc` in a throwaway crate mirroring the
@@ -108,16 +107,17 @@ The declaration is `scripts/ci_fast_gate_coverage.tsv`, kept in sync with `gate.
 
 ## 🏗️ Architecture
 
-### Workspace map (5 crates)
+### Workspace map (6 crates)
 
 ```text
 webfang/                          # virtual workspace root (no [package])
 ├── crates/
 │   ├── webfang_core/             # domain + application + infrastructure + cli
-│   ├── webfang_mcp/              # MCP server (tool count pinned by stdio_handshake.rs)
+│   ├── webfang_mcp/              # MCP server (tool count pinned by mcp_contract.rs)
 │   ├── webfang_cli/              # the `webfang` binary (main.rs)
 │   ├── webfang_test_utils/       # shared test harness (not published)
-│   └── webfang_benchmark/        # benchmark harness (leaf, tooling)
+│   ├── webfang_benchmark/        # benchmark harness (leaf, tooling)
+│   └── webfang_sandbox_wrapper/  # sandbox seam (browser subprocess wrapper)
 ```
 
 - **The CLI code lives in `crates/webfang_core/src/cli/`** (`error.rs`, `scrape_flow.rs`,
@@ -126,22 +126,15 @@ webfang/                          # virtual workspace root (no [package])
 
 ### Dependency direction (POLICY, enforced by a gate)
 
-| Crate | May depend on |
-|---|---|
-| `webfang_core` | — |
-| `webfang_mcp` | `webfang_core` |
-| `webfang_cli` | `webfang_core` |
-| `webfang_test_utils` | `webfang_core` |
-| `webfang_benchmark` | `webfang_core`, `webfang_test_utils` |
-| `webfang_sandbox_wrapper` | `webfang_core` (sandbox seam) |
-
-- The **direction is `cli → core`, `mcp → core`; `cli` does NOT depend on `mcp`**. If you
-  need something from the MCP server in the CLI, that is an architecture decision, not an
-  import.
-- **Dev tier:** any crate may target `webfang_test_utils` from `[dev-dependencies]` (it is
-  the shared harness and is never published). An edge from `[dependencies]` is prohibited.
-- Gate: `scripts/check_dependency_direction.sh` (pre-commit + CI); semantics in
-  `scripts/test_dependency_direction.sh`.
+- **`cli → core` and `mcp → core`; `core` depends on nothing internal.** `cli` must never import
+  `webfang_mcp`, and nothing may depend back on `cli` or `mcp` — if the CLI needs something from
+  the MCP server, that is an architecture decision, not an import. `sandbox_wrapper` and
+  `test_utils` also sit on `core`.
+- **Dev tier:** any crate may target `webfang_test_utils` from `[dev-dependencies]`; the same edge
+  from `[dependencies]` is forbidden.
+- The enforced per-crate matrix (prod / dev / build) lives **only** in
+  `scripts/check_dependency_direction.sh`; `scripts/test_dependency_direction.sh` proves its
+  semantics. A new crate is added there, never as a second table in prose.
 
 ### Intra-crate layers (Clean Architecture)
 
@@ -211,7 +204,7 @@ before validating, or pacing after dialing, is rejected in review even if its te
 ### MCP server
 
 - Canonical location: `crates/webfang_mcp/src/mcp_server/` — **never** create code in that
-  crate's root `src/`. Tool count is pinned by `crates/webfang_mcp/tests/stdio_handshake.rs`.
+  crate's root `src/`. Tool count is pinned by `crates/webfang_mcp/tests/common/mcp_contract.rs`.
 - Transport: Streamable HTTP (`rmcp`) on `127.0.0.1:8080/mcp`, plus stdio via `webfang-mcp-stdio`.
 - Every tool result is neutralized and provenance-wrapped (Layer 1, `mcp_server/provenance.rs`);
   the rules for *consuming* it are Layer 2 (`docs/security/prompt-injection-policy.md`) — read
@@ -323,120 +316,25 @@ trailing path** and act on the cwd project (exit 0): verify with `codedb <abs-ro
 
 ## 🌳 Worktree policy
 
-Every active branch lives in its own **sibling** directory of the repo (never inside it: in-repo
-worktrees break file watchers, ripgrep and the intelligence tools). `.git` is shared; working
-tree, index and HEAD are isolated.
+Every branch lives in its own **sibling** directory under `~/Projects/Rust/webfang-worktrees/`,
+never inside the repo and never under `/tmp`. The full lifecycle — bootstrap, isolation checks,
+indexes, orphan sweep, post-merge cleanup — is the `webfang-worktree-ops` skill; the history is
+**obs #2307**.
 
-### Iron rules
-
-- **The CWD is the absolute boundary.** Never reach paths outside your worktree through
-  `../<other-worktree>/`.
-- **One worktree per session.** Never switch branches mid-task: create another worktree.
-- **The mission record travels with the branch.** `odd/tasks/<feature>.md` is created and
-  edited INSIDE the mission worktree, never in main: written in main it stays orphaned
-  (untracked) and the finished work never reaches the tree (#1972).
-- **`.git/worktrees/` is Git's internal state.** Never edit it by hand: use
-  `git worktree add` / `remove` / `prune` / `repair`.
-- **Forbidden commands:**
-  - `git checkout` / `git switch` — they change the branch inside the current worktree; use
-    `git worktree add`. The hatch `git checkout --ignore-other-worktrees -B <branch>` (flag
-    **before** `-B`) is the same class of escape as `--force`: explicit human authorization only.
-  - `git stash` (any form) — `refs/stash` is **shared by ALL worktrees**: a `pop` can apply
-    another session's stash. To set something aside, commit it on a throwaway branch.
-  - `git worktree move` / `lock` — use `remove` + `add`.
-  - `git worktree add --force` — bypasses Git's guard against a branch already checked out in
-    another worktree (two agents on one branch is exactly the failure it prevents).
-
-### Placement, naming and the identity proxy
-
-Layout: `~/Projects/Rust/webfang/` (main, always on `main`) and sibling
-`~/Projects/Rust/webfang-worktrees/<dir>/` — outside the repo, so no ignore rule is needed: Git
-cannot track paths outside the worktree. The per-tree file that IS ignored is `.envrc`.
-Example: `feat-auth/` ↔ `feat/auth`. Native review `candidate-views/` are detached HEADs under
-`.git/gentle-ai/`, not worktrees for humans.
-
-**Never put a worktree under `/tmp`** — a 16 GB tmpfs here: a from-scratch `target/` does not
-fit (`Disk quota exceeded`), and a backgrounded build that dies that way returns an **empty
-log**. For a throwaway tree, point `CARGO_TARGET_DIR` at an existing worktree's `target/`.
-
-The convention is `/ → -` (`feat/auth` → `feat-auth`). **The invariant is that the commit lands
-on the branch intended for the task/PR.** Run the name proxy before every commit in a worktree:
-
-```bash
-[ "$(basename "$PWD")" = "$(git branch --show-current | tr '/' '-')" ] || echo "MISMATCH"
-```
-
-`scripts/githooks/identity-gate.sh` runs **before** `review-gate.sh` in `pre-commit` and is
-fail-closed; `review-gate.sh` stays fail-open for verdicts (#1036). Main needs canonical root **and**
-branch `main`; rebase/cherry-pick defer; detached HEAD denies. Bootstrap writes the ignored
-`.worktree-identity` via `scripts/worktree_identity.sh` (existing trees need it too). Non-interactive
-shells must run `eval "$(direnv export bash)"` or an inherited `CARGO_TARGET_DIR` is denied.
-
-### Identity-exception protocol
-
-A mismatch needs a valid owner-issued attestation in the per-worktree git dir. It replaces only
-the basename proxy: manifest, `.envrc`/target, `main`, detached HEAD and git-state checks still
-deny. Conditions and trailers: `docs/worktree-identity-exception.md`.
-
-### Per-worktree bootstrap
-
-The `.envrc` is **per worktree**, never shared, written **from the tree's own name** (never
-derived from main's — a `sed` over main's silently points `CARGO_TARGET_DIR` at MAIN's target).
-It is **exactly 5 lines**; `$TREE` is substituted when written, only `$HOME` stays literal — a
-literal `$TREE` makes the isolation guard reject the build (`reason=unregistered-target`). Then
-`direnv allow`, `cp` main's `.env`, write the identity manifest with `scripts/worktree_identity.sh`,
-and index the tree (`codegraph init`; `codedb "$PWD" reindex && codedb "$PWD" status`).
-**Without both indexes the agent is blind**: the tools resolve to main
-or return nothing; restart the MCP connection after indexing. The heredoc, the seed contract
-(`seed_target.sh`: `cold` normal, `refused` not a build) and the paid-for mistakes: **obs #2307**.
-
-### Frequent commits (mandatory in worktrees)
-
-Commit **after every completed step** (a `git mv`, bulk replace, passing `cargo check`, green
-tests): uncommitted work can be lost silently. Pattern: `work-unit-commits` skill.
-
-### Post-merge cleanup (the merge is not done until the repo is ready)
-
-From **main**, after `state: MERGED`: sync main **ff-only** (diverged = STOP), remove the mission
-worktree, delete its branch with `-D`, `git worktree prune`, delete its target dir **by ownership**
-(never enumerate/chained), verify no leftovers of that mission. 7 steps: **obs #2307**.
-
-### Shared vs per-worktree resources
-
-`.git/`, config/hooks and `Cargo.lock` are shared; `target/`, `.envrc`, `.env` and the indexes
-are per worktree; `seeds/` read-only, `quarantine/` never a target, `refs/stash` shared
-(**never** `git stash`). Full table: **obs #2307**.
-
-### Reserved `~/.cache/cargo-target/` namespace
-
-`<worktree-target>/` is one agent's build state. Reserved by canonical identity: `seeds/`,
-`seeds-webfang/`, `quarantine/`, `quarantine-webfang/` — never a `CARGO_TARGET_DIR`, never
-collected (suffixed dirs are separate stores, not prefix matches). Do not invent
-new categories: the guard accepts any non-reserved identity. **obs #2307**.
-
-`scripts/sweep_orphan_targets.sh` classifies orphans (dry-run by default). Its live registry is the
-`CARGO_TARGET_DIR` declarations in `.envrc` files — comparing with worktree ROOT paths never
-matches. It protects the four reserved identities and skips recent or `lsof`-held targets.
-
-### Contamination
-
-Outside-worktree work or an unexpected `git stash pop` means **STOP**, no cleanup, report the exact
-**obs #2307** sentence and wait for explicit human authorization.
-
-### Pushed history is immutable
-
-A commit on `origin/<branch>` has a public SHA; rewriting it (`git reset HEAD~N` + recommit)
-desynchronizes local from remote and the only way back is a force-push — **hard-denied**.
-Corrections land **on top**, as new commits.
-
-| Situation | ❌ | ✅ |
-|---|---|---|
-| Pushed commit is defective | `git reset HEAD~N` + recommit | a new commit that describes the fix |
-| Pushed commit needs a better message | `git commit --amend` over pushed history | a new commit (or `--amend` only if not pushed) |
-| Commit **not** pushed | — | `git commit --amend` |
-
-⚠️ The gate is asymmetric: `git reset --hard` is hard-denied but a bare `git reset HEAD~N` is not
-gated — you can walk into a rewrite and only discover at the end that the push is blocked.
+- **The CWD is the absolute boundary.** Never reach a sibling worktree through `../<other>/`.
+- **One worktree per session.** Never `git checkout`/`switch`, `git stash` (shared `refs/stash`),
+  `git worktree add --force`, `move` or `lock`; move branches with `git worktree add`.
+- **Never edit `.git/worktrees/`**; use `worktree add` / `remove` / `prune` / `repair`.
+- **The mission record travels with the branch.** `odd/tasks/<feature>.md` is written INSIDE the
+  mission worktree, never in main (#1972).
+- **The identity gate is fail-closed**, and a real mismatch is a hard stop: `basename "$PWD"` must
+  equal the branch with `/ → -` (owner attestation only via
+  `docs/worktree-identity-exception.md`).
+- **Contamination is a STOP**, no cleanup: work outside the worktree or an unexpected
+  `git stash pop`.
+- **Pushed history is immutable.** Corrections land on top as new commits; never reset/rebase a
+  commit already on `origin/<branch>`. The gate is asymmetric: `reset --hard` is hard-denied, a
+  bare `git reset HEAD~N` is not — you find out at the push.
 
 ## 🏷️ Branching, releases and support lines
 
@@ -481,7 +379,6 @@ gated — you can walk into a rewrite and only discover at the end that the push
 ### Never
 
 - Commit secrets, `.env` or credentials.
-- `.unwrap()` in production.
 - Force-push to main.
 - Modify `target/`, `dist/`, `build/`.
 - `git checkout` / `git switch` to change branches (use `git worktree add`).
@@ -513,65 +410,26 @@ and a non-destructive equivalent you can run yourself.
 `perf` | `chore` | `revert` — scope: `cli` | `crawler` | `ai` | `mcp` | `exporter` | `http` |
 `domain` | `infra`.
 
-**The 5 PR gates** (job `Validate PR metadata`, required, no `continue-on-error`):
+**The 5 PR gates** (job `Validate PR metadata`): a linked issue (`Closes #N`; `Closes part of #N`
+for a slice of an umbrella, which passes validation without closing it), that issue already
+carrying `status:approved` (never self-approve), exactly one `type:*` label — the map lives in
+`scripts/auto_label_type.sh` (`--map` prints it) — a conventional branch name, and no AI
+attribution.
 
-1. **Linked issue** — body carries `Closes #N` / `Fixes #N` / `Resolves #N`. For a partial slice
-   of an umbrella use `Closes part of #N` (passes validation, does **not** close the umbrella; a
-   bare `Closes #N` auto-closes it mid-plan).
-2. **The linked issue carries `status:approved`** before the PR is opened. Protected label:
-   **never** self-approve. If the PR opened before the label landed, validation does not
-   re-evaluate on its own: `gh run rerun <id> --failed`.
-3. **Exactly one `type:*` label** — vocabulary distinct from commit types; the map lives in
-   `scripts/auto_label_type.sh` (`--map` prints it), applied from the PR title by the auto-label
-   job of `pr-validation.yml`.
-4. **Conventional branch name** — the regex lives in `pr-validation.yml` (do not restate it).
-5. **No AI attribution** in the PR's commits.
+**The changelog line is the squash subject, and that is not always the PR title.** One commit →
+that commit's subject (the title is ignored); two or more → the PR title. Set the one-commit
+subject to the line you want in the changelog — renaming the PR changes nothing.
 
-**The changelog line is the squash subject, and that is not always the PR title.** The queue
-squashes: **two or more** commits → the PR title; **exactly one** → that commit's subject (the
-title is ignored). `cliff.toml` keeps only the first line. **Set the commit subject of a
-one-commit branch to the line you want in the changelog** — renaming the PR changes nothing.
+**The `!` marker must sit on the surface the lander keeps**: the commit subject for one commit, the
+PR title for several. `type!(scope):` is malformed and a `BREAKING CHANGE:` footer alone does not
+satisfy the gate.
 
-**Verification before push:** `pre-commit` already enforces the static guards
-(`scripts/githooks/static-guards.sh`). Run `bash scripts/ci_fast_gate.sh` and the four cargo
-commands in the `webfang-ci-gate` skill; `--all-features` is mandatory (narrow clippy would
-delete `chromium`-gated imports) and `cargo fmt` without `--check` is a fixer, not evidence.
+**There are no stacked PRs in this repo.** Sequential delivery only: slice → merge → next slice
+from the new `main`. Never retarget an open PR onto a working branch;
+`scripts/check-topology.sh` owns the admitted pairs.
 
-**Before the PR:** gate GREEN with coverage read, `git diff --stat main...HEAD` reviewed, one
-`type:*` label + approved linked issue, English only, `CHANGELOG.md` untouched.
-
-**Merge:** `scripts/merge-when-green.sh <PR> --queue` — waits for required checks, enqueues,
-waits for `MERGED`. The queue is the normal path to `main` (no direct merge); never `--auto` or
-`--admin`, no strategy flag (the queue owns the method). `BEHIND` is not fatal. Batches are queue
-groups: same base, disjoint files (`scripts/ci_pr_overlap.sh`); the queue does not resolve conflicts.
-
-**Watcher fallback:** on exit 4 with `mergeStateStatus` `CLEAN` and every required context
-reported green in the rollup, enqueue with a bare `gh pr merge <N>` (no strategy flag) and poll
-to `MERGED`. It replaces the waiting, never the verification: an unreported context is the #1011
-false-green mode. Detail: `merge-when-green context read fallback manual enqueue` in Engram.
-
-**Breaking change (maintainer decision):** the `!` marker must sit on the surface the lander
-keeps. SQUASH + **one commit** → the commit subject (`type!:`, `type(scope)!:`); SQUASH + **two
-or more** → the PR title; MERGE → branch commits survive, title discarded. `type!(scope):` is
-malformed and a `BREAKING CHANGE:` footer alone does not satisfy the gate; `merge-when-green.sh`
-refuses both (exit 5). Never leave the `!` only on a surface the chosen strategy drops.
-
-**The same invariant is a required CI check (`breaking-surface`).** The decision matrix lives in
-`scripts/breaking_surface_lib.sh` (shared by the CI check and the local guard — they cannot
-drift); the merge method is read from the tracked mirror `.github/merge-queue.json`. Fail
-closed; the local guard is defense in depth. Operational detail: **obs #2309**.
-
-**Hooks:** `git config core.hooksPath scripts/githooks` on a fresh clone; `pre-commit` = identity +
-static guards + review, `pre-push` = review + main-push gate. Wait for CI with `gh run list
---workflow=ci.yml …`, never `gh run watch` under a short timeout; a timed-out push may have landed
-(verify with `git ls-remote`). Detail: **obs #2316**.
-
-**There are no stacked PRs in this repo.** `scripts/check-topology.sh` admits only the
-head-prefix → base pairs of its table; **no feature head prefix may target another working
-branch** (`fix/*` → `release/X.Y` and `hotfix/*` → `support/X.Y` are admitted — versioned lines,
-not working branches). Use **sequential delivery**: slice 1 as a normal PR on `main` → merge →
-slice 2 from the new `main` → repeat. Never retarget an open PR onto a working branch;
-rebuilding on `main` is always available and legal.
+Local gate, pre-push checks, merge queue, watcher fallback, hooks and the breaking-surface matrix:
+`webfang-ci-gate` + **obs #2309**/#2316.
 
 ## 🧾 Native review (RDD)
 

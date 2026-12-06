@@ -12,7 +12,6 @@
     "grandfathered": {
       "crates/webfang_core/src/adapters/url_path.rs": 895,
       "crates/webfang_core/src/application/container.rs": 1041,
-      "crates/webfang_core/src/application/crawler/checkpoint.rs": 547,
       "crates/webfang_core/src/application/crawler/ports.rs": 748,
       "crates/webfang_core/src/application/elastic_ingestion.rs": 878,
       "crates/webfang_core/src/application/llm_extraction.rs": 677,

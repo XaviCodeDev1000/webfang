@@ -46,7 +46,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
 
@@ -60,14 +60,14 @@ jobs:
         run: sudo apt-get install -y cmake
 
       - name: Install cargo-fuzz
-        uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
         with:
           tool: cargo-fuzz@0.13.0
 
       # fuzz/ is NOT a workspace member: cargo-fuzz builds into fuzz/target,
       # so the cache must cover that directory (not the root workspace target).
       - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c
+        uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266
         with:
           workspaces: fuzz
           # PRs restore main lineage; only main saves (#1171)
