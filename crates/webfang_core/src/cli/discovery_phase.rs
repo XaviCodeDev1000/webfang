@@ -59,6 +59,7 @@ pub(crate) fn base_crawler_config_builder(
         .include_patterns(opts.crawl.include_patterns.clone())
         .exclude_patterns(opts.crawl.exclude_patterns.clone())
         .ignore_robots(opts.crawl.ignore_robots)
+        .honor_crawl_delay(opts.crawl.honor_crawl_delay)
         .sitemap(resolve_sitemap_projection(opts)?)
         .timeout_secs(opts.network.timeout_secs)
         .timeout_secs_explicit(opts.network.timeout_secs_explicit)

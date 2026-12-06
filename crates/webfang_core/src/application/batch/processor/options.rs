@@ -50,6 +50,10 @@ pub(crate) fn build_per_url_config(
         .jitter_ms(base_config.jitter_ms)
         .timeout_secs(base_config.timeout_secs)
         .ignore_robots(base_config.ignore_robots)
+        // #3138 T2: the crawl-delay opt-in is a plain config field; the
+        // per-URL rebuild enumerates every knob, so it must copy this one too
+        // or `--honor-crawl-delay` is silently inert in batch mode.
+        .honor_crawl_delay(base_config.honor_crawl_delay)
         .tls_emulation(base_config.tls_emulation)
         .exclude_patterns(base_config.exclude_patterns.clone())
         .include_patterns(base_config.include_patterns.clone())
