@@ -26,6 +26,8 @@ impl WreqDownloader {
             cookie_jar_scope: crate::domain::JarScope::Shared,
             seed_jar: None,
             cancel: None,
+            #[cfg(test)]
+            observed_waits_ms: std::sync::Mutex::new(Vec::new()),
         }
     }
 }
