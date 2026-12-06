@@ -1712,6 +1712,15 @@
       "tier": "mcp_contract"
     },
     {
+      "path": "crates/webfang_mcp/tests/mcp_feature_gated_tool_test.rs",
+      "crate": "webfang_mcp",
+      "area": "mcp",
+      "test_count": 2,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "mcp_contract"
+    },
+    {
       "path": "crates/webfang_mcp/tests/mcp_internal_failure_channel_test.rs",
       "crate": "webfang_mcp",
       "area": "mcp",
