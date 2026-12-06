@@ -18,18 +18,27 @@ use url::Url;
 use crate::domain::page_state::Committed;
 use crate::domain::page_state::Stateful;
 use crate::domain::persistence::{DomainRecords, RawRecord, RecordStoreError, RecordStorePort};
-use crate::domain::url_validation::{normalize_url, NormalizeConfig};
+use crate::domain::url_validation::{dedup_key, DedupQueryPolicy};
 
-/// Canonical dedup form: strip fragments/queries, unify `www.` with apex.
-/// This is THE key every record is stored and looked up under.
+/// Canonical dedup form under the DEFAULT identity: strip fragments/queries,
+/// unify `www.` with apex. Byte-identical to the pre-#3185 key (S3).
+///
+/// Test-only on purpose: production always NAMES its policy through
+/// [`canonical_key_with`], so no shipping path can silently fall back to the
+/// default identity while a run is configured for another one (#3185/S2).
+#[cfg(test)]
 pub(crate) fn canonical_key(url: &str) -> String {
-    normalize_url(
-        url,
-        &NormalizeConfig {
-            strip_www: true,
-            query_policy: url_normalize::RemoveQueryParameters::All,
-        },
-    )
+    canonical_key_with(url, DedupQueryPolicy::default())
+}
+
+/// Canonical dedup form under an explicit policy (S2/S4).
+///
+/// THE key every record is stored and looked up under. The writer
+/// (`CommitSession`) and the reader (this module) MUST derive it from the same
+/// [`DedupQueryPolicy`] value, or a resumed run silently re-drives pages it
+/// already has (S4).
+pub(crate) fn canonical_key_with(url: &str, policy: DedupQueryPolicy) -> String {
+    dedup_key(url, policy)
 }
 
 /// Normalize a host into its record-store domain key (D2): lowercase →
@@ -200,18 +209,26 @@ pub(crate) fn preserve_pre_migration_backup(path: &std::path::Path) {
 /// Records are looked up by canonical URL, so `www.`/apex variants of a
 /// committed page share one entry (spec www/apex scenario).
 ///
+/// `policy` is the run's ONE dedup identity value (S2): the same value the
+/// record writer used for the keys it stored. Passing a different one than the
+/// store was written under is how pages that are already committed get
+/// re-driven, so a store records the policy it was written with and
+/// [`RecordStore`](crate::infrastructure::export::RecordStore) reports the
+/// mismatch before this gate ever runs (S4).
+///
 /// # Errors
 /// [`RecordStoreError`] when the store cannot be read: the run must not
 /// silently re-drive work whose committed state is unreadable.
 pub fn filter_committed(
     urls: impl IntoIterator<Item = Url>,
     store: &dyn RecordStorePort,
+    policy: DedupQueryPolicy,
 ) -> Result<(Vec<Url>, RunId), RecordStoreError> {
     let records = store.load_or_init()?;
     let original = urls.into_iter().collect::<Vec<_>>();
     let pending: Vec<Url> = original
         .iter()
-        .filter(|url| !is_committed_proven(url.as_str(), &records))
+        .filter(|url| !is_committed_proven(url.as_str(), &records, policy))
         .cloned()
         .collect();
     let skipped = original.len() - pending.len();
@@ -226,10 +243,11 @@ pub fn filter_committed(
 }
 
 /// Type-level skip decision: true iff the record for `url` reconstructs as
-/// `Stateful<_, Committed>` (status match + D2 invariant table pass).
-fn is_committed_proven(url: &str, records: &DomainRecords) -> bool {
+/// `Stateful<_, Committed>` (status match + D2 invariant table pass), looked up
+/// under the run's dedup identity.
+fn is_committed_proven(url: &str, records: &DomainRecords, policy: DedupQueryPolicy) -> bool {
     records
-        .get(&canonical_key(url))
+        .get(&canonical_key_with(url, policy))
         .cloned()
         .map(|record| Stateful::<RawRecord, Committed>::reconcile(record).is_ok())
         .unwrap_or(false)
@@ -246,6 +264,46 @@ mod tests {
         assert_eq!(
             canonical_key("https://WWW.Example.com/a?x=1#frag"),
             "https://example.com/a"
+        );
+    }
+
+    /// S3 pin: the default identity returns the exact pre-#3185 bytes. The
+    /// expected values were measured on the base commit through the public
+    /// `normalize_url(strip_www: true, query_policy: All)` before the slice.
+    #[test]
+    fn canonical_key_default_is_byte_identical_to_the_pre_slice_identity() {
+        assert_eq!(DedupQueryPolicy::default(), DedupQueryPolicy::Drop);
+        const CASES: [(&str, &str); 8] = [
+            (
+                "https://WWW.Example.com/a?x=1#frag",
+                "https://example.com/a",
+            ),
+            (
+                "https://example.com/list?page=1",
+                "https://example.com/list",
+            ),
+            (
+                "https://example.com/list?page=2&sort=asc",
+                "https://example.com/list",
+            ),
+            ("https://example.com/", "https://example.com"),
+            ("https://example.com/index.html", "https://example.com"),
+            ("https://example.com/page/", "https://example.com/page/"),
+            ("not-a-url", "not-a-url"),
+            ("https://example.com:443/page", "https://example.com/page"),
+        ];
+        for (url, pre_slice) in CASES {
+            assert_eq!(canonical_key(url), pre_slice, "default key for {url}");
+            assert_eq!(
+                canonical_key_with(url, DedupQueryPolicy::Drop),
+                pre_slice,
+                "explicit `drop` key for {url}"
+            );
+        }
+        // And the opt-in really is a different identity: the query survives.
+        assert_eq!(
+            canonical_key_with("https://example.com/list?page=1", DedupQueryPolicy::Keep),
+            "https://example.com/list?page=1"
         );
     }
 
@@ -371,7 +429,8 @@ mod tests {
                 let candidate_urls: Vec<Url> =
                     candidates.iter().map(|u| Url::parse(u).unwrap()).collect();
                 let (pending, _) =
-                    filter_committed(candidate_urls, &store).expect("fresh store must load");
+                    filter_committed(candidate_urls, &store, DedupQueryPolicy::default())
+                        .expect("fresh store must load");
 
                 let pending_strs: Vec<String> = pending.iter().map(Url::to_string).collect();
                 assert_eq!(

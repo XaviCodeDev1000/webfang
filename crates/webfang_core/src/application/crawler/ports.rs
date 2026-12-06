@@ -29,6 +29,7 @@ use crate::domain::crawler_port::RobotsPort;
 use crate::domain::crawler_port::StaticFetchPort;
 use crate::domain::downloader_port::{Cookie, DownloadError, Downloader};
 use crate::domain::link_extractor::LinkExtractor;
+use crate::domain::url_validation::DedupQueryPolicy;
 use crate::domain::{CrawlError, CrawlerConfig, DiscoveredUrl};
 
 /// Outcome of fetching a single page.
@@ -53,8 +54,7 @@ pub(crate) struct FetchOutcome {
 /// `fetch_url()` paths.
 ///
 /// Returns a [`FetchOutcome`] carrying the final post-redirect URL. The WAF
-/// variant is preserved in the error so `run_crawl_task` can apply domain-banning
-/// logic.
+/// variant is preserved so `run_crawl_task` can apply domain-banning logic.
 pub(crate) trait PageFetcher: Send + Sync {
     /// Fetch the page at `url` using the given crawl configuration.
     ///
@@ -74,14 +74,17 @@ pub(crate) trait RobotsChecker: Send + Sync {
     fn check_robots<'a>(&'a self, url: &'a str, domain: &'a str) -> BoxFuture<'a, RobotsDecision>;
 }
 
+/// The extracted link strings, or the typed parse/base-URL failure.
+pub(crate) type LinksResult = Result<Vec<String>, CrawlError>;
+
 /// Extracts links from HTML content.
 pub(crate) trait LinkExtractorPort: Send + Sync {
-    /// Extract and normalize all `<a href>` links from `html`.
+    /// Extract and normalize all `<a href>` links from `html` under `policy` (#3185).
     ///
     /// # Errors
     ///
     /// Returns [`CrawlError`] on selector or base-URL parse failure.
-    fn extract_links(&self, html: &str, base_url: &str) -> Result<Vec<String>, CrawlError>;
+    fn extract_links(&self, html: &str, base_url: &str, policy: DedupQueryPolicy) -> LinksResult;
 }
 
 /// Executes the content processing pipeline.
@@ -162,10 +165,7 @@ impl RobotsChecker for ProductionRobotsChecker {
     }
 }
 
-/// Production [`LinkExtractorPort`] delegating to the composition-root
-/// [`LinkExtractor`] seam: the scraper-backed concrete
-/// stays in infrastructure; this wrapper erases it behind the domain
-/// trait object built by `application::container::build_link_extractor`.
+/// Production [`LinkExtractorPort`] over the [`LinkExtractor`] seam.
 pub(crate) struct ProductionLinkExtractor {
     inner: std::sync::Arc<dyn LinkExtractor>,
 }
@@ -178,8 +178,8 @@ impl ProductionLinkExtractor {
 }
 
 impl LinkExtractorPort for ProductionLinkExtractor {
-    fn extract_links(&self, html: &str, base_url: &str) -> Result<Vec<String>, CrawlError> {
-        self.inner.extract_links(html, base_url)
+    fn extract_links(&self, html: &str, base_url: &str, policy: DedupQueryPolicy) -> LinksResult {
+        self.inner.extract_links(html, base_url, policy)
     }
 }
 

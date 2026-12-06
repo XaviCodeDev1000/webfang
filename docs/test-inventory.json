@@ -1199,6 +1199,15 @@
       "tier": "integration_mock"
     },
     {
+      "path": "crates/webfang_core/tests/query_collapse_test.rs",
+      "crate": "webfang_core",
+      "area": "core",
+      "test_count": 10,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "integration_mock"
+    },
+    {
       "path": "crates/webfang_core/tests/record_store_transaction_test.rs",
       "crate": "webfang_core",
       "area": "core",
