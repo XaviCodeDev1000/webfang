@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [11.0.2] - 2026-12-06
+
+
+### 📖 Documentation
+
+- Correct stale facts and extract runbooks from the router ([#3328](https://github.com/XaviCodeDev1000/webfang/pull/3328))
+
+### 🔧 Fixed
+
+- Answer a feature-gated tool with a structured code ([#3332](https://github.com/XaviCodeDev1000/webfang/pull/3332))
+- Refuse to overwrite a store whose abandoned bytes were never backed up ([#3316](https://github.com/XaviCodeDev1000/webfang/pull/3316))
+- Bound the scraping Retry-After and bill the request the bound never charged ([#3318](https://github.com/XaviCodeDev1000/webfang/pull/3318))
+- Fail loudly on lost pages, poisoned locks and failed checkpoints ([#3163](https://github.com/XaviCodeDev1000/webfang/pull/3163)) ([#3188](https://github.com/XaviCodeDev1000/webfang/pull/3188))
+
+### 🧪 Testing
+
+- Cover every EmbeddingPort implementor as_any downcast ([#3331](https://github.com/XaviCodeDev1000/webfang/pull/3331))
 ## [11.0.1] - 2026-12-04
 
 
