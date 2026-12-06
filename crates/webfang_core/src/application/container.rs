@@ -413,6 +413,10 @@ impl Container {
             custom_headers: opts.network.custom_headers.clone(),
             accept_language: Some(opts.network.accept_language.clone()),
             initial_cookie_jar,
+            // #3161: the ranked scope the run resolved (flag > config file >
+            // default) rides the same spec as every other fetch knob, so the
+            // stack this builds is the stack that applies it.
+            cookie_jar_scope: opts.network.cookie_jar_scope,
             max_retries: http_config.max_retries,
             backoff_base_ms: http_config.backoff_base_ms,
             backoff_max_ms: http_config.backoff_max_ms,

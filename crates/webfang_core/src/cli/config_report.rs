@@ -49,6 +49,10 @@ const ROOT_KEYS: &[&str] = &[
     "vault_path",
     "ignore_waf",
     "rate_limit_burst",
+    // #3161: modeled by `ConfigDefaults::cookie_jar_scope`, parsed by
+    // `JarScope::FromStr`. Listed here so an applied key is not reported as a
+    // key this version does not apply.
+    "cookie_jar_scope",
     "providers",
     "proxies",
     "model_profiles",

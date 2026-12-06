@@ -28,7 +28,9 @@ use crate::infrastructure::user_agent::UserAgentCache;
 
 mod cookies;
 pub(crate) mod dns_budget;
+mod downloader_impl;
 mod retry;
+mod scope;
 mod wreq_body;
 
 /// Estimated memory cost of a wreq client instance in bytes.
@@ -73,6 +75,21 @@ pub struct WreqDownloader {
     /// Bypass WAF/CAPTCHA classification entirely (`--ignore-waf`, REQ-WAF-07).
     /// Set through [`WreqDownloader::with_ignore_waf`]; `false` enforces detection.
     ignore_waf: bool,
+    /// How long a cookie jar lives for this stack (#3161).
+    ///
+    /// `Shared` and `Session` leave the client-level jar in charge — the
+    /// historical behavior — while `Operation` installs a fresh jar for each
+    /// [`Downloader::fetch`](crate::domain::downloader_port::Downloader::fetch)
+    /// call, including that call's retries and redirect hops.
+    cookie_jar_scope: crate::domain::JarScope,
+    /// The operator seed (`--cookie`, #890), kept beside the client jar so an
+    /// operation jar can start from the cookies that apply to ITS url.
+    ///
+    /// Deliberately a second handle to the SAME `Arc<Jar>` the client provider
+    /// holds: only the filtered per-url copy is ever handed to a request, and
+    /// the filtering rule is `application::http_client::operation_jar`, shared
+    /// with the MCP facade rather than copied here.
+    seed_jar: Option<Arc<Jar>>,
     /// The run's cancellation token (T7A, #3140); `retry.rs` cuts the backoff
     /// wait on it. `None` keeps the historical unbounded wait.
     cancel: Option<CancellationToken>,
@@ -185,6 +202,10 @@ impl WreqDownloader {
         // so Static/Hybrid-L1 requests carry the operator cookies from the
         // first fetch. `cookie_store(true)` must NOT run afterwards — it
         // would swap in a fresh empty jar.
+        //
+        // #3161: the same handle is kept on the downloader so an OPERATION jar
+        // can start from the seed cookies that apply to its own url.
+        let seed_jar = initial_cookie_jar.clone();
         let builder = match initial_cookie_jar {
             Some(jar) => {
                 // #890 observability: attachment event only — cookie
@@ -235,6 +256,10 @@ impl WreqDownloader {
             // WAF enforcement is ON by default; `--ignore-waf` opts out through
             // [`WreqDownloader::with_ignore_waf`] at construction time.
             ignore_waf: false,
+            // The historical jar until a caller asks for another scope: see
+            // [`WreqDownloader::with_cookie_jar_scope`].
+            cookie_jar_scope: crate::domain::JarScope::Shared,
+            seed_jar,
             cancel: None,
             #[cfg(test)]
             observed_waits_ms: std::sync::Mutex::new(Vec::new()),
@@ -273,10 +298,19 @@ impl WreqDownloader {
         &self,
         url: &Url,
         user_agent: Option<&str>,
+        operation_jar: Option<&Arc<Jar>>,
     ) -> Result<wreq::Response, DownloadError> {
         let builder = self.client.get(url.as_str());
         let builder = match user_agent {
             Some(ua) => builder.header("User-Agent", ua),
+            None => builder,
+        };
+        // #3161: the per-operation jar rides the REQUEST builder, so the retry
+        // that re-sends this request and every redirect hop it follows carry
+        // the same jar. `wreq` applies one store per request, so the client's
+        // own jar is not consulted when this is set.
+        let builder = match operation_jar {
+            Some(jar) => builder.cookie_provider(Arc::clone(jar)),
             None => builder,
         };
         let request_started = std::time::Instant::now();
@@ -361,9 +395,15 @@ impl WreqDownloader {
 
         let mut last_status: u16 = 0;
         let mut last_error: Option<DownloadError> = None;
+        // ONE jar per operation (#3161): minted before the first attempt so the
+        // retry ladder and the redirect hops below all share it.
+        let operation_jar = self.operation_jar(url);
 
         for attempt in 0..=self.max_retries {
-            let response = match self.send_request_on_dns_budget(url).await {
+            let response = match self
+                .send_request_on_dns_budget(url, operation_jar.as_ref())
+                .await
+            {
                 Ok(res) => res,
                 Err(dl_err) => {
                     // Single classification rule (FIX-1, #1236): retry
@@ -490,7 +530,10 @@ impl WreqDownloader {
                 let agents = UserAgentCache::fallback_agents();
                 let rotated_ua = agents.get(1).map(String::as_str);
                 warn!(url = %url, status = last_status, "403 Forbidden — retrying with rotated User-Agent");
-                match self.send_request(url, rotated_ua).await {
+                match self
+                    .send_request(url, rotated_ua, operation_jar.as_ref())
+                    .await
+                {
                     Ok(res) if res.status().is_success() => {
                         return self.build_page(res, url).await;
                     },
@@ -569,20 +612,6 @@ impl WreqDownloader {
             status: last_status,
             message: format!("retries exhausted at status {last_status}"),
         }))
-    }
-}
-
-impl Downloader for WreqDownloader {
-    fn fetch<'a>(&'a self, url: &'a Url) -> BoxFuture<'a, Result<FetchedPage, DownloadError>> {
-        Box::pin(self.fetch_inner(url))
-    }
-
-    fn supports_interactions(&self) -> bool {
-        false
-    }
-
-    fn memory_cost(&self) -> usize {
-        WREQ_MEMORY_COST
     }
 }
 

@@ -263,9 +263,9 @@ fn build_discovery_engine_options(
         backoff_max_ms,
         // F-52-b: carry the post-load wait mode into the engine path.
         post_load_wait: opts.network.post_load_wait,
-        // F-52-c: carry the gate-certified Chrome binary into the engine
-        // path (same as --obscura-binary above).
+        // F-52-c: the gate-certified Chrome binary reaches the engine path.
         chrome_binary: opts.network.chrome_binary.clone(),
+        cookie_jar_scope: opts.network.cookie_jar_scope,
         // Without the factory `with_js_strategy` records the strategy but builds
         // no router, so the strategy still degrades to static (#1229 note above).
         downloader_factory: Some(crate::application::container::Container::downloader_factory()),
