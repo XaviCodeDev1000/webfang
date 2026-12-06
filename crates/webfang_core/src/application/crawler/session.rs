@@ -188,8 +188,16 @@ pub(crate) struct BeginOutcome {
 pub(crate) enum CheckpointAction {
     /// Run completed fully: delete the checkpoint (no stale resume).
     Delete,
-    /// Run interrupted or truncated: (re)write the checkpoint.
+    /// Run interrupted or truncated: the checkpoint was rewritten.
     Write,
+    /// Run interrupted or truncated, and the rewrite FAILED.
+    ///
+    /// Distinct from [`Self::Write`] on purpose (#3163): reporting `Write` for
+    /// a failed save told the operator the resume state was on disk when it was
+    /// stale or absent. The run itself still succeeds — the pages were
+    /// produced — but the verdict has to say what actually happened to the
+    /// file.
+    WriteFailed,
     /// Checkpointing disabled: nothing to do.
     Skip,
 }
@@ -402,14 +410,20 @@ impl CrawlSession {
                 CheckpointAction::Delete
             },
             (false, true) => {
+                let mut written = true;
                 if let Some(path) = scoped_path {
                     let state = checkpoint_snapshot().await;
                     let outcome =
                         checkpoint::persist_checkpoint_state(BincodeCheckpoint::new(), state, path)
                             .await;
-                    checkpoint::log_checkpoint_save(outcome);
+                    written = checkpoint::log_checkpoint_save(outcome);
                 }
-                CheckpointAction::Write
+                // The verdict reports the FILE's fate, not the intent (#3163).
+                if written {
+                    CheckpointAction::Write
+                } else {
+                    CheckpointAction::WriteFailed
+                }
             },
             (_, false) => CheckpointAction::Skip,
         };

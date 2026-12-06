@@ -26,6 +26,24 @@ use crate::domain::CrawlError;
 /// dispatch (#3079), so only the outcome knows whether the page is done.
 pub(super) type CrawlTaskOutcome = (String, Result<(), CrawlError>);
 
+/// One joined worker, split into its task id and its result.
+///
+/// `JoinSet::*_with_id` returns the id on the success arm; a `JoinError` carries
+/// its own. Normalizing both into one shape keeps every join site on the same
+/// path, which is what lets [`Engine::record_completion`] resolve the dispatched
+/// URL of a worker that never returned (#3163).
+pub(super) fn split_join(
+    joined: Result<(tokio::task::Id, CrawlTaskOutcome), tokio::task::JoinError>,
+) -> (
+    tokio::task::Id,
+    Result<CrawlTaskOutcome, tokio::task::JoinError>,
+) {
+    match joined {
+        Ok((id, outcome)) => (id, Ok(outcome)),
+        Err(error) => (error.id(), Err(error)),
+    }
+}
+
 /// Poll interval while the engine has work it cannot dispatch and no worker in
 /// flight to wait on — an autoscale `Critical` pause (#2313).
 ///
@@ -199,6 +217,27 @@ impl Engine {
                 Ok(())
             },
             WaitOutcome::Idle => {
+                // `Idle` with an EMPTY frontier is drained work, not a pause
+                // (#3163). `next_url` pops and DISCARDS the URLs that were
+                // already visited, so the spawn attempt above can empty the
+                // frontier without dispatching anything; the loop then owns
+                // no work and no worker. Judging that as a pause blames the
+                // autoscale level for a frontier that simply ran out — and with
+                // the watchdog's give-up threshold it fails a healthy run with
+                // "autoscale held the crawl at Critical", a throttle that never
+                // existed. Only a NON-empty frontier leaves the autoscale level
+                // as the last thing that can move the engine.
+                // Anchors the order the frontier test depends on: the loop
+                // drains before dispatching, and an idle tick owns no worker,
+                // so nothing can have enqueued since. A reorder that decided
+                // "idle" over an undrained queue would drop work (#2313).
+                debug_assert!(
+                    self.scheduler.queue().is_empty().await,
+                    "idle with an undrained discovery queue: drain before deciding the run is idle"
+                );
+                if !self.scheduler.has_pending_work() {
+                    return Ok(());
+                }
                 let paused_for = tracker.elapsed();
                 self.wait_out_pause(paused_for, pause, &mut tracker.reported)
                     .await
@@ -269,8 +308,9 @@ impl Engine {
 
     /// Process completed tasks (non-blocking) and update error counters.
     fn process_completed_tasks(&mut self, tasks: &mut tokio::task::JoinSet<CrawlTaskOutcome>) {
-        while let Some(result) = tasks.try_join_next() {
-            self.record_completion(result);
+        while let Some(joined) = tasks.try_join_next_with_id() {
+            let (id, result) = split_join(joined);
+            self.record_completion(id, result);
         }
     }
 
@@ -283,8 +323,14 @@ impl Engine {
     /// WHO skips the URL later, never how the failure is counted now.
     pub(super) fn record_completion(
         &mut self,
+        id: tokio::task::Id,
         result: std::result::Result<CrawlTaskOutcome, tokio::task::JoinError>,
     ) {
+        // The dispatched URL: on the success arm it travels with the outcome, on
+        // the panic arm the registry is the only place it still exists
+        // (#3163). Removed on BOTH arms so the registry cannot grow with the
+        // run.
+        let dispatched_url = self.scheduler.take_dispatched_url(id);
         if let Ok((url, Err(error))) = &result {
             if is_terminal_settled(error) {
                 self.scheduler.record_settled(url);
@@ -292,6 +338,7 @@ impl Engine {
         }
         handle_crawl_result(
             result.map(|(_, outcome)| outcome),
+            dispatched_url.as_deref(),
             &self.error_count,
             &self.error_breakdown,
             &self.resolution_failures,
@@ -326,14 +373,21 @@ impl Engine {
                 Some(discovered_url) => {
                     // The URL travels with the outcome: a dispatch-marked
                     // `visited` entry cannot tell a finished page from one
-                    // still in memory, the completion can (#3079).
+                    // still in memory, the completion can (#3079). A PANIC has
+                    // no outcome at all, so the same URL is also registered
+                    // against the task id here (#3163). This is the ONLY spawn
+                    // site in the crawler, so the ledger is complete by
+                    // construction: the drain loops only join tasks, they never
+                    // create one.
                     let url = discovered_url.url.as_str().to_owned();
+                    let dispatched = url.clone();
                     // Spawn task — single Arc clone instead of 18 individual clones
                     let task_ctx = Arc::clone(task_ctx);
-                    tasks.spawn(
+                    let handle = tasks.spawn(
                         async move { (url, run_crawl_task(task_ctx, discovered_url).await) }
                             .in_current_span(),
                     );
+                    scheduler.register_dispatch(handle.id(), dispatched);
                     remaining -= 1;
                 },
                 None => break,
@@ -364,9 +418,10 @@ impl Engine {
             return WaitOutcome::Idle;
         }
 
-        match tokio::time::timeout(worker_wait_bound, tasks.join_next()).await {
-            Ok(Some(result)) => {
-                self.record_completion(result);
+        match tokio::time::timeout(worker_wait_bound, tasks.join_next_with_id()).await {
+            Ok(Some(joined)) => {
+                let (id, result) = split_join(joined);
+                self.record_completion(id, result);
                 WaitOutcome::Progress
             },
             Ok(None) => WaitOutcome::Progress,
