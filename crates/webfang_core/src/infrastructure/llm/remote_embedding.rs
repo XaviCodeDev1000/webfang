@@ -449,6 +449,7 @@ pub(crate) mod dimension;
 mod fixtures;
 mod gate;
 mod http;
+mod http_date;
 mod proxy_auth;
 mod proxy_wiring;
 mod query;

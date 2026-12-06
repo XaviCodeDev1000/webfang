@@ -4,15 +4,14 @@ use proptest::prelude::*;
 use std::fs;
 use tempfile::TempDir;
 
-fn arb_datetime_utc() -> impl proptest::strategy::Strategy<Value = DateTime<Utc>> {
-    (0i64..=100_000_000_000)
-        .prop_map(|secs| DateTime::<Utc>::from_timestamp(secs, 0).expect("bounded"))
+fn arb_timestamp() -> impl proptest::strategy::Strategy<Value = Timestamp> {
+    (0i64..=100_000_000_000).prop_map(|secs| Timestamp::from_second(secs).expect("bounded"))
 }
 
 fn arb_banned_domain() -> impl proptest::strategy::Strategy<Value = BannedDomain> {
     (
         any::<String>(),
-        proptest::option::of(arb_datetime_utc()),
+        proptest::option::of(arb_timestamp()),
         any::<String>(),
     )
         .prop_map(|(domain, banned_until, reason)| BannedDomain {
