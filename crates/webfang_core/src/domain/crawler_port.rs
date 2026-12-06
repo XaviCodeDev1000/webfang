@@ -389,6 +389,21 @@ pub trait RobotsPort: Send + Sync {
     /// [`RobotsDecision::PolicyRefused`] carrying the guard's cause (#1301,
     /// #1329) — the ONLY guard call in this chain.
     fn is_allowed<'a>(&'a self, url: &'a str, domain: &'a str) -> BoxFuture<'a, RobotsDecision>;
+
+    /// The site's declared `Crawl-delay` for `origin`, in seconds (#3138).
+    ///
+    /// `origin` is exactly the key [`origin_key`] produces, so an
+    /// implementation answers from the same per-origin cache it vets URLs
+    /// with. `None` means "nothing declared": no directive, no reachable
+    /// robots.txt, or an implementation that cannot expose the parsed value
+    /// (this default).
+    ///
+    /// Reporting the value is all this port does. Honoring it is an explicit
+    /// operator opt-in ([`crate::domain::CrawlerConfig::honor_crawl_delay`]);
+    /// a crawl that has not opted in never asks.
+    fn crawl_delay_secs(&self, _origin: &str) -> Option<f64> {
+        None
+    }
 }
 
 #[cfg(test)]

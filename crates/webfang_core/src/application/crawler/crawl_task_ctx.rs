@@ -13,6 +13,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::application::crawler::checkpoint::BannedDomain;
 use crate::application::crawler::content_sink::CrawlContentSink;
+use crate::application::crawler::crawl_delay::CrawlDelayPolicy;
+use crate::application::crawler::origin_floor::PerOriginFloor;
 use crate::application::crawler::ports::{
     ContentPipeline, CrawlResultCollector, LinkExtractorPort, PageFetcher, RobotsChecker,
 };
@@ -37,6 +39,14 @@ pub struct CrawlTaskCtx {
     /// scheduler so dedup state stays global.
     pub(crate) queue: Arc<dyn UrlQueuePort>,
     pub(crate) rate_limiter: SharedRateLimiter,
+    /// Per-origin politeness floor (#3138): one bucket per origin, waited on
+    /// BEFORE the global budget and before the page is dialed. Shared by every
+    /// worker of the run, so one origin's spend is visible to all of them.
+    pub(crate) origin_floor: PerOriginFloor,
+    /// Opt-in robots.txt `Crawl-delay` spacing (#3138 T2), OFF unless the
+    /// operator opted in on [`CrawlerConfig`](crate::domain::CrawlerConfig).
+    /// When off the robots port is never even asked for the declared value.
+    pub(crate) crawl_delay: CrawlDelayPolicy,
     /// Engine-wide cancellation token (#509) — fired on shutdown so tasks
     /// blocked on rate-limit or resource waits abort promptly.
     pub(crate) cancel_token: CancellationToken,

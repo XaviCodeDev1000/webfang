@@ -410,6 +410,11 @@ Competitive Features:
           
           [env: WEBFANG_IGNORE_ROBOTS=]
 
+      --honor-crawl-delay
+          Honor the site's robots.txt Crawl-delay, spacing this crawl's requests to each origin (off by default: the directive is widely mis-grouped and Google does not support it)
+          
+          [env: WEBFANG_HONOR_CRAWL_DELAY=]
+
       --ignore-waf
           Skip WAF/CAPTCHA classification (REQ-WAF-07): challenged responses are reported as plain HTTP errors instead of WAF blocks. It does not rescue the fetch — a challenge page is never scraped as content (F-11).
           

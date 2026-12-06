@@ -76,6 +76,12 @@ pub struct CrawlerConfig {
     sitemap: SitemapConfig,
     /// Skip robots.txt enforcement.
     pub ignore_robots: bool,
+    /// Honor the site's declared robots.txt `Crawl-delay` (#3138 T2), spacing
+    /// every subsequent request to that origin. OFF by default and OFF unless
+    /// the operator opts in: the directive is widely mis-grouped (Google does
+    /// not support it at all), so honoring a foreign group's value would be a
+    /// silent politeness decision the site never asked for.
+    pub honor_crawl_delay: bool,
     /// TLS/HTTP2 fingerprint emulation preset applied to the crawl HTTP client.
     ///
     /// Threaded from the CLI `--h2-profile` value. Defaults to
@@ -128,6 +134,7 @@ impl CrawlerConfig {
             timeout_secs_explicit: false,
             sitemap: SitemapConfig::Disabled,
             ignore_robots: false,
+            honor_crawl_delay: false,
             tls_emulation: Profile::Chrome145,
             budget_overrides: BudgetOverrides::default(),
             pause_alert_after_secs: 300,
@@ -187,6 +194,7 @@ pub struct CrawlerConfigBuilder {
     timeout_secs_explicit: bool,
     sitemap: SitemapConfig,
     ignore_robots: bool,
+    honor_crawl_delay: bool,
     tls_emulation: Profile,
     budget_overrides: BudgetOverrides,
     pause_alert_after_secs: u64,
@@ -211,6 +219,7 @@ impl CrawlerConfigBuilder {
             timeout_secs_explicit: false,
             sitemap: SitemapConfig::Disabled,
             ignore_robots: false,
+            honor_crawl_delay: false,
             tls_emulation: Profile::Chrome145,
             budget_overrides: BudgetOverrides::default(),
             pause_alert_after_secs: 300,
@@ -332,6 +341,15 @@ impl CrawlerConfigBuilder {
         self
     }
 
+    /// Honor the site's declared robots.txt `Crawl-delay` (#3138 T2).
+    ///
+    /// Default `false`: the crawl never reads the directive and never waits on
+    /// it unless the operator asks for it.
+    pub fn honor_crawl_delay(mut self, honor: bool) -> Self {
+        self.honor_crawl_delay = honor;
+        self
+    }
+
     /// Set the TLS/HTTP2 fingerprint emulation preset.
     pub fn tls_emulation(mut self, profile: Profile) -> Self {
         self.tls_emulation = profile;
@@ -390,6 +408,7 @@ impl CrawlerConfigBuilder {
             timeout_secs_explicit: self.timeout_secs_explicit,
             sitemap: self.sitemap,
             ignore_robots: self.ignore_robots,
+            honor_crawl_delay: self.honor_crawl_delay,
             tls_emulation: self.tls_emulation,
             budget_overrides: self.budget_overrides,
             pause_alert_after_secs: self.pause_alert_after_secs.max(1),
@@ -457,6 +476,20 @@ mod tests {
         // #2313/#2338 defaults: alert at 5 min, give up at 30 min.
         assert_eq!(config.pause_alert_after_secs, 300);
         assert_eq!(config.pause_give_up_after_secs, 1800);
+        // #3138 T2: honoring `Crawl-delay` is never a silent default.
+        assert!(!config.honor_crawl_delay);
+    }
+
+    /// #3138 / S7: the opt-in is a plain config field, so every path carrying a
+    /// [`CrawlerConfig`] reads the SAME value — engine, discovery, MCP and batch
+    /// (whose per-URL config is rebuilt from the run's base config).
+    #[test]
+    fn honor_crawl_delay_is_opt_in_only() {
+        let seed = Url::parse("https://example.com").unwrap();
+        let off = CrawlerConfig::builder(seed.clone()).build();
+        let on = CrawlerConfig::builder(seed).honor_crawl_delay(true).build();
+        assert!(!off.honor_crawl_delay);
+        assert!(on.honor_crawl_delay);
     }
 
     // -- pause watchdog thresholds (#2313 / #2338) --
