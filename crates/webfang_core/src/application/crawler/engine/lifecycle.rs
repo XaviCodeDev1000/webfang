@@ -19,7 +19,6 @@ use super::{
 };
 use crate::application::crawler::ports::TerminationSource;
 use crate::application::crawler::session::{CheckpointAction, CrawlExec, SessionClose};
-use crate::application::rate_limiter::SharedRateLimiter;
 use crate::domain::crawler_port::UrlSource;
 use crate::domain::site::RetryBudget;
 use crate::domain::{CrawlError, CrawlResult, CrawlerConfig};
@@ -93,26 +92,6 @@ impl Engine {
     /// copy keeps the session untouched for its close-path verdicts.
     pub(super) fn cancel_run(&self) {
         self.cancel_token.cancel();
-    }
-
-    /// Clone of the engine's cancellation token (#509).
-    ///
-    /// Fire it to abort workers blocked on rate-limit or resource-governor
-    /// waits and unblock [`run`](Self::run)'s drain — the same effect as a
-    /// signal-driven shutdown, without an OS signal.
-    #[must_use]
-    pub fn cancel_handle(&self) -> CancellationToken {
-        self.cancel_token.clone()
-    }
-
-    /// Adopt a run-scope shared rate limiter (#1428).
-    ///
-    /// Replaces the per-engine bucket `from_session` minted so `--delay-ms`
-    /// paces across the engines of one run instead of granting every engine
-    /// a fresh burst. Must be called before [`run`](Self::run) spawns any
-    /// task, so no worker ever observes the minted bucket.
-    pub(crate) fn set_shared_limiter(&mut self, limiter: SharedRateLimiter) {
-        self.rate_limiter = limiter;
     }
 
     /// Run the crawl loop until completion

@@ -55,6 +55,7 @@ pub use pause::{PauseTracker, PauseVerdict, PauseWatchdog, WaitOutcome};
 mod checkpoint;
 
 mod lifecycle;
+mod lifecycle_accessors;
 mod summary;
 
 mod crawl_loop;
