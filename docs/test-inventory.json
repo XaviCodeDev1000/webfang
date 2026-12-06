@@ -128,15 +128,6 @@
       "tier": "integration_mock"
     },
     {
-      "path": "crates/webfang_core/src/application/crawler/checkpoint/tests/proptests.rs",
-      "crate": "webfang_core",
-      "area": "crawler",
-      "test_count": 2,
-      "ignored_count": 0,
-      "snapshot_usage": false,
-      "tier": "integration_mock"
-    },
-    {
       "path": "crates/webfang_core/tests/adaptive_selector_integration.rs",
       "crate": "webfang_core",
       "area": "core",

@@ -491,7 +491,5 @@ fn issue_3163_write_failure_removes_its_orphan_tmp() {
     );
 }
 
-// The `proptest!` properties live in a sibling module: relocating them keeps
-// this file under the 500-line ratchet without rewriting a single assertion
-// (merge-forward of refs/ronda14/main, PR #3188).
+#[path = "proptests.rs"]
 mod proptests;
