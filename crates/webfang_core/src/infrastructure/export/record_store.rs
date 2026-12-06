@@ -32,7 +32,7 @@ mod record_store_file;
 mod record_store_port_impl;
 use record_store_alignment::{align_records, PolicyAlignment};
 use record_store_file::{
-    now_millis, unique_suffix, LoadedStore, RealFs, StoreFile, StoreFs, StoreLock,
+    lock_state_file, now_millis, unique_suffix, LoadedStore, RealFs, StoreFile, StoreFs, StoreLock,
 };
 
 // Backwards-compat shim: the record DTOs and their error
@@ -140,23 +140,6 @@ impl RecordStore {
         path
     }
 
-    /// Create the state directory and take the store's exclusive lock.
-    ///
-    /// The one preamble of every write path (D2): the directory must exist
-    /// before the lock file can be created in it, and the lock must be held
-    /// before the file is read or renamed.
-    fn lock_state_file(&self) -> Result<(PathBuf, StoreLock), RecordStoreError> {
-        let path = self.state_path();
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|source| RecordStoreError::Io {
-                path: parent.to_path_buf(),
-                source,
-            })?;
-        }
-        let lock = StoreLock::acquire(&path)?;
-        Ok((path, lock))
-    }
-
     fn tmp_path(&self, final_path: &std::path::Path) -> PathBuf {
         // Shared with the v1 backup name: both siblings must stay unique even
         // when two writers enter the critical section in the same clock tick.
@@ -196,13 +179,29 @@ impl RecordStore {
     ///
     /// Returns [`RecordStoreError`] if directory creation, serialization,
     /// writing, or the final rename fails. The previous state file (if any)
-    /// is never partially modified.
+    /// is never partially modified. It also refuses, without touching the
+    /// file, when the read that abandoned the bytes on disk could not back
+    /// them up (#3292).
     pub fn save(&self, records: &DomainRecords) -> Result<(), RecordStoreError> {
-        let (path, _lock) = self.lock_state_file()?;
+        let state_path = self.state_path();
+        // #3292: the read that abandoned these bytes could not back them up, so
+        // this snapshot would rename over the only copy. Refuse instead. The
+        // check stays AHEAD of `lock_state_file`: a refusal must not create the
+        // directory or take the lock, it must not touch the file at all.
+        if let Some(refusal) =
+            crate::application::abandoned_bytes::unbacked_abandoned_bytes(&state_path)
+        {
+            return Err(RecordStoreError::Io {
+                path: state_path,
+                source: std::io::Error::other(refusal.cause()),
+            });
+        }
+        let _lock = lock_state_file(&state_path)?;
         crate::cli::crash_points::hit(crate::cli::crash_points::WHILE_HOLDING_LOCK);
         // `save` carries no loaded records, so this is the one write path that
         // still reads the envelope back for `created_at`.
-        self.save_locked(records, Self::existing_created_at(&path), now_millis())
+        let created_at = Self::existing_created_at(&state_path);
+        self.save_locked(records, created_at, now_millis())
     }
 
     /// Save while a lock is already held (shared by [`Self::update`], which
@@ -410,7 +409,8 @@ impl RecordStore {
         &self,
         mutate: &mut dyn FnMut(&mut DomainRecords) -> Result<(), RecordStoreError>,
     ) -> Result<(), RecordStoreError> {
-        let (path, _lock) = self.lock_state_file()?;
+        let path = self.state_path();
+        let _lock = lock_state_file(&path)?;
         // Same crash point `save` uses, and it must stay here: `update` is now
         // the live write path, so a crash point that only `save` hits is a
         // guard off the critical path — the RC-3 defect class this sprint
@@ -491,3 +491,7 @@ mod marker_tests;
 #[cfg(test)]
 #[path = "record_store_recovery_tests.rs"]
 mod recovery_tests;
+
+#[cfg(test)]
+#[path = "record_store/refusal_tests.rs"]
+mod refusal_tests;

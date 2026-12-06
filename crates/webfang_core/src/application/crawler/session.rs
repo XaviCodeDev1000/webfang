@@ -370,6 +370,13 @@ impl CrawlSession {
     /// on `begin()` having run (a degraded `begin` already flipped the mode to
     /// [`PersistenceMode::Disabled`], which skips here too).
     ///
+    /// One delete outcome contradicts the verdict and is reported here instead
+    /// of being swallowed by the helper: a checkpoint kept because its
+    /// abandoned bytes were never backed up (#3292) emits a structured close
+    /// `warn!` naming the path. The verdict stays `Delete` — the close still
+    /// decided to delete it; the file survived because deleting it would have
+    /// destroyed the operator's only copy.
+    ///
     /// Returns the run label + action for the engine's close trace event (the
     /// event itself stays in the engine: its `crawl completed` summary is the
     /// benchmark aggregator key and must not grow a sibling).
@@ -383,7 +390,14 @@ impl CrawlSession {
         let action = match (completed_fully, scoped_path.is_some()) {
             (true, true) => {
                 if let Some(path) = &scoped_path {
-                    checkpoint::delete_checkpoint_file(path);
+                    if checkpoint::delete_checkpoint_file(path)
+                        == checkpoint::CheckpointRemoval::KeptUnbacked
+                    {
+                        tracing::warn!(
+                            path = %path.display(),
+                            "checkpoint kept after a fully-completed crawl: its unreadable bytes were never backed up"
+                        );
+                    }
                 }
                 CheckpointAction::Delete
             },
