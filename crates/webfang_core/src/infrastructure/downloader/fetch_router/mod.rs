@@ -109,6 +109,8 @@ fn build_obscura_layer(
 /// * `initial_cookie_jar` - pre-seeded wreq cookie store (`--cookie`, #890) shared
 ///   by the Static and Hybrid-L1 layers; the Chromiumoxide L3 layer keeps using
 ///   [`crate::domain::cookie_bridge::CookieBridge`]
+/// * `cookie_jar_scope` - how long that jar lives (#3161): `Shared`/`Session`
+///   keep the client-level jar above, `Operation` gives each fetch its own.
 ///
 /// Returns [`DownloadError::Internal`] if the wreq client cannot be built.
 #[allow(clippy::too_many_arguments)]
@@ -122,6 +124,7 @@ pub(crate) fn build_fetch_router(
     custom_headers: Vec<(String, String)>,
     accept_language: Option<String>,
     initial_cookie_jar: Option<Arc<Jar>>,
+    cookie_jar_scope: crate::domain::JarScope,
     cancel_token: CancellationToken,
     max_retries: u32,
     backoff_base_ms: u64,
@@ -149,6 +152,7 @@ pub(crate) fn build_fetch_router(
                 backoff_max_ms,
                 max_page_bytes,
             )?
+            .with_cookie_jar_scope(cookie_jar_scope)
             .with_ignore_waf(ignore_waf)
             // T7A (#3140): the retry backoff inside the wreq layer is cut
             // when the run shuts down — a SIGINT during a 429 backoff used
@@ -175,6 +179,7 @@ pub(crate) fn build_fetch_router(
                 backoff_max_ms,
                 max_page_bytes,
             )?
+            .with_cookie_jar_scope(cookie_jar_scope)
             .with_ignore_waf(ignore_waf)
             // T7A (#3140): same backoff cut for the Hybrid L1 ladder; the
             // token is cloned because the Hybrid governor below still needs
@@ -296,6 +301,8 @@ impl DownloaderFactory for DefaultDownloaderFactory {
             spec.custom_headers.clone(),
             spec.accept_language.clone(),
             spec.initial_cookie_jar.clone(),
+            // #3161: how long that jar lives for this stack.
+            spec.cookie_jar_scope,
             cancel_token,
             spec.max_retries,
             spec.backoff_base_ms,

@@ -1,6 +1,6 @@
 # P0-001 N-decision: release sweep, mock evidence, P2 archival (issue #1456)
 
-> **Histórico (2026-10):** ADR-0004 paso 6 eliminó el ONNX local (crate `webfang_ai`, feature
+> **Histórico (2026-10):** la v3.0.0 eliminó el ONNX local (crate `webfang_ai`, feature
 > `ai`, envs `WEBFANG_AI_ENGINE` / `WEBFANG_AI_MODEL_ID`). La superficie medida aquí (pool de
 > inferencia, sweep con modelos reales) ya no existe en el build actual; este documento queda
 > como registro congelado de la decisión, no como guía operativa. Recuperar el árbol medido:

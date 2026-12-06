@@ -135,7 +135,7 @@ jobs:
     steps:
       # Full history + tags required so release-plz-tags.sh --tag and
       # git merge-base can resolve the tag and its lineage server-side agreement.
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.inputs.tag || github.ref_name }}
           fetch-depth: 0
@@ -232,7 +232,7 @@ jobs:
     steps:
       # Checkout the VALIDATED commit from preflight, not the tag ref.
       # This re-asserts L1.1: the build commit must equal the validated commit.
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ needs.preflight.outputs.validated_commit }}
           fetch-depth: 0
@@ -250,7 +250,7 @@ jobs:
           targets: ${{ matrix.target }}
 
       # zizmor: ignore[cache-poisoning] — save-if ensures cache writes ONLY happen on git tags, not manual dispatches.
-      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # zizmor: ignore[cache-poisoning]
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # zizmor: ignore[cache-poisoning]
         with:
           key: release-${{ matrix.target }}
           # Tag-only saves: manual workflow_dispatch test runs restore the
@@ -475,7 +475,7 @@ jobs:
             "webfang-mcp-stdio-$TARGET.$ext"
 
       - name: Upload artifact
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: webfang-${{ matrix.target }}
           # `webfang-*<target>.*`, not `webfang-<target>.*`: the MCP archives
@@ -512,7 +512,7 @@ jobs:
       # merge-base and release-plz-tags.sh --tag. "This job only reads one file,
       # so a shallow clone is enough" is true about THIS job and false about the
       # workflow-level invariant the guard enforces.
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ needs.preflight.outputs.validated_commit }}
           fetch-depth: 0
@@ -520,7 +520,7 @@ jobs:
           persist-credentials: false
 
       - name: Download the CLI target's build artifact
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: webfang-x86_64-unknown-linux-gnu
           path: smoke
@@ -563,7 +563,7 @@ jobs:
       contents: read
     steps:
       - name: Download all artifacts
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           path: artifacts
           pattern: webfang-*
@@ -576,7 +576,7 @@ jobs:
           cat SHA256SUMS.txt
 
       - name: Upload checksums
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: checksums
           path: artifacts/SHA256SUMS.txt
@@ -609,7 +609,7 @@ jobs:
       # scripts/generate-sbom.sh and scripts/generate-third-party-notices.sh
       # must be the bytes preflight approved (re-asserts L1.1, same reason the
       # build job checks out the validated commit).
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ needs.preflight.outputs.validated_commit }}
           fetch-depth: 0
@@ -634,14 +634,14 @@ jobs:
       # `checksums` artifact, hence two steps; the manifest is what
       # `subject-checksums` reads.
       - name: Download build archives
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           path: artifacts
           pattern: webfang-*
           merge-multiple: true
 
       - name: Download checksums manifest
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           path: artifacts
           pattern: checksums
@@ -693,13 +693,13 @@ jobs:
       # attestation integrity would be the wrong trade; the replacement takes
       # the identical `sbom-path` and produces the identical attestation.
       - name: Attest the SBOM
-        uses: actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:
           subject-checksums: artifacts/SHA256SUMS.txt
           sbom-path: artifacts/webfang.spdx.json
 
       - name: Upload attestable metadata
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: attest-metadata
           # The archives are re-downloaded by `sign` from the build artifacts;
@@ -751,7 +751,7 @@ jobs:
       id-token: write
     steps:
       - name: Download build archives
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           path: artifacts
           # `actions/download-artifact` builds ONE Minimatch from the whole
@@ -763,14 +763,14 @@ jobs:
           merge-multiple: true
 
       - name: Download checksums manifest
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           path: artifacts
           pattern: checksums
           merge-multiple: true
 
       - name: Download attestable metadata
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: attest-metadata
           path: artifacts
@@ -778,7 +778,7 @@ jobs:
       # Version-pinned via `cosign-release` so a cosign release cannot change
       # the CLI contract (`sign-blob --bundle`) underneath a pinned action.
       - name: Install cosign
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
         with:
           cosign-release: v3.0.6
 
@@ -814,7 +814,7 @@ jobs:
           echo "signed ${#assets[@]} assets"
 
       - name: Upload assets and signature bundles
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: signed-assets
           path: artifacts/*
@@ -836,7 +836,7 @@ jobs:
       #
       # This checkout is the ARTIFACTS' tree, not the gate. The signature gate
       # below deliberately does NOT run the verifier from here (webfang#2479).
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ needs.preflight.outputs.validated_commit }}
           fetch-depth: 0
@@ -870,7 +870,7 @@ jobs:
       # running it from the tag is the one direction that lets an old tag pass
       # a check today's code would refuse. That is why the tag keeps
       # self-provenance for its provenance and not for its acceptance.
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
           path: gate
@@ -878,7 +878,7 @@ jobs:
           persist-credentials: false
 
       - name: Download signed assets
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           path: artifacts
           # ONLY the `sign` job's artifact, not every artifact of the run. That
@@ -893,7 +893,7 @@ jobs:
       # written by one cosign is read by the same one. cosign's bundle format
       # and `verify-blob` flags are the contract here.
       - name: Install cosign
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
         with:
           cosign-release: v3.0.6
 

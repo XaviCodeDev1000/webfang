@@ -503,6 +503,7 @@ obsidian_relative_assets = false
 vault_path = \"vault\"
 ignore_waf = false
 rate_limit_burst = 2
+cookie_jar_scope = \"session\"
 
 [[providers]]
 id = \"fixture-provider\"

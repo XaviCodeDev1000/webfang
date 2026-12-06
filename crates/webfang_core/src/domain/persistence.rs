@@ -432,7 +432,9 @@ pub trait RecordStorePort: Send + Sync {
     /// derived from previously persisted state.
     ///
     /// # Errors
-    /// [`RecordStoreError`] on filesystem failure or serialization error.
+    /// [`RecordStoreError`] on filesystem failure or serialization error, and
+    /// on abandoned bytes on disk whose backup failed: that snapshot would
+    /// rename over the only copy, so it is refused (#3292).
     fn save(&self, records: &DomainRecords) -> Result<(), RecordStoreError>;
 
     /// Load the persisted records for this domain.

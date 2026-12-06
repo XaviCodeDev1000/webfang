@@ -129,6 +129,15 @@ pub struct EngineOptions {
     /// across runs violates the same contract `DownloaderFactory::build`
     /// documents for its own `cancel_token` parameter.
     pub cancel_token: Option<CancellationToken>,
+    /// How long a cookie jar lives for the fetch stack this run builds (#3161).
+    ///
+    /// `Shared`/`Session` keep the client-level jar (the historical behavior,
+    /// and what every caller that leaves this alone gets); `Operation` gives
+    /// each fetch its own. Populated from
+    /// `CrawlOptions.network.cookie_jar_scope` by the CLI composition root —
+    /// the ranked value (`flag > config file > default`) is already resolved
+    /// by the time the options are built.
+    pub cookie_jar_scope: crate::domain::JarScope,
 }
 
 impl std::fmt::Debug for EngineOptions {
@@ -156,6 +165,7 @@ impl std::fmt::Debug for EngineOptions {
             .field("content_sink", &self.content_sink)
             .field("rate_limiter_shared", &self.rate_limiter.is_some())
             .field("caller_cancel_token", &self.cancel_token.is_some())
+            .field("cookie_jar_scope", &self.cookie_jar_scope)
             .finish()
     }
 }
@@ -185,6 +195,9 @@ impl Default for EngineOptions {
             content_sink: None,
             rate_limiter: None,
             cancel_token: None,
+            // #3161: the historical client-level jar until a caller asks for
+            // another scope, so no existing path changes behavior.
+            cookie_jar_scope: crate::domain::JarScope::Shared,
         }
     }
 }

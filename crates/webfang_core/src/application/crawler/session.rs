@@ -95,6 +95,15 @@ pub(crate) struct TransportPolicy {
     pub autoscale_enabled: bool,
     /// Skip robots.txt enforcement.
     pub ignore_robots: bool,
+    /// How long a cookie jar lives for the stack `with_js_strategy` builds
+    /// (#3161).
+    ///
+    /// Threaded like every other transport knob; the CLI composition root
+    /// populates it from `CrawlOptions.network.cookie_jar_scope`. Callers that
+    /// leave it alone (MCP crawl tool, benchmark, legacy `crawl_site`) keep
+    /// [`JarScope::Shared`](crate::domain::JarScope::Shared), which is the
+    /// client-level jar this stack has always used.
+    pub cookie_jar_scope: crate::domain::JarScope,
 }
 
 /// Injected run seams: every trait object the run needs beyond configuration.
@@ -188,8 +197,16 @@ pub(crate) struct BeginOutcome {
 pub(crate) enum CheckpointAction {
     /// Run completed fully: delete the checkpoint (no stale resume).
     Delete,
-    /// Run interrupted or truncated: (re)write the checkpoint.
+    /// Run interrupted or truncated: the checkpoint was rewritten.
     Write,
+    /// Run interrupted or truncated, and the rewrite FAILED.
+    ///
+    /// Distinct from [`Self::Write`] on purpose (#3163): reporting `Write` for
+    /// a failed save told the operator the resume state was on disk when it was
+    /// stale or absent. The run itself still succeeds — the pages were
+    /// produced — but the verdict has to say what actually happened to the
+    /// file.
+    WriteFailed,
     /// Checkpointing disabled: nothing to do.
     Skip,
 }
@@ -370,6 +387,13 @@ impl CrawlSession {
     /// on `begin()` having run (a degraded `begin` already flipped the mode to
     /// [`PersistenceMode::Disabled`], which skips here too).
     ///
+    /// One delete outcome contradicts the verdict and is reported here instead
+    /// of being swallowed by the helper: a checkpoint kept because its
+    /// abandoned bytes were never backed up (#3292) emits a structured close
+    /// `warn!` naming the path. The verdict stays `Delete` — the close still
+    /// decided to delete it; the file survived because deleting it would have
+    /// destroyed the operator's only copy.
+    ///
     /// Returns the run label + action for the engine's close trace event (the
     /// event itself stays in the engine: its `crawl completed` summary is the
     /// benchmark aggregator key and must not grow a sibling).
@@ -383,19 +407,32 @@ impl CrawlSession {
         let action = match (completed_fully, scoped_path.is_some()) {
             (true, true) => {
                 if let Some(path) = &scoped_path {
-                    checkpoint::delete_checkpoint_file(path);
+                    if checkpoint::delete_checkpoint_file(path)
+                        == checkpoint::CheckpointRemoval::KeptUnbacked
+                    {
+                        tracing::warn!(
+                            path = %path.display(),
+                            "checkpoint kept after a fully-completed crawl: its unreadable bytes were never backed up"
+                        );
+                    }
                 }
                 CheckpointAction::Delete
             },
             (false, true) => {
+                let mut written = true;
                 if let Some(path) = scoped_path {
                     let state = checkpoint_snapshot().await;
                     let outcome =
                         checkpoint::persist_checkpoint_state(BincodeCheckpoint::new(), state, path)
                             .await;
-                    checkpoint::log_checkpoint_save(outcome);
+                    written = checkpoint::log_checkpoint_save(outcome);
                 }
-                CheckpointAction::Write
+                // The verdict reports the FILE's fate, not the intent (#3163).
+                if written {
+                    CheckpointAction::Write
+                } else {
+                    CheckpointAction::WriteFailed
+                }
             },
             (_, false) => CheckpointAction::Skip,
         };
@@ -439,6 +476,7 @@ impl From<&crate::application::crawler::engine::EngineOptions> for TransportPoli
             session_pool_enabled: options.session_pool_enabled,
             autoscale_enabled: options.autoscale_enabled,
             ignore_robots: options.ignore_robots,
+            cookie_jar_scope: options.cookie_jar_scope,
         }
     }
 }

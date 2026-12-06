@@ -66,6 +66,7 @@ impl ArgSources {
             "quick_save",
             "ignore_waf",
             "rate_limit_burst",
+            "cookie_jar_scope",
         ];
         let present: std::collections::HashSet<&str> =
             matches.ids().map(|id| id.as_str()).collect();
@@ -122,6 +123,9 @@ pub(crate) struct FieldBook {
     pub(super) quick_save: ConfigValue<bool>,
     // behavior
     pub(super) ignore_waf: ConfigValue<bool>,
+    /// Cookie jar lifetime (#3161): the `ConfigFile` / `Environment` / `Cli`
+    /// ranks write it; the `Default` rank is the flag's own declared default.
+    pub(super) cookie_jar_scope: ConfigValue<crate::domain::JarScope>,
     // budget model overrides (additive; Q1 burst knob — design D4)
     pub(super) budget_overrides: ConfigValue<BudgetOverrides>,
 }
@@ -160,6 +164,7 @@ pub struct NormalizedConfig {
     pub vault: ConfigValue<Option<PathBuf>>,
     pub quick_save: ConfigValue<bool>,
     pub ignore_waf: ConfigValue<bool>,
+    pub cookie_jar_scope: ConfigValue<crate::domain::JarScope>,
     /// Operator-level budget overrides carried to `BudgetModel::build`
     /// (design D4). Additive slot: the default (`rate_burst: None`)
     /// reproduces today's derived numbers exactly.
@@ -189,6 +194,7 @@ impl NormalizedConfig {
             vault: book.vault,
             quick_save: book.quick_save,
             ignore_waf: book.ignore_waf,
+            cookie_jar_scope: book.cookie_jar_scope,
             budget_overrides: book.budget_overrides,
         }
     }
@@ -223,6 +229,7 @@ impl NormalizedConfig {
         opts.export.obsidian_vault = self.vault.value;
         opts.export.quick_save = self.quick_save.value;
         opts.crawl.ignore_waf = self.ignore_waf.value;
+        opts.network.cookie_jar_scope = self.cookie_jar_scope.value;
         opts.budget_overrides = self.budget_overrides.value;
         if let Some(explicit) = explicit_crawl {
             opts.budget_overrides.crawl =

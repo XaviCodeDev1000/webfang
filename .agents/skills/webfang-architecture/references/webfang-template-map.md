@@ -16,11 +16,10 @@ Filtered mapping from webfang subsystems to awesome-architecture slices. Use onl
 | **Sitemap discovery** | `webfang_core` (crawler, sitemap) | search-engine | 02 (scalability fundamentals), 07 (queue/backpressure), 10 (indexing/discovery) | — | Bounded channels, sitemap parsing, URL dedup. See `AGENTS.md` async rules. |
 | **Downloader (wreq)** | `webfang_core` (http, infra) | search-engine | 02, 05 (caching/rate-limit), 07 | — | Always `wreq` with TLS fingerprint; governor + dashmap for rate limiting. |
 | **Extractor (HTML -> Markdown)** | `webfang_core` (extractor, adapters) | search-engine | 06 (storage layering), 10 | — | CPU work via `CpuBridge.dispatch` (spawn_blocking); port = domain trait. |
-| **AI cleaner (ONNX embeddings)** | `webfang_ai` + `webfang_core` | rag-knowledge-base, vector-database, inference-serving | 12 (embeddings/vector), 13 (RAG pipeline) | documind-rag | Granite-97M default (384d) via hf_hub cache; `--features ai` gated; `cleaner.clean(html) -> Vec<DocumentChunk>`. Follows documind-rag chunk -> embed -> store pattern. |
+| **AI cleaner (remote embeddings)** | `webfang_core` (`infrastructure/semantic_cleaner.rs`) | rag-knowledge-base, vector-database, inference-serving | 12 (embeddings/vector), 13 (RAG pipeline) | documind-rag | Cleaner resolves a **remote** `EmbeddingPort` (`--embedding-provider`); the local ONNX stack is gone; `cleaner.clean(html) -> Vec<DocumentChunk>`. Follows documind-rag chunk -> embed -> store pattern. |
 | **Export (Markdown/JSON/SQLite)** | `webfang_core` (export, state_store) | cloud-storage | 06, 33 (cloud/export) | — | `StateStore` versioned `ExportState {version:1}`; `load_or_default` handles legacy/missing version. |
 | **Observability** | `webfang_core` (infrastructure/observability) | — | 32 (observability/tracing) | — | `tracing` + `FileTraceLayer --trace-file` + `CorrelationId`; no OpenTelemetry. Structured fields, `#[instrument]` on hot paths. |
-| **TUI selector** | `webfang_tui` -> `webfang_core` | — | 02 | — | ratatui UI; depends inward on core only. |
-| **MCP server** | `webfang_mcp` -> `webfang_core`, `webfang_ai` (feature-gated) | rag-knowledge-base (tool surface) | 13 | documind-rag | Canonical path `crates/webfang_mcp/src/mcp_server/`; 36 tools, Streamable HTTP at 127.0.0.1:8080/mcp. |
+| **MCP server** | `webfang_mcp` -> `webfang_core` | rag-knowledge-base (tool surface) | 13 | documind-rag | Canonical path `crates/webfang_mcp/src/mcp_server/`; the tool count is pinned by `crates/webfang_mcp/tests/common/mcp_contract.rs` (`PINNED_TOOL_COUNT`), never restated here. Streamable HTTP at 127.0.0.1:8080/mcp. |
 
 ## Usage
 

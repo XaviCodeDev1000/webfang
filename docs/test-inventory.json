@@ -563,7 +563,7 @@
       "path": "crates/webfang_core/tests/cleaning_pipelines_regression.rs",
       "crate": "webfang_core",
       "area": "core",
-      "test_count": 42,
+      "test_count": 43,
       "ignored_count": 0,
       "snapshot_usage": true,
       "tier": "ai_model_semantic"
@@ -753,6 +753,15 @@
       "crate": "webfang_core",
       "area": "core",
       "test_count": 5,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "integration_mock"
+    },
+    {
+      "path": "crates/webfang_core/tests/cookie_jar_scope_cli_test.rs",
+      "crate": "webfang_core",
+      "area": "core",
+      "test_count": 8,
       "ignored_count": 0,
       "snapshot_usage": true,
       "tier": "integration_mock"
@@ -1220,7 +1229,7 @@
       "path": "crates/webfang_core/tests/remote_embedding_resilience_test.rs",
       "crate": "webfang_core",
       "area": "ai",
-      "test_count": 8,
+      "test_count": 9,
       "ignored_count": 0,
       "snapshot_usage": true,
       "tier": "ai_model_semantic"
@@ -1257,6 +1266,15 @@
       "crate": "webfang_core",
       "area": "core",
       "test_count": 3,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "integration_mock"
+    },
+    {
+      "path": "crates/webfang_core/tests/retry_after_ceiling_test.rs",
+      "crate": "webfang_core",
+      "area": "core",
+      "test_count": 1,
       "ignored_count": 0,
       "snapshot_usage": true,
       "tier": "integration_mock"
@@ -1523,6 +1541,15 @@
       "tier": "integration_mock"
     },
     {
+      "path": "crates/webfang_core/tests/unbacked_overwrite_refusal_test.rs",
+      "crate": "webfang_core",
+      "area": "core",
+      "test_count": 5,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "integration_mock"
+    },
+    {
       "path": "crates/webfang_core/tests/vault_redirect_test.rs",
       "crate": "webfang_core",
       "area": "core",
@@ -1661,7 +1688,7 @@
       "path": "crates/webfang_mcp/tests/mcp_behavioral_test.rs",
       "crate": "webfang_mcp",
       "area": "mcp",
-      "test_count": 28,
+      "test_count": 29,
       "ignored_count": 1,
       "snapshot_usage": true,
       "tier": "ai_model_semantic"
@@ -1707,6 +1734,15 @@
       "crate": "webfang_mcp",
       "area": "mcp",
       "test_count": 5,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "mcp_contract"
+    },
+    {
+      "path": "crates/webfang_mcp/tests/mcp_feature_gated_tool_test.rs",
+      "crate": "webfang_mcp",
+      "area": "mcp",
+      "test_count": 2,
       "ignored_count": 0,
       "snapshot_usage": true,
       "tier": "mcp_contract"

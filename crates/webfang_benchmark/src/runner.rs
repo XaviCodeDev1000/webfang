@@ -181,6 +181,7 @@ fn ram_proxy(strategy: JsStrategy) -> Result<usize> {
             custom_headers: Vec::new(),
             accept_language: None,
             initial_cookie_jar: None,
+            cookie_jar_scope: webfang_core::domain::JarScope::Shared,
             max_retries: 3,
             backoff_base_ms: 1000,
             backoff_max_ms: 10000,

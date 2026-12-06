@@ -6,6 +6,7 @@
 - [Data Flow & Privacy](data-flow.md)
 - [Release Feature Matrix](release-feature-matrix.md)
 - [Release Process](release-process.md)
+- [Apple Signing & Notarization Runbook](apple-signing-runbook.md)
 - [Debugging & Observability](debugging.md)
 - [Testing](testing.md)
 - [Troubleshooting](troubleshooting.md)

@@ -263,8 +263,9 @@ pub struct NetworkOptions {
     /// Populated from `--cookie`/`WEBFANG_COOKIE`. The domain is derived from
     /// the seed URL at request time (the CLI provides bare `name=value` pairs).
     pub initial_cookies: Vec<(String, String)>,
-    /// How long a cookie jar lives: one per process (the historical behavior)
-    /// or one per operation.
+    /// How long a cookie jar lives: `shared` (per process), `operation` (per
+    /// operation) or `session` (per caller session, the default), as ranked by
+    /// the preflight pipeline (#3161). Both of the run's fetch stacks read it.
     pub cookie_jar_scope: JarScope,
 }
 
