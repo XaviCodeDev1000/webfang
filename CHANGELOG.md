@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [11.0.2] - 2026-12-06
+
+
+### 📖 Documentation
+
+- Correct stale facts and extract runbooks from the router ([#3328](https://github.com/XaviCodeDev1000/webfang/pull/3328))
+
+### 🔧 Fixed
+
+- Refuse to overwrite a store whose abandoned bytes were never backed up ([#3316](https://github.com/XaviCodeDev1000/webfang/pull/3316))
 ## [11.0.1] - 2026-12-04
 
 
