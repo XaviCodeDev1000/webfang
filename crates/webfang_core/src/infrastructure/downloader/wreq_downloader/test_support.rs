@@ -23,6 +23,8 @@ impl WreqDownloader {
             backoff_max_ms: 10000,
             ignore_waf: false,
             cancel: None,
+            #[cfg(test)]
+            observed_waits_ms: std::sync::Mutex::new(Vec::new()),
         }
     }
 }
