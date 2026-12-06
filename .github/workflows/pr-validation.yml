@@ -72,7 +72,7 @@ jobs:
       # modified scripts/auto_label_type.sh and the write token would be
       # handed to it. The decision needs only the API (the title and the
       # labels), so the trusted script from the base branch is enough.
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 1
@@ -102,7 +102,7 @@ jobs:
     steps:
       # The HEAD this time: the harness must test the code the PR proposes.
       # The token here is read-only, so running the PR's script is safe.
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Auto-label semantics harness (offline)
@@ -137,7 +137,7 @@ jobs:
       # fetch-depth: 0 is required by the support-drift step below: the
       # published-scope check reads `git tag --list 'v*'` and refuses a
       # shallow clone on purpose (scripts/check_support_drift.sh:120-122).
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -374,7 +374,7 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       # Same resolution contract as `validate` above: pull_request carries the
