@@ -1883,7 +1883,7 @@ domain/site/crawler_config.rs	11	use	crate::domain::pattern_matching::matches_pa
 domain/site/crawler_config.rs	12	use	crate::domain::ValidUrl
 domain/site/crawler_config.rs	65	inline	crate::error::Result
 domain/site/crawler_config.rs	70	inline	crate::ScraperError::invalid_url
-domain/site/mod.rs	253	inline	crate::domain::HttpClientConfig::default
+domain/site/mod.rs	268	inline	crate::domain::HttpClientConfig::default
 domain/ssrf_guard.rs	61	use	crate::domain::network_policy::NetworkPolicy
 domain/ssrf_guard.rs	62	use	crate::domain::providers::RedactedUrl
 domain/ssrf_guard.rs	63	use	crate::domain::proxy_config::ClientSecurityProfile
@@ -2184,6 +2184,7 @@ infrastructure/downloader/wreq_downloader/retry_after_loop_tests.rs	20	use	crate
 infrastructure/downloader/wreq_downloader/retry_after_loop_tests.rs	21	use	crate::infrastructure::downloader::Downloader
 infrastructure/downloader/wreq_downloader/retry_after_tests.rs	30	use	crate::domain::site::RETRY_AFTER_CEILING_MS
 infrastructure/downloader/wreq_downloader/retry_after_tests.rs	30	use	crate::domain::site::RetryBudget
+infrastructure/downloader/wreq_downloader/retry_after_tests.rs	31	use	crate::infrastructure::observability::test_log_capture::LogBuffer
 infrastructure/downloader/wreq_downloader/test_support.rs	20	inline	crate::domain::downloader_factory::DEFAULT_MAX_PAGE_BYTES
 infrastructure/downloader/wreq_downloader/test_support.rs	48	inline	crate::domain::downloader_factory::DEFAULT_MAX_PAGE_BYTES
 infrastructure/downloader/wreq_downloader/test_support.rs	69	inline	crate::domain::downloader_factory::DEFAULT_MAX_PAGE_BYTES
