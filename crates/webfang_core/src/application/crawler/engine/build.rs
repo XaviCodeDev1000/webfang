@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::rate_limiter_config;
 use super::Engine;
-use crate::application::crawler::checkpoint::{BincodeCheckpoint, CheckpointPath};
+use crate::application::crawler::checkpoint::{BannedDomain, BincodeCheckpoint, CheckpointPath};
 use crate::application::crawler::collector::ResultsCollector;
 use crate::application::crawler::crawl_scheduler::CrawlScheduler;
 use crate::application::crawler::ports::TerminationSource;
@@ -26,6 +26,15 @@ use crate::domain::session_port::SessionPoolConfig;
 use crate::domain::{CorrelationId, CrawlError, CrawlerConfig, JsStrategy};
 
 impl Engine {
+    /// Restore banned domains from a checkpoint.
+    pub fn with_banned_domains(self, domains: Vec<BannedDomain>) -> Self {
+        *self
+            .banned_domains
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = domains;
+        self
+    }
+
     /// Build the engine's execution machinery from a config.
     ///
     /// Private and constructor-internal by design (P6-2 slice 4): the only
@@ -101,6 +110,7 @@ impl Engine {
             checkpoint_state: None,
             checkpoint_path: None,
             checkpoint_interval: 100,
+            checkpoint_failures: AtomicUsize::new(0),
             robots_fetcher,
             pages_crawled,
             shutdown,
