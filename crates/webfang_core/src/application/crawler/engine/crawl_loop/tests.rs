@@ -1,5 +1,7 @@
 use super::*;
-use crate::application::crawler::engine::tests_common::{entry_off, nz, session_engine};
+use crate::application::crawler::engine::tests_common::{
+    entry_off, loop_harness, nz, run_loop_bounded, seed_page, session_engine,
+};
 use crate::domain::budget::{BudgetModel, BudgetOverrides};
 use crate::domain::CrawlerConfig;
 use url::Url;
@@ -172,14 +174,7 @@ async fn max_pages_hard_ceiling_no_overshoot() {
 /// MUST be filtered out — 0 pages crawled.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn seed_excluded_by_host_pattern_returns_empty() {
-    let server = MockServer::start().await;
-    let port = server.address().port();
-    Mock::given(path("/"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("<html><body>seed</body></html>"))
-        .mount(&server)
-        .await;
-
-    let seed = Url::parse(&format!("http://127.0.0.1:{port}/")).expect("valid seed URL");
+    let (_server, seed) = seed_page("<html><body>seed</body></html>").await;
     let config = CrawlerConfig::builder(seed)
         .max_depth(0)
         .max_pages(10)
@@ -203,14 +198,7 @@ async fn seed_excluded_by_host_pattern_returns_empty() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn seed_not_excluded_is_crawled() {
     let _entry_off = entry_off();
-    let server = MockServer::start().await;
-    let port = server.address().port();
-    Mock::given(path("/"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("<html><body>seed</body></html>"))
-        .mount(&server)
-        .await;
-
-    let seed = Url::parse(&format!("http://127.0.0.1:{port}/")).expect("valid seed URL");
+    let (_server, seed) = seed_page("<html><body>seed</body></html>").await;
     let config = CrawlerConfig::builder(seed)
         .max_depth(0)
         .max_pages(10)
@@ -226,5 +214,52 @@ async fn seed_not_excluded_is_crawled() {
         result.total_pages, 1,
         "seed NOT matching exclude pattern must be crawled, got {} pages",
         result.total_pages
+    );
+}
+
+/// #3163 (finding 5): a frontier holding only already-visited URLs must be
+/// DRAINED, not judged as an autoscale pause.
+///
+/// `CrawlScheduler::next_url` pops visited URLs and discards them, then
+/// returns `None`. The loop read that as `WaitOutcome::Idle` — "nothing in
+/// flight, only the autoscale level can move the engine" — and entered the
+/// pause path although no pause existed. With the watchdog at zero the first
+/// idle tick gives up, and the run fails with "crawl paused: autoscale held
+/// the crawl at Critical", a diagnosis that names a throttle the run never
+/// had. The frontier was simply empty.
+#[tokio::test]
+#[cfg_attr(
+    miri,
+    ignore = "btls-sys FFI (wreq Client via session_engine) not supported by Miri: TLS_method"
+)]
+async fn issue_3163_visited_only_frontier_is_drained_not_paused() {
+    let seed = Url::parse("http://127.0.0.1:9/").expect("valid seed URL");
+    let config = CrawlerConfig::builder(seed).max_pages(10).build();
+    let mut engine = session_engine(config);
+    let visited_only = "http://127.0.0.1:9/visited-only";
+    engine.scheduler.record_visit(visited_only);
+    engine
+        .scheduler
+        .restore_pending(&[visited_only.to_string()]);
+    let (task_ctx, mut tasks) = loop_harness(&mut engine);
+
+    // Zero thresholds: ANY pause verdict gives up on the first idle tick, so
+    // "the loop reported a pause" is a failed run instead of a 50 ms sleep.
+    let watchdog = PauseWatchdog {
+        alert_after: Duration::ZERO,
+        give_up_after: Duration::ZERO,
+    };
+    let result = run_loop_bounded(
+        &mut engine,
+        &mut tasks,
+        &task_ctx,
+        Duration::from_secs(1),
+        watchdog,
+    )
+    .await;
+
+    assert!(
+        result.is_ok(),
+        "a visited-only frontier is drained work, not an autoscale pause: {result:?}"
     );
 }

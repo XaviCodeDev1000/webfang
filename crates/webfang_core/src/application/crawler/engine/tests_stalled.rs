@@ -1,6 +1,6 @@
 use super::crawl_loop::CrawlTaskOutcome;
 use super::tests_common::{
-    entry_off, loop_harness, nz, pool_session, session_engine, TEST_WATCHDOG,
+    entry_off, loop_harness, nz, pool_session, run_loop_bounded, session_engine, TEST_WATCHDOG,
 };
 use super::*;
 use crate::application::crawler::crawl_task_ctx::CrawlTaskCtx;
@@ -55,18 +55,7 @@ async fn wedged_worker_ends_the_run_instead_of_spinning() {
     tasks.spawn(async { std::future::pending::<(String, Result<(), CrawlError>)>().await });
 
     let bound = Duration::from_millis(100);
-    let result = tokio::time::timeout(
-        Duration::from_secs(2),
-        engine.crawl_loop(
-            &mut tasks,
-            &task_ctx,
-            std::time::Instant::now(),
-            bound,
-            TEST_WATCHDOG,
-        ),
-    )
-    .await
-    .expect("crawl_loop must return instead of spinning on a wedged worker");
+    let result = run_loop_bounded(&mut engine, &mut tasks, &task_ctx, bound, TEST_WATCHDOG).await;
 
     let err = result.expect_err("a wedged worker must fail the run");
     assert!(
@@ -202,18 +191,14 @@ async fn empty_frontier_with_worker_in_flight_is_not_a_stall() {
         "the fixture must reproduce the max_depth(0) shape: frontier empty"
     );
 
-    let result = tokio::time::timeout(
-        Duration::from_secs(2),
-        engine.crawl_loop(
-            &mut tasks,
-            &task_ctx,
-            std::time::Instant::now(),
-            Duration::from_secs(1),
-            TEST_WATCHDOG,
-        ),
+    let result = run_loop_bounded(
+        &mut engine,
+        &mut tasks,
+        &task_ctx,
+        Duration::from_secs(1),
+        TEST_WATCHDOG,
     )
-    .await
-    .expect("the loop must return once the worker completes");
+    .await;
 
     assert!(
         result.is_ok(),

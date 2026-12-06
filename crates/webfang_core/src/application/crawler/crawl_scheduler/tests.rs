@@ -352,3 +352,87 @@ async fn snapshot_restore_pending_roundtrips() {
     assert!(paths.contains(&"/buffered".into()));
     assert!(paths.contains(&"/queued".into()));
 }
+
+// -- lock poisoning (#3163, AGENTS.md: recover, never panic, never drop) --
+
+/// Poison the shared visited mirror the way production poisons it: a panic
+/// while a write guard is held. `RwLock` marks the lock poisoned from then on.
+fn poison_visited_mirror(s: &CrawlScheduler) {
+    let mirror = Arc::clone(&s.visited_urls);
+    let _ = std::thread::spawn(move || {
+        let mut guard = mirror.write().expect("test lock is fresh");
+        guard.push("https://example.com/poisoned-write".to_string());
+        panic!("poison the visited mirror (#3163)");
+    })
+    .join();
+}
+
+/// A poisoned mirror must still RECEIVE the visit it was handed.
+///
+/// `record_visit` used to write the checkpoint mirror through
+/// `if let Ok(mut urls) = self.visited_urls.write()`: on poison the dedup set
+/// honoured the visit, `record_visit` returned `true`, and the mirror silently
+/// lost the URL — the checkpoint then under-reported what the run had done.
+#[test]
+fn issue_3163_poisoned_visited_mirror_still_records_the_visit() {
+    let s = sched(4);
+    poison_visited_mirror(&s);
+
+    assert!(s.record_visit("https://example.com/after-poison"));
+    let snap = s.snapshot_visited();
+    assert!(
+        snap.contains("https://example.com/after-poison"),
+        "a poisoned mirror must be recovered, not silently skipped: {snap:?}"
+    );
+}
+
+// -- dispatch ledger (#3163) --
+
+/// The dispatch ledger is CONSUMED, never accumulated.
+///
+/// `take_dispatched_url` is its only reader: leaving the entry behind would let
+/// a later join name a page another task is already crawling, and the map would
+/// grow with the whole run instead of with the work in flight (#3163).
+#[tokio::test]
+async fn issue_3163_dispatch_ledger_is_taken_exactly_once() {
+    let mut s = sched(4);
+    // Tokio mints task ids; the ledger is keyed by the worker's, so borrow one.
+    let probe = tokio::spawn(async {});
+    let id = probe.id();
+    probe.await.expect("the id probe task must not panic");
+
+    s.register_dispatch(id, "https://example.com/dispatched".to_string());
+    assert_eq!(
+        s.take_dispatched_url(id).as_deref(),
+        Some("https://example.com/dispatched"),
+        "the dispatched URL must reach the join that lost the page"
+    );
+    assert_eq!(
+        s.take_dispatched_url(id),
+        None,
+        "a second take must not resurrect an already reported page"
+    );
+    assert!(
+        s.dispatched.is_empty(),
+        "the ledger must be bounded by the work in flight, not by the run"
+    );
+}
+
+/// A poisoned mirror must still be READABLE.
+///
+/// `snapshot_visited` used to `.read().expect("visited_urls RwLock
+/// poisoned")`: one unrelated panic anywhere in the process turned the next
+/// checkpoint save into a second panic (a process-wide outage for a lock that
+/// still granted exclusive access).
+#[test]
+fn issue_3163_poisoned_visited_mirror_still_snapshots() {
+    let s = sched(4);
+    assert!(s.record_visit("https://example.com/before-poison"));
+    poison_visited_mirror(&s);
+
+    let snap = s.snapshot_visited();
+    assert!(
+        snap.contains("https://example.com/before-poison"),
+        "the snapshot must survive a poisoned lock: {snap:?}"
+    );
+}
