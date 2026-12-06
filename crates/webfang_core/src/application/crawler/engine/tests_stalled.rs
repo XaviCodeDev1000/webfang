@@ -99,11 +99,15 @@ impl PipelineStage for NeverStage {
 /// propagates — deleting the `loop_result?` turns this test red.
 ///
 /// The latency assertion pins the single-bound contract: the run ends at
-/// loop detection + one short drain grace (~12s here), never the bound
-/// twice — the old shape burned a second full 12s bound draining the
-/// worker it had just declared wedged. The 20s ceiling keeps ~7s of
-/// headroom over the 13s floor (CI-load tolerant) and still sits clearly
-/// below the old 24s shape, so either regression flips the assertion.
+/// loop detection + one short drain grace (~1 s), never the bound twice — the
+/// old shape burned a second full bound draining the worker it had just
+/// declared wedged. Both numbers now come from the APPLIED bound instead of a
+/// remembered literal: at this fixture's `timeout_secs(1)` the bound is
+/// `5 * 1 s + 3 * 10 s + 1 s` = 36 s since #3293 (it was 12 s while the bound
+/// counted only the exponential `1 + 2 + 4 s` waits and never charged the 403
+/// rotation request), so this test also spends ~24 s more wall clock than
+/// before — a deliberate cost of measuring the bound the page ladder actually
+/// runs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[cfg_attr(
     miri,
@@ -130,7 +134,7 @@ async fn stalled_run_returns_partial_results_in_the_error() {
     let mut engine = session_engine_with_pipeline(config, Arc::new(executor));
 
     let started = std::time::Instant::now();
-    let result = tokio::time::timeout(Duration::from_secs(40), engine.run())
+    let result = tokio::time::timeout(bound.saturating_mul(3), engine.run())
         .await
         .expect("a stalled run must end within its own bounds");
     let elapsed = started.elapsed();
@@ -150,8 +154,11 @@ async fn stalled_run_returns_partial_results_in_the_error() {
         partial.is_empty(),
         "no page reaches the collector through the wedged pipeline"
     );
+    // CI-load tolerance on top of the applied bound; the DISCRIMINATOR is that
+    // it is one bound, not two (the retired shape ended at ~2 x bound).
+    const DRAIN_GRACE_ALLOWANCE: Duration = Duration::from_secs(10);
     assert!(
-        elapsed < Duration::from_secs(20),
+        elapsed < bound.saturating_add(DRAIN_GRACE_ALLOWANCE),
         "stall latency is one wait bound ({:?}) plus a short drain grace, never the bound twice; got {elapsed:?}",
         bound
     );

@@ -24,6 +24,15 @@ use crate::domain::crawler_port::UrlSource;
 use crate::domain::site::RetryBudget;
 use crate::domain::{CrawlError, CrawlResult, CrawlerConfig};
 
+/// The wait ONE page pays behind another worker's per-host `not_before` (#3312).
+///
+/// `Duration::ZERO` today because no shared per-host gate exists yet. The day one
+/// lands, this constant is where its worst-case wait goes: the bound already
+/// carries the term ([`RetryBudget::with_per_host_wait`]), so the gate cannot be
+/// wired without someone either setting this or leaving a zero the bound would
+/// silently under-count.
+const SHARED_PER_HOST_WAIT: Duration = Duration::ZERO;
+
 impl Engine {
     /// Spawn a signal handler that sets the shutdown flag on SIGINT/SIGTERM
     /// (and, on unix, SIGHUP — XP-S-03, #1608; on Windows, the console
@@ -200,7 +209,8 @@ impl Engine {
             session.transport.max_retries,
             session.transport.backoff_base_ms,
             session.transport.backoff_max_ms,
-        );
+        )
+        .with_per_host_wait(SHARED_PER_HOST_WAIT);
         let worker_wait_bound = Self::worker_wait_bound(&config_clone, &retry_budget);
 
         // A stall is captured here and reported after the drain.
@@ -353,12 +363,25 @@ impl Engine {
     ///
     /// The longest legitimate wait is not one fetch and not a fixed grace: the
     /// fetch layer may start `1 + max_retries` attempts, each capped by its own
-    /// timeout, with an exponential backoff between them. A page that spends
-    /// that whole budget and is then ANSWERED is a slow page, not a wedged
-    /// worker — and until #3266 this bound did not see the ladder at all, so a
-    /// run that was inside its own retry budget was killed as `crawl stalled`
-    /// (30 s * 2 + 10 s = 70 s here against a 127 s ladder at the production
-    /// defaults).
+    /// timeout, with a wait between them that a `429` can push to the whole
+    /// scraping ceiling. A page that spends that whole budget and is then
+    /// ANSWERED is a slow page, not a wedged worker — and until #3266 this bound
+    /// did not see the ladder at all, so a run that was inside its own retry
+    /// budget was killed as `crawl stalled` (30 s * 2 + 10 s = 70 s here against
+    /// a 127 s ladder at the production defaults).
+    ///
+    /// #3266 fixed the shape and still under-counted the number twice over: the
+    /// sum it read was the exponential `1 + 2 + 4` s, which a 429-heavy page
+    /// never sleeps, and it never charged the 403 UA-rotation request, which
+    /// consumes attempt 0 without `continue`-ing the loop. #3293 bounded
+    /// `Retry-After` and made the real wait computable, so the ladder here is
+    /// `5 * 30 s + 3 * 10 s` = 180 s at production defaults: 4 attempts plus the
+    /// rotation, and waits that are each the larger of the exponential step and
+    /// the header's ceiling.
+    ///
+    /// This is a WALL-CLOCK bound for one page in one run, not a request budget:
+    /// redirect hops inside one attempt, cross-run `--resume` re-drives and the
+    /// MCP one-fetch deadline are outside it (see [`RetryBudget::ladder_ceiling`]).
     ///
     /// Every term comes from a single source: the ladder arithmetic is
     /// [`RetryBudget`]'s, the same rule the downloader sleeps by, and the budget
