@@ -196,38 +196,31 @@ fn crc32_mismatch_preserves_bak_before_the_rewrite() {
 
 #[test]
 fn atomic_rename_removes_tmp_on_failure() {
-    // Create a read-only directory to force rename failure
+    // Force ONLY the rename to fail: the target is a directory, so the tmp file
+    // is created, written and synced, and only `rename` is refused. The old
+    // shape made the PARENT read-only, so `File::create` failed first and no
+    // tmp file ever existed — the cleanup this test claims to verify never ran
+    // (#3163).
     let tmp = TempDir::new().unwrap();
-    let readonly_dir = tmp.path().join("readonly");
-    fs::create_dir(&readonly_dir).unwrap();
+    let target = tmp.path().join("checkpoint.bin");
+    fs::create_dir(&target).unwrap();
+    let tmp_path = tmp_path_for(&target);
 
-    // Make the parent dir read-only so rename into it fails
-    // This test verifies cleanup of .tmp file on rename failure
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        // Inside the unix block: the only path that uses them, and on
-        // Windows the bindings would be unused.
-        let store = BincodeCheckpoint::new();
-        let state = CrawlCheckpoint::new();
-        fs::set_permissions(&readonly_dir, fs::Permissions::from_mode(0o444)).unwrap();
+    let store = BincodeCheckpoint::new();
+    let error = store
+        .save(&CrawlCheckpoint::new(), &target)
+        .expect_err("renaming a file over a directory must fail");
 
-        let bad_path = readonly_dir.join("checkpoint.bin");
-        let result = store.save(&state, &bad_path);
-
-        // Should return error
-        assert!(result.is_err());
-
-        // .tmp file should be cleaned up
-        let tmp_path = tmp_path_for(&bad_path);
-        assert!(
-            !tmp_path.exists(),
-            ".tmp file should be cleaned up after failed rename"
-        );
-
-        // Restore permissions for cleanup
-        fs::set_permissions(&readonly_dir, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    // Name the ARM: a failure that happened before the rename (no tmp file ever
+    // created) would satisfy the cleanup assertion below for free (#3163).
+    assert!(
+        error.contains("atomic rename checkpoint"),
+        "the failure must come from the rename arm, not from an earlier create: {error}"
+    );
+    assert!(
+        !tmp_path.exists(),
+        ".tmp file should be cleaned up after failed rename"
+    );
 }
 
 #[test]
@@ -458,30 +451,45 @@ fn test_ensure_dir_returns_err_when_base_dir_is_under_a_file() {
     );
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(1024))]
+// ── Orphan `.tmp` cleanup on every failed save arm (#3163) ──────────────
 
-    #[cfg_attr(miri, ignore)]
-    #[test]
-    fn prop_roundtrip_save_load(state in arb_checkpoint()) {
-        let (_tmp, path, store) = saved_checkpoint(&state);
-        let loaded = store.load(&path).unwrap();
-        prop_assert_eq!(state, loaded);
-    }
+/// #3163 (finding 3): a WRITE failure must remove the tmp file it created.
+///
+/// Only the rename arm cleaned up: a failure inside `write_all`/`sync_all`
+/// returned early and left `<path>.tmp` orphaned beside a checkpoint that was
+/// never replaced. The injection is a REAL write failure — the tmp path is a
+/// symlink to `/dev/full`, which accepts `create` and rejects every write with
+/// ENOSPC, so the failure happens exactly where the orphan was born.
+///
+/// Linux-only on purpose: `/dev/full` is the device that makes the WRITE fail
+/// on its own, and it does not exist on macOS — there the symlink is fine but
+/// `create` fails with `EACCES`, so this assertion would report a create-arm
+/// failure and the arm it names would never run. The host-independent
+/// counterpart is `issue_3163_create_failure_leaves_no_orphan_tmp`.
+#[cfg(target_os = "linux")]
+#[test]
+fn issue_3163_write_failure_removes_its_orphan_tmp() {
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("checkpoint.json");
+    let tmp_path = tmp_path_for(&path);
+    std::os::unix::fs::symlink("/dev/full", &tmp_path).unwrap();
 
-    #[cfg_attr(miri, ignore)]
-    #[test]
-    fn prop_corruption_tamper_crc32(
-        state in arb_checkpoint(),
-        xor_byte in 1u8..=255,
-        crc_offset in 0u8..4,
-    ) {
-        let (_tmp, path, store) = saved_checkpoint(&state);
+    let result = BincodeCheckpoint::new().save(&CrawlCheckpoint::new(), &path);
 
-        let mut data = fs::read(&path).unwrap();
-        data[crc_offset as usize] ^= xor_byte;
-        fs::write(&path, &data).unwrap();
-
-        prop_assert!(store.load(&path).is_none());
-    }
+    let err = result.expect_err("writing into /dev/full must fail");
+    assert!(
+        err.contains("write checkpoint"),
+        "the failure must name the write step, got: {err}"
+    );
+    assert!(
+        !tmp_path.exists(),
+        "a failed write must not leave an orphan .tmp behind"
+    );
+    assert!(
+        !path.exists(),
+        "no checkpoint may be renamed into place after a failed write"
+    );
 }
+
+#[path = "proptests.rs"]
+mod proptests;

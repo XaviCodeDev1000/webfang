@@ -18,6 +18,7 @@ use crate::domain::{CrawlError, CrawlErrorCategory};
 /// Handle result from a completed crawl task
 pub(crate) fn handle_crawl_result(
     result: std::result::Result<Result<(), CrawlError>, tokio::task::JoinError>,
+    dispatched_url: Option<&str>,
     error_count: &Arc<AtomicUsize>,
     error_breakdown: &Arc<[AtomicUsize; 8]>,
     resolution_failures: &Arc<AtomicUsize>,
@@ -34,7 +35,7 @@ pub(crate) fn handle_crawl_result(
             resolution_failures,
             transport_cause,
         ),
-        Err(e) => handle_join_error(e, error_count, error_breakdown),
+        Err(e) => handle_join_error(e, dispatched_url, error_count, error_breakdown),
     }
 }
 
@@ -139,8 +140,14 @@ fn handle_task_error(
 }
 
 /// Bookkeeping for a task that failed to join (abort or panic).
+///
+/// `dispatched_url` is the page the worker was handed (#3163). A panicking
+/// task returns no outcome, so the URL the operator needs — "which page
+/// vanished, and which one a rerun has to target" — exists nowhere else by the
+/// time this runs.
 fn handle_join_error(
     e: tokio::task::JoinError,
+    dispatched_url: Option<&str>,
     error_count: &Arc<AtomicUsize>,
     error_breakdown: &Arc<[AtomicUsize; 8]>,
 ) {
@@ -150,7 +157,11 @@ fn handle_join_error(
         debug!("Task aborted during shutdown drain");
         return;
     }
-    warn!(error = %e, "crawl task panicked");
+    warn!(
+        error = %e,
+        url = dispatched_url.unwrap_or("<unknown>"),
+        "crawl task panicked"
+    );
     error_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     error_breakdown[CrawlErrorCategory::Panic.index()]
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);

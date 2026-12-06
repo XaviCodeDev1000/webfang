@@ -2,6 +2,7 @@ use super::tests_fixtures::*;
 use super::tests_support::*;
 use super::*;
 
+use crate::application::crawler::checkpoint::BannedDomain;
 use crate::application::crawler::crawl_delay::{CrawlDelayPolicy, CRAWL_DELAY_SCOPE};
 use crate::application::crawler::origin_floor::{Origin, PerOriginFloor, ORIGIN_FLOOR_SCOPE};
 use crate::application::rate_limiter::PacingContext;
@@ -277,9 +278,21 @@ async fn test_fetch_success_increments_pages_crawled() {
 
 // ── Tests: WAF error handling ──
 
+/// Test helper: a task context whose fetcher answers with a WAF challenge —
+/// the arrange every WAF test shares.
+fn ctx_with_waf_challenge() -> Arc<CrawlTaskCtx> {
+    let (collector, _) = mock_collector();
+    TestCtxBuilder::new(collector)
+        .fetcher(Arc::new(MockPageFetcher {
+            behavior: FetchBehavior::WafError("Cloudflare".to_string()),
+            final_url: None,
+        }))
+        .build()
+}
+
 #[tokio::test]
 async fn test_fetch_waf_error_bans_domain() {
-    let ctx = fetching(FetchBehavior::WafError("Cloudflare".to_string())).build();
+    let ctx = ctx_with_waf_challenge();
     let banned = Arc::clone(&ctx.banned_domains);
 
     let result = run_crawl_task(ctx, test_url("https://protected.com/page", 0)).await;
@@ -291,10 +304,50 @@ async fn test_fetch_waf_error_bans_domain() {
 
 #[tokio::test]
 async fn test_fetch_waf_error_returns_err() {
-    let ctx = fetching(FetchBehavior::WafError("Cloudflare".to_string())).build();
+    let ctx = ctx_with_waf_challenge();
 
     let result = run_crawl_task(ctx, test_url("https://protected.com/", 0)).await;
     assert!(result.is_err());
+}
+
+/// Poison the shared ban list the way production poisons it: a panic while the
+/// write guard is held. `RwLock` stays poisoned from then on, and the marker it
+/// pushed stays in the list.
+fn poison_banned_domains(list: &Arc<std::sync::RwLock<Vec<BannedDomain>>>) {
+    let list = Arc::clone(list);
+    let _ = std::thread::spawn(move || {
+        let mut guard = list.write().expect("test lock is fresh");
+        guard.push(BannedDomain {
+            domain: "poison.example.com".to_string(),
+            banned_until: None,
+            reason: "injected poison (#3163)".to_string(),
+        });
+        panic!("poison the banned-domain list (#3163)");
+    })
+    .join();
+}
+
+/// #3163: a poisoned ban list must still RECORD the WAF ban.
+///
+/// `ban_waf_domain` used `if let Ok(mut domains) = self.banned_domains.write()`,
+/// so once the lock was poisoned — one panic anywhere while it was held — the ban
+/// was dropped in silence and the next fetch walked straight back into the same
+/// challenge, with nothing in the checkpoint naming the domain (#3163).
+#[tokio::test]
+async fn issue_3163_fetch_waf_error_bans_domain_despite_poisoned_lock() {
+    let ctx = ctx_with_waf_challenge();
+    let banned = Arc::clone(&ctx.banned_domains);
+    poison_banned_domains(&banned);
+
+    let result = run_crawl_task(ctx, test_url("https://protected.com/page", 0)).await;
+    assert!(result.is_err(), "a WAF challenge still fails the page");
+    let domains = banned
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert!(
+        domains.iter().any(|d| d.domain == "protected.com"),
+        "a poisoned lock must not drop the ban, got: {domains:?}"
+    );
 }
 
 #[tokio::test]

@@ -18,8 +18,7 @@ use super::{
     LADDER_BOUNDARY_MARGIN, TERMINATION_REGISTRATION_REJECTED,
 };
 use crate::application::crawler::ports::TerminationSource;
-use crate::application::crawler::session::{CheckpointAction, CrawlExec};
-use crate::application::rate_limiter::SharedRateLimiter;
+use crate::application::crawler::session::{CheckpointAction, CrawlExec, SessionClose};
 use crate::domain::crawler_port::UrlSource;
 use crate::domain::site::RetryBudget;
 use crate::domain::{CrawlError, CrawlResult, CrawlerConfig};
@@ -93,26 +92,6 @@ impl Engine {
     /// copy keeps the session untouched for its close-path verdicts.
     pub(super) fn cancel_run(&self) {
         self.cancel_token.cancel();
-    }
-
-    /// Clone of the engine's cancellation token (#509).
-    ///
-    /// Fire it to abort workers blocked on rate-limit or resource-governor
-    /// waits and unblock [`run`](Self::run)'s drain — the same effect as a
-    /// signal-driven shutdown, without an OS signal.
-    #[must_use]
-    pub fn cancel_handle(&self) -> CancellationToken {
-        self.cancel_token.clone()
-    }
-
-    /// Adopt a run-scope shared rate limiter (#1428).
-    ///
-    /// Replaces the per-engine bucket `from_session` minted so `--delay-ms`
-    /// paces across the engines of one run instead of granting every engine
-    /// a fresh burst. Must be called before [`run`](Self::run) spawns any
-    /// task, so no worker ever observes the minted bucket.
-    pub(crate) fn set_shared_limiter(&mut self, limiter: SharedRateLimiter) {
-        self.rate_limiter = limiter;
     }
 
     /// Run the crawl loop until completion
@@ -267,8 +246,10 @@ impl Engine {
             .await;
 
         // Collect results via mpsc channel — now all Senders are dropped,
-        // so the receiver worker will drain and terminate.
-        let summary = self.collect_result_summary().await;
+        // so the receiver worker will drain and terminate. A panicked
+        // collector worker destroyed the pages it owned, so the run FAILS
+        // instead of reporting an empty success (#3163).
+        let summary = self.collect_result_summary().await?;
         let total_pages = summary.total_pages;
         let errors = summary.errors;
 
@@ -276,23 +257,44 @@ impl Engine {
         self.log_crawl_summary(total_pages, errors, start);
         // P6-2: the session close carries the run label and the F-01
         // verdict so `--trace-file` shows what happened to resume state.
-        // NOTE: distinct message from the canonical `crawl completed`
-        // summary above — the benchmark aggregator keys on that message
-        // and a second line with the same message but fewer numeric
-        // fields breaks its parse (P6-2 slice 1 CI).
+        self.log_session_close(&close, total_pages);
+
+        Ok(summary)
+    }
+
+    /// Emit the session close event for a decided close (#3163).
+    ///
+    /// Extracted from [`run`](Self::run) so the event itself is testable:
+    /// the checkpoint count an operator reads has to include the close-time
+    /// write, which happens inside `CrawlSession::finish` and outside the
+    /// engine's own counter.
+    ///
+    /// NOTE: the message stays distinct from the canonical `crawl completed`
+    /// summary — the benchmark aggregator keys on that message and a second
+    /// line with the same message but fewer numeric fields breaks its parse
+    /// (P6-2 slice 1 CI).
+    pub(super) fn log_session_close(&self, close: &SessionClose, total_pages: usize) {
         let checkpoint_action = match close.action {
             CheckpointAction::Delete => "deleted",
             CheckpointAction::Write => "wrote",
+            // #3163: a failed close-time write is its own outcome. The old
+            // shape reported "wrote" for it, so a run whose resume state never
+            // reached the disk looked exactly like one that saved correctly.
+            CheckpointAction::WriteFailed => "failed",
             CheckpointAction::Skip => "skipped",
         };
         info!(
             run_label = %close.run_label,
             checkpoint_action = %checkpoint_action,
+            // Counted together with the engine's own failed saves: the close
+            // write belongs to the verdict, and the engine's counter alone
+            // paired `checkpoint_action = "failed"` with
+            // `checkpoint_save_failures = 0` in the same event (#3163).
+            checkpoint_save_failures = self.checkpoint_write_failures()
+                + usize::from(close.action == CheckpointAction::WriteFailed),
             total_pages = total_pages,
             "crawl session closed"
         );
-
-        Ok(summary)
     }
 
     /// Collect what the run completed and wrap `err` so the partial results
@@ -308,7 +310,22 @@ impl Engine {
     /// message — the benchmark aggregator keys on that message and a failed
     /// run must not look like a completed one.
     pub(super) async fn fail_run_with_partials(&mut self, err: CrawlError) -> CrawlError {
-        let partial = self.collect_result_summary().await;
+        let partial = match self.collect_result_summary().await {
+            Ok(partial) => partial,
+            // The partial results died with the collector worker: the run is
+            // already failing, and this must not turn into a second silent
+            // empty summary (#3163).
+            Err(collector_err) => {
+                warn!(
+                    reason = %err,
+                    collector = %collector_err,
+                    "crawl failed and its collected pages were lost"
+                );
+                return CrawlError::Internal(format!(
+                    "{err} — and the collected pages were lost: {collector_err}"
+                ));
+            },
+        };
         warn!(
             collected = partial.total_pages,
             reason = %err,
@@ -425,8 +442,9 @@ impl Engine {
         bound: Duration,
     ) {
         let drained = tokio::time::timeout(bound, async {
-            while let Some(result) = tasks.join_next().await {
-                self.record_completion(result);
+            while let Some(joined) = tasks.join_next_with_id().await {
+                let (id, result) = super::crawl_loop::split_join(joined);
+                self.record_completion(id, result);
             }
         })
         .await
@@ -440,8 +458,9 @@ impl Engine {
                 "task drain timed out — aborting remaining workers"
             );
             tasks.abort_all();
-            while let Some(result) = tasks.join_next().await {
-                self.record_completion(result);
+            while let Some(joined) = tasks.join_next_with_id().await {
+                let (id, result) = super::crawl_loop::split_join(joined);
+                self.record_completion(id, result);
             }
         }
     }
