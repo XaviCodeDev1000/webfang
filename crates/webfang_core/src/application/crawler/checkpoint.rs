@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tracing::{debug, info, instrument, warn, Instrument};
+use tracing::{debug, info, instrument, warn};
 
 // ---------------------------------------------------------------------------
 // Sealed trait
@@ -227,7 +227,8 @@ pub trait CheckpointStore: private::Sealed {
     ///
     /// # Errors
     ///
-    /// Returns `Err` on serialization failure or I/O error during write.
+    /// Returns `Err` on serialization failure, on a refused write over bytes
+    /// whose backup failed (#3292), or on an I/O error during write.
     fn save(&self, state: &CrawlCheckpoint, path: &Path) -> Result<(), String>;
 
     /// Load checkpoint state from persistent storage.
@@ -289,7 +290,10 @@ impl private::Sealed for BincodeCheckpoint {}
 impl CheckpointStore for BincodeCheckpoint {
     #[instrument(skip(self, state), fields(path = %path.display()))]
     fn save(&self, state: &CrawlCheckpoint, path: &Path) -> Result<(), String> {
-        // Serialize to JSON
+        // #3292: the read that abandoned this file could not back it up.
+        if let Some(refusal) = crate::application::abandoned_bytes::unbacked_abandoned_bytes(path) {
+            return Err(refusal.to_string());
+        }
         let payload = serde_json::to_string(state)
             .map_err(|e| format!("checkpoint serialization failed: {e}"))?
             .into_bytes();
@@ -445,74 +449,11 @@ impl BincodeCheckpoint {
 // Close-time IO helpers (P6-2 slice 2) — one implementation, two owners
 // ---------------------------------------------------------------------------
 
-/// Delete the checkpoint file after a fully-completed crawl (F-01).
-///
-/// Owned by [`CrawlSession::finish`](super::session::CrawlSession::finish)
-/// since P6-2 slice 2 (the engine's own close branch retired in slice 4).
-/// A missing file is a no-op; any other failure is logged, never fatal — the
-/// crawl result was already produced.
-pub(crate) fn delete_checkpoint_file(path: &Path) {
-    match std::fs::remove_file(path) {
-        Ok(()) => {
-            debug!(path = %path.display(), "checkpoint removed after successful crawl");
-        },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
-        Err(e) => {
-            warn!(
-                path = %path.display(),
-                error = %e,
-                "checkpoint cleanup failed"
-            );
-        },
-    }
-}
+mod close;
 
-/// Persist a checkpoint on a blocking thread (never blocks the event loop).
-pub(crate) async fn persist_checkpoint_state(
-    store: BincodeCheckpoint,
-    state: CrawlCheckpoint,
-    path: PathBuf,
-) -> Result<Result<(), String>, tokio::task::JoinError> {
-    tokio::task::spawn_blocking(move || store.save(&state, &path))
-        .in_current_span()
-        .await
-}
-
-/// Log the outcome of a checkpoint save attempt and report whether the state
-/// actually reached the disk.
-///
-/// The messages are load-bearing: snapshots and the benchmark aggregator key
-/// on them — change only with tripwire re-verification.
-///
-/// A failed save is declared NON-FATAL in the event itself (`fatal = false`)
-/// and returned as `false`, so the caller can count it and the close verdict
-/// can stop reporting a write that never happened (#3163). It must never be
-/// silent: a stale checkpoint silently re-drives or skips the wrong pages on
-/// the next resume.
-pub(crate) fn log_checkpoint_save(
-    outcome: Result<Result<(), String>, tokio::task::JoinError>,
-) -> bool {
-    match outcome {
-        Ok(Ok(())) => {
-            tracing::debug!("checkpoint saved successfully");
-            true
-        },
-        Ok(Err(e)) => {
-            tracing::error!(error = %e, fatal = false, "checkpoint save failed");
-            false
-        },
-        // LCOV_EXCL_START defensive: checkpoint-join-error — a JoinError occurs only when the spawned task panicked, a bug
-        Err(join_err) => {
-            tracing::error!(
-                error = %join_err,
-                fatal = false,
-                "checkpoint save task panicked"
-            );
-            false
-        },
-        // LCOV_EXCL_STOP
-    }
-}
+pub(crate) use close::{
+    delete_checkpoint_file, log_checkpoint_save, persist_checkpoint_state, CheckpointRemoval,
+};
 
 impl Default for BincodeCheckpoint {
     fn default() -> Self {

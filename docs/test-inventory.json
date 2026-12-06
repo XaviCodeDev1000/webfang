@@ -128,6 +128,15 @@
       "tier": "integration_mock"
     },
     {
+      "path": "crates/webfang_core/src/application/crawler/checkpoint/tests/proptests.rs",
+      "crate": "webfang_core",
+      "area": "crawler",
+      "test_count": 2,
+      "ignored_count": 0,
+      "snapshot_usage": false,
+      "tier": "integration_mock"
+    },
+    {
       "path": "crates/webfang_core/tests/adaptive_selector_integration.rs",
       "crate": "webfang_core",
       "area": "core",
@@ -1518,6 +1527,15 @@
       "crate": "webfang_core",
       "area": "core",
       "test_count": 1,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "integration_mock"
+    },
+    {
+      "path": "crates/webfang_core/tests/unbacked_overwrite_refusal_test.rs",
+      "crate": "webfang_core",
+      "area": "core",
+      "test_count": 5,
       "ignored_count": 0,
       "snapshot_usage": true,
       "tier": "integration_mock"

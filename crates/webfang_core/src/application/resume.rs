@@ -11,6 +11,8 @@
 //! records. A run without `--resume` simply never consults the skip branch;
 //! old records stay on disk and remain queryable.
 
+use std::path::Path;
+
 use url::Url;
 
 use crate::domain::page_state::Committed;
@@ -115,22 +117,49 @@ pub(crate) fn backup_sibling(path: &std::path::Path) -> std::path::PathBuf {
 /// holds the exact rejected bytes, and re-reading would race a concurrent
 /// writer into copying the REPLACEMENT instead of what was just rejected.
 ///
-/// Best-effort, same contract as [`preserve_pre_migration_backup`]: a backup
-/// failure is logged, never fatal, and an existing backup is kept as-is so the
-/// FIRST abandoned bytes win over later ones.
-pub(crate) fn preserve_abandoned_bytes(path: &std::path::Path, bytes: &[u8], stage: &'static str) {
+/// Best-effort for the caller, never fatal: a failed backup is logged AND marks
+/// the artifact as unbacked, so every later write refuses instead of destroying
+/// the only copy (#3292). An existing READABLE backup still wins over later
+/// ones — it keeps the FIRST abandoned bytes — and leaves the marker exactly as
+/// it was; a `.bak` that cannot hold the bytes arms the marker instead.
+pub(crate) fn preserve_abandoned_bytes(path: &Path, bytes: &[u8], stage: &'static str) {
     let backup = backup_sibling(path);
     if backup.exists() {
-        return;
-    }
-    if let Err(e) = std::fs::write(&backup, bytes) {
+        // A backup protects THESE bytes only if it can hold them (#3292). A
+        // `.bak` that is a directory, or that cannot be read, never does, so
+        // the marker has to be armed: the bytes on disk are the only copy.
+        // A readable `.bak` proves nothing about whether it holds these
+        // bytes — it may hold an earlier abandonment's — so the ledger is
+        // left untouched rather than cleared: clearing would silently
+        // disarm a refusal armed for different bytes and re-permit the
+        // destructive rewrite. A marker's only source is a failed backup
+        // write, and only a successful write clears it.
+        if std::fs::read(&backup).is_ok() {
+            return;
+        }
         tracing::warn!(
             path = %path.display(),
             backup = %backup.display(),
             stage,
-            error = %e,
-            "abandoned state backup failed; the bytes on disk may be lost on the next save"
+            "abandoned state backup path is not a readable file; the bytes on disk are the only copy and the next write is refused"
         );
+        crate::application::abandoned_bytes::record_unbacked(path, stage);
+        return;
+    }
+    match crate::application::abandoned_bytes::write_backup(path, &backup, bytes) {
+        Ok(()) => {
+            crate::application::abandoned_bytes::clear_unbacked(path);
+        },
+        Err(e) => {
+            tracing::warn!(
+                path = %path.display(),
+                backup = %backup.display(),
+                stage,
+                error = %e,
+                "abandoned state backup failed; the bytes on disk are now the only copy and the next write is refused"
+            );
+            crate::application::abandoned_bytes::record_unbacked(path, stage);
+        },
     }
 }
 
