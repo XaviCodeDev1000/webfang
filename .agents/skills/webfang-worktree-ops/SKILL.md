@@ -4,7 +4,7 @@ description: "Trigger: worktree, bootstrap, .envrc, identity gate, manifest, tar
 license: Apache-2.0
 metadata:
   author: webfang
-  version: "1.2"
+  version: "1.3"
 ---
 
 ## Activation Contract
@@ -21,7 +21,7 @@ intelligence tools appear to resolve to `main`. Skip for trivial in-place edits.
   quota kills the build with an empty log).
 - `.envrc` is exactly 5 lines, written from the tree's own name with `$TREE` substituted; a
   literal `$TREE` left in the file makes the isolation guard reject the build.
-- `.envrc` is **gitignored** (`.gitignore:144`): it is per-worktree and never travels with the
+- `.envrc` is **gitignored** (`.gitignore`): it is per-worktree and never travels with the
   branch. A worktree without one inherits the parent shell's `CARGO_TARGET_DIR` — almost always
   `main`'s — and silently compiles into main's target. Isolation is never inherited.
 - `direnv allow` is part of bootstrap, not optional: without it direnv blocks the rc and the
@@ -29,15 +29,22 @@ intelligence tools appear to resolve to `main`. Skip for trivial in-place edits.
   not with `direnv status`, which prints `Found RC allowed 0` even in `main`.
 - `.codegraph/` and the codedb snapshot are **per-worktree**. Missing, both resolve to `main` in
   silence: a green answer from either tool is not evidence that the branch's tree was read.
-- One worktree per session. Never `git checkout`/`switch`/`stash` (shared `refs/stash`); use
-  `git worktree add`/`remove`/`prune`.
+- One worktree per session. Never `git checkout`/`switch`, `git stash` (shared `refs/stash`),
+  `git worktree add --force` (defeats the guard against a branch already checked out in another
+  worktree), `git worktree move`/`lock`; use `git worktree add`/`remove`/`prune`. `.git/worktrees/`
+  is Git's internal state: never edit it by hand (`repair` is the tool).
+- **The mission record travels with the branch.** `odd/tasks/<feature>.md` is written inside the
+  mission worktree, never in main: orphaned there, the finished work never reaches the tree
+  (#1972).
 - Identity proxy before every commit: `basename "$PWD"` == `git branch --show-current | tr '/' '-'`.
   It is also enforced by `scripts/githooks/identity-gate.sh`, wired **before** `review-gate.sh` in
   `pre-commit` and fail-closed. Bootstrap writes the ignored per-tree `.worktree-identity` via
   `scripts/worktree_identity.sh`; without it feature-worktree commits are denied. In non-interactive
   shells load the tree env (`eval "$(direnv export bash)"`) or an inherited `CARGO_TARGET_DIR` is
   denied. A mismatch is a hard stop unless a valid owner-issued attestation exists
-  (`../../../docs/worktree-identity-exception.md`); the four trailers are audit only.
+  (`../../../docs/worktree-identity-exception.md`); the four trailers are audit only. Main
+  requires the canonical root **and** branch `main`; rebase/cherry-pick defer; a detached HEAD
+  denies.
 - Four reserved identities under `~/.cache/cargo-target/`: `seeds/`, `seeds-webfang/`,
   `quarantine/`, `quarantine-webfang/` — canonical identity, never a build target, never collected.
 - `scripts/sweep_orphan_targets.sh` is dry-run by default. Its live registry is the
@@ -45,7 +52,19 @@ intelligence tools appear to resolve to `main`. Skip for trivial in-place edits.
   protects the four reserved identities, uses `lsof` and newest-file mtime, and rechecks all guards
   at delete time. `--execute` requires `SWEEP_CONFIRM_TOKEN` from the owner; never run it ad hoc.
 - Contamination: STOP, do not clean up, report worktree + intruder, await human instructions.
-- Pushed history is immutable; corrections land on top as a new commit, never reset/rebase.
+- Pushed history is immutable; corrections land on top as a new commit, never reset/rebase. The
+  gate is asymmetric: `git reset --hard` is hard-denied while a bare `git reset HEAD~N` is not
+  gated — you walk into a rewrite and only find out at the push.
+
+## Shared vs per-worktree resources
+
+| Shared by every tree | Per worktree |
+| --- | --- |
+| `.git/`, hooks/config, `Cargo.lock`, `refs/stash` (never `git stash`) | `target/`, `.envrc`, `.env`, `.codegraph/`, the codedb index |
+
+`seeds/` is read-only; `quarantine/` is never a build target. Commit after every completed step (a
+`git mv`, a bulk replace, a passing `cargo check`, green tests); the pattern is in the
+`work-unit-commits` skill.
 
 ## Decision Gates
 
@@ -92,8 +111,9 @@ codedb "$W" status | grep -E 'root|files|head'               # root=<tree>, head
 
 Two traps in the check itself:
 
-- `direnv exec "$W" …` forces the load even when direnv would block the rc, so it proves the
-  FILE is right, never that it is ACTIVE.
+- `direnv exec "$W" …` loads the rc only when it is already allowed; a blocked rc prints
+  `is blocked` and runs the command WITHOUT it. Its output therefore never proves the rc is
+  active in your shell — check 1 is the activation proof.
 - `direnv status` is not a discriminator: it prints `Found RC allowed 0` in `main` too, which is
   loaded and working.
 

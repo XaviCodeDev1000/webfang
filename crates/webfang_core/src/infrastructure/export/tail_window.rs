@@ -44,15 +44,14 @@ pub const MAX_TAIL_WINDOW_BYTES: u64 = 8 * 1024 * 1024;
 ///
 /// M3 (#1617): truncation is a destructive rewrite, and the `None` branch
 /// below wipes the WHOLE file, so both branches back up the pre-truncation
-/// bytes first. Before this, a torn tail was the one destructive rewrite in
-/// the export pipeline with no recovery at all: once the file was reopened for
-/// append, the truncated records were gone.
+/// bytes first. Before this, a torn tail was the one destructive rewrite here
+/// with no recovery at all: once the file was reopened for append, the
+/// truncated records were gone. #3292: when that backup fails, recovery FAILS.
 ///
-/// #2237: the file is NOT read whole. Only the TAIL is read, through a
-/// bounded window ([`TAIL_WINDOW_BYTES`], growing up to
-/// [`MAX_TAIL_WINDOW_BYTES`]): the recovery needs the last newline boundary,
-/// so the bytes before it are never loaded. The peak no longer grows with the
-/// size of the accumulated export.
+/// #2237: the file is NOT read whole. Only the TAIL is read, through a bounded
+/// window ([`TAIL_WINDOW_BYTES`], growing up to [`MAX_TAIL_WINDOW_BYTES`]): the
+/// recovery needs the last newline boundary, so the bytes before it are never
+/// loaded and the peak no longer grows with the accumulated export.
 ///
 /// The backed-up bytes are the ABANDONED ones (the tail that is about to be
 /// lost), not the whole file: the surviving prefix stays in the live file, so
@@ -71,11 +70,11 @@ pub(crate) fn recover_torn_tail(path: &Path) -> io::Result<()> {
             let boundary = window_start + last_newline as u64 + 1;
             let trailing = file_len - boundary;
             if trailing > 0 {
-                crate::application::resume::preserve_abandoned_bytes(
+                crate::application::abandoned_bytes::preserve_abandoned_or_refuse(
                     path,
                     &window[last_newline + 1..],
                     "jsonl_torn_tail_truncated",
-                );
+                )?;
                 let f = OpenOptions::new().write(true).open(path)?;
                 f.set_len(boundary)?;
                 warn!(
@@ -91,11 +90,11 @@ pub(crate) fn recover_torn_tail(path: &Path) -> io::Result<()> {
             // file here (a file with no newline that does not fit in the
             // window is rejected by `read_tail_window`), so every byte of the
             // window is abandoned.
-            crate::application::resume::preserve_abandoned_bytes(
+            crate::application::abandoned_bytes::preserve_abandoned_or_refuse(
                 path,
                 &window,
                 "jsonl_unterminated_file_wiped",
-            );
+            )?;
             fs::write(path, b"")?;
             warn!(
                 truncated_bytes = file_len,

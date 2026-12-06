@@ -208,8 +208,8 @@ expect_gate fail "webfang_cli" "webfang_test_utils -> webfang_cli prod edge is r
 finish_case "webfang_test_utils checked as a source"
 
 # Case 6: the dotted-key form is extracted, not silently invisible.
-# webfang_core -> webfang_cli is a FORBIDDEN pair (webfang_mcp would be
-# allowed for webfang_cli and would not exercise rejection).
+# webfang_core -> webfang_cli is a FORBIDDEN pair (core is the leaf: nothing
+# may depend back on cli or mcp).
 reset_fixture
 overlay_manifest webfang_core $'[dependencies]\nwebfang_cli.workspace = true'
 expect_gate fail "webfang_cli" "dotted-key form webfang_cli.workspace = true is extracted, not invisible"
@@ -296,8 +296,15 @@ overlay_manifest webfang_core $'[dependencies]\nwebfang_ghost = { path = "../doe
 expect_gate fail "cargo metadata failed" "an unresolvable path dependency fails the gate closed"
 finish_case "unresolvable manifest fails closed"
 
+# Case 17: the CLI imports only core. `cli -> mcp` was allowed by drift while
+# AGENTS.md forbade it; the gate now matches the policy.
+reset_fixture
+overlay_manifest webfang_cli $'[dependencies]\nwebfang_mcp = { workspace = true }'
+expect_gate fail "webfang_mcp" "webfang_cli -> webfang_mcp prod edge is rejected"
+finish_case "cli never depends on mcp"
+
 if [[ $cases_failed -eq 0 ]]; then
-  echo "OK: $cases_run/16 dependency-direction gate semantics cases passed"
+  echo "OK: $cases_run/17 dependency-direction gate semantics cases passed"
   exit 0
 fi
 echo "FAILED: $cases_failed/$cases_run dependency-direction gate semantics cases failed"

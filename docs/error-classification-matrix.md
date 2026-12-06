@@ -294,7 +294,9 @@ every consumer of `ErrorClass` at the `ScraperError` layer.
        `-32602` and keeps `valid` / `reason` / `reason_code` in the error `data`; it is never a
        success result with a failure body.
     3. **The tool count is derived.** `MCP_TOOL_COUNT` comes from `McpHandler::mcp_tool_count()`
-       (`list_all()`), and the external pin lives in `crates/webfang_mcp/tests/stdio_handshake.rs`
-       — there is no second hardcoded number to drift.
+       (`list_all()`), and the pin literal lives in
+       `crates/webfang_mcp/tests/common/mcp_contract.rs` (`PINNED_TOOL_COUNT`);
+       `crates/webfang_mcp/tests/stdio_handshake.rs` only verifies it over the wire — there is
+       no second hardcoded number to drift.
     4. **Panic containment preserves the cause where the surface allows it.** `handle_completions`
        keeps the original error chain instead of flattening it to its rendering.

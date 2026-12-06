@@ -168,9 +168,20 @@ impl RecordStore {
     ///
     /// Returns [`RecordStoreError`] if directory creation, serialization,
     /// writing, or the final rename fails. The previous state file (if any)
-    /// is never partially modified.
+    /// is never partially modified. It also refuses, without touching the
+    /// file, when the read that abandoned the bytes on disk could not back
+    /// them up (#3292).
     pub fn save(&self, records: &DomainRecords) -> Result<(), RecordStoreError> {
         let path = self.state_path();
+        // #3292: the read that abandoned these bytes could not back them up, so
+        // this snapshot would rename over the only copy. Refuse instead.
+        if let Some(refusal) = crate::application::abandoned_bytes::unbacked_abandoned_bytes(&path)
+        {
+            return Err(RecordStoreError::Io {
+                path,
+                source: std::io::Error::other(refusal.cause()),
+            });
+        }
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|source| RecordStoreError::Io {
                 path: parent.to_path_buf(),
@@ -480,3 +491,7 @@ mod marker_tests;
 #[cfg(test)]
 #[path = "record_store_recovery_tests.rs"]
 mod recovery_tests;
+
+#[cfg(test)]
+#[path = "record_store/refusal_tests.rs"]
+mod refusal_tests;

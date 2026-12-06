@@ -332,6 +332,66 @@ async fn corrupt_checkpoint_file_starts_fresh_and_resscrapes() {
     let _ = session.finish(true, async || CrawlCheckpoint::new()).await;
 }
 
+/// #3292: the completed-crawl verdict must not destroy a checkpoint whose
+/// abandoned bytes were never backed up. Pinned at the `finish` level on
+/// purpose: the guard lives in the helper, so only a test that goes THROUGH
+/// the (completed, enabled) branch fails when that branch is rewired to a bare
+/// `std::fs::remove_file`.
+#[tokio::test]
+async fn finish_keeps_a_checkpoint_whose_abandoned_bytes_were_never_backed_up() {
+    use crate::application::crawler::checkpoint::CheckpointPath;
+
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    // `Url::parse` normalizes the seed with a trailing slash; the scoped
+    // filename hashes that normalized form.
+    let seed = "https://example.com/";
+    let scoped = CheckpointPath::new(tmp.path()).file_for_seed(seed);
+    CheckpointPath::new(tmp.path())
+        .ensure_dir()
+        .expect("ensure dir");
+    let abandoned: &[u8] = b"not a checkpoint at all";
+    std::fs::write(&scoped, abandoned).expect("seed the abandoned checkpoint");
+    let mode = PersistenceMode::Checkpoint {
+        cfg: CheckpointCfg {
+            dir: tmp.path().to_path_buf(),
+            interval: 100,
+        },
+    };
+    let mut session = build_ok(mode);
+    {
+        let _fuse = crate::application::abandoned_bytes::FailingBackup::arm(&scoped);
+        assert_eq!(
+            session.begin(),
+            BeginOutcome {
+                resumed: false,
+                degraded: false,
+            },
+            "an abandoned checkpoint must start fresh, not resume"
+        );
+    }
+    assert!(
+        crate::application::abandoned_bytes::unbacked_abandoned_bytes(&scoped).is_some(),
+        "begin() must arm the marker when it cannot back the bytes up"
+    );
+
+    let close = session.finish(true, async || CrawlCheckpoint::new()).await;
+
+    assert_eq!(
+        close.action,
+        CheckpointAction::Delete,
+        "the verdict is unchanged: the close still decided to delete"
+    );
+    assert_eq!(
+        std::fs::read(&scoped).expect("read the kept checkpoint"),
+        abandoned,
+        "a completed crawl must not destroy the only copy of unbacked bytes"
+    );
+    assert!(
+        crate::application::abandoned_bytes::unbacked_abandoned_bytes(&scoped).is_some(),
+        "the refusal survives the close: the bytes are still unbacked"
+    );
+}
+
 #[tokio::test]
 async fn finish_decision_table() {
     // (completed, enabled) -> action; mirrors today's F-01 branches.
