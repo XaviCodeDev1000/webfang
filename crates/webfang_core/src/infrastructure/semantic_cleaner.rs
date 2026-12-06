@@ -377,6 +377,35 @@ mod tests {
         }
     }
 
+    /// #3010/S3: every test double in this module hands back its own type
+    /// through `as_any`, checked through the one shared domain helper. A double
+    /// added here without an entry below is visible in review; omitting
+    /// `as_any` altogether is already a compile error, because the method is
+    /// required.
+    #[test]
+    fn as_any_downcasts_each_embedding_double() {
+        use crate::domain::embedding_port::downcast_to;
+
+        let fake = FakeEmbeddingPort::counting();
+        let rejecting = RejectingDimensionPort {
+            calls: AtomicUsize::new(0),
+        };
+        let mock = MockEmbeddingPort::new();
+
+        assert!(
+            downcast_to::<FakeEmbeddingPort>(&fake).is_some(),
+            "FakeEmbeddingPort must hand back its own type"
+        );
+        assert!(
+            downcast_to::<RejectingDimensionPort>(&rejecting).is_some(),
+            "RejectingDimensionPort must hand back its own type"
+        );
+        assert!(
+            downcast_to::<MockEmbeddingPort>(&mock).is_some(),
+            "MockEmbeddingPort must hand back its own type"
+        );
+    }
+
     #[tokio::test]
     async fn clean_returns_chunks_with_embeddings() {
         // Every chunk produced from real HTML must come out of the filter

@@ -94,6 +94,8 @@ impl WreqDownloader {
             // Retry-accounting tests drive the ladder directly; no token is
             // needed (the wait elapses like the historical behaviour).
             cancel: None,
+            #[cfg(test)]
+            observed_waits_ms: std::sync::Mutex::new(Vec::new()),
         }
     }
 }

@@ -18,7 +18,7 @@ use wreq::header::{HeaderMap, HeaderName, HeaderValue};
 use wreq::Client;
 use wreq_util::Profile;
 
-use self::cookies::{extract_cookies, lowercase_headers, parse_retry_after_ms};
+use self::cookies::{extract_cookies, lowercase_headers};
 use self::retry::BackoffWait;
 use super::cause::FetchPhase;
 use super::{Cookie, DownloadError, Downloader, FetchedPage};
@@ -76,6 +76,14 @@ pub struct WreqDownloader {
     /// The run's cancellation token (T7A, #3140); `retry.rs` cuts the backoff
     /// wait on it. `None` keeps the historical unbounded wait.
     cancel: Option<CancellationToken>,
+    /// Test-only record of the waits this ladder REALLY scheduled (#3293).
+    ///
+    /// `sleep_before_retry` appends each `delay_ms` it is handed, so a test can
+    /// compare the LOOP's values with the model's instead of comparing the model
+    /// with itself. `#[cfg(test)]` on the field, the initializer and the push:
+    /// production builds carry neither the field nor the cost.
+    #[cfg(test)]
+    pub(super) observed_waits_ms: std::sync::Mutex<Vec<u64>>,
 }
 
 impl WreqDownloader {
@@ -228,6 +236,8 @@ impl WreqDownloader {
             // [`WreqDownloader::with_ignore_waf`] at construction time.
             ignore_waf: false,
             cancel: None,
+            #[cfg(test)]
+            observed_waits_ms: std::sync::Mutex::new(Vec::new()),
         })
     }
 
@@ -432,8 +442,7 @@ impl WreqDownloader {
             // Retry-After is captured BEFORE anything reads the body: `read_body_snippet`
             // consumes the response, and the 429 branch below still needs the server's
             // requested delay or #1231's backoff silently degrades.
-            let mut retry_after_ms =
-                (last_status == 429).then(|| parse_retry_after_ms(&response, self.backoff_max_ms));
+            let mut retry_after_ms = (last_status == 429).then(|| self.retry_after_ms(&response));
 
             if !self.ignore_waf {
                 let headers = lowercase_headers(response.headers());
@@ -499,8 +508,7 @@ impl WreqDownloader {
                         // guard above stays the single "no rotation spent
                         // yet" gate — no parallel flag.
                         last_status = res.status().as_u16();
-                        retry_after_ms = (last_status == 429)
-                            .then(|| parse_retry_after_ms(&res, self.backoff_max_ms));
+                        retry_after_ms = (last_status == 429).then(|| self.retry_after_ms(&res));
                     },
                     Err(e) => return Err(e),
                 }
@@ -508,35 +516,42 @@ impl WreqDownloader {
 
             // Unified retry for 429 (rate limit) and 5xx (server error, #649).
             if last_status == 429 || (500..=599).contains(&last_status) {
-                let delay_ms = if last_status == 429 {
-                    // BUG 6 fix: use max(Retry-After, exponential_backoff) instead of fixed constant.
-                    // parse_retry_after_ms returns the server's requested delay (capped at backoff_max_ms).
-                    // backoff_delay_ms returns exponential delay (also capped).
-                    // max() ensures we never retry faster than the server asked,
-                    // but also never slower than our own exponential strategy.
-                    std::cmp::max(retry_after_ms.unwrap_or(0), self.backoff_delay_ms(attempt))
-                } else {
-                    self.backoff_delay_ms(attempt) // 5xx already correct
-                };
+                // The delay is `WreqDownloader::status_retry_delay_ms`'s rule, not
+                // an inline max: #3293 makes that the ONE observable place a wait
+                // is decided, so a test can add up a page's scheduled sleeps and
+                // compare them with the engine's bound without sleeping at all.
+                let delay_ms = self.status_retry_delay_ms(
+                    attempt,
+                    if last_status == 429 {
+                        retry_after_ms
+                    } else {
+                        None
+                    },
+                );
                 // The wait is cut when the run is shutting down (T7A, #3140):
                 // break the ladder and conclude with the last observed status
                 // (`last_error` is None here, so the post-loop mapping reports
-                // `Http{last_status}`). The warn moves after the wait so it
-                // never claims a retry the cancellation prevented.
-                if matches!(
-                    self.sleep_before_retry(attempt, delay_ms).await,
-                    BackoffWait::Cancelled
-                ) {
-                    break;
+                // `Http{last_status}`). The warn sits INSIDE the retry gate and
+                // after the wait, so it never claims a retry that will not run:
+                // the final attempt has no next request, and a cancelled wait
+                // has no next attempt either (AGENTS.md: "WARN only when a retry
+                // actually happened").
+                if attempt < self.max_retries {
+                    if matches!(
+                        self.sleep_before_retry(attempt, delay_ms).await,
+                        BackoffWait::Cancelled
+                    ) {
+                        break;
+                    }
+                    warn!(
+                        url = %url,
+                        attempt = attempt,
+                        max_retries = self.max_retries,
+                        status = last_status,
+                        delay_ms = delay_ms,
+                        "retrying after HTTP status"
+                    );
                 }
-                warn!(
-                    url = %url,
-                    attempt = attempt,
-                    max_retries = self.max_retries,
-                    status = last_status,
-                    delay_ms = delay_ms,
-                    "retrying after HTTP status"
-                );
                 continue;
             }
 
@@ -571,6 +586,10 @@ impl Downloader for WreqDownloader {
     }
 }
 
+#[cfg(test)]
+mod retry_after_loop_tests;
+#[cfg(test)]
+mod retry_after_tests;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]

@@ -122,6 +122,22 @@ pub trait EmbeddingPort: Send + Sync {
     fn as_any(&self) -> &dyn Any;
 }
 
+/// Downcast a port to its concrete type through [`EmbeddingPort::as_any`].
+///
+/// One helper for the whole suite (#3010/S3): the question "does this
+/// implementation hand back *its own* type through `as_any`?" is asked the same
+/// way by every module that owns an implementor, so a new implementor cannot be
+/// "covered" by a locally invented variant of the check — and an implementor
+/// that omits `as_any` does not compile at all, because the method is required.
+///
+/// Gated on `test`: the library itself never downcasts. The one production
+/// downcast is the telemetry site in `webfang_cli` (`print_embedding_summary`),
+/// which reaches `RemoteEmbeddingAdapter::metrics` and skips every other port.
+#[cfg(test)]
+pub(crate) fn downcast_to<T: Any>(port: &dyn EmbeddingPort) -> Option<&T> {
+    port.as_any().downcast_ref::<T>()
+}
+
 /// The Tier 2 semantic embedding slot — *which slot* a port occupies.
 ///
 /// # Why this exists
@@ -280,6 +296,39 @@ mod tests {
         let texts: Vec<String> = vec![];
         let results = embedder.embed_batch(&texts).await.unwrap();
         assert!(results.is_empty(), "empty input must produce empty output");
+    }
+
+    /// #3010/T2: `as_any` is required, so there is no body to panic in — and
+    /// the trait is still dyn compatible. Dispatched through a trait object, it
+    /// hands back the *concrete* type, which is what the telemetry site
+    /// downcasts to.
+    #[test]
+    fn as_any_round_trips_the_concrete_type_through_the_vtable() {
+        let erased: Arc<dyn EmbeddingPort> = Arc::new(MockEmbedder { dim: 384 });
+
+        let recovered = downcast_to::<MockEmbedder>(erased.as_ref())
+            .expect("as_any must return the implementor's own type");
+
+        assert_eq!(
+            recovered.embedding_dim(),
+            384,
+            "the recovered value must be the same implementor, not a copy with a \
+             different contract"
+        );
+    }
+
+    /// #3010/S3: a port that is not the expected adapter yields `None` — the
+    /// telemetry site's `if let Some(..)` skips it and the run continues.
+    /// `downcast_ref` cannot panic; the removed default was the only panic on
+    /// this path.
+    #[test]
+    fn as_any_returns_none_for_a_foreign_type() {
+        let erased: Arc<dyn EmbeddingPort> = Arc::new(MockEmbedder { dim: 384 });
+
+        assert!(
+            downcast_to::<String>(erased.as_ref()).is_none(),
+            "a foreign type must yield None, never a panic"
+        );
     }
 
     #[test]
