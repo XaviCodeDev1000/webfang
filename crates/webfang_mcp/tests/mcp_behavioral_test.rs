@@ -1253,6 +1253,23 @@ impl FixedEmbeddingPort {
     }
 }
 
+/// #3010/S3: this file's embedding double is one of the tree's implementors, so
+/// it is covered like the rest — `as_any` hands back the implementor's OWN
+/// type. Verbatim the expression the telemetry site
+/// (`print_embedding_summary` in `webfang_cli`) runs before it reaches for
+/// adapter-specific metrics.
+#[test]
+fn as_any_downcasts_the_fixed_embedding_port() {
+    use webfang_core::domain::embedding_port::EmbeddingPort as _;
+
+    let port = FixedEmbeddingPort;
+
+    assert!(
+        port.as_any().downcast_ref::<FixedEmbeddingPort>().is_some(),
+        "as_any must return the implementor's own type"
+    );
+}
+
 /// Start a test MCP server whose `Container` carries a semantic cleaner.
 ///
 /// The cleaner is `webfang_core::infrastructure::semantic_cleaner::SemanticCleanerImpl`

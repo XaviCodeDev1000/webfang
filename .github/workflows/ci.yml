@@ -1707,7 +1707,7 @@ jobs:
     needs: [change-scope]
     if: ${{ needs.change-scope.outputs.run_code_jobs == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -1716,7 +1716,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
       # Per-step restore deadline (#2805): a slow cache restore once consumed
-      # ~11 of this job's 12-minute budget (run 43601529904), and the job-level
+      # ~11 of this job's budget, then 12 minutes (run 43601529904), and the job-level
       # timeout then cancelled the tests step AND the if: failure() JUnit
       # upload — a mystery cancellation with nothing left to diagnose. GitHub
       # gives steps their own timeout-minutes, so the deadline lives HERE: a
