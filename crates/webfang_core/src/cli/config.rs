@@ -5,6 +5,7 @@
 use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 
+use crate::cli::args::crawler::deserialize_jar_scope as de_scope;
 use crate::cli::error::CliError;
 use crate::cli::error::CliExit;
 
@@ -43,6 +44,9 @@ pub struct ConfigDefaults {
     /// Default explicit rate-limiter burst permits (budget model Q1 knob;
     /// 0 is rejected at staging with an error).
     pub rate_limit_burst: Option<u32>,
+    /// Default cookie jar scope (#3161), parsed by `JarScope::FromStr`.
+    #[serde(default, deserialize_with = "de_scope")]
+    pub cookie_jar_scope: Option<crate::domain::JarScope>,
     /// LLM provider declarations (`ai-providers-design.md` §4): `[[providers]]`
     /// entries with `id`, `display_name`, `kind`, `base_url`, `auth`,
     /// `capabilities` and optional `model` / `embedding_dim`. Absent = none;
@@ -70,13 +74,11 @@ pub struct ConfigDefaults {
 /// operator believed was applied, so a message that omits the path is the same
 /// bug in a different costume. Messages are user-facing and therefore in
 /// English, as are the `tracing` events that accompany them.
-// Explicit `#[path]`: a bare `mod config_error;` inside `cli/config.rs`
-// resolves against `cli/config/`, not `cli/`.
+// Explicit `#[path]`: a bare `mod X;` here resolves against `cli/config/`, not `cli/`.
 #[path = "config_error.rs"]
 mod config_error;
 
-// Same `#[path]` treatment: the warn-and-name report of the keys the
-// permissive surfaces drop (#3129) lives beside this module, not under it.
+// Same `#[path]`: the warn-and-name report of the dropped keys (#3129).
 #[path = "config_report.rs"]
 mod config_report;
 
@@ -89,10 +91,8 @@ impl ConfigDefaults {
     /// An override is a statement of intent, so nothing about it is
     /// best-effort:
     ///
-    /// - It must be **absolute**. A relative path would resolve against
-    ///   whatever working directory the process inherited, which under a
-    ///   daemon or service manager is whatever the supervisor chose — so the
-    ///   same config means a different file depending on who started it.
+    /// - It must be **absolute**: a relative path would resolve against
+    ///   whatever working directory the process inherited.
     /// - It must **exist**. A typo must fail, not read as "use defaults".
     /// - It must **parse**. The operator named this file; ignoring its
     ///   contents is the silent degradation this variant exists to forbid.

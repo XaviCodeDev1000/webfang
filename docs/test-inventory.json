@@ -758,6 +758,15 @@
       "tier": "integration_mock"
     },
     {
+      "path": "crates/webfang_core/tests/cookie_jar_scope_cli_test.rs",
+      "crate": "webfang_core",
+      "area": "core",
+      "test_count": 8,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "integration_mock"
+    },
+    {
       "path": "crates/webfang_core/tests/cookie_jar_scope_test.rs",
       "crate": "webfang_core",
       "area": "core",

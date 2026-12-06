@@ -95,6 +95,15 @@ pub(crate) struct TransportPolicy {
     pub autoscale_enabled: bool,
     /// Skip robots.txt enforcement.
     pub ignore_robots: bool,
+    /// How long a cookie jar lives for the stack `with_js_strategy` builds
+    /// (#3161).
+    ///
+    /// Threaded like every other transport knob; the CLI composition root
+    /// populates it from `CrawlOptions.network.cookie_jar_scope`. Callers that
+    /// leave it alone (MCP crawl tool, benchmark, legacy `crawl_site`) keep
+    /// [`JarScope::Shared`](crate::domain::JarScope::Shared), which is the
+    /// client-level jar this stack has always used.
+    pub cookie_jar_scope: crate::domain::JarScope,
 }
 
 /// Injected run seams: every trait object the run needs beyond configuration.
@@ -467,6 +476,7 @@ impl From<&crate::application::crawler::engine::EngineOptions> for TransportPoli
             session_pool_enabled: options.session_pool_enabled,
             autoscale_enabled: options.autoscale_enabled,
             ignore_robots: options.ignore_robots,
+            cookie_jar_scope: options.cookie_jar_scope,
         }
     }
 }
