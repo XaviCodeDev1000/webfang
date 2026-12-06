@@ -4,6 +4,12 @@ use crate::error::ScraperError;
 use crate::Result;
 pub use url_normalize::RemoveQueryParameters;
 
+mod dedup_policy;
+
+pub use dedup_policy::{
+    dedup_key, normalize_url, DedupQueryPolicy, InvalidDedupQueryPolicy, NormalizeConfig,
+};
+
 /// Validate and parse a URL string using the `url` crate (RFC 3986 compliant).
 ///
 /// This function performs strict URL validation:
@@ -238,172 +244,6 @@ pub fn is_internal_link(url: &str, seed_domain: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Normalize a URL (remove fragments, strip www, remove default ports, etc.)
-///
-/// This is the **canonical** URL normalizer for the scraper. All URL
-/// normalization should go through this function. It lives in the domain layer
-/// so both the application deduplicators and the infrastructure crawlers share
-/// one canonical form for URL equivalence — two URLs that normalize to the same
-/// string are treated as the same document (#517).
-///
-/// Options:
-/// - `strip_hash: true` — removes URL fragments (`#section`)
-/// - `strip_www` — removes `www.` prefix when `true` (caller controls behavior)
-/// - `remove_trailing_slash: false` — preserves trailing slashes on nested
-///   paths (`/page/` stays distinct from `/page`); a bare root is still
-///   canonicalized to `https://host` by url-normalize
-/// - `remove_query_parameters: All` — strips query strings for dedup
-/// - `sort_query_parameters: true` — consistent ordering
-///
-/// After normalization, a trailing `/index.html` or `/index.htm` path segment
-/// is collapsed to `/` (case-insensitive, idempotent) so the same document is
-/// not stored under two URLs.
-///
-/// Non-URLs (strings without a `://` scheme) are returned unchanged — a bare
-/// `not-a-valid-url` is never coerced into `http://not-a-valid-url`.
-///
-/// # Arguments
-///
-/// Configuration for [`normalize_url`].
-///
-/// The URL rewriter must PRESERVE query strings on the URL that is actually
-/// fetched (the query is part of the resource identity — e.g. paginated
-/// `/list?page=N`), while the canonical (query-stripped) form is only used as a
-/// dedup key. `NormalizeConfig` makes that intent injectable instead of
-/// hard-coding `RemoveQueryParameters::All` for every call site.
-///
-/// * `strip_www` — if `true`, removes the `www.` prefix.
-/// * `query_policy` — controls query-parameter removal. Use `All` for a dedup
-///   key, `None` to preserve the query for fetching (issue #651).
-pub struct NormalizeConfig {
-    /// If `true`, removes the `www.` prefix (e.g. `www.example.com` → `example.com`).
-    pub strip_www: bool,
-    /// Query-parameter removal policy. `All` produces a canonical dedup key;
-    /// `None` preserves the query string for fetching.
-    pub query_policy: RemoveQueryParameters,
-}
-
-/// Normalize a URL to a canonical form.
-///
-/// # Arguments
-///
-/// * `url` - URL to normalize
-/// * `config` - [`NormalizeConfig`] controlling `www` stripping and query handling
-///
-/// # Examples
-///
-/// ```
-/// use webfang_core::domain::url_validation::{normalize_url, NormalizeConfig};
-/// use url_normalize::RemoveQueryParameters;
-///
-/// let dedup = NormalizeConfig { strip_www: true, query_policy: RemoveQueryParameters::All };
-/// assert_eq!(
-///     normalize_url("https://example.com/page#section", &dedup),
-///     "https://example.com/page"
-/// );
-/// assert_eq!(
-///     normalize_url("https://www.example.com/page", &dedup),
-///     "https://example.com/page"
-/// );
-///
-/// let keep_query = NormalizeConfig { strip_www: true, query_policy: RemoveQueryParameters::None };
-/// assert_eq!(
-///     normalize_url("https://example.com/collection?page=1", &keep_query),
-///     "https://example.com/collection?page=1"
-/// );
-///
-/// assert_eq!(
-///     normalize_url("https://example.com:443/page", &dedup),
-///     "https://example.com/page"
-/// );
-/// assert_eq!(
-///     normalize_url("https://example.com/index.html", &dedup),
-///     "https://example.com"
-/// );
-/// ```
-#[inline]
-#[must_use]
-pub fn normalize_url(url: &str, config: &NormalizeConfig) -> String {
-    use url_normalize::{normalize_url as normalize, Options};
-
-    // Non-URLs (no scheme) should not be normalized — return as-is.
-    // This prevents "not-a-valid-url" → "http://not-a-valid-url" conversion.
-    if !url.contains("://") {
-        return url.to_string();
-    }
-
-    // RemoveQueryParameters is neither Copy nor Clone (the `List` variant owns a
-    // Box<dyn Fn>), so an owned copy must be reconstructed from the borrowed
-    // config. None/All round-trip exactly; `List` is never used by any caller,
-    // so it falls back to All for the URL-rewriter path.
-    let query_policy = match config.query_policy {
-        RemoveQueryParameters::None => RemoveQueryParameters::None,
-        RemoveQueryParameters::All => RemoveQueryParameters::All,
-        RemoveQueryParameters::List(_) => RemoveQueryParameters::All,
-    };
-
-    let opts = Options {
-        strip_hash: true,
-        remove_trailing_slash: false,
-        remove_query_parameters: query_policy,
-        sort_query_parameters: true,
-        strip_www: config.strip_www,
-        force_https: false,
-        ..Options::default()
-    };
-
-    // url-normalize handles WHATWG preprocessing (control chars, backslashes,
-    // trailing whitespace) and produces idempotent output.
-    let normalized = normalize(url, &opts).unwrap_or_else(|_| url.to_string());
-
-    // Collapse /index.html and /index.htm to / so the same document is not
-    // stored under two URLs (idempotent, case-insensitive).
-    collapse_index_path(&normalized)
-}
-
-/// Collapse a trailing `/index.html` or `/index.htm` path segment to `/`.
-///
-/// Many servers serve identical content at both `/` and `/index.html`;
-/// collapsing them lets the crawler deduplicate what would otherwise be two
-/// URLs pointing at the same document.
-///
-/// Guarantees:
-/// - Case-insensitive filename match (`/Index.HTML` collapses too).
-/// - Idempotent — an already-collapsed `/` path is returned unchanged.
-/// - Anchored on a `/` segment boundary, so `/my-index.html` is NOT collapsed.
-/// - Only `index.html` / `index.htm` — never `/index.php`, `/default.aspx`, etc.
-///
-/// If the normalized URL cannot be re-parsed, it is returned unchanged.
-#[inline]
-#[must_use]
-fn collapse_index_path(url: &str) -> String {
-    let Ok(mut parsed) = url::Url::parse(url) else {
-        return url.to_string();
-    };
-
-    let lower = parsed.path().to_ascii_lowercase();
-    let collapsed = lower
-        .strip_suffix("/index.html")
-        .or_else(|| lower.strip_suffix("/index.htm"))
-        .map(|parent| format!("{parent}/"));
-
-    match collapsed {
-        Some(new_path) => {
-            parsed.set_path(&new_path);
-            let mut result = parsed.to_string();
-            // The `url` crate serializes a root path as "https://host/", but
-            // url-normalize canonicalizes a bare root to "https://host" (no
-            // slash). Mirror that so "/" and "/index.html" produce the SAME
-            // string and deduplicate (#344). Nested paths keep their slash.
-            if parsed.path() == "/" {
-                result.pop();
-            }
-            result
-        },
-        None => url.to_string(),
-    }
-}
-
 /// Return a URL path in canonical form for prefix/dedup comparison.
 ///
 /// Strips a single trailing slash (except for the root `/`) so that `/docs/`
@@ -609,10 +449,7 @@ mod tests {
     /// without double-encoding (issue #590).
     #[test]
     fn normalize_url_non_url_returned_as_is() {
-        let config = NormalizeConfig {
-            strip_www: false,
-            query_policy: RemoveQueryParameters::All,
-        };
+        let config = NormalizeConfig::dedup(DedupQueryPolicy::Drop);
         let result = normalize_url("not-a-url", &config);
         assert_eq!(result, "not-a-url", "non-URL must be returned unchanged");
     }
@@ -622,10 +459,7 @@ mod tests {
         // A Unicode URL should be handled without panicking. The exact
         // encoding depends on the url-normalize crate, but the result must
         // be a valid non-empty string (issue #590, bug #5).
-        let config = NormalizeConfig {
-            strip_www: false,
-            query_policy: RemoveQueryParameters::All,
-        };
+        let config = NormalizeConfig::dedup(DedupQueryPolicy::Drop);
         let input = "https://example.com/página";
         let result = normalize_url(input, &config);
         assert!(!result.is_empty(), "result must not be empty");
@@ -654,10 +488,7 @@ mod tests {
     fn normalize_url_preserves_query_for_fetch() {
         // query_policy: None keeps the query string so the fetcher requests the
         // real paginated resource, not a collapsed /list.
-        let config = NormalizeConfig {
-            strip_www: true,
-            query_policy: RemoveQueryParameters::None,
-        };
+        let config = NormalizeConfig::preserving_query();
         let result = normalize_url("https://example.com/list?page=1&sort=asc", &config);
         assert!(
             result.contains("page=1"),
@@ -673,10 +504,7 @@ mod tests {
     fn normalize_url_strips_query_for_dedup() {
         // query_policy: All produces the canonical dedup key that collapses
         // query variants (the same document under /list?page=1 and /list?page=2).
-        let config = NormalizeConfig {
-            strip_www: true,
-            query_policy: RemoveQueryParameters::All,
-        };
+        let config = NormalizeConfig::dedup(DedupQueryPolicy::Drop);
         let result = normalize_url("https://example.com/list?page=1&sort=asc", &config);
         assert!(
             !result.contains("page"),

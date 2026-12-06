@@ -347,7 +347,10 @@ async fn extract_and_queue_links(
     if url_depth >= ctx.config.max_depth {
         return;
     }
-    match ctx.link_extractor.extract_links(response, url_str) {
+    match ctx
+        .link_extractor
+        .extract_links(response, url_str, ctx.config.dedup_query_policy)
+    {
         Ok(links) => {
             for link in links {
                 if let Ok(parsed_link) = Url::parse(&link) {

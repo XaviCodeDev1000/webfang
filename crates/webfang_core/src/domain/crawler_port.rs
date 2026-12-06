@@ -47,7 +47,7 @@ use crate::domain::CompressionType;
 pub use crate::domain::link_extractor::{LinkExtractor, LinkProcessor};
 pub use crate::domain::url_validation::{
     canonical_path, extract_domain, is_internal_link, normalize_seed_host, normalize_url,
-    NormalizeConfig,
+    DedupQueryPolicy, NormalizeConfig,
 };
 pub use url_normalize::RemoveQueryParameters;
 
@@ -112,6 +112,12 @@ pub struct SitemapConfig {
     pub memory_limit_mb: usize,
     /// Enable crawl budget optimization (default: false)
     pub crawl_budget_enabled: bool,
+    /// Query policy used by the sitemap batch dedup (default: `drop`)
+    ///
+    /// Threaded from the run's `CrawlerConfig::dedup_query_policy` — the same
+    /// value the frontier uses — so `keep` survives sitemap extraction instead
+    /// of collapsing inside the batch dedup (#3185). `Drop` keeps today's bytes.
+    pub dedup_query_policy: DedupQueryPolicy,
     /// Fetch deadline for the parser's HTTP client (#2490).
     ///
     /// `None` keeps the parser's own default (a 10 s request timeout, the
@@ -136,6 +142,7 @@ impl Default for SitemapConfig {
             url_validation_enabled: false,
             memory_limit_mb: 500,
             crawl_budget_enabled: false,
+            dedup_query_policy: DedupQueryPolicy::default(),
             timeout: None,
         }
     }
@@ -163,6 +170,7 @@ pub struct SitemapConfigBuilder {
     url_validation_enabled: bool,
     memory_limit_mb: usize,
     crawl_budget_enabled: bool,
+    dedup_query_policy: DedupQueryPolicy,
     timeout: Option<Duration>,
 }
 
@@ -233,6 +241,12 @@ impl SitemapConfigBuilder {
         self
     }
 
+    /// Set the query policy the sitemap batch dedup uses (#3185)
+    pub fn dedup_query_policy(mut self, policy: DedupQueryPolicy) -> Self {
+        self.dedup_query_policy = policy;
+        self
+    }
+
     /// Set the fetch deadline for the parser's HTTP client (#2490).
     ///
     /// Unset, the parser keeps its own default; set, this is the operator's
@@ -278,6 +292,7 @@ impl SitemapConfigBuilder {
                 self.memory_limit_mb
             },
             crawl_budget_enabled: self.crawl_budget_enabled,
+            dedup_query_policy: self.dedup_query_policy,
             timeout: self.timeout,
         }
     }
@@ -413,10 +428,7 @@ mod tests {
         assert!(is_internal_link("https://example.com/a", "example.com"));
         let norm = normalize_url(
             "https://example.com/page#section",
-            &NormalizeConfig {
-                strip_www: true,
-                query_policy: RemoveQueryParameters::All,
-            },
+            &NormalizeConfig::dedup(DedupQueryPolicy::Drop),
         );
         assert_eq!(norm, "https://example.com/page");
     }

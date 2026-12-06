@@ -256,7 +256,7 @@ pub fn commit_flushed_pages(
     use crate::application::export_factory::{CommitSession, ResumeContext};
     use crate::application::resume::RunId;
 
-    let ctx = ResumeContext::new(store).with_resume(true);
+    let ctx = ResumeContext::for_store(store, store.dedup_query_policy()).with_resume(true);
     let run_id = RunId::new();
     let mut session = CommitSession::open(Some(&ctx), output_path);
     for (url, content) in pages {

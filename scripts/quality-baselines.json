@@ -18,7 +18,6 @@
       "crates/webfang_core/src/application/rate_limiter.rs": 935,
       "crates/webfang_core/src/cli/args/mod.rs": 797,
       "crates/webfang_core/src/cli/config.rs": 787,
-      "crates/webfang_core/src/cli/discovery_phase.rs": 637,
       "crates/webfang_core/src/cli/export_flow.rs": 753,
       "crates/webfang_core/src/cli/llm_wire.rs": 975,
       "crates/webfang_core/src/cli/spec_command.rs": 647,

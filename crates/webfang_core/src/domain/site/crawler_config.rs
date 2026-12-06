@@ -9,7 +9,11 @@ use wreq_util::Profile;
 
 use crate::domain::budget::BudgetOverrides;
 use crate::domain::pattern_matching::matches_pattern;
-use crate::domain::ValidUrl;
+use crate::domain::url_validation::DedupQueryPolicy;
+
+mod sitemap_mode;
+
+pub(crate) use sitemap_mode::SitemapConfig;
 
 /// Default crawl concurrency (3) as a non-zero value — the literal is
 /// checked at compile time; `concurrency: 0` is unrepresentable (#1132).
@@ -19,37 +23,6 @@ const fn default_concurrency() -> NonZeroUsize {
         None => panic!("default concurrency literal is non-zero"),
     }
 }
-
-/// Sitemap discovery mode as a type-state (#1162, resto de #1132; adopted #1190).
-///
-/// The single home of the `use_sitemap: bool` + `sitemap_url: Option<String>`
-/// pair — where `false + Some(..)` was silently ignored and
-/// `true + Some("not-a-url")` travelled unchecked into `resolve_sitemap_url`
-/// (an explicit URL passed through without parsing, so it failed late at
-/// fetch/parse time). The pair is deleted: build the mode with
-/// [`SitemapConfig::resolve`] (which parses the explicit URL NOW, at the
-/// domain boundary) and read it through [`CrawlerConfig::sitemap_config`].
-///
-/// Not to be confused with the sitemap-*parser* `SitemapConfig`
-/// (pagination/batch knobs in `crate::domain::crawler_port`): this one is
-/// the domain discovery-mode decision.
-///
-/// `pub(crate)` on purpose: the type lives in the private `site::crawler_config`
-/// module, so a wider visibility would leak through `CrawlerConfig`'s public
-/// interface (`private_interfaces`). Intra-crate consumers resolve it from
-/// the projection (CLI) or match on it from the config (discovery).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum SitemapConfig {
-    /// Sitemap discovery off; the crawler uses DOM link extraction.
-    Disabled,
-    /// Sitemap discovery on; `url` is an explicitly configured sitemap
-    /// ([`ValidUrl`] — scheme-hardened, credentials stripped) or `None` for
-    /// auto-discovery from the seed.
-    Enabled { url: Option<ValidUrl> },
-}
-
-#[path = "crawler_config_sitemap.rs"]
-mod sitemap_mode;
 
 /// Crawler configuration with builder pattern
 ///
@@ -129,6 +102,12 @@ pub struct CrawlerConfig {
     /// still the ceiling a nextest run survives before its own harness kills
     /// it; `build` clamps it to at least `pause_alert_after_secs`.
     pub pause_give_up_after_secs: u64,
+    /// The run's ONE dedup identity query policy (issue #3185, S2).
+    ///
+    /// Read once at the composition root (`Container::new`) and threaded into
+    /// the frontier, the visited set, the resume gate and the record keys the
+    /// export writes. Defaults to [`DedupQueryPolicy::Drop`] — today's bytes.
+    pub dedup_query_policy: DedupQueryPolicy,
 }
 
 impl CrawlerConfig {
@@ -160,6 +139,7 @@ impl CrawlerConfig {
             budget_overrides: BudgetOverrides::default(),
             pause_alert_after_secs: 300,
             pause_give_up_after_secs: 1800,
+            dedup_query_policy: DedupQueryPolicy::default(),
         }
     }
 
@@ -219,6 +199,7 @@ pub struct CrawlerConfigBuilder {
     budget_overrides: BudgetOverrides,
     pause_alert_after_secs: u64,
     pause_give_up_after_secs: u64,
+    dedup_query_policy: DedupQueryPolicy,
 }
 
 impl CrawlerConfigBuilder {
@@ -243,6 +224,7 @@ impl CrawlerConfigBuilder {
             budget_overrides: BudgetOverrides::default(),
             pause_alert_after_secs: 300,
             pause_give_up_after_secs: 1800,
+            dedup_query_policy: DedupQueryPolicy::default(),
         }
     }
 
@@ -387,6 +369,15 @@ impl CrawlerConfigBuilder {
         self
     }
 
+    /// Set the run's dedup identity query policy (#3185).
+    ///
+    /// THE single value the frontier, the visited set, the resume gate and the
+    /// record keys are all derived from; nothing downstream re-decides it.
+    pub fn dedup_query_policy(mut self, policy: DedupQueryPolicy) -> Self {
+        self.dedup_query_policy = policy;
+        self
+    }
+
     /// Set how long an autoscale `Critical` pause is tolerated before the
     /// engine gives up on the run (#2338). Clamped to at least the alert
     /// threshold at `build` — a give-up earlier than the alert is a config
@@ -421,6 +412,7 @@ impl CrawlerConfigBuilder {
             tls_emulation: self.tls_emulation,
             budget_overrides: self.budget_overrides,
             pause_alert_after_secs: self.pause_alert_after_secs.max(1),
+            dedup_query_policy: self.dedup_query_policy,
             pause_give_up_after_secs: self
                 .pause_give_up_after_secs
                 .max(self.pause_alert_after_secs)
@@ -432,6 +424,7 @@ impl CrawlerConfigBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::ValidUrl;
 
     /// Test helper: non-zero literal (the production API is typed on
     /// `NonZeroUsize`, so a raw `0` cannot even be named at the call site).

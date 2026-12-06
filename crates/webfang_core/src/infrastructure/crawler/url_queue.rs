@@ -22,7 +22,7 @@ use tokio::sync::Mutex;
 use tracing::debug;
 
 use crate::domain::crawler_port::{UrlQueuePort, UrlSource};
-use crate::domain::url_validation::{normalize_url, NormalizeConfig, RemoveQueryParameters};
+use crate::domain::url_validation::{dedup_key, DedupQueryPolicy};
 use crate::domain::DiscoveredUrl;
 
 /// Fixed `ahash` seeds pinning the frontier hash to one deterministic stream
@@ -130,6 +130,21 @@ pub struct UrlQueue {
     /// Fixed deterministic hash seed (F-13, #1237). Cloned into `seen` at
     /// construction so both use identical keys.
     rs: ahash::RandomState,
+    /// The ONE dedup identity this frontier was built for (issue #3185, S2).
+    /// The same value the visited set and the resume gate read.
+    dedup_query_policy: DedupQueryPolicy,
+    /// Query-bearing duplicates this frontier rejected under `drop` (S1).
+    ///
+    /// A VOLUME metric, never a page count: re-discovering the same
+    /// `/list?page=2` N times increments it N-1 times, and only the first push
+    /// of a variant ever enqueued anything. The count says "how much query
+    /// collapse this crawl performed", which is what an operator needs to tell
+    /// one fetched page from one fetched plus one dropped; it does not claim N
+    /// distinct pages were lost.
+    ///
+    /// `Relaxed` is enough: it is read once at the end of the run (the crawl
+    /// summary) and orders nothing.
+    query_duplicates_rejected: std::sync::atomic::AtomicUsize,
 }
 
 impl UrlQueue {
@@ -139,8 +154,22 @@ impl UrlQueue {
     /// The hash seed is FIXED (`FIXED_SEED_K0..K3`, F-13) so every queue
     /// built from the same input drains in the same order in every process;
     /// see the `FIXED_SEED_*` docs for the accepted HashDoS tradeoff.
+    /// Test-only: every production frontier is built by the composition root
+    /// with the run's ONE policy ([`Self::with_dedup_query_policy`]). A
+    /// defaulting constructor on the type that DECIDES identity is the S2
+    /// defect one call away.
+    #[cfg(test)]
     #[must_use]
     pub fn new() -> Self {
+        Self::with_dedup_query_policy(DedupQueryPolicy::default())
+    }
+
+    /// Create a URL queue for an explicit dedup identity.
+    ///
+    /// The composition root passes the run's single [`DedupQueryPolicy`] value
+    /// here; the frontier never decides the identity on its own (S2).
+    #[must_use]
+    pub fn with_dedup_query_policy(dedup_query_policy: DedupQueryPolicy) -> Self {
         let rs = ahash::RandomState::with_seeds(
             FIXED_SEED_K0,
             FIXED_SEED_K1,
@@ -151,7 +180,25 @@ impl UrlQueue {
             queue: Mutex::new(BinaryHeap::with_capacity(100)),
             seen: DashSet::with_capacity_and_hasher(100, rs.clone()),
             rs,
+            dedup_query_policy,
+            query_duplicates_rejected: std::sync::atomic::AtomicUsize::new(0),
         }
+    }
+
+    /// The dedup identity this frontier was built for.
+    #[must_use]
+    pub fn dedup_query_policy(&self) -> DedupQueryPolicy {
+        self.dedup_query_policy
+    }
+
+    /// Query-bearing duplicates this frontier rejected under `drop` (S1).
+    ///
+    /// Read once per run by the crawl summary; see the field for why this is a
+    /// volume metric and not a page count.
+    #[must_use]
+    pub fn query_duplicates_rejected(&self) -> usize {
+        self.query_duplicates_rejected
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Push a URL to the queue with a specific source type.
@@ -181,16 +228,15 @@ impl UrlQueue {
         // The URL is normalized to its canonical form BEFORE hashing (#517):
         // the seed enters the queue raw while links arrive already normalized,
         // so a raw/equivalently-spelled duplicate must still be rejected here.
-        let canonical = normalize_url(
-            url.url.as_str(),
-            &NormalizeConfig {
-                strip_www: true,
-                query_policy: RemoveQueryParameters::All,
-            },
-        );
+        //
+        // The identity comes from the ONE policy value the queue was built for
+        // (#3185/S2): a caller that normalizes for itself can disagree with the
+        // visited set and the resume gate about what "the same page" is.
+        let raw = url.url.as_str();
+        let canonical = dedup_key(raw, self.dedup_query_policy);
         let hash = self.rs.hash_one(&canonical);
         if !self.seen.insert(hash) {
-            debug!("Duplicate URL in queue: {}", url.url);
+            self.report_duplicate(raw, &canonical, &url);
             return false;
         }
 
@@ -202,6 +248,43 @@ impl UrlQueue {
         queue.push(prioritized);
 
         true
+    }
+
+    /// Report a rejected duplicate, distinguishing a QUERY COLLAPSE from a
+    /// plain repeat.
+    ///
+    /// A collapse is a rejection whose URL carried a query the `drop` policy
+    /// removed: the operator thinks of `/list?page=2` as a page, and the
+    /// identity says it is `/list`. Plain repeats keep the historical `debug!`
+    /// line; a collapse increments the run's counter and logs the dropped URL
+    /// next to the key that survived.
+    ///
+    /// Per-instance `debug!`, aggregated `info!`: a site whose internal links
+    /// all carry `?utm_*` would otherwise emit one operator-visible line per
+    /// duplicate for the whole crawl. The summary carries the count.
+    ///
+    /// Caveat made explicit in the counter's doc: an EXACT repeat of the same
+    /// query URL counts too (the frontier holds hashes of canonical keys, so
+    /// it cannot tell "the same spelling again" from "a new variant").
+    fn report_duplicate(&self, raw: &str, canonical: &str, url: &DiscoveredUrl) {
+        let is_query_collapse = matches!(self.dedup_query_policy, DedupQueryPolicy::Drop)
+            && url.url.query().is_some()
+            && raw != canonical;
+        if !is_query_collapse {
+            debug!("Duplicate URL in queue: {}", url.url);
+            return;
+        }
+        let rejected = self
+            .query_duplicates_rejected
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1;
+        debug!(
+            dropped = %raw,
+            survivor = %canonical,
+            rejected_query_duplicates = rejected,
+            dedup_query_policy = self.dedup_query_policy.as_str(),
+            "dedup query collapse: a query-bearing duplicate was dropped into a key the frontier already holds"
+        );
     }
 
     /// Push a URL to the queue (defaults to Link source, priority 200)
@@ -364,6 +447,7 @@ impl UrlQueue {
     }
 }
 
+#[cfg(test)]
 impl Default for UrlQueue {
     fn default() -> Self {
         Self::new()
@@ -407,475 +491,11 @@ impl UrlQueuePort for UrlQueue {
     fn is_empty<'a>(&'a self) -> futures::future::BoxFuture<'a, bool> {
         Box::pin(UrlQueue::is_empty(self))
     }
+
+    fn query_duplicates_rejected(&self) -> usize {
+        UrlQueue::query_duplicates_rejected(self)
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use url::Url;
-
-    fn create_test_url(path: &str) -> DiscoveredUrl {
-        let url = Url::parse(&format!("https://example.com{path}")).unwrap();
-        let parent = Url::parse("https://example.com/").unwrap();
-        DiscoveredUrl::html(url, 0, parent)
-    }
-
-    fn create_test_url_with_depth(path: &str, depth: u8) -> DiscoveredUrl {
-        let url = Url::parse(&format!("https://example.com{path}")).unwrap();
-        let parent = Url::parse("https://example.com/").unwrap();
-        DiscoveredUrl::html(url, depth, parent)
-    }
-
-    /// Build a DiscoveredUrl from an arbitrary absolute URL string.
-    fn push_with_url(raw: &str) -> DiscoveredUrl {
-        let url = Url::parse(raw).unwrap();
-        let parent = Url::parse("https://example.com/").unwrap();
-        DiscoveredUrl::html(url, 0, parent)
-    }
-
-    #[tokio::test]
-    async fn test_url_queue_new() {
-        let queue = UrlQueue::new();
-        assert!(queue.is_empty().await);
-        assert_eq!(queue.len().await, 0);
-        assert_eq!(queue.seen_count(), 0);
-    }
-
-    #[tokio::test]
-    async fn test_url_queue_push_pop() {
-        let queue = UrlQueue::new();
-
-        let url1 = create_test_url("/page1");
-        let url2 = create_test_url("/page2");
-
-        assert!(queue.push(url1).await);
-        assert!(queue.push(url2).await);
-
-        assert_eq!(queue.len().await, 2);
-        assert_eq!(queue.seen_count(), 2);
-
-        let popped = queue.pop().await;
-        assert!(popped.is_some());
-        // Both have same priority (Link=200), order is undefined but both are valid
-
-        assert_eq!(queue.len().await, 1);
-    }
-
-    #[tokio::test]
-    async fn test_url_queue_duplicate_detection() {
-        let queue = UrlQueue::new();
-
-        let url1 = create_test_url("/page1");
-        let url2 = create_test_url("/page1"); // Same URL
-
-        assert!(queue.push(url1).await);
-        assert!(!queue.push(url2).await); // Duplicate
-
-        assert_eq!(queue.len().await, 1);
-        assert_eq!(queue.seen_count(), 1);
-    }
-
-    #[tokio::test]
-    async fn test_url_queue_cross_normalization_www_collapses() {
-        // www-vs-bare (#517): same document reached via www and bare host is
-        // one queue entry.
-        let queue = UrlQueue::new();
-        assert!(queue.push(create_test_url("/page")).await);
-        assert!(
-            !queue
-                .push(push_with_url("https://www.example.com/page"))
-                .await
-        );
-        assert_eq!(queue.len().await, 1);
-    }
-
-    #[tokio::test]
-    async fn test_url_queue_cross_normalization_fragment_collapses() {
-        // fragments (#517): a fragment is not part of the document identity.
-        let queue = UrlQueue::new();
-        assert!(queue.push(create_test_url("/page")).await);
-        assert!(
-            !queue
-                .push(push_with_url("https://example.com/page#section"))
-                .await
-        );
-        assert_eq!(queue.len().await, 1);
-    }
-
-    #[tokio::test]
-    async fn test_url_queue_cross_normalization_query_collapses() {
-        // query strings (#517): query parameters are removed entirely for
-        // dedup (remove_query_parameters: All), so a seed with a tracking
-        // query is the same document as the bare link.
-        let queue = UrlQueue::new();
-        assert!(queue.push(create_test_url("/page")).await);
-        assert!(
-            !queue
-                .push(push_with_url("https://example.com/page?a=1&b=2"))
-                .await
-        );
-        assert_eq!(queue.len().await, 1);
-    }
-
-    #[tokio::test]
-    async fn test_url_queue_empty_pop() {
-        let queue = UrlQueue::new();
-        assert!(queue.pop().await.is_none());
-    }
-
-    #[tokio::test]
-    async fn test_url_queue_clear() {
-        let queue = UrlQueue::new();
-
-        queue.push(create_test_url("/page1")).await;
-        queue.push(create_test_url("/page2")).await;
-
-        assert_eq!(queue.len().await, 2);
-
-        queue.clear().await;
-
-        assert_eq!(queue.len().await, 0);
-        assert_eq!(queue.seen_count(), 2); // Seen set not cleared
-    }
-
-    #[tokio::test]
-    async fn test_url_queue_multiple_urls() {
-        let queue = UrlQueue::new();
-
-        for i in 0..10 {
-            let url = create_test_url(&format!("/page{i}"));
-            assert!(queue.push(url).await);
-        }
-
-        assert_eq!(queue.len().await, 10);
-        assert_eq!(queue.seen_count(), 10);
-
-        // Pop all
-        for _ in 0..10 {
-            assert!(queue.pop().await.is_some());
-        }
-
-        assert!(queue.is_empty().await);
-    }
-
-    #[tokio::test]
-    async fn test_url_queue_drain_all() {
-        let queue = UrlQueue::new();
-
-        queue.push(create_test_url("/page1")).await;
-        queue.push(create_test_url("/page2")).await;
-        queue.push(create_test_url("/page3")).await;
-
-        assert_eq!(queue.len().await, 3);
-
-        let drained = queue.drain_all().await;
-
-        assert_eq!(drained.len(), 3);
-        assert!(queue.is_empty().await);
-
-        // Re-pushing same URLs should fail (dedup via seen set)
-        assert!(!queue.push(create_test_url("/page1")).await);
-        assert!(!queue.push(create_test_url("/page2")).await);
-        assert!(!queue.push(create_test_url("/page3")).await);
-    }
-
-    // Priority scheduling tests
-
-    #[tokio::test]
-    async fn test_sitemap_higher_priority_than_link() {
-        let queue = UrlQueue::new();
-
-        // Push a link URL first
-        let link_url = create_test_url("/link-page");
-        assert!(queue.push_prioritized(link_url, UrlSource::Link).await);
-
-        // Push a sitemap URL second
-        let sitemap_url = create_test_url("/sitemap-page");
-        assert!(
-            queue
-                .push_prioritized(sitemap_url, UrlSource::Sitemap)
-                .await
-        );
-
-        // Sitemap should come out first (higher priority)
-        let popped = queue.pop().await.unwrap();
-        assert_eq!(popped.url.path(), "/sitemap-page");
-    }
-
-    #[tokio::test]
-    async fn test_seed_highest_priority() {
-        let queue = UrlQueue::new();
-
-        // Push link, sitemap, and seed URLs
-        assert!(
-            queue
-                .push_prioritized(create_test_url("/link"), UrlSource::Link)
-                .await
-        );
-        assert!(
-            queue
-                .push_prioritized(create_test_url("/sitemap"), UrlSource::Sitemap)
-                .await
-        );
-        assert!(
-            queue
-                .push_prioritized(create_test_url("/seed"), UrlSource::Seed)
-                .await
-        );
-
-        // Seed should come first
-        let popped = queue.pop().await.unwrap();
-        assert_eq!(popped.url.path(), "/seed");
-
-        // Sitemap should come second
-        let popped = queue.pop().await.unwrap();
-        assert_eq!(popped.url.path(), "/sitemap");
-
-        // Link should come last
-        let popped = queue.pop().await.unwrap();
-        assert_eq!(popped.url.path(), "/link");
-    }
-
-    #[tokio::test]
-    async fn test_depth_reduces_priority() {
-        let queue = UrlQueue::new();
-
-        // Push a deep link URL (depth 5)
-        let deep_url = create_test_url_with_depth("/deep-page", 5);
-        assert!(queue.push_prioritized(deep_url, UrlSource::Link).await);
-
-        // Push a shallow link URL (depth 1)
-        let shallow_url = create_test_url_with_depth("/shallow-page", 1);
-        assert!(queue.push_prioritized(shallow_url, UrlSource::Link).await);
-
-        // Shallow should come first (higher priority due to less depth penalty)
-        let popped = queue.pop().await.unwrap();
-        assert_eq!(popped.url.path(), "/shallow-page");
-    }
-
-    #[tokio::test]
-    async fn test_priority_ordering() {
-        let queue = UrlQueue::new();
-
-        // Push URLs with different priorities
-        assert!(
-            queue
-                .push_prioritized(create_test_url("/low"), UrlSource::Link)
-                .await
-        );
-        assert!(
-            queue
-                .push_prioritized(create_test_url("/high"), UrlSource::Seed)
-                .await
-        );
-        assert!(
-            queue
-                .push_prioritized(create_test_url("/mid"), UrlSource::Sitemap)
-                .await
-        );
-
-        // Pop should return in priority order: high > mid > low
-        assert_eq!(queue.pop().await.unwrap().url.path(), "/high");
-        assert_eq!(queue.pop().await.unwrap().url.path(), "/mid");
-        assert_eq!(queue.pop().await.unwrap().url.path(), "/low");
-    }
-
-    #[tokio::test]
-    async fn test_drain_all_priority_order() {
-        let queue = UrlQueue::new();
-
-        // Push URLs with different priorities
-        assert!(
-            queue
-                .push_prioritized(create_test_url("/low"), UrlSource::Link)
-                .await
-        );
-        assert!(
-            queue
-                .push_prioritized(create_test_url("/high"), UrlSource::Seed)
-                .await
-        );
-        assert!(
-            queue
-                .push_prioritized(create_test_url("/mid"), UrlSource::Sitemap)
-                .await
-        );
-
-        // Drain should return in priority order
-        let drained = queue.drain_all().await;
-        assert_eq!(drained.len(), 3);
-        assert_eq!(drained[0].url.path(), "/high");
-        assert_eq!(drained[1].url.path(), "/mid");
-        assert_eq!(drained[2].url.path(), "/low");
-    }
-
-    // -- snapshot_urls_bounded (#1823) --
-
-    #[tokio::test]
-    async fn test_snapshot_urls_bounded_top_n_in_priority_order() {
-        let queue = UrlQueue::new();
-
-        assert!(
-            queue
-                .push_prioritized(create_test_url("/low"), UrlSource::Link)
-                .await
-        );
-        assert!(
-            queue
-                .push_prioritized(create_test_url("/high"), UrlSource::Seed)
-                .await
-        );
-        assert!(
-            queue
-                .push_prioritized(create_test_url("/mid"), UrlSource::Sitemap)
-                .await
-        );
-
-        // The bounded snapshot must yield the same order the crawler pops.
-        let urls = queue.snapshot_urls_bounded(2).await;
-        assert_eq!(urls.len(), 2);
-        assert!(urls[0].ends_with("/high"), "got {urls:?}");
-        assert!(urls[1].ends_with("/mid"), "got {urls:?}");
-    }
-
-    #[tokio::test]
-    async fn test_snapshot_urls_bounded_reversed_url_tiebreak() {
-        let queue = UrlQueue::new();
-
-        // Equal priorities: the total order breaks ties by the REVERSED URL,
-        // so the lexicographically smallest URL pops first (F-13).
-        assert!(queue.push(create_test_url("/b")).await);
-        assert!(queue.push(create_test_url("/a")).await);
-
-        let urls = queue.snapshot_urls_bounded(2).await;
-        assert_eq!(urls.len(), 2);
-        assert!(urls[0].ends_with("/a"), "got {urls:?}");
-        assert!(urls[1].ends_with("/b"), "got {urls:?}");
-    }
-
-    #[tokio::test]
-    async fn test_snapshot_urls_bounded_does_not_consume() {
-        let queue = UrlQueue::new();
-
-        for i in 0..3 {
-            assert!(queue.push(create_test_url(&format!("/page{i}"))).await);
-        }
-
-        let urls = queue.snapshot_urls_bounded(2).await;
-        assert_eq!(urls.len(), 2);
-        assert_eq!(queue.len().await, 3, "snapshot must not consume the queue");
-
-        // A later drain still yields everything.
-        let drained = queue.drain_all().await;
-        assert_eq!(drained.len(), 3);
-    }
-
-    #[tokio::test]
-    async fn test_snapshot_urls_bounded_larger_than_queue_returns_all() {
-        let queue = UrlQueue::new();
-
-        assert!(queue.push(create_test_url("/one")).await);
-        assert!(queue.push(create_test_url("/two")).await);
-
-        let urls = queue.snapshot_urls_bounded(10).await;
-        assert_eq!(urls.len(), 2);
-        assert_eq!(queue.len().await, 2, "oversized n must not consume either");
-    }
-
-    #[tokio::test]
-    async fn test_snapshot_urls_bounded_zero_returns_empty() {
-        let queue = UrlQueue::new();
-
-        assert!(queue.push(create_test_url("/one")).await);
-
-        let urls = queue.snapshot_urls_bounded(0).await;
-        assert!(urls.is_empty());
-        assert_eq!(queue.len().await, 1);
-    }
-
-    #[tokio::test]
-    async fn test_snapshot_urls_bounded_empty_queue_returns_empty() {
-        let queue = UrlQueue::new();
-        assert!(queue.snapshot_urls_bounded(5).await.is_empty());
-    }
-
-    #[tokio::test]
-    async fn test_snapshot_urls_bounded_matches_drain_all_order() {
-        let queue = UrlQueue::new();
-
-        assert!(
-            queue
-                .push_prioritized(create_test_url("/low"), UrlSource::Link)
-                .await
-        );
-        assert!(
-            queue
-                .push_prioritized(create_test_url("/high"), UrlSource::Seed)
-                .await
-        );
-        assert!(
-            queue
-                .push_prioritized(create_test_url("/mid"), UrlSource::Sitemap)
-                .await
-        );
-        assert!(
-            queue
-                .push_prioritized(create_test_url("/another-low"), UrlSource::Link)
-                .await
-        );
-
-        // Snapshot first (non-consuming), then drain: the bounded snapshot
-        // must equal the first n of the true pop order.
-        let snapshot = queue.snapshot_urls_bounded(3).await;
-        let drained = queue.drain_all().await;
-        let expected: Vec<String> = drained.iter().take(3).map(|d| d.url.to_string()).collect();
-
-        assert_eq!(snapshot, expected);
-    }
-
-    #[tokio::test]
-    async fn test_peek_shows_highest_priority() {
-        let queue = UrlQueue::new();
-
-        assert!(
-            queue
-                .push_prioritized(create_test_url("/link"), UrlSource::Link)
-                .await
-        );
-        assert!(
-            queue
-                .push_prioritized(create_test_url("/seed"), UrlSource::Seed)
-                .await
-        );
-
-        let peeked = queue.peek().await.unwrap();
-        assert_eq!(peeked.url.path(), "/seed");
-
-        // Queue should not be modified
-        assert_eq!(queue.len().await, 2);
-    }
-
-    #[tokio::test]
-    async fn test_minimum_priority_floor() {
-        // Test that very deep URLs still have minimum priority of 1
-        let url = create_test_url_with_depth("/very-deep", 255);
-        let prioritized = PrioritizedUrl::from_source(url, UrlSource::Link);
-        assert_eq!(prioritized.priority, 1);
-    }
-
-    #[test]
-    fn test_prioritized_url_ordering() {
-        let url = create_test_url("/test");
-        let high = PrioritizedUrl::new(url.clone(), 1000);
-        let low = PrioritizedUrl::new(url.clone(), 100);
-        let mid = PrioritizedUrl::new(url.clone(), 500);
-
-        assert!(high > low);
-        assert!(high > mid);
-        assert!(mid > low);
-        assert_eq!(
-            high.cmp(&PrioritizedUrl::new(url.clone(), 1000)),
-            Ordering::Equal
-        );
-    }
-}
+mod tests;

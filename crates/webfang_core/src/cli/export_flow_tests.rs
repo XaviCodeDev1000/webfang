@@ -225,6 +225,8 @@ fn assert_variant_is_visible(script: FailScript) {
         obsidian_options: Default::default(),
         state_store: Some(&store.state_store),
         resume: false,
+        // #3185: the default identity, which is also what this store means.
+        dedup_query_policy: crate::domain::url_validation::DedupQueryPolicy::default(),
         cancel: None,
         ai_threshold: 0.3,
         ai_max_chars: 512,

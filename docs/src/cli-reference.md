@@ -149,7 +149,7 @@ Commands:
   completions  Generate shell completion scripts
   connect      Detect and validate a remote embedding endpoint, then write its config
   doctor       Diagnose the embedding path — config, credential, network, budget
-  show         Dump the effective embeddings provider, the configured budget, and the historical model-profile metadata
+  show         Dump the effective embeddings provider, the completion provider, the configured budget, and the historical model-profile metadata
   recover      Recover pages from a stranded batch capture spool into markdown files
   help         Print this message or the help of the given subcommand(s)
 
@@ -307,6 +307,16 @@ Crawler Settings:
           URL patterns to exclude (glob-style, same three modes as --include-pattern). Deny takes precedence over allow
           
           [env: WEBFANG_EXCLUDE=]
+
+      --dedup-query-policy <POLICY>
+          Which query policy the RUN's single dedup identity uses.
+          
+          `drop` (default) removes the query string, so /list?page=1 and /list?page=2 are the same document: one is fetched, the other is reported as collapsed. This is the pre-existing behaviour and its keys are byte-identical to earlier releases.
+          
+          `keep` leaves the query string in the identity, so each variant is its own page. It changes the keys written to the record store, so a resumed run reports the policy change (and how many stored records can no longer match) before it drives anything.
+          
+          [default: drop]
+          [possible values: drop, keep]
 
 Download Settings:
       --asset-naming <ASSET_NAMING>
