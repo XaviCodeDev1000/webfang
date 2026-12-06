@@ -32,6 +32,10 @@ const DEFERRED_FROM_SPEC: &[(&str, &str)] = &[
     ("exclude_patterns", "Vec arg with ',' delimiter"),
     ("headers", "repeatable Vec arg with ';' delimiter"),
     ("cookies", "repeatable Vec arg with ';' delimiter"),
+    (
+        "dedup_query_policy",
+        "additive flag of #3185; the ADR-002 crawler spec migration is a separate slice",
+    ),
 ];
 
 /// All clap args generated for `CrawlerArgs`, keyed by arg id.
@@ -49,7 +53,7 @@ pub(super) fn arg_by_id<'a>(args: &'a [clap::Arg], id: &str) -> &'a clap::Arg {
 
 #[test]
 fn deferred_list_is_honest_about_its_reasons() {
-    assert_eq!(spec::crawler::GROUP.len() + DEFERRED_FROM_SPEC.len(), 50);
+    assert_eq!(spec::crawler::GROUP.len() + DEFERRED_FROM_SPEC.len(), 51);
     let args = command_args();
     for (id, _) in DEFERRED_FROM_SPEC {
         assert!(

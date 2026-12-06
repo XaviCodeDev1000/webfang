@@ -229,6 +229,9 @@ pub(super) async fn prepare_resume_route(
         root_correlation,
         &persistence_root,
         &export_dir,
+        // #3185/S2: the run's ONE dedup identity, read from the config the
+        // crawl is built with — never re-derived here.
+        opts.crawl.dedup_query_policy,
     )
     .await
     {

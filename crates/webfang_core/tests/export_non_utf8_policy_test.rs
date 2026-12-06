@@ -306,7 +306,8 @@ fn an_ai_chunk_that_fails_validation_is_not_committed_and_its_failure_is_recorde
     let store = RecordStore::new("export-non-utf8-policy.test")
         .with_state_dir(state_dir.path().to_path_buf());
     let ctx_store = store.clone();
-    let ctx = ResumeContext::new(&ctx_store).with_resume(false);
+    let ctx =
+        ResumeContext::for_store(&ctx_store, ctx_store.dedup_query_policy()).with_resume(false);
 
     // An empty title fails `validate()` — the chunk never reaches the file.
     let chunk = DocumentChunkUnvalidated::new(

@@ -175,6 +175,62 @@ fn rate_limit_burst_flag_parses_through_clap() {
     assert_eq!(args.crawler.rate_limit_burst.as_deref(), Some("9"));
 }
 
+/// `--dedup-query-policy` is the additive surface of the ONE dedup identity
+/// (issue #3185, S2/S5): unset it defaults to `drop` — the pre-slice bytes —
+/// and `keep` is the opt-in.
+#[test]
+fn dedup_query_policy_defaults_to_drop() {
+    let args = crate::cli::args::test_support::parse_args_hermetic(&[])
+        .expect("bare invocation must parse");
+    assert_eq!(
+        args.crawler.dedup_query_policy,
+        crate::domain::url_validation::DedupQueryPolicy::Drop,
+        "the flagless run must keep today's identity"
+    );
+    let options = crate::application::crawl_options::CrawlOptions::from(args);
+    assert_eq!(
+        options.crawl.dedup_query_policy,
+        crate::domain::url_validation::DedupQueryPolicy::Drop,
+        "the projection must carry the SAME value, never a second default"
+    );
+}
+
+#[test]
+fn dedup_query_policy_accepts_keep() {
+    let args =
+        crate::cli::args::test_support::parse_args_hermetic(&["--dedup-query-policy", "keep"])
+            .expect("`keep` must parse");
+    assert_eq!(
+        args.crawler.dedup_query_policy,
+        crate::domain::url_validation::DedupQueryPolicy::Keep
+    );
+    let options = crate::application::crawl_options::CrawlOptions::from(args);
+    assert_eq!(
+        options.crawl.dedup_query_policy,
+        crate::domain::url_validation::DedupQueryPolicy::Keep
+    );
+}
+
+/// Anything outside the closed set is rejected at the argv boundary, not
+/// silently degraded to the default (the "Zero Silent Loss" rule).
+#[test]
+fn dedup_query_policy_rejects_values_outside_the_closed_set() {
+    let err =
+        crate::cli::args::test_support::parse_args_hermetic(&["--dedup-query-policy", "banana"])
+            .expect_err("`banana` must be rejected");
+    assert!(
+        err.contains("banana"),
+        "the rejection must name the offending value: {err}"
+    );
+
+    let help = crate::cli::args::test_support::parse_args_hermetic(&["--help"])
+        .expect_err("--help exits through the usage error");
+    assert!(
+        help.contains("--dedup-query-policy") && help.contains("keep"),
+        "help must document the flag and its values: {help}"
+    );
+}
+
 #[test]
 fn parse_max_pages_accepts_valid_value() {
     assert_eq!(parse_max_pages("5"), Ok(5));

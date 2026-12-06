@@ -43,7 +43,7 @@ fn cancellation_drains_in_flight_item_and_persists_honest_statuses() {
             token_ref.cancel();
         }
     };
-    let ctx = ResumeContext::new(&ctx_store)
+    let ctx = ResumeContext::for_store(&ctx_store, ctx_store.dedup_query_policy())
         .with_resume(false)
         .observing_cancel(&token)
         .with_persist_observer(&observer);
@@ -106,7 +106,7 @@ fn resume_after_cancellation_re_drives_non_committed_exactly_once() {
                 token_ref.cancel();
             }
         };
-        let ctx = ResumeContext::new(&ctx_store_a)
+        let ctx = ResumeContext::for_store(&ctx_store_a, ctx_store_a.dedup_query_policy())
             .with_resume(false)
             .observing_cancel(&token)
             .with_persist_observer(&observer);
@@ -133,7 +133,8 @@ fn resume_after_cancellation_re_drives_non_committed_exactly_once() {
 
     // Resume rerun: Committed 'a' skips; 'b' re-drives fresh - once.
     let ctx_store_b = store.clone();
-    let second = ResumeContext::new(&ctx_store_b).with_resume(true);
+    let second =
+        ResumeContext::for_store(&ctx_store_b, ctx_store_b.dedup_query_policy()).with_resume(true);
     process_results(
         &[
             make_scraped_content("https://cancel2.test/a", "A", "alpha content"),
@@ -200,7 +201,8 @@ fn p86_failed_record_is_redriven_and_error_cleared_on_success() {
     // Resume rerun: the failed record is not committed-proven, so the
     // gate re-drives it and success commits it, clearing the error.
     let ctx_store = store.clone();
-    let ctx = ResumeContext::new(&ctx_store).with_resume(true);
+    let ctx =
+        ResumeContext::for_store(&ctx_store, ctx_store.dedup_query_policy()).with_resume(true);
     let processed = process_results(
         &[make_scraped_content(url, "A", "alpha content")],
         dir.path().to_path_buf(),
@@ -236,7 +238,8 @@ fn p86_repeated_failure_stays_nonadvanced_and_redrives_again() {
     // Run 1: invalid (empty) content fails validation — SC6 records the
     // classified failure and the run continues.
     let ctx_store_1 = store.clone();
-    let ctx_1 = ResumeContext::new(&ctx_store_1).with_resume(true);
+    let ctx_1 =
+        ResumeContext::for_store(&ctx_store_1, ctx_store_1.dedup_query_policy()).with_resume(true);
     process_results(
         &[make_scraped_content(url, "Bad", "")],
         dir.path().to_path_buf(),
@@ -266,7 +269,8 @@ fn p86_repeated_failure_stays_nonadvanced_and_redrives_again() {
     // Run 2 (--resume): the failed page re-drives; good content commits
     // and clears the stale error.
     let ctx_store_2 = store.clone();
-    let ctx_2 = ResumeContext::new(&ctx_store_2).with_resume(true);
+    let ctx_2 =
+        ResumeContext::for_store(&ctx_store_2, ctx_store_2.dedup_query_policy()).with_resume(true);
     process_results(
         &[make_scraped_content(
             url,

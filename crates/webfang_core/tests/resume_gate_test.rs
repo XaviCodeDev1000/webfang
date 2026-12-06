@@ -21,6 +21,7 @@ use tempfile::TempDir;
 use url::Url;
 use webfang_core::application::resume::{filter_committed, normalize_domain_key};
 use webfang_core::domain::page_state::PageStatus;
+use webfang_core::domain::url_validation::DedupQueryPolicy;
 use webfang_core::infrastructure::export::{DomainRecords, LastError, RawRecord, RecordStore};
 
 fn record_at(url: &str, status: PageStatus) -> RawRecord {
@@ -87,6 +88,7 @@ fn committed_records_are_skipped_on_resume() {
     let (pending, _run_id) = filter_committed(
         urls(["https://skip.test/done", "https://skip.test/new"]),
         &store,
+        DedupQueryPolicy::default(),
     )
     .expect("resume store must load");
 
@@ -107,8 +109,12 @@ fn exported_but_uncommitted_records_are_not_skipped() {
         )]),
     );
 
-    let (pending, _run_id) = filter_committed(urls(["https://exported.test/page"]), &store)
-        .expect("resume store must load");
+    let (pending, _run_id) = filter_committed(
+        urls(["https://exported.test/page"]),
+        &store,
+        DedupQueryPolicy::default(),
+    )
+    .expect("resume store must load");
 
     assert_eq!(
         pending.len(),
@@ -127,8 +133,12 @@ fn failed_records_re_drive_from_recorded_position() {
         )]),
     );
 
-    let (pending, _run_id) = filter_committed(urls(["https://failed.test/page"]), &store)
-        .expect("resume store must load");
+    let (pending, _run_id) = filter_committed(
+        urls(["https://failed.test/page"]),
+        &store,
+        DedupQueryPolicy::default(),
+    )
+    .expect("resume store must load");
 
     assert_eq!(
         pending.len(),
@@ -141,8 +151,12 @@ fn failed_records_re_drive_from_recorded_position() {
 fn unknown_urls_are_never_skipped() {
     let (_dir, store) = seeded_store("unknown.test", BTreeMap::new());
 
-    let (pending, _run_id) = filter_committed(urls(["https://unknown.test/fresh"]), &store)
-        .expect("resume store must load");
+    let (pending, _run_id) = filter_committed(
+        urls(["https://unknown.test/fresh"]),
+        &store,
+        DedupQueryPolicy::default(),
+    )
+    .expect("resume store must load");
 
     assert_eq!(pending.len(), 1);
 }
@@ -159,8 +173,12 @@ fn www_and_apex_urls_share_one_committed_entry() {
         )]),
     );
 
-    let (pending, _run_id) = filter_committed(urls(["https://www.canon.test/a"]), &store)
-        .expect("resume store must load");
+    let (pending, _run_id) = filter_committed(
+        urls(["https://www.canon.test/a"]),
+        &store,
+        DedupQueryPolicy::default(),
+    )
+    .expect("resume store must load");
 
     assert!(
         pending.is_empty(),
@@ -192,10 +210,14 @@ fn identical_record_sets_produce_identical_skip_sets_across_paths() {
     let batch_view = RecordStore::new("equiv.test").with_state_dir(dir.path().to_path_buf());
 
     let candidates = urls(["https://equiv.test/a", "https://equiv.test/b"]);
-    let (scrape_pending, _) =
-        filter_committed(candidates.clone(), &scrape_view).expect("scrape store must load");
-    let (batch_pending, _) =
-        filter_committed(candidates, &batch_view).expect("batch store must load");
+    let (scrape_pending, _) = filter_committed(
+        candidates.clone(),
+        &scrape_view,
+        DedupQueryPolicy::default(),
+    )
+    .expect("scrape store must load");
+    let (batch_pending, _) = filter_committed(candidates, &batch_view, DedupQueryPolicy::default())
+        .expect("batch store must load");
 
     assert_eq!(scrape_pending, batch_pending);
     assert_eq!(scrape_pending.len(), 1, "only /a (COMMITTED) is skipped");
@@ -209,10 +231,18 @@ fn identical_record_sets_produce_identical_skip_sets_across_paths() {
 fn each_gate_call_issues_a_fresh_run_id() {
     let (_dir, store) = seeded_store("runid.test", BTreeMap::new());
 
-    let (_, first) =
-        filter_committed(urls(["https://runid.test/x"]), &store).expect("resume store must load");
-    let (_, second) =
-        filter_committed(urls(["https://runid.test/x"]), &store).expect("resume store must load");
+    let (_, first) = filter_committed(
+        urls(["https://runid.test/x"]),
+        &store,
+        DedupQueryPolicy::default(),
+    )
+    .expect("resume store must load");
+    let (_, second) = filter_committed(
+        urls(["https://runid.test/x"]),
+        &store,
+        DedupQueryPolicy::default(),
+    )
+    .expect("resume store must load");
 
     assert_ne!(first.as_str(), second.as_str(), "every run gets its own id");
     assert_eq!(first.as_str().len(), 36, "uuid v4 shape");
@@ -231,8 +261,12 @@ fn prior_records_remain_queryable_after_a_later_run_loads_the_store() {
 
     // A later run opens the same domain's store and gates its URLs.
     let later = RecordStore::new("preserve.test").with_state_dir(dir.path().to_path_buf());
-    let (pending, _) = filter_committed(urls(["https://preserve.test/other"]), &later)
-        .expect("resume store must load");
+    let (pending, _) = filter_committed(
+        urls(["https://preserve.test/other"]),
+        &later,
+        DedupQueryPolicy::default(),
+    )
+    .expect("resume store must load");
 
     assert_eq!(pending.len(), 1);
     let still_there = later.load().expect("prior records stay readable");
@@ -297,7 +331,8 @@ fn process_results_commits_every_item_through_the_checkpoint_sequence() {
     let dir = TempDir::new().unwrap();
     let store = RecordStore::new("commit.test").with_state_dir(dir.path().to_path_buf());
     let ctx_store = store.clone();
-    let ctx = ResumeContext::new(&ctx_store).with_resume(true);
+    let ctx =
+        ResumeContext::for_store(&ctx_store, ctx_store.dedup_query_policy()).with_resume(true);
 
     let processed = export_urls(
         &[
@@ -325,7 +360,8 @@ fn second_resume_run_skips_committed_items_without_re_exporting() {
     let dir = TempDir::new().unwrap();
     let store = RecordStore::new("reskip.test").with_state_dir(dir.path().to_path_buf());
     let ctx_store = store.clone();
-    let first = ResumeContext::new(&ctx_store).with_resume(true);
+    let first =
+        ResumeContext::for_store(&ctx_store, ctx_store.dedup_query_policy()).with_resume(true);
     let results = [scraped("https://reskip.test/a", "stable body")];
 
     process_results(
@@ -339,7 +375,8 @@ fn second_resume_run_skips_committed_items_without_re_exporting() {
     assert_eq!(jsonl_lines(&dir), 1);
 
     let ctx_store2 = store.clone();
-    let second = ResumeContext::new(&ctx_store2).with_resume(true);
+    let second =
+        ResumeContext::for_store(&ctx_store2, ctx_store2.dedup_query_policy()).with_resume(true);
     let processed = export_urls(&results, &dir, &second);
 
     assert!(processed.is_empty(), "nothing left to drive");
@@ -358,7 +395,8 @@ fn processed_record_with_flushed_output_promotes_without_duplicate_line() {
     let dir = TempDir::new().unwrap();
     let store = RecordStore::new("torn.test").with_state_dir(dir.path().to_path_buf());
     let ctx_store = store.clone();
-    let first = ResumeContext::new(&ctx_store).with_resume(true);
+    let first =
+        ResumeContext::for_store(&ctx_store, ctx_store.dedup_query_policy()).with_resume(true);
     let results = [scraped("https://torn.test/a", "flushed body")];
     process_results(
         &results,
@@ -372,7 +410,8 @@ fn processed_record_with_flushed_output_promotes_without_duplicate_line() {
     demote(&store, "https://torn.test/a", PageStatus::Processed, None);
 
     let ctx_store2 = store.clone();
-    let second = ResumeContext::new(&ctx_store2).with_resume(true);
+    let second =
+        ResumeContext::for_store(&ctx_store2, ctx_store2.dedup_query_policy()).with_resume(true);
     process_results(
         &results,
         dir.path().to_path_buf(),
@@ -399,7 +438,8 @@ fn exported_record_with_hash_in_index_promotes_straight_to_committed() {
     let dir = TempDir::new().unwrap();
     let store = RecordStore::new("exp.test").with_state_dir(dir.path().to_path_buf());
     let ctx_store = store.clone();
-    let first = ResumeContext::new(&ctx_store).with_resume(true);
+    let first =
+        ResumeContext::for_store(&ctx_store, ctx_store.dedup_query_policy()).with_resume(true);
     let results = [scraped("https://exp.test/a", "checkpointed body")];
     process_results(
         &results,
@@ -413,7 +453,8 @@ fn exported_record_with_hash_in_index_promotes_straight_to_committed() {
     demote(&store, "https://exp.test/a", PageStatus::Exported, None);
 
     let ctx_store2 = store.clone();
-    let second = ResumeContext::new(&ctx_store2).with_resume(true);
+    let second =
+        ResumeContext::for_store(&ctx_store2, ctx_store2.dedup_query_policy()).with_resume(true);
     process_results(
         &results,
         dir.path().to_path_buf(),
@@ -437,7 +478,8 @@ fn exported_record_missing_from_index_is_re_exported_exactly_once() {
     let dir = TempDir::new().unwrap();
     let store = RecordStore::new("reexp.test").with_state_dir(dir.path().to_path_buf());
     let ctx_store = store.clone();
-    let first = ResumeContext::new(&ctx_store).with_resume(true);
+    let first =
+        ResumeContext::for_store(&ctx_store, ctx_store.dedup_query_policy()).with_resume(true);
     let results = [scraped("https://reexp.test/a", "orphan checkpoint")];
     process_results(
         &results,
@@ -459,7 +501,8 @@ fn exported_record_missing_from_index_is_re_exported_exactly_once() {
     );
 
     let ctx_store2 = store.clone();
-    let second = ResumeContext::new(&ctx_store2).with_resume(true);
+    let second =
+        ResumeContext::for_store(&ctx_store2, ctx_store2.dedup_query_policy()).with_resume(true);
     process_results(
         &results,
         dir.path().to_path_buf(),
@@ -485,7 +528,8 @@ fn item_failure_records_classified_error_and_crawl_continues() {
     let dir = TempDir::new().unwrap();
     let store = RecordStore::new("fail.test").with_state_dir(dir.path().to_path_buf());
     let ctx_store = store.clone();
-    let ctx = ResumeContext::new(&ctx_store).with_resume(true);
+    let ctx =
+        ResumeContext::for_store(&ctx_store, ctx_store.dedup_query_policy()).with_resume(true);
 
     let processed = export_urls(
         &[
@@ -523,7 +567,8 @@ fn fresh_run_without_resume_refetches_but_preserves_prior_records() {
     let store = RecordStore::new("fresh.test").with_state_dir(dir.path().to_path_buf());
 
     let ctx_store = store.clone();
-    let resumed = ResumeContext::new(&ctx_store).with_resume(true);
+    let resumed =
+        ResumeContext::for_store(&ctx_store, ctx_store.dedup_query_policy()).with_resume(true);
     process_results(
         &[scraped("https://fresh.test/old", "old body")],
         dir.path().to_path_buf(),
@@ -535,7 +580,8 @@ fn fresh_run_without_resume_refetches_but_preserves_prior_records() {
 
     // New run WITHOUT --resume: everything re-fetches, old records stay.
     let ctx_store2 = store.clone();
-    let fresh = ResumeContext::new(&ctx_store2).with_resume(false);
+    let fresh =
+        ResumeContext::for_store(&ctx_store2, ctx_store2.dedup_query_policy()).with_resume(false);
     let processed = export_urls(
         &[scraped("https://fresh.test/new", "new body")],
         &dir,
@@ -560,7 +606,8 @@ fn fresh_run_re_drives_committed_urls_because_skip_gates_only_on_resume() {
     let dir = TempDir::new().unwrap();
     let store = RecordStore::new("freskips.test").with_state_dir(dir.path().to_path_buf());
     let ctx_store = store.clone();
-    let resumed = ResumeContext::new(&ctx_store).with_resume(true);
+    let resumed =
+        ResumeContext::for_store(&ctx_store, ctx_store.dedup_query_policy()).with_resume(true);
     let results = [scraped("https://freskips.test/a", "same body")];
     process_results(
         &results,
@@ -572,7 +619,8 @@ fn fresh_run_re_drives_committed_urls_because_skip_gates_only_on_resume() {
     .unwrap();
 
     let ctx_store2 = store.clone();
-    let fresh = ResumeContext::new(&ctx_store2).with_resume(false);
+    let fresh =
+        ResumeContext::for_store(&ctx_store2, ctx_store2.dedup_query_policy()).with_resume(false);
     let processed = export_urls(&results, &dir, &fresh);
 
     assert_eq!(

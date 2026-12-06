@@ -15,8 +15,9 @@
 //! - Deterministic within a single process (FR-5): the seed is fixed for the
 //!   process lifetime, so identical URLs hash to identical `u64` keys
 //! - **Canonical-key dedup (#517)**: `try_insert` normalizes the URL through
-//!   the domain `normalize_url` (strip_www, strip hash/query, collapse
-//!   `/index.html`) BEFORE hashing, so two spellings of the same document
+//!   the domain `dedup_key` (strip_www, strip hash, collapse
+//!   `/index.html`, and the run's ONE `DedupQueryPolicy`) BEFORE hashing, so
+//!   two spellings of the same document
 //!   (`https://www.example.com/page`, `https://example.com/page#top`) collapse
 //!   to one key. This is a deliberate contract change from the earlier design
 //!   where callers were expected to normalize first — the queue cannot rely on
@@ -24,7 +25,7 @@
 
 use dashmap::DashSet;
 
-use crate::domain::url_validation::{normalize_url, NormalizeConfig, RemoveQueryParameters};
+use crate::domain::url_validation::{dedup_key, DedupQueryPolicy};
 
 /// Lock-free URL deduplicator.
 ///
@@ -44,8 +45,9 @@ use crate::domain::url_validation::{normalize_url, NormalizeConfig, RemoveQueryP
 ///
 /// ```rust
 /// use webfang_core::application::deduplicator::UrlDeduplicator;
+/// use webfang_core::domain::url_validation::DedupQueryPolicy;
 ///
-/// let dedup = UrlDeduplicator::new();
+/// let dedup = UrlDeduplicator::with_dedup_query_policy(DedupQueryPolicy::Drop);
 /// assert!(dedup.try_insert("https://example.com"));   // newly inserted
 /// assert!(!dedup.try_insert("https://example.com"));  // already seen
 /// assert_eq!(dedup.len(), 1);
@@ -53,18 +55,36 @@ use crate::domain::url_validation::{normalize_url, NormalizeConfig, RemoveQueryP
 pub struct UrlDeduplicator {
     seen: DashSet<u64, ahash::RandomState>,
     rs: ahash::RandomState,
+    /// The ONE dedup identity this set was built for (issue #3185, S2). Never
+    /// a per-caller literal: the same value the frontier and the resume gate
+    /// read, or a URL is "seen" here and "new" there.
+    dedup_query_policy: DedupQueryPolicy,
 }
 
 impl UrlDeduplicator {
-    /// Create a new deduplicator with a fresh per-process randomized seed.
+    /// Create a deduplicator with a fresh per-process randomized seed and the
+    /// default (pre-slice) dedup identity.
     ///
-    /// Pre-allocates capacity for ~100 URLs (mem-with-capacity).
+    /// Test-only: the visited set DECIDES identity, so a defaulting constructor
+    /// reachable from production is the S2 defect one call away. Every shipping
+    /// path goes through [`Self::with_dedup_query_policy`].
+    #[cfg(test)]
     #[must_use]
     pub fn new() -> Self {
+        Self::with_dedup_query_policy(DedupQueryPolicy::default())
+    }
+
+    /// Create a deduplicator for an explicit dedup identity.
+    ///
+    /// Composition roots pass the run's single [`DedupQueryPolicy`] value
+    /// here — the same one the frontier and the resume gate receive.
+    #[must_use]
+    pub fn with_dedup_query_policy(dedup_query_policy: DedupQueryPolicy) -> Self {
         let rs = ahash::RandomState::new();
         Self {
             seen: DashSet::with_capacity_and_hasher(100, rs.clone()),
             rs,
+            dedup_query_policy,
         }
     }
 
@@ -80,14 +100,14 @@ impl UrlDeduplicator {
     /// `https://example.com/page#top` collide on one key.
     #[must_use]
     pub fn try_insert(&self, url: &str) -> bool {
-        let canonical = normalize_url(
-            url,
-            &NormalizeConfig {
-                strip_www: true,
-                query_policy: RemoveQueryParameters::All,
-            },
-        );
+        let canonical = dedup_key(url, self.dedup_query_policy);
         self.seen.insert(self.rs.hash_one(&canonical))
+    }
+
+    /// The dedup identity this set was built for.
+    #[must_use]
+    pub fn dedup_query_policy(&self) -> DedupQueryPolicy {
+        self.dedup_query_policy
     }
 
     /// Number of unique URLs currently tracked.
@@ -103,6 +123,7 @@ impl UrlDeduplicator {
     }
 }
 
+#[cfg(test)]
 impl Default for UrlDeduplicator {
     fn default() -> Self {
         // Delegate to `new()` so the seed is randomized (RandomState::new()).
@@ -219,6 +240,22 @@ mod tests {
         assert!(!dedup.try_insert("https://example.com/page?b=2&a=1"));
         assert!(!dedup.try_insert("https://example.com/page?utm_source=x"));
         assert_eq!(dedup.len(), 1);
+    }
+
+    #[test]
+    fn test_keep_policy_does_not_collapse_query_variants() {
+        // #3185/S2: with `keep` the query IS the document identity, so the
+        // same visited set must let both variants through.
+        let dedup = UrlDeduplicator::with_dedup_query_policy(DedupQueryPolicy::Keep);
+        assert_eq!(dedup.dedup_query_policy(), DedupQueryPolicy::Keep);
+        assert!(dedup.try_insert("https://example.com/list?page=1"));
+        assert!(dedup.try_insert("https://example.com/list?page=2"));
+        assert_eq!(dedup.len(), 2);
+        // The default stays `drop`: one document, one key.
+        assert_eq!(
+            UrlDeduplicator::new().dedup_query_policy(),
+            DedupQueryPolicy::Drop
+        );
     }
 
     #[test]

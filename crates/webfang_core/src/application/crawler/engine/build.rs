@@ -68,7 +68,10 @@ impl Engine {
         // and the shared discovery queue (Arc-shared with the per-page tasks).
         // The spawn bound derives from the model's Operation.crawl tier, not
         // from `CrawlerConfig.concurrency` (task 2.2b).
-        let scheduler = CrawlScheduler::new(budget.crawl());
+        let scheduler = CrawlScheduler::with_dedup_query_policy(
+            budget.crawl(),
+            config_clone.dedup_query_policy,
+        );
 
         // Results collector via mpsc channel
         let collector = ResultsCollector::new(config_clone.max_pages, Some(config_clone.max_pages));
