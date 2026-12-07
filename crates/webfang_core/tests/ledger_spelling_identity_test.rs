@@ -1,4 +1,5 @@
 #![cfg(feature = "crash-injection")]
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 //! The abandoned-bytes ledger keys on the artifact's canonical path and
 //! renders the spelling the caller used (#3292, Windows rendering).
@@ -21,8 +22,6 @@
 //! while four assertions compared against the caller's spelling.
 
 use std::fs;
-use std::path::Path;
-
 use tempfile::TempDir;
 use webfang_core::application::abandoned_bytes::arm_failing_backup;
 use webfang_core::application::crawler::checkpoint::CrawlCheckpoint;
@@ -101,7 +100,10 @@ fn refusal_names_the_recorded_spelling_without_aliases() {
 
     let _fuse = arm_failing_backup(&artifact);
     let store = BincodeCheckpoint::new();
-    assert!(store.load(&artifact).is_none(), "the reader refuses the bytes");
+    assert!(
+        store.load(&artifact).is_none(),
+        "the reader refuses the bytes"
+    );
 
     let error = store
         .save(&CrawlCheckpoint::new(), &artifact)
@@ -120,5 +122,4 @@ fn refusal_names_the_recorded_spelling_without_aliases() {
         fs::read(&artifact).expect("the artifact survives"),
         ABANDONED_BYTES
     );
-    let _ = Path::new(".");
 }

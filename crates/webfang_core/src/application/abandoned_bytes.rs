@@ -75,24 +75,47 @@ impl std::error::Error for UnbackedAbandonedBytes {}
 /// Process-scoped on purpose: the refusal has to outlive the read that
 /// abandoned the bytes, because the write that destroys them happens in a
 /// different function, thread or store instance (`load_preserving` → `save`).
-static UNBACKED_ABANDONED: Mutex<BTreeMap<PathBuf, &'static str>> = Mutex::new(BTreeMap::new());
+/// What the ledger keeps per artifact: the path AS THE CALLER SPELLED IT, and
+/// the stage whose backup failed.
+///
+/// The spelling is kept separately from the canonical form because the
+/// canonical form is an identity, not a message. On Windows
+/// [`std::fs::canonicalize`] rewrites a path into extended-length syntax
+/// (`\\?\C:\...`), which the standard library documents as "incompatible with
+/// other applications" when written out; an operator reading a refusal must
+/// see the path they configured, never that spelling.
+#[derive(Debug, Clone)]
+struct LedgerEntry {
+    spelled_path: PathBuf,
+    stage: &'static str,
+}
+
+static UNBACKED_ABANDONED: Mutex<BTreeMap<PathBuf, LedgerEntry>> = Mutex::new(BTreeMap::new());
 
 /// The ledger; a poisoned lock is recovered, never escalated: the map is still
 /// consistent, and a panic in one writer must not silence the other refusals.
-fn ledger() -> MutexGuard<'static, BTreeMap<PathBuf, &'static str>> {
+fn ledger() -> MutexGuard<'static, BTreeMap<PathBuf, LedgerEntry>> {
     UNBACKED_ABANDONED
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Ledger key: the artifact's canonical path, so two spellings agree.
+///
+/// It keys the map and nothing else: it is never rendered to an operator.
 fn ledger_key(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Remember that `path`'s abandoned bytes could not be backed up (#3292).
 pub(crate) fn record_unbacked(path: &Path, stage: &'static str) {
-    ledger().insert(ledger_key(path), stage);
+    ledger().insert(
+        ledger_key(path),
+        LedgerEntry {
+            spelled_path: path.to_path_buf(),
+            stage,
+        },
+    );
 }
 
 /// Forget the refusal: a backup for `path` finally succeeded.
@@ -104,9 +127,9 @@ pub(crate) fn clear_unbacked(path: &Path) {
 /// every write that would replace those bytes consults this first (#3292).
 pub(crate) fn unbacked_abandoned_bytes(path: &Path) -> Option<UnbackedAbandonedBytes> {
     let key = ledger_key(path);
-    ledger().get(&key).map(|&stage| UnbackedAbandonedBytes {
-        path: key.clone(),
-        stage,
+    ledger().get(&key).map(|entry| UnbackedAbandonedBytes {
+        path: entry.spelled_path.clone(),
+        stage: entry.stage,
     })
 }
 
