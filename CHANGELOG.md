@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [12.0.0] - 2026-12-07
+
+
+### ⚠️ Breaking Changes
+
+- Report the effective provider wire shape in show and doctor ([#3201](https://github.com/XaviCodeDev1000/webfang/pull/3201))
+
+### 🎉 Added
+
+- Report the query collapse and make the dedup policy real (T5, slice 1) ([#3250](https://github.com/XaviCodeDev1000/webfang/pull/3250))
+- Pace crawls with a bounded per-origin floor and opt-in Crawl-delay ([#3138](https://github.com/XaviCodeDev1000/webfang/pull/3138)) ([#3214](https://github.com/XaviCodeDev1000/webfang/pull/3214))
+
+### 📖 Documentation
+
+- Correct stale facts and extract runbooks from the router ([#3328](https://github.com/XaviCodeDev1000/webfang/pull/3328))
+- Record why the dedup default stays drop and what it costs ([#3367](https://github.com/XaviCodeDev1000/webfang/pull/3367))
+
+### 📦 Dependencies
+
+- Bump rmcp to 3.12.1 and migrate chrono to jiff ([#3340](https://github.com/XaviCodeDev1000/webfang/pull/3340))
+
+### 🔧 Fixed
+
+- Answer a feature-gated tool with a structured code ([#3332](https://github.com/XaviCodeDev1000/webfang/pull/3332))
+- Refuse to overwrite a store whose abandoned bytes were never backed up ([#3316](https://github.com/XaviCodeDev1000/webfang/pull/3316))
+- Bound the scraping Retry-After and bill the request the bound never charged ([#3318](https://github.com/XaviCodeDev1000/webfang/pull/3318))
+- Fail loudly on lost pages, poisoned locks and failed checkpoints ([#3163](https://github.com/XaviCodeDev1000/webfang/pull/3163)) ([#3188](https://github.com/XaviCodeDev1000/webfang/pull/3188))
+- Name the path the caller spelled in the abandoned-bytes refusal ([#3358](https://github.com/XaviCodeDev1000/webfang/pull/3358))
+- Apply the ranked cookie jar scope the flag always promised ([#3319](https://github.com/XaviCodeDev1000/webfang/pull/3319))
+
+### 🧪 Testing
+
+- Trigger the clean-ai drain row on a content GET ([#3369](https://github.com/XaviCodeDev1000/webfang/pull/3369))
+- Cover every EmbeddingPort implementor as_any downcast ([#3331](https://github.com/XaviCodeDev1000/webfang/pull/3331))
 ## [11.0.1] - 2026-12-04
 
 
