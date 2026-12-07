@@ -1064,6 +1064,15 @@
       "tier": "integration_mock"
     },
     {
+      "path": "crates/webfang_core/tests/ledger_spelling_identity_test.rs",
+      "crate": "webfang_core",
+      "area": "core",
+      "test_count": 2,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "integration_mock"
+    },
+    {
       "path": "crates/webfang_core/tests/llm_ssrf_hatch_test.rs",
       "crate": "webfang_core",
       "area": "downloader",
