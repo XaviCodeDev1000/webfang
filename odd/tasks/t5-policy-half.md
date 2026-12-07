@@ -1,11 +1,10 @@
 # T5 policy half — the decision and the binary-level proof
 
 Branch `feat/t5-policy-half` · worktree `~/Projects/Rust/webfang-worktrees/feat-t5-policy-half`
-· base **`fd9d4933`**, the head of PR **#3250** (T5 slice 1). Issue #3297, parent #3185.
+· originally based on **`fd9d4933`**, the head of PR **#3250** (T5 slice 1). Issue #3297, parent #3185.
 
-**Do not publish this branch until #3250 is in `main`.** This repo admits no stacked pull requests
-(`scripts/check-topology.sh` accepts only its own head→base pairs), so the PR opens after the merge,
-against `main`, with `main` merged forward.
+**#3250 merged 2026-12-06** (squash `de0f08eba`, "T5, slice 1"), so the publish-now condition is met:
+`origin/main` was merged forward on 2026-12-07 (see L5) and the PR opens against `main`.
 
 ## What is already written on this base (measured, do not re-implement)
 
@@ -90,3 +89,15 @@ telling the truth about its own keys**: a checkpoint whose `dedup_query_policy` 
 is the one case no read repairs (it re-drives and leaves the stale alias behind). Pinned as the
 control row of the new test file; the writer never produces such a file, and a pre-slice file (no
 field) is sound because `drop` is the only rule that ever wrote one.
+
+**L5** — 2026-12-07, delivery forward. #3250 landed as squash `de0f08eba` on `main`, so the branch
+merged `origin/main` (`381495375`) forward per L3 — never rebased (the branch was still unpushed, and
+the merge keeps that guarantee unnecessary). The merge produced 12 content conflicts, every one the
+pre-squash #3250 tree diverging from the squash-merged tree plus the fixes that landed after it
+(#3316, #3318, #3319, #3201, #3214, #3188, #3331, #3332): each was resolved by taking the `main` side,
+because the branch's only unique intent is `8ef6c7af2` (decision docs + binary test + inventory),
+which does not touch those files except `dedup_policy.rs`. `resume.rs` auto-merged with the identity
+block intact; the `dedup_policy.rs` decision block was re-applied onto the merged header verbatim.
+Net diff against `main` is exactly the `8ef6c7af2` content. Verdict on S4/T4: the `!` is **not**
+earned — this PR changes no default and no behavior (documentation comments plus one test target);
+reverting it alone loses the written decision and its proof and nothing else.
