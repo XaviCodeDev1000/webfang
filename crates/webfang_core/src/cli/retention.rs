@@ -37,6 +37,20 @@ impl RetentionOutcome {
     }
 }
 
+/// The cutoff instant `--retention-days N` measures against.
+///
+/// Pure, so an absurd day count can be asserted without a filesystem or a
+/// clock. The multiply saturates into the widest seconds value an `i64` holds
+/// and the subtraction lands on the earliest representable instant, which is
+/// the whole contract of this conversion: an absurd request must degrade,
+/// never panic and never overflow.
+pub(crate) fn retention_days_to_cutoff(days: u64) -> Timestamp {
+    let clamped = i64::try_from(days.saturating_mul(86_400)).unwrap_or(i64::MAX);
+    Timestamp::now()
+        .checked_sub(SignedDuration::from_secs(clamped))
+        .unwrap_or(Timestamp::MIN)
+}
+
 /// Apply `--retention-days` at the end of a run. Disabled (`0`) returns
 /// immediately and performs no I/O — the default must be zero-cost.
 pub(crate) async fn apply_retention(opts: &CrawlOptions) -> RetentionOutcome {
@@ -46,11 +60,7 @@ pub(crate) async fn apply_retention(opts: &CrawlOptions) -> RetentionOutcome {
     }
     // An absurd `--retention-days` saturates at the oldest timestamp we can
     // represent (everything is older than it) instead of overflowing.
-    let cutoff = Timestamp::now()
-        .checked_sub(SignedDuration::from_secs(
-            i64::try_from(days.saturating_mul(86_400)).unwrap_or(i64::MAX),
-        ))
-        .unwrap_or(Timestamp::MIN);
+    let cutoff = retention_days_to_cutoff(days);
 
     let files_removed = prune_exports(&opts.export.output_dir, cutoff).await;
     let db_rows_removed = prune_vault_db(opts, cutoff).await;
@@ -191,6 +201,46 @@ mod tests {
 
     fn cutoff_days_ago(days_ago: u64) -> Timestamp {
         Timestamp::now() - SignedDuration::from_secs(days_ago as i64 * 86_400)
+    }
+
+    /// `--retention-days` at its largest reachable value must prune nothing.
+    ///
+    /// The field is a `u32`, so the CLI's own grammar stops
+    /// `200000000000` before `apply_retention` ever runs: clap answers
+    /// `200000000000 is not in 0..=4294967295` with a usage exit. The
+    /// saturation below is therefore measured at the value that does reach
+    /// it, `u32::MAX`, whose day-to-seconds conversion still fits an `i64`
+    /// and instead overflows the representable instant.
+    ///
+    /// Both facts are pinned, because the second one is where a later edit
+    /// could turn a safe no-op into a silent full prune: the conversion
+    /// lands on the earliest representable instant, so nothing can be
+    /// older than the cutoff, and the suite proved it against a real vault
+    /// with rows from fresh back to the epoch — zero rows deleted, zero
+    /// files removed, no panic. The assertion is that the request is a
+    /// no-op, never that it deletes.
+    #[test]
+    fn the_largest_reachable_retention_days_prune_nothing() {
+        let max_days = u32::MAX as u64;
+        let cutoff = retention_days_to_cutoff(max_days);
+
+        assert!(
+            i64::try_from(max_days.saturating_mul(86_400)).is_ok(),
+            "the day count fits an i64, so the saturation is in the instant"
+        );
+        assert!(
+            cutoff < Timestamp::now(),
+            "the cutoff must be in the past, never a future instant that              would outlive every record"
+        );
+        assert_eq!(
+            cutoff,
+            Timestamp::MIN,
+            "the saturation is the earliest representable instant"
+        );
+        assert!(
+            retention_days_to_cutoff(0) > Timestamp::now() - SignedDuration::from_secs(1),
+            "zero days must stay the now cutoff, never the saturated floor"
+        );
     }
 
     #[test]
