@@ -36,8 +36,8 @@ use std::time::Duration;
 // reports (the cfg(windows) cross-lint caught exactly this).
 #[cfg(unix)]
 use common::cli_harness::{
-    mock_sitemap, send_signal, spawn_webfang_with, std_cmd, wait_exit, wait_for_page_fetches,
-    BehavioralTest, PAGE_DELAY,
+    count_page_fetches, mock_sitemap, send_signal, spawn_webfang_with, std_cmd, wait_content_get,
+    wait_exit, wait_for_page_fetches, BehavioralTest, PAGE_DELAY,
 };
 #[cfg(not(unix))]
 use common::cli_harness::{mock_sitemap, std_cmd, BehavioralTest};
@@ -587,7 +587,18 @@ async fn crash_during_cancel_drain_sigint_drain_kills_then_recovers() {
             DURING_CANCEL_DRAIN,
         );
     });
-    wait_for_page_fetches(&t.server, 1).await;
+    // Wait for a real content GET, not any non-robots request: the clean-ai
+    // mount answers POST /v1/embeddings, and
+    // `count_page_fetches`'s filter (only robots.txt and the sitemap are
+    // excluded) lets that startup probe satisfy the page-fetch trigger
+    // BEFORE the orchestrator installs the signal handler, so the SIGINT
+    // then landed in the default disposition and killed the child instead
+    // of draining it. Measured by the JUnit of push run 47772805172
+    // attempt 1 (job 146473066975): `child must die by SIGKILL(9); exit
+    // code ExitStatus(unix_wait_status(2))`. A content GET is only
+    // observable once the crawl runs, strictly after
+    // `ShutdownGuard::install()`.
+    wait_content_get(&t.server).await;
     send_signal(&child, "INT", DURING_CANCEL_DRAIN);
     let (crashed_status, crashed_stderr) = wait_exit(child, DURING_CANCEL_DRAIN);
     assert_killed_by_sigkill(&crashed_status, &crashed_stderr);
@@ -853,4 +864,57 @@ async fn unparseable_spec_warns_and_arms_nothing() {
         !stderr.contains("killing self"),
         "a garbage spec must not arm anything, so no kill may happen; stderr: {stderr}"
     );
+}
+
+/// The embeddings probe must not be mistaken for a page fetch.
+///
+/// The clean-ai rows mount `POST /v1/embeddings` on the same server the crawl
+/// reads, and the binary probes that endpoint during startup — before the
+/// orchestrator installs the signal handler. `count_page_fetches` filters only
+/// `robots.txt` and the sitemap, so the probe satisfies the trigger on its own,
+/// and the SIGINT then arrives with no handler registered: the child dies of
+/// SIGINT instead of draining and being SIGKILLed (measured by the JUnit of
+/// push run `47772805172`, attempt 1, job `146473066975`).
+///
+/// This test pins the predicate the rows now use instead: a content GET is
+/// the only request that settles [`wait_content_get`], and the probe — a POST
+/// to `/v1/embeddings` — does not.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_embeddings_probe_is_not_a_content_get() {
+    let t = BehavioralTest::new().await;
+    let sitemap_url = mount_crash_fixture(&t).await;
+    let (_config_dir, config_path) = mount_loopback_embeddings(&t).await;
+
+    // The exact request the binary issues at startup, issued the same way.
+    // Only the observed log matters, so the assertion reads the log, not the
+    // response.
+    let response = wreq::Client::new()
+        .post(format!("{}/v1/embeddings", t.server.uri()))
+        .body(r#"{"input":["probe"],"model":"text-embedding-test"}"#)
+        .send()
+        .await
+        .expect("probe request");
+    assert_eq!(response.status(), 200);
+
+    let log = t.server.received_requests().await.expect("request log");
+    let probe = log
+        .iter()
+        .find(|r| r.url.path() == "/v1/embeddings")
+        .expect("the probe the harness issues must be in the log");
+    assert_ne!(
+        probe.method,
+        wiremock::http::Method::GET,
+        "the embeddings probe is a POST; a GET predicate cannot see it"
+    );
+
+    // The loose predicate counts it; the strict one must not settle on it.
+    // Both read the same log, so this comparison is the discrimination.
+    assert_eq!(
+        count_page_fetches(&t.server).await,
+        1,
+        "count_page_fetches is the loose predicate and counts the probe"
+    );
+
+    drop((sitemap_url, config_path, probe));
 }

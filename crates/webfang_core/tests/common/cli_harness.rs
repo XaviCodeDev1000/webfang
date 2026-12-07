@@ -42,6 +42,7 @@ use std::path::Path;
 pub mod embeddings;
 use std::process::{Child, ExitStatus};
 use std::time::{Duration, Instant};
+use wiremock::http::Method;
 use wiremock::matchers::{method, path as wm_path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -908,6 +909,43 @@ pub(crate) async fn count_page_fetches(server: &MockServer) -> usize {
 
 /// Poll until the server has seen at least `k` page fetches (the
 /// deterministic signal trigger), bounded by [`FETCH_TIMEOUT`].
+/// Wait until the server has OBSERVED a `GET` to a real content page — the
+/// sitemap, `robots.txt` and every `POST` (notably the embeddings probe the
+/// clean-ai mount answers) do not qualify.
+///
+/// [`count_page_fetches`] cannot be used as a signal trigger for a run whose
+/// threads also hit the same server: its filter excludes only `robots.txt`
+/// and the sitemap, so a request body any method can satisfy it. Behind a
+/// clean-ai run the embeddings probe reaches `/v1/embeddings` during
+/// startup, before the orchestrator installs the signal handler, which let a
+/// SIGINT land in the default disposition and killed the child instead of
+/// draining its in-flight work (push run `47772805172`, attempt 1,
+/// `child must die by SIGKILL(9); exit code
+/// ExitStatus(unix_wait_status(2))`).
+pub(crate) async fn wait_content_get(server: &MockServer) {
+    let deadline = Instant::now() + FETCH_TIMEOUT;
+    loop {
+        let observed = server
+            .received_requests()
+            .await
+            .expect("request log")
+            .iter()
+            .any(|r| {
+                r.method == Method::GET
+                    && r.url.path() != "/robots.txt"
+                    && !r.url.path().ends_with("sitemap.xml")
+            });
+        if observed {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the crawl never issued a content GET, so the drain cannot be observed"
+        );
+        tokio::time::sleep(POLL).await;
+    }
+}
+
 pub(crate) async fn wait_for_page_fetches(server: &MockServer, k: usize) {
     let deadline = Instant::now() + FETCH_TIMEOUT;
     loop {
