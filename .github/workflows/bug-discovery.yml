@@ -38,7 +38,7 @@ jobs:
       # install-action in this repo (see ci.yml): an unpinned `tool:` floats
       # an executable inside a SHA-pinned pipeline. This job runs nextest, so
       # nextest is what gets pinned (#2306).
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
         with:
           tool: nextest@0.9.131
       - name: Run tests with poisoned environment
@@ -87,7 +87,7 @@ jobs:
           # No PR trigger (schedule/dispatch on main); only main saves (#1171)
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # SC-11: pinned — see the same comment in the poisoned-env job above.
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
         with:
           tool: nextest@0.9.131
       - name: Run ignored tests (bug discovery)
