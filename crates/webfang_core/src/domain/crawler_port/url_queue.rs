@@ -57,4 +57,13 @@ pub trait UrlQueuePort: Send + Sync {
 
     /// True when the queue has no pending entries.
     fn is_empty<'a>(&'a self) -> BoxFuture<'a, bool>;
+
+    /// Query-bearing duplicates the frontier rejected under `drop` (#3185, S1).
+    ///
+    /// A synchronous counter read, not part of the async surface: nothing
+    /// waits on it, and the crawl summary reads it once at the end. The default
+    /// keeps external implementors compiling: the counter is diagnostic.
+    fn query_duplicates_rejected(&self) -> usize {
+        0
+    }
 }

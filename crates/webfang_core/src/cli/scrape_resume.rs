@@ -22,6 +22,7 @@ use crate::domain::page_state::{Committed, Stateful};
 use crate::domain::persistence::{
     DomainRecords, PersistenceMode, RawRecord, RecordStoreError, StateStorePort,
 };
+use crate::domain::url_validation::DedupQueryPolicy;
 use crate::domain::CorrelationId;
 use crate::infrastructure::export::RecordStore;
 
@@ -137,6 +138,7 @@ pub async fn apply_resume_mode(
     _root_correlation: &CorrelationId,
     persistence_root: &std::path::Path,
     export_dir: &std::path::Path,
+    dedup_query_policy: DedupQueryPolicy,
 ) -> Result<(Vec<Url>, Option<Arc<dyn StateStorePort>>), CliExit> {
     let state_store: Option<Arc<dyn StateStorePort>> = match mode {
         PersistenceMode::Disabled | PersistenceMode::Checkpoint { .. } => None,
@@ -158,7 +160,7 @@ pub async fn apply_resume_mode(
 
     let filtered = match (state_store.as_ref(), mode.is_resume()) {
         (Some(store), true) => {
-            let record_store = record_store_bridge(store.as_ref());
+            let record_store = record_store_bridge(store.as_ref(), dedup_query_policy);
             // Fail fast, before the export can write anything: the historical
             // silent failure was a resume into a different `--output` that
             // exited 0 with an empty result.
@@ -174,7 +176,9 @@ pub async fn apply_resume_mode(
                 .load_or_init()
                 .map_err(|e| CliExit::IoError(e.to_string()))?;
             guard_recorded_output_root(&records, persistence_root, export_dir)?;
-            filter_committed(urls_to_scrape, &record_store)
+            // #3185/S2: the gate looks the URLs up under the SAME identity
+            // the export writes them under.
+            filter_committed(urls_to_scrape, &record_store, dedup_query_policy)
                 .map_err(|e| CliExit::IoError(e.to_string()))?
                 .0
         },
@@ -241,7 +245,16 @@ pub(crate) fn warn_unreadable_state(store: &RecordStore) {
 /// it constructs infrastructure concretes; `application` consumes them through
 /// `RecordStorePort` only.
 /// Shared with `export_flow` so both resume paths derive the same bridge.
-pub(crate) fn record_store_bridge(state_store: &dyn StateStorePort) -> RecordStore {
+/// The bridge, armed with the run's ONE dedup identity (#3185, S2).
+///
+/// The policy is a REQUIRED argument, not a defaulted one: the store records
+/// the policy its keys are produced under and reports a stored one that
+/// differs (S4), so a bridge call that forgot to say which identity it speaks
+/// for would be the defect itself.
+pub(crate) fn record_store_bridge(
+    state_store: &dyn StateStorePort,
+    dedup_query_policy: DedupQueryPolicy,
+) -> RecordStore {
     let path = state_store.get_state_path();
     let dir = path.parent().map_or_else(
         || std::path::PathBuf::from("."),
@@ -252,7 +265,9 @@ pub(crate) fn record_store_bridge(state_store: &dyn StateStorePort) -> RecordSto
         .and_then(std::ffi::OsStr::to_str)
         .unwrap_or("unknown")
         .to_string();
-    RecordStore::new(domain).with_state_dir(dir)
+    RecordStore::new(domain)
+        .with_state_dir(dir)
+        .with_dedup_query_policy(dedup_query_policy)
 }
 
 #[cfg(test)]

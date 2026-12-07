@@ -218,6 +218,10 @@ async fn __main() -> CliExit {
     opts.export.obsidian_vault = projected.export.obsidian_vault;
     opts.export.quick_save = projected.export.quick_save;
     opts.crawl.ignore_waf = projected.crawl.ignore_waf;
+    // #3161: the ranked cookie-jar scope (flag > config file > default) reaches
+    // the run here. Without this line the file route and the ranking would stop
+    // at `NormalizedConfig` — accepted and unapplied, the class this slice closes.
+    opts.network.cookie_jar_scope = projected.network.cookie_jar_scope;
     // No sitemap coercion here (#1190): `into_crawl_options` already
     // applies the cross-field rule, and `SitemapConfig::resolve` is the
     // single home of the `Some(url) implies intent` rule at projection.

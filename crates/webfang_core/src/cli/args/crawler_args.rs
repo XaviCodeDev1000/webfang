@@ -6,6 +6,9 @@
 //! it unchanged.
 
 use crate::domain::config::ConcurrencyConfig;
+
+#[path = "dedup_policy_arg.rs"]
+mod dedup_policy_arg;
 use crate::domain::post_load_wait::PostLoadWait;
 use crate::domain::JarScope;
 use crate::domain::JsStrategy;
@@ -68,6 +71,10 @@ pub struct CrawlerArgs {
 
     /// Custom state directory for resume mode
     pub state_dir: Option<std::path::PathBuf>,
+
+    /// Dedup identity query policy: `drop` (default) treats `/list?page=1` and
+    /// `/list?page=2` as one document; `keep` treats them as two.
+    pub dedup_query_policy: crate::domain::url_validation::DedupQueryPolicy,
 
     /// Download images from the page
     pub download_images: bool,
@@ -195,6 +202,11 @@ pub struct CrawlerArgs {
     /// Skip robots.txt enforcement
     pub ignore_robots: bool,
 
+    /// Honor robots.txt `Crawl-delay`, spacing this crawl's requests to each
+    /// origin. OFF by default: the directive is widely mis-grouped and Google
+    /// does not support it, so honoring it is always an explicit opt-in.
+    pub honor_crawl_delay: bool,
+
     /// Skip WAF/CAPTCHA classification (REQ-WAF-07): challenged responses are reported
     /// as plain HTTP errors instead of WAF blocks. It does not rescue the fetch — a
     /// challenge page is never scraped as content (F-11).
@@ -245,6 +257,13 @@ impl clap::FromArgMatches for CrawlerArgs {
             single_page: m.get_flag("single_page"),
             resume: m.get_flag("resume"),
             state_dir: extract::opt(m, "state_dir"),
+            dedup_query_policy: extract::value::<String>(m, "dedup_query_policy")?
+                .parse()
+                .map_err(
+                    |err: crate::domain::url_validation::InvalidDedupQueryPolicy| {
+                        clap::Error::raw(clap::error::ErrorKind::InvalidValue, err.to_string())
+                    },
+                )?,
             download_images: m.get_flag("download_images"),
             download_documents: m.get_flag("download_documents"),
             download_assets: m.get_flag("download_assets"),
@@ -275,6 +294,7 @@ impl clap::FromArgMatches for CrawlerArgs {
             checkpoint_interval: extract::value(m, "checkpoint_interval")?,
             no_checkpoint: m.get_flag("no_checkpoint"),
             ignore_robots: m.get_flag("ignore_robots"),
+            honor_crawl_delay: m.get_flag("honor_crawl_delay"),
             ignore_waf: m.get_flag("ignore_waf"),
             autoscale: m.get_flag("autoscale"),
             no_session_health: m.get_flag("no_session_health"),
@@ -298,6 +318,7 @@ impl clap::Args for CrawlerArgs {
         cmd.args(crate::cli::spec_command::crawler_args(
             crate::cli::spec_command::Headings::Applied,
         ))
+        .arg(dedup_policy_arg::dedup_query_policy_arg())
     }
 
     fn augment_args_for_update(cmd: clap::Command) -> clap::Command {

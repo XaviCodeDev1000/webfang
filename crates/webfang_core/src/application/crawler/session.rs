@@ -22,13 +22,9 @@ use tokio::sync::RwLock as AsyncRwLock;
 use tokio_util::sync::CancellationToken;
 use wreq_util::Profile;
 
-use crate::application::crawler::checkpoint::{
-    self, BannedDomain, BincodeCheckpoint, CheckpointPath, CheckpointStore, CrawlCheckpoint,
-};
+use crate::application::crawler::checkpoint::{BannedDomain, CheckpointPath, CrawlCheckpoint};
 use crate::application::crawler::collector::ResultsCollector;
 use crate::application::crawler::content_sink::CrawlContentSink;
-use crate::application::crawler::crawl_task_ctx::CrawlTaskCtx;
-use crate::application::crawler::ports;
 use crate::application::pipeline::PipelineExecutor;
 use crate::application::rate_limiter::SharedRateLimiter;
 use crate::domain::cookie_bridge::CookieBridge;
@@ -39,7 +35,12 @@ use crate::domain::persistence::PersistenceMode;
 use crate::domain::post_load_wait::PostLoadWait;
 use crate::domain::session_port::SessionPort;
 use crate::domain::{CorrelationId, CrawlerConfig, DiscoveredUrl, JsStrategy};
-use crate::infrastructure::observability::log_scrape_error;
+
+// Test-only binding: `session_tests` reaches `BincodeCheckpoint` through
+// `use super::*;`, and the impl that used it moved to `session_exec`.
+// Gated so the library build keeps its import list minimal.
+#[cfg(test)]
+use crate::application::crawler::checkpoint::BincodeCheckpoint;
 
 /// Identity minted once per run and shared by every unit of work.
 ///
@@ -95,6 +96,15 @@ pub(crate) struct TransportPolicy {
     pub autoscale_enabled: bool,
     /// Skip robots.txt enforcement.
     pub ignore_robots: bool,
+    /// How long a cookie jar lives for the stack `with_js_strategy` builds
+    /// (#3161).
+    ///
+    /// Threaded like every other transport knob; the CLI composition root
+    /// populates it from `CrawlOptions.network.cookie_jar_scope`. Callers that
+    /// leave it alone (MCP crawl tool, benchmark, legacy `crawl_site`) keep
+    /// [`JarScope::Shared`](crate::domain::JarScope::Shared), which is the
+    /// client-level jar this stack has always used.
+    pub cookie_jar_scope: crate::domain::JarScope,
 }
 
 /// Injected run seams: every trait object the run needs beyond configuration.
@@ -188,8 +198,16 @@ pub(crate) struct BeginOutcome {
 pub(crate) enum CheckpointAction {
     /// Run completed fully: delete the checkpoint (no stale resume).
     Delete,
-    /// Run interrupted or truncated: (re)write the checkpoint.
+    /// Run interrupted or truncated: the checkpoint was rewritten.
     Write,
+    /// Run interrupted or truncated, and the rewrite FAILED.
+    ///
+    /// Distinct from [`Self::Write`] on purpose (#3163): reporting `Write` for
+    /// a failed save told the operator the resume state was on disk when it was
+    /// stale or absent. The run itself still succeeds — the pages were
+    /// produced — but the verdict has to say what actually happened to the
+    /// file.
+    WriteFailed,
     /// Checkpointing disabled: nothing to do.
     Skip,
 }
@@ -216,209 +234,8 @@ mod session_builder;
 
 pub(crate) use session_builder::CrawlSessionBuilder;
 
-impl CrawlSession {
-    /// New builder (the only construction path).
-    pub(crate) fn builder() -> CrawlSessionBuilder {
-        CrawlSessionBuilder::default()
-    }
-
-    /// Run identity (root correlation + log label).
-    pub(crate) fn identity(&self) -> &CrawlIdentity {
-        &self.identity
-    }
-
-    /// Target configuration.
-    pub(crate) fn config(&self) -> &Arc<CrawlerConfig> {
-        &self.config
-    }
-
-    /// Sitemap-discovered additional seeds for this run (empty = single-seed).
-    pub(crate) fn extra_seeds(&self) -> &[DiscoveredUrl] {
-        &self.extra_seeds
-    }
-
-    /// Cancellation token clone for engine adoption (`from_session`).
-    pub(crate) fn cancel_token(&self) -> CancellationToken {
-        self.cancel_token.clone()
-    }
-
-    /// Open the run: ensure the checkpoint directory, load resume state, and
-    /// emit the run-identity event. Runs once, before any worker spawns.
-    ///
-    /// An unwritable directory degrades to no-checkpoint (logged through the
-    /// shared error path) instead of failing the run — the crawl still
-    /// produces its result.
-    pub(crate) fn begin(&mut self) -> BeginOutcome {
-        let seed = self.config.seed_url.as_str().to_string();
-        tracing::info!(
-            correlation_id = %self.identity.root,
-            trace_id = %self.identity.root.trace_id(),
-            run_label = %self.identity.run_label,
-            seed_url = %seed,
-            "run identity",
-        );
-        let dir = match &self.persistence.mode {
-            PersistenceMode::Checkpoint { cfg }
-            | PersistenceMode::Full {
-                checkpoint: cfg, ..
-            } => Some(cfg.dir.clone()),
-            PersistenceMode::Disabled | PersistenceMode::Resume { .. } => None,
-        };
-        let Some(dir) = dir else {
-            return BeginOutcome {
-                resumed: false,
-                degraded: false,
-            };
-        };
-        let cp_path = CheckpointPath::new(&dir);
-        if let Err(e) = cp_path.ensure_dir() {
-            let degraded = CrawlSessionError::CheckpointUnwritable {
-                path: dir.clone(),
-                reason: e,
-            };
-            log_scrape_error(
-                &degraded,
-                &seed,
-                "session",
-                Some(&self.identity.root),
-                "checkpoint dir creation failed — disabling checkpoint",
-            );
-            self.persistence.mode = PersistenceMode::Disabled;
-            return BeginOutcome {
-                resumed: false,
-                degraded: true,
-            };
-        }
-        let scoped = cp_path.file_for_seed(&seed);
-        match BincodeCheckpoint::new().load(&scoped) {
-            Some(cp) => {
-                let outcome = BeginOutcome {
-                    resumed: true,
-                    degraded: false,
-                };
-                tracing::info!(
-                    correlation_id = %self.identity.root,
-                    visited = cp.visited.len(),
-                    pages = cp.pages_crawled,
-                    "resuming from checkpoint",
-                );
-                self.persistence.loaded = Some(cp);
-                outcome
-            },
-            None => {
-                // `None` covers missing, corrupt AND discarded-version files
-                // (the discard itself now warns with the path, #1587), so the
-                // message must not claim no file was found.
-                tracing::info!("no usable checkpoint found, starting fresh");
-                BeginOutcome {
-                    resumed: false,
-                    degraded: false,
-                }
-            },
-        }
-    }
-
-    /// Derive the shared task context from run facts + engine execution
-    /// handles (D6). Built once per run; the wrapper set is a run fact, not
-    /// an execution fact — the engine must not rebuild it per call site.
-    pub(crate) fn task_ctx(&self, exec: CrawlExec) -> Arc<CrawlTaskCtx> {
-        Arc::new(CrawlTaskCtx {
-            config: Arc::clone(&self.config),
-            correlation_id: self.identity.root.clone(),
-            queue: exec.queue,
-            rate_limiter: exec.rate_limiter,
-            cancel_token: self.cancel_token.clone(),
-            session_pool: self.ports.session_pool.clone(),
-            ignore_robots: self.transport.ignore_robots,
-            robots_checker: Arc::new(ports::ProductionRobotsChecker {
-                fetcher: exec.robots_fetcher,
-            }),
-            error_count: exec.error_count,
-            error_breakdown: exec.error_breakdown,
-            robots_unreachable: exec.robots_unreachable,
-            pages_crawled: exec.pages_crawled,
-            collector: Arc::new(ports::ProductionCollector {
-                collector: exec.collector,
-            }),
-            cookie_bridge: exec.cookie_bridge,
-            banned_domains: exec.banned_domains,
-            fetcher: Arc::new(ports::ProductionPageFetcher {
-                router: exec.fetch_router.clone(),
-                fallback: crate::application::container::build_static_fetcher(),
-            }),
-            link_extractor: Arc::new(ports::ProductionLinkExtractor::new(
-                crate::application::container::build_link_extractor(),
-            )),
-            content_sink: self.ports.content_sink.clone(),
-            pipeline: self.ports.pipeline.as_ref().map(|p| {
-                Arc::new(ports::ProductionPipeline {
-                    executor: Arc::clone(p),
-                }) as Arc<dyn ports::ContentPipeline>
-            }),
-        })
-    }
-
-    /// End the run: derive the F-01 verdict AND perform the checkpoint IO
-    /// (P6-2 slice 2 — close-time IO ownership lives here; the engine no
-    /// longer writes checkpoint state at close).
-    ///
-    /// Verdict table unchanged from slice 1: completed + enabled → delete,
-    /// interrupted + enabled → write, disabled → skip. The write path invokes
-    /// `checkpoint_snapshot` exactly once — only a Write pays for the crawl
-    /// state snapshot; delete and skip never touch it. The scoped checkpoint
-    /// path is derived from the persistence policy, so closing does not depend
-    /// on `begin()` having run (a degraded `begin` already flipped the mode to
-    /// [`PersistenceMode::Disabled`], which skips here too).
-    ///
-    /// One delete outcome contradicts the verdict and is reported here instead
-    /// of being swallowed by the helper: a checkpoint kept because its
-    /// abandoned bytes were never backed up (#3292) emits a structured close
-    /// `warn!` naming the path. The verdict stays `Delete` — the close still
-    /// decided to delete it; the file survived because deleting it would have
-    /// destroyed the operator's only copy.
-    ///
-    /// Returns the run label + action for the engine's close trace event (the
-    /// event itself stays in the engine: its `crawl completed` summary is the
-    /// benchmark aggregator key and must not grow a sibling).
-    pub(crate) async fn finish(
-        self,
-        completed_fully: bool,
-        checkpoint_snapshot: impl AsyncFnOnce() -> CrawlCheckpoint,
-    ) -> SessionClose {
-        let scoped_path =
-            checkpoint_scoped_path(&self.persistence.mode, self.config.seed_url.as_str());
-        let action = match (completed_fully, scoped_path.is_some()) {
-            (true, true) => {
-                if let Some(path) = &scoped_path {
-                    if checkpoint::delete_checkpoint_file(path)
-                        == checkpoint::CheckpointRemoval::KeptUnbacked
-                    {
-                        tracing::warn!(
-                            path = %path.display(),
-                            "checkpoint kept after a fully-completed crawl: its unreadable bytes were never backed up"
-                        );
-                    }
-                }
-                CheckpointAction::Delete
-            },
-            (false, true) => {
-                if let Some(path) = scoped_path {
-                    let state = checkpoint_snapshot().await;
-                    let outcome =
-                        checkpoint::persist_checkpoint_state(BincodeCheckpoint::new(), state, path)
-                            .await;
-                    checkpoint::log_checkpoint_save(outcome);
-                }
-                CheckpointAction::Write
-            },
-            (_, false) => CheckpointAction::Skip,
-        };
-        SessionClose {
-            run_label: self.identity.run_label,
-            action,
-        }
-    }
-}
+#[path = "session_exec.rs"]
+mod session_exec;
 
 /// Scoped checkpoint file path for the run's seed, when checkpointing is
 /// enabled (`None` = checkpointing off — same derivation as `begin()` and
@@ -453,6 +270,7 @@ impl From<&crate::application::crawler::engine::EngineOptions> for TransportPoli
             session_pool_enabled: options.session_pool_enabled,
             autoscale_enabled: options.autoscale_enabled,
             ignore_robots: options.ignore_robots,
+            cookie_jar_scope: options.cookie_jar_scope,
         }
     }
 }

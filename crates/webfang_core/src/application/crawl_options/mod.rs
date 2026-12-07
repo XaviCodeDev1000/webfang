@@ -7,48 +7,20 @@
 use std::path::PathBuf;
 
 use crate::domain::budget::BudgetOverrides;
-use crate::domain::config::{
-    ConcurrencyConfig, ElasticOverrides, ExportFormat, OutputFormat, PipelineOutputFormat,
-};
+use crate::domain::config::{ConcurrencyConfig, ExportFormat, OutputFormat, PipelineOutputFormat};
 use crate::domain::post_load_wait::PostLoadWait;
 use crate::domain::JarScope;
 use crate::domain::JsStrategy;
 
+mod ai_config;
+pub use ai_config::AiConfig;
+
+mod ingestion_tuning;
+pub use ingestion_tuning::IngestionTuning;
+
 // ============================================================================
 // Top-level options
 // ============================================================================
-
-/// AI semantic-cleaning configuration, grouped from the AI CLI flags.
-///
-/// Source is CLI ONLY this phase (`preflight.rs`/TUI untouched).
-#[derive(Debug, Clone, PartialEq)]
-pub struct AiConfig {
-    /// Relevance threshold for AI semantic filtering (0.0-1.0).
-    pub threshold: f32,
-    /// Maximum characters per chunk for AI processing (the chunk-rejection
-    /// guard, not a context-window setting).
-    pub max_chars: usize,
-    /// Reject every embeddings provider (remote or loopback) with exit 78.
-    ///
-    /// No local model since 3.0.0: the flag gates the semantic-cleaning
-    /// providers only, not the crawler's network (#2166).
-    pub offline: bool,
-    /// `--strict-clean-ai` (T6, issue #3117): ANY degraded page fails the run
-    /// with exit 78 instead of exporting the raw fallback. `false` keeps
-    /// today's all-or-nothing behaviour as the compatibility contract.
-    pub strict_clean_ai: bool,
-}
-
-impl Default for AiConfig {
-    fn default() -> Self {
-        Self {
-            threshold: 0.3,
-            max_chars: crate::domain::options_spec::ai::DEFAULT_MAX_CHARS,
-            offline: false,
-            strict_clean_ai: false,
-        }
-    }
-}
 
 /// Complete crawl configuration extracted from CLI arguments.
 ///
@@ -186,6 +158,8 @@ pub struct CrawlLimits {
     pub no_checkpoint: bool,
     /// Skip robots.txt enforcement.
     pub ignore_robots: bool,
+    /// Honor robots.txt `Crawl-delay`, spacing requests per origin (#3138 T2).
+    pub honor_crawl_delay: bool,
     /// Bypass WAF/CAPTCHA detection entirely (REQ-WAF-07).
     pub ignore_waf: bool,
     /// Disable session pool health checks.
@@ -194,6 +168,9 @@ pub struct CrawlLimits {
     pub autoscale_enabled: bool,
     /// Enable DOM pre-pruning before Readability (removes invisible/empty elements).
     pub dom_preprune: bool,
+    /// The dedup identity query policy for this run (#3185, S2): carried from
+    /// the argv boundary to `CrawlerConfig::dedup_query_policy`, never re-derived.
+    pub dedup_query_policy: crate::domain::url_validation::DedupQueryPolicy,
 }
 
 /// HTTP client and network behavior settings.
@@ -263,8 +240,9 @@ pub struct NetworkOptions {
     /// Populated from `--cookie`/`WEBFANG_COOKIE`. The domain is derived from
     /// the seed URL at request time (the CLI provides bare `name=value` pairs).
     pub initial_cookies: Vec<(String, String)>,
-    /// How long a cookie jar lives: one per process (the historical behavior)
-    /// or one per operation.
+    /// How long a cookie jar lives: `shared` (per process), `operation` (per
+    /// operation) or `session` (per caller session, the default), as ranked by
+    /// the preflight pipeline (#3161). Both of the run's fetch stacks read it.
     pub cookie_jar_scope: JarScope,
 }
 
@@ -305,25 +283,6 @@ pub struct ExportOptions {
     /// under `output_dir` and vault-DB rows older than this are pruned
     /// (#1827). `0` (default) disables retention entirely.
     pub retention_days: u32,
-}
-
-/// Elastic ingestion pipeline tuning (hardware autotuning overrides).
-#[derive(Debug, Clone, Default)]
-pub struct IngestionTuning {
-    /// Enable elastic ingestion pipeline.
-    pub enabled: bool,
-    /// CPU core override for the Rayon pool (None = auto-detect).
-    pub cpu_cores: Option<usize>,
-    /// RAM budget override in bytes (None = auto-detect).
-    pub ram_budget_bytes: Option<u64>,
-    /// SQLite database path override.
-    pub db_path: Option<PathBuf>,
-    /// Per-resource byte ceiling override.
-    pub max_resource_bytes: Option<u64>,
-    /// Write extracted vectors to a JSONL file (`<path>`) or stdout (`-`) for
-    /// RAG pipelines. Backed by the dependency-free `StreamRepository` (no
-    /// SQLite needed). Available in every build, including the core binary.
-    pub output_vectors: Option<String>,
 }
 
 // ============================================================================
@@ -384,10 +343,12 @@ impl Default for CrawlLimits {
             checkpoint_interval: 100,
             no_checkpoint: false,
             ignore_robots: false,
+            honor_crawl_delay: false,
             ignore_waf: false,
             no_session_health: false,
             autoscale_enabled: false,
             dom_preprune: true,
+            dedup_query_policy: crate::domain::url_validation::DedupQueryPolicy::default(),
         }
     }
 }
@@ -473,23 +434,6 @@ impl Default for CrawlOptions {
             tier2_embedding_provider: None,
             tier2_consent: false,
             budget_overrides: crate::domain::budget::BudgetOverrides::default(),
-        }
-    }
-}
-
-// ============================================================================
-// From<ElasticOverrides> for IngestionTuning
-// ============================================================================
-
-impl From<ElasticOverrides> for IngestionTuning {
-    fn from(overrides: ElasticOverrides) -> Self {
-        Self {
-            enabled: true,
-            cpu_cores: overrides.cpu_cores,
-            ram_budget_bytes: overrides.ram_budget_bytes,
-            db_path: overrides.db_path,
-            max_resource_bytes: overrides.max_resource_bytes,
-            output_vectors: None,
         }
     }
 }

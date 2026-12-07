@@ -32,6 +32,10 @@ const DEFERRED_FROM_SPEC: &[(&str, &str)] = &[
     ("exclude_patterns", "Vec arg with ',' delimiter"),
     ("headers", "repeatable Vec arg with ';' delimiter"),
     ("cookies", "repeatable Vec arg with ';' delimiter"),
+    (
+        "dedup_query_policy",
+        "additive flag of #3185; the ADR-002 crawler spec migration is a separate slice",
+    ),
 ];
 
 /// All clap args generated for `CrawlerArgs`, keyed by arg id.
@@ -49,7 +53,7 @@ pub(super) fn arg_by_id<'a>(args: &'a [clap::Arg], id: &str) -> &'a clap::Arg {
 
 #[test]
 fn deferred_list_is_honest_about_its_reasons() {
-    assert_eq!(spec::crawler::GROUP.len() + DEFERRED_FROM_SPEC.len(), 50);
+    assert_eq!(spec::crawler::GROUP.len() + DEFERRED_FROM_SPEC.len(), 52);
     let args = command_args();
     for (id, _) in DEFERRED_FROM_SPEC {
         assert!(
@@ -188,6 +192,7 @@ fn crawler_http_download_and_feature_flags_parse_identically() {
         "50",
         "--no-checkpoint",
         "--ignore-robots",
+        "--honor-crawl-delay",
         "--ignore-waf",
         "--autoscale",
         "--no-session-health",
@@ -217,6 +222,10 @@ fn crawler_http_download_and_feature_flags_parse_identically() {
     assert_eq!(c.checkpoint_interval, 50);
     assert!(c.no_checkpoint);
     assert!(c.ignore_robots);
+    assert!(
+        c.honor_crawl_delay,
+        "--honor-crawl-delay must parse into the field"
+    );
     assert!(c.ignore_waf);
     assert!(c.autoscale);
     assert!(c.no_session_health);

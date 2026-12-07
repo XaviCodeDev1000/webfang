@@ -247,7 +247,10 @@ fn spawn_flush_watch(
     // The flush COMMITTEDs each exported page into the batch-namespace
     // store so the clean close (and a --resume relaunch) skips it (WU4).
     let store = match build_batch_resume_store(opts) {
-        Ok(Some(s)) => Some(crate::cli::scrape_flow::record_store_bridge(&*s)),
+        Ok(Some(s)) => Some(crate::cli::scrape_flow::record_store_bridge(
+            &*s,
+            opts.crawl.dedup_query_policy,
+        )),
         _ => None,
     };
 

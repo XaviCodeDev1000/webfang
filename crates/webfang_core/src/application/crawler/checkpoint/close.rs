@@ -72,21 +72,37 @@ pub(crate) async fn persist_checkpoint_state(
         .await
 }
 
-/// Log the outcome of a checkpoint save attempt.
+/// Log the outcome of a checkpoint save attempt and report whether the state
+/// actually reached the disk.
 ///
 /// The messages are load-bearing: snapshots and the benchmark aggregator key
 /// on them — change only with tripwire re-verification.
-pub(crate) fn log_checkpoint_save(outcome: Result<Result<(), String>, tokio::task::JoinError>) {
+///
+/// A failed save is declared NON-FATAL in the event itself (`fatal = false`)
+/// and returned as `false`, so the caller can count it and the close verdict
+/// can stop reporting a write that never happened (#3163). It must never be
+/// silent: a stale checkpoint silently re-drives or skips the wrong pages on
+/// the next resume.
+pub(crate) fn log_checkpoint_save(
+    outcome: Result<Result<(), String>, tokio::task::JoinError>,
+) -> bool {
     match outcome {
         Ok(Ok(())) => {
             tracing::debug!("checkpoint saved successfully");
+            true
         },
         Ok(Err(e)) => {
-            tracing::error!(error = %e, "checkpoint save failed");
+            tracing::error!(error = %e, fatal = false, "checkpoint save failed");
+            false
         },
         // LCOV_EXCL_START defensive: checkpoint-join-error — a JoinError occurs only when the spawned task panicked, a bug
         Err(join_err) => {
-            tracing::error!(error = %join_err, "checkpoint save task panicked");
+            tracing::error!(
+                error = %join_err,
+                fatal = false,
+                "checkpoint save task panicked"
+            );
+            false
         },
         // LCOV_EXCL_STOP
     }

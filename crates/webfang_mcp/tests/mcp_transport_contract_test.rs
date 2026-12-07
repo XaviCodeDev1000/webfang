@@ -74,17 +74,6 @@ async fn post_rpc(
     (status, text)
 }
 
-/// Start a server and complete the MCP handshake, returning the session id.
-///
-/// Every "framework owns this answer" claim below is only meaningful once the
-/// session gate is passed, so the handshake is the suite's shared prologue.
-async fn live_session() -> (String, Client, String, tokio::task::JoinHandle<()>) {
-    let (base_url, handle) = start_test_server().await;
-    let client = Client::new();
-    let session_id = init_session(&client, &base_url).await;
-    (base_url, client, session_id, handle)
-}
-
 // ============================================================================
 // Control: the handshake really works in this binary
 // ============================================================================

@@ -1,3 +1,4 @@
+use super::tests_fixtures::*;
 use super::tests_support::*;
 use super::*;
 
@@ -13,12 +14,7 @@ use url::Url;
 
 #[tokio::test]
 async fn test_pipeline_skip_returns_early() {
-    let (collector, sent) = mock_collector();
-    let ctx = TestCtxBuilder::new(collector)
-        .pipeline(Arc::new(MockPipeline {
-            behavior: PipelineBehavior::Filtered,
-        }))
-        .build();
+    let (ctx, sent) = ctx_with_pipeline(PipelineBehavior::Filtered);
 
     let result = run_crawl_task(ctx, test_url("https://example.com/", 0)).await;
     assert!(result.is_ok());
@@ -28,14 +24,9 @@ async fn test_pipeline_skip_returns_early() {
 
 #[tokio::test]
 async fn test_pipeline_reject_returns_early() {
-    let (collector, sent) = mock_collector();
-    let ctx = TestCtxBuilder::new(collector)
-        .pipeline(Arc::new(MockPipeline {
-            behavior: PipelineBehavior::Rejected(
-                crate::domain::pipeline_item::RejectReason::EmptyContent,
-            ),
-        }))
-        .build();
+    let (ctx, sent) = ctx_with_pipeline(PipelineBehavior::Rejected(
+        crate::domain::pipeline_item::RejectReason::EmptyContent,
+    ));
 
     let result = run_crawl_task(ctx, test_url("https://example.com/", 0)).await;
     assert!(result.is_ok());
@@ -46,12 +37,9 @@ async fn test_pipeline_reject_returns_early() {
 #[tokio::test]
 async fn test_pipeline_failed_logs_class_as_structured_field() {
     let (buf, _guard) = LogBuffer::capture();
-    let (collector, sent) = mock_collector();
-    let ctx = TestCtxBuilder::new(collector)
-        .pipeline(Arc::new(MockPipeline {
-            behavior: PipelineBehavior::Failed(crate::domain::error::ErrorClass::TransientBackoff),
-        }))
-        .build();
+    let (ctx, sent) = ctx_with_pipeline(PipelineBehavior::Failed(
+        crate::domain::error::ErrorClass::TransientBackoff,
+    ));
 
     let result = run_crawl_task(ctx, test_url("https://example.com/", 0)).await;
     assert!(result.is_ok());
@@ -85,12 +73,8 @@ async fn test_no_pipeline_skips_processing() {
 
 #[tokio::test]
 async fn test_depth_below_max_extracts_links() {
-    let (collector, _) = mock_collector();
-    let ctx = TestCtxBuilder::new(collector)
+    let ctx = extracting(&["https://example.com/page2"])
         .max_depth(3)
-        .link_extractor(Arc::new(MockLinkExtractor {
-            behavior: ExtractBehavior::Links(vec!["https://example.com/page2".to_string()]),
-        }))
         .build();
     let queue = Arc::clone(&ctx.queue);
 
@@ -102,12 +86,8 @@ async fn test_depth_below_max_extracts_links() {
 
 #[tokio::test]
 async fn test_depth_at_max_skips_extraction() {
-    let (collector, _) = mock_collector();
-    let ctx = TestCtxBuilder::new(collector)
+    let ctx = extracting(&["https://example.com/page2"])
         .max_depth(1)
-        .link_extractor(Arc::new(MockLinkExtractor {
-            behavior: ExtractBehavior::Links(vec!["https://example.com/page2".to_string()]),
-        }))
         .build();
     let queue = Arc::clone(&ctx.queue);
 
@@ -121,14 +101,10 @@ async fn test_depth_at_max_skips_extraction() {
 
 #[tokio::test]
 async fn test_robots_denied_link_not_queued() {
-    let (collector, _) = mock_collector();
-    let ctx = TestCtxBuilder::new(collector)
+    let ctx = extracting(&["https://example.com/blocked"])
         .robots(Arc::new(MockRobotsChecker {
             verdict: RobotsDecision::RulesDenied,
             call_count: Arc::new(AtomicUsize::new(0)),
-        }))
-        .link_extractor(Arc::new(MockLinkExtractor {
-            behavior: ExtractBehavior::Links(vec!["https://example.com/blocked".to_string()]),
         }))
         .build();
     let queue = Arc::clone(&ctx.queue);
@@ -141,14 +117,10 @@ async fn test_robots_denied_link_not_queued() {
 
 #[tokio::test]
 async fn test_robots_allowed_link_queued() {
-    let (collector, _) = mock_collector();
-    let ctx = TestCtxBuilder::new(collector)
+    let ctx = extracting(&["https://example.com/allowed"])
         .robots(Arc::new(MockRobotsChecker {
             verdict: RobotsDecision::Allowed,
             call_count: Arc::new(AtomicUsize::new(0)),
-        }))
-        .link_extractor(Arc::new(MockLinkExtractor {
-            behavior: ExtractBehavior::Links(vec!["https://example.com/allowed".to_string()]),
         }))
         .build();
     let queue = Arc::clone(&ctx.queue);
@@ -164,16 +136,12 @@ async fn test_robots_allowed_link_queued() {
 // succeeds, and the defer lands on the run counter the crawl summary reports.
 #[tokio::test]
 async fn issue_3137_robots_unreachable_link_not_queued_and_counted() {
-    let (collector, _) = mock_collector();
-    let ctx = TestCtxBuilder::new(collector)
+    let ctx = extracting(&["https://example.com/deferred"])
         .robots(Arc::new(MockRobotsChecker {
             verdict: RobotsDecision::Unreachable {
                 retry_in: Duration::from_secs(300),
             },
             call_count: Arc::new(AtomicUsize::new(0)),
-        }))
-        .link_extractor(Arc::new(MockLinkExtractor {
-            behavior: ExtractBehavior::Links(vec!["https://example.com/deferred".to_string()]),
         }))
         .build();
     let queue = Arc::clone(&ctx.queue);
@@ -196,16 +164,12 @@ async fn issue_3137_robots_unreachable_link_not_queued_and_counted() {
 
 #[tokio::test]
 async fn test_ignore_robots_bypasses_check() {
-    let (collector, _) = mock_collector();
     let call_count = Arc::new(AtomicUsize::new(0));
-    let ctx = TestCtxBuilder::new(collector)
+    let ctx = extracting(&["https://example.com/page"])
         .ignore_robots(true)
         .robots(Arc::new(MockRobotsChecker {
             verdict: RobotsDecision::RulesDenied,
             call_count: Arc::clone(&call_count),
-        }))
-        .link_extractor(Arc::new(MockLinkExtractor {
-            behavior: ExtractBehavior::Links(vec!["https://example.com/page".to_string()]),
         }))
         .build();
     let queue = Arc::clone(&ctx.queue);
@@ -221,12 +185,7 @@ async fn test_ignore_robots_bypasses_check() {
 
 #[tokio::test]
 async fn test_duplicate_link_not_queued() {
-    let (collector, _) = mock_collector();
-    let ctx = TestCtxBuilder::new(collector)
-        .link_extractor(Arc::new(MockLinkExtractor {
-            behavior: ExtractBehavior::Links(vec!["https://example.com/dup".to_string()]),
-        }))
-        .build();
+    let ctx = extracting(&["https://example.com/dup"]).build();
     let queue = Arc::clone(&ctx.queue);
     // Pre-enqueue the URL so the queue's dedup set (`seen`) already contains
     // it. Enqueue-time dedup lives in `push_prioritized`, not in the `visited`
@@ -250,12 +209,7 @@ async fn test_duplicate_link_not_queued() {
 
 #[tokio::test]
 async fn test_external_link_not_queued() {
-    let (collector, _) = mock_collector();
-    let ctx = TestCtxBuilder::new(collector)
-        .link_extractor(Arc::new(MockLinkExtractor {
-            behavior: ExtractBehavior::Links(vec!["https://other.com/page".to_string()]),
-        }))
-        .build();
+    let ctx = extracting(&["https://other.com/page"]).build();
     let queue = Arc::clone(&ctx.queue);
 
     run_crawl_task(ctx, test_url("https://example.com/", 0))
@@ -286,7 +240,6 @@ async fn test_link_extraction_error_increments_error_count() {
 
 #[tokio::test]
 async fn test_cookies_ingested_into_bridge() {
-    let (collector, _) = mock_collector();
     let cookie = Cookie {
         name: "session".to_string(),
         value: "abc123".to_string(),
@@ -295,12 +248,11 @@ async fn test_cookies_ingested_into_bridge() {
         http_only: true,
         secure: true,
     };
-    let ctx = TestCtxBuilder::new(collector)
-        .fetcher(Arc::new(MockPageFetcher {
-            behavior: FetchBehavior::Success("<html></html>".to_string(), vec![cookie]),
-            final_url: None,
-        }))
-        .build();
+    let ctx = fetching(FetchBehavior::Success(
+        "<html></html>".to_string(),
+        vec![cookie],
+    ))
+    .build();
     let bridge = Arc::clone(&ctx.cookie_bridge);
 
     run_crawl_task(ctx, test_url("https://example.com/", 0))
@@ -312,13 +264,11 @@ async fn test_cookies_ingested_into_bridge() {
 
 #[tokio::test]
 async fn test_no_cookies_skips_bridge() {
-    let (collector, _) = mock_collector();
-    let ctx = TestCtxBuilder::new(collector)
-        .fetcher(Arc::new(MockPageFetcher {
-            behavior: FetchBehavior::Success("<html></html>".to_string(), Vec::new()),
-            final_url: None,
-        }))
-        .build();
+    let ctx = fetching(FetchBehavior::Success(
+        "<html></html>".to_string(),
+        Vec::new(),
+    ))
+    .build();
     let bridge = Arc::clone(&ctx.cookie_bridge);
 
     run_crawl_task(ctx, test_url("https://example.com/", 0))

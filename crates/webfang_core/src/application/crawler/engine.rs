@@ -55,6 +55,7 @@ pub use pause::{PauseTracker, PauseVerdict, PauseWatchdog, WaitOutcome};
 mod checkpoint;
 
 mod lifecycle;
+mod lifecycle_accessors;
 mod summary;
 
 mod crawl_loop;
@@ -75,6 +76,8 @@ mod tests_checkpoint;
 mod tests_checkpoint_settled;
 #[cfg(test)]
 mod tests_common;
+#[cfg(test)]
+mod tests_issue_3163;
 #[cfg(test)]
 mod tests_pause;
 #[cfg(test)]
@@ -210,6 +213,9 @@ pub struct Engine {
     checkpoint_path: Option<PathBuf>,
     /// Pages between automatic checkpoint saves (0 = disabled).
     checkpoint_interval: u64,
+    /// Checkpoint saves this run could not write (#3163): non-fatal — the crawl
+    /// keeps producing pages — but counted, so "wrote" can never describe it.
+    checkpoint_failures: AtomicUsize,
     /// Shared robots.txt port for the crawl session (TLS-fingerprinted, #337).
     /// The concrete `RobotsFetcher` is built by the composition-root helper
     /// `application::container::build_robots_fetcher`.
@@ -237,6 +243,9 @@ pub struct Engine {
     downloader_factory: Option<Arc<dyn DownloaderFactory>>,
     /// Cookie bridge for extracting and injecting cookies.
     cookie_bridge: Arc<AsyncRwLock<CookieBridge>>,
+    /// How long the fetch stack's cookie jar lives (#3161); see
+    /// [`Self::with_cookie_jar_scope`] in `engine/build.rs`.
+    cookie_jar_scope: crate::domain::JarScope,
     /// Domains currently banned due to WAF or rate limiting.
     banned_domains: Arc<RwLock<Vec<BannedDomain>>>,
     /// Optional sink capturing every fetched page body (#631).
@@ -364,6 +373,8 @@ impl Engine {
                         custom_headers: Vec::new(),
                         accept_language: None,
                         initial_cookie_jar: None,
+                        // #3161: the scope the CLI resolved before building.
+                        cookie_jar_scope: self.cookie_jar_scope,
                         max_retries,
                         backoff_base_ms,
                         backoff_max_ms,
@@ -451,14 +462,6 @@ impl Engine {
     #[must_use]
     pub fn with_ram_probe(mut self, probe: Arc<dyn RamProbePort>) -> Self {
         self.ram_probe = probe;
-        self
-    }
-
-    /// Restore banned domains from a checkpoint.
-    pub fn with_banned_domains(self, domains: Vec<BannedDomain>) -> Self {
-        if let Ok(mut banned) = self.banned_domains.write() {
-            *banned = domains;
-        }
         self
     }
 

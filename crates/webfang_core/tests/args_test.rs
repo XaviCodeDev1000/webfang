@@ -118,6 +118,7 @@ fn args_with_all_fields_set() -> Args {
             single_page: true,
             resume: true,
             state_dir: Some(std::path::PathBuf::from("/tmp/state")),
+            dedup_query_policy: webfang_core::domain::url_validation::DedupQueryPolicy::default(),
             download_images: true,
             download_documents: true,
             clean_ai: true,
@@ -139,6 +140,7 @@ fn args_with_all_fields_set() -> Args {
             checkpoint_interval: 50,
             no_checkpoint: true,
             ignore_robots: true,
+            honor_crawl_delay: true,
             no_session_health: true,
             autoscale: true,
             h2_profile: "Chrome131".into(),
@@ -212,6 +214,7 @@ fn assert_full_parity_crawl_limits(opts: &webfang_core::application::crawl_optio
     assert_eq!(opts.crawl.checkpoint_interval, 50);
     assert!(opts.crawl.no_checkpoint);
     assert!(opts.crawl.ignore_robots);
+    assert!(opts.crawl.honor_crawl_delay);
     assert!(opts.crawl.no_session_health);
     assert!(opts.crawl.autoscale_enabled);
 }
@@ -825,6 +828,7 @@ fn prop_crawler_args() -> CrawlerArgs {
         single_page: false,
         resume: false,
         state_dir: None,
+        dedup_query_policy: webfang_core::domain::url_validation::DedupQueryPolicy::default(),
         download_images: false,
         download_documents: false,
         clean_ai: false,
@@ -849,6 +853,7 @@ fn prop_crawler_args() -> CrawlerArgs {
         checkpoint_interval: 0,
         no_checkpoint: false,
         ignore_robots: false,
+        honor_crawl_delay: false,
         ignore_waf: false,
         no_session_health: false,
         autoscale: false,

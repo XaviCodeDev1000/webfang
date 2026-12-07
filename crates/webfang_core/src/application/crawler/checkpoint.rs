@@ -26,7 +26,6 @@
 
 use std::collections::HashSet;
 use std::fmt;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
@@ -41,6 +40,9 @@ use tracing::{debug, info, instrument, warn};
 mod private {
     pub trait Sealed {}
 }
+
+/// The atomic write path — `[CRC32][JSON]` → `.tmp` → `sync_all` → `rename`.
+mod write;
 
 // ---------------------------------------------------------------------------
 // BannedDomain — a domain temporarily banned due to WAF or rate-limiting
@@ -297,24 +299,9 @@ impl CheckpointStore for BincodeCheckpoint {
             .map_err(|e| format!("checkpoint serialization failed: {e}"))?
             .into_bytes();
 
-        let checksum = crc32fast::hash(&payload);
-
-        let tmp_path = tmp_path_for(path);
-        {
-            let mut file = std::fs::File::create(&tmp_path)
-                .map_err(|e| format!("create checkpoint tmp file: {e}"))?;
-            file.write_all(&checksum.to_ne_bytes())
-                .map_err(|e| format!("write checkpoint checksum: {e}"))?;
-            file.write_all(&payload)
-                .map_err(|e| format!("write checkpoint payload: {e}"))?;
-            file.sync_all()
-                .map_err(|e| format!("sync checkpoint file: {e}"))?;
-        }
-
-        if let Err(e) = std::fs::rename(&tmp_path, path) {
-            let _ = std::fs::remove_file(&tmp_path);
-            return Err(format!("atomic rename checkpoint: {e}"));
-        }
+        // `[CRC32][payload]` → `<path>.tmp` → `sync_all` → `rename`. The writer
+        // owns the tmp-file lifecycle, so EVERY failure arm cleans up (#3163).
+        write::write_atomically(path, &payload)?;
 
         info!(
             "checkpoint saved: {} ({} bytes)",

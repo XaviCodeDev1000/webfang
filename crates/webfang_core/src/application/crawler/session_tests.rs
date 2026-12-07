@@ -20,6 +20,8 @@ fn test_transport() -> TransportPolicy {
         session_pool_enabled: false,
         autoscale_enabled: false,
         ignore_robots: false,
+        // #3161: tests keep the historical client-level jar.
+        cookie_jar_scope: crate::domain::JarScope::Shared,
     }
 }
 
@@ -433,4 +435,38 @@ fn error_maps_into_existing_chain() {
     assert!(matches!(err, ScraperError::Config(_)));
     let err: ScraperError = CrawlSessionError::Internal("bug".to_string()).into();
     assert!(matches!(err, ScraperError::Internal(_)));
+}
+
+/// #3163 (finding 3): the close verdict reports the FILE's fate.
+///
+/// `finish` discarded the save outcome and returned `CheckpointAction::Write`
+/// unconditionally, so an interrupted run whose checkpoint never reached the
+/// disk reported "wrote" — the resume state the operator was relying on did not
+/// exist. The failure is non-fatal (the pages were produced), but the verdict
+/// must not claim a write that failed.
+#[tokio::test]
+async fn issue_3163_close_verdict_reports_a_failed_checkpoint_write() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let dir = tmp.path().join("checkpoints");
+    std::fs::create_dir(&dir).expect("checkpoint dir");
+    let mode = PersistenceMode::Checkpoint {
+        cfg: CheckpointCfg {
+            dir: dir.clone(),
+            interval: 100,
+        },
+    };
+    let mut session = build_ok(mode);
+    let _ = session.begin();
+    // The disk becomes unwritable mid-run: nothing can be created under `dir`
+    // any more, on every platform (no permission games).
+    std::fs::remove_dir(&dir).expect("empty checkpoint dir");
+    std::fs::write(&dir, b"not a directory").expect("blocker file");
+
+    let close = session.finish(false, async || CrawlCheckpoint::new()).await;
+
+    assert_eq!(
+        close.action,
+        CheckpointAction::WriteFailed,
+        "a write that failed is not a write"
+    );
 }

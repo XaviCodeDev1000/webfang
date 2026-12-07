@@ -18,7 +18,7 @@ use wreq::header::{HeaderMap, HeaderName, HeaderValue};
 use wreq::Client;
 use wreq_util::Profile;
 
-use self::cookies::{extract_cookies, lowercase_headers, parse_retry_after_ms};
+use self::cookies::{extract_cookies, lowercase_headers};
 use self::retry::BackoffWait;
 use super::cause::FetchPhase;
 use super::{Cookie, DownloadError, Downloader, FetchedPage};
@@ -28,7 +28,9 @@ use crate::infrastructure::user_agent::UserAgentCache;
 
 mod cookies;
 pub(crate) mod dns_budget;
+mod downloader_impl;
 mod retry;
+mod scope;
 mod wreq_body;
 
 /// Estimated memory cost of a wreq client instance in bytes.
@@ -73,9 +75,32 @@ pub struct WreqDownloader {
     /// Bypass WAF/CAPTCHA classification entirely (`--ignore-waf`, REQ-WAF-07).
     /// Set through [`WreqDownloader::with_ignore_waf`]; `false` enforces detection.
     ignore_waf: bool,
+    /// How long a cookie jar lives for this stack (#3161).
+    ///
+    /// `Shared` and `Session` leave the client-level jar in charge — the
+    /// historical behavior — while `Operation` installs a fresh jar for each
+    /// [`Downloader::fetch`](crate::domain::downloader_port::Downloader::fetch)
+    /// call, including that call's retries and redirect hops.
+    cookie_jar_scope: crate::domain::JarScope,
+    /// The operator seed (`--cookie`, #890), kept beside the client jar so an
+    /// operation jar can start from the cookies that apply to ITS url.
+    ///
+    /// Deliberately a second handle to the SAME `Arc<Jar>` the client provider
+    /// holds: only the filtered per-url copy is ever handed to a request, and
+    /// the filtering rule is `application::http_client::operation_jar`, shared
+    /// with the MCP facade rather than copied here.
+    seed_jar: Option<Arc<Jar>>,
     /// The run's cancellation token (T7A, #3140); `retry.rs` cuts the backoff
     /// wait on it. `None` keeps the historical unbounded wait.
     cancel: Option<CancellationToken>,
+    /// Test-only record of the waits this ladder REALLY scheduled (#3293).
+    ///
+    /// `sleep_before_retry` appends each `delay_ms` it is handed, so a test can
+    /// compare the LOOP's values with the model's instead of comparing the model
+    /// with itself. `#[cfg(test)]` on the field, the initializer and the push:
+    /// production builds carry neither the field nor the cost.
+    #[cfg(test)]
+    pub(super) observed_waits_ms: std::sync::Mutex<Vec<u64>>,
 }
 
 impl WreqDownloader {
@@ -177,6 +202,10 @@ impl WreqDownloader {
         // so Static/Hybrid-L1 requests carry the operator cookies from the
         // first fetch. `cookie_store(true)` must NOT run afterwards — it
         // would swap in a fresh empty jar.
+        //
+        // #3161: the same handle is kept on the downloader so an OPERATION jar
+        // can start from the seed cookies that apply to its own url.
+        let seed_jar = initial_cookie_jar.clone();
         let builder = match initial_cookie_jar {
             Some(jar) => {
                 // #890 observability: attachment event only — cookie
@@ -227,7 +256,13 @@ impl WreqDownloader {
             // WAF enforcement is ON by default; `--ignore-waf` opts out through
             // [`WreqDownloader::with_ignore_waf`] at construction time.
             ignore_waf: false,
+            // The historical jar until a caller asks for another scope: see
+            // [`WreqDownloader::with_cookie_jar_scope`].
+            cookie_jar_scope: crate::domain::JarScope::Shared,
+            seed_jar,
             cancel: None,
+            #[cfg(test)]
+            observed_waits_ms: std::sync::Mutex::new(Vec::new()),
         })
     }
 
@@ -263,10 +298,19 @@ impl WreqDownloader {
         &self,
         url: &Url,
         user_agent: Option<&str>,
+        operation_jar: Option<&Arc<Jar>>,
     ) -> Result<wreq::Response, DownloadError> {
         let builder = self.client.get(url.as_str());
         let builder = match user_agent {
             Some(ua) => builder.header("User-Agent", ua),
+            None => builder,
+        };
+        // #3161: the per-operation jar rides the REQUEST builder, so the retry
+        // that re-sends this request and every redirect hop it follows carry
+        // the same jar. `wreq` applies one store per request, so the client's
+        // own jar is not consulted when this is set.
+        let builder = match operation_jar {
+            Some(jar) => builder.cookie_provider(Arc::clone(jar)),
             None => builder,
         };
         let request_started = std::time::Instant::now();
@@ -351,9 +395,15 @@ impl WreqDownloader {
 
         let mut last_status: u16 = 0;
         let mut last_error: Option<DownloadError> = None;
+        // ONE jar per operation (#3161): minted before the first attempt so the
+        // retry ladder and the redirect hops below all share it.
+        let operation_jar = self.operation_jar(url);
 
         for attempt in 0..=self.max_retries {
-            let response = match self.send_request_on_dns_budget(url).await {
+            let response = match self
+                .send_request_on_dns_budget(url, operation_jar.as_ref())
+                .await
+            {
                 Ok(res) => res,
                 Err(dl_err) => {
                     // Single classification rule (FIX-1, #1236): retry
@@ -432,8 +482,7 @@ impl WreqDownloader {
             // Retry-After is captured BEFORE anything reads the body: `read_body_snippet`
             // consumes the response, and the 429 branch below still needs the server's
             // requested delay or #1231's backoff silently degrades.
-            let mut retry_after_ms =
-                (last_status == 429).then(|| parse_retry_after_ms(&response, self.backoff_max_ms));
+            let mut retry_after_ms = (last_status == 429).then(|| self.retry_after_ms(&response));
 
             if !self.ignore_waf {
                 let headers = lowercase_headers(response.headers());
@@ -481,7 +530,10 @@ impl WreqDownloader {
                 let agents = UserAgentCache::fallback_agents();
                 let rotated_ua = agents.get(1).map(String::as_str);
                 warn!(url = %url, status = last_status, "403 Forbidden — retrying with rotated User-Agent");
-                match self.send_request(url, rotated_ua).await {
+                match self
+                    .send_request(url, rotated_ua, operation_jar.as_ref())
+                    .await
+                {
                     Ok(res) if res.status().is_success() => {
                         return self.build_page(res, url).await;
                     },
@@ -499,8 +551,7 @@ impl WreqDownloader {
                         // guard above stays the single "no rotation spent
                         // yet" gate — no parallel flag.
                         last_status = res.status().as_u16();
-                        retry_after_ms = (last_status == 429)
-                            .then(|| parse_retry_after_ms(&res, self.backoff_max_ms));
+                        retry_after_ms = (last_status == 429).then(|| self.retry_after_ms(&res));
                     },
                     Err(e) => return Err(e),
                 }
@@ -508,35 +559,42 @@ impl WreqDownloader {
 
             // Unified retry for 429 (rate limit) and 5xx (server error, #649).
             if last_status == 429 || (500..=599).contains(&last_status) {
-                let delay_ms = if last_status == 429 {
-                    // BUG 6 fix: use max(Retry-After, exponential_backoff) instead of fixed constant.
-                    // parse_retry_after_ms returns the server's requested delay (capped at backoff_max_ms).
-                    // backoff_delay_ms returns exponential delay (also capped).
-                    // max() ensures we never retry faster than the server asked,
-                    // but also never slower than our own exponential strategy.
-                    std::cmp::max(retry_after_ms.unwrap_or(0), self.backoff_delay_ms(attempt))
-                } else {
-                    self.backoff_delay_ms(attempt) // 5xx already correct
-                };
+                // The delay is `WreqDownloader::status_retry_delay_ms`'s rule, not
+                // an inline max: #3293 makes that the ONE observable place a wait
+                // is decided, so a test can add up a page's scheduled sleeps and
+                // compare them with the engine's bound without sleeping at all.
+                let delay_ms = self.status_retry_delay_ms(
+                    attempt,
+                    if last_status == 429 {
+                        retry_after_ms
+                    } else {
+                        None
+                    },
+                );
                 // The wait is cut when the run is shutting down (T7A, #3140):
                 // break the ladder and conclude with the last observed status
                 // (`last_error` is None here, so the post-loop mapping reports
-                // `Http{last_status}`). The warn moves after the wait so it
-                // never claims a retry the cancellation prevented.
-                if matches!(
-                    self.sleep_before_retry(attempt, delay_ms).await,
-                    BackoffWait::Cancelled
-                ) {
-                    break;
+                // `Http{last_status}`). The warn sits INSIDE the retry gate and
+                // after the wait, so it never claims a retry that will not run:
+                // the final attempt has no next request, and a cancelled wait
+                // has no next attempt either (AGENTS.md: "WARN only when a retry
+                // actually happened").
+                if attempt < self.max_retries {
+                    if matches!(
+                        self.sleep_before_retry(attempt, delay_ms).await,
+                        BackoffWait::Cancelled
+                    ) {
+                        break;
+                    }
+                    warn!(
+                        url = %url,
+                        attempt = attempt,
+                        max_retries = self.max_retries,
+                        status = last_status,
+                        delay_ms = delay_ms,
+                        "retrying after HTTP status"
+                    );
                 }
-                warn!(
-                    url = %url,
-                    attempt = attempt,
-                    max_retries = self.max_retries,
-                    status = last_status,
-                    delay_ms = delay_ms,
-                    "retrying after HTTP status"
-                );
                 continue;
             }
 
@@ -557,20 +615,10 @@ impl WreqDownloader {
     }
 }
 
-impl Downloader for WreqDownloader {
-    fn fetch<'a>(&'a self, url: &'a Url) -> BoxFuture<'a, Result<FetchedPage, DownloadError>> {
-        Box::pin(self.fetch_inner(url))
-    }
-
-    fn supports_interactions(&self) -> bool {
-        false
-    }
-
-    fn memory_cost(&self) -> usize {
-        WREQ_MEMORY_COST
-    }
-}
-
+#[cfg(test)]
+mod retry_after_loop_tests;
+#[cfg(test)]
+mod retry_after_tests;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]

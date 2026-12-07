@@ -1,0 +1,8 @@
+# Captured program OUTPUT compiled into the test binaries with `include_str!`.
+#
+# These are data, not source. Without an explicit `-text` the attributes leave
+# them `text: auto`, so a Windows checkout rewrites their LF line endings to
+# CRLF while the program still prints LF, and the byte-exact differential the
+# fixtures exist for fails on Windows alone. `-text` keeps the bytes identical
+# on every platform.
+crates/webfang_core/tests/fixtures/pre_slice_output/*.txt -text

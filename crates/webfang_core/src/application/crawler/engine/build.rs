@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::rate_limiter_config;
 use super::Engine;
-use crate::application::crawler::checkpoint::{BincodeCheckpoint, CheckpointPath};
+use crate::application::crawler::checkpoint::{BannedDomain, BincodeCheckpoint, CheckpointPath};
 use crate::application::crawler::collector::ResultsCollector;
 use crate::application::crawler::crawl_scheduler::CrawlScheduler;
 use crate::application::crawler::ports::TerminationSource;
@@ -26,6 +26,15 @@ use crate::domain::session_port::SessionPoolConfig;
 use crate::domain::{CorrelationId, CrawlError, CrawlerConfig, JsStrategy};
 
 impl Engine {
+    /// Restore banned domains from a checkpoint.
+    pub fn with_banned_domains(self, domains: Vec<BannedDomain>) -> Self {
+        *self
+            .banned_domains
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = domains;
+        self
+    }
+
     /// Build the engine's execution machinery from a config.
     ///
     /// Private and constructor-internal by design (P6-2 slice 4): the only
@@ -59,7 +68,10 @@ impl Engine {
         // and the shared discovery queue (Arc-shared with the per-page tasks).
         // The spawn bound derives from the model's Operation.crawl tier, not
         // from `CrawlerConfig.concurrency` (task 2.2b).
-        let scheduler = CrawlScheduler::new(budget.crawl());
+        let scheduler = CrawlScheduler::with_dedup_query_policy(
+            budget.crawl(),
+            config_clone.dedup_query_policy,
+        );
 
         // Results collector via mpsc channel
         let collector = ResultsCollector::new(config_clone.max_pages, Some(config_clone.max_pages));
@@ -98,6 +110,7 @@ impl Engine {
             checkpoint_state: None,
             checkpoint_path: None,
             checkpoint_interval: 100,
+            checkpoint_failures: AtomicUsize::new(0),
             robots_fetcher,
             pages_crawled,
             shutdown,
@@ -106,6 +119,9 @@ impl Engine {
             fetch_router: None,
             downloader_factory: None,
             cookie_bridge: Arc::new(AsyncRwLock::new(CookieBridge::new())),
+            // #3161: the historical client-level jar until a caller asks for
+            // another scope (`with_cookie_jar_scope` runs before the strategy).
+            cookie_jar_scope: crate::domain::JarScope::Shared,
             banned_domains: Arc::new(RwLock::new(Vec::new())),
             content_sink: None,
             pipeline: None,
@@ -126,6 +142,19 @@ impl Engine {
             // platform, so the default must be the host-agnostic floor.
             termination_source: TerminationSource::default(),
         })
+    }
+
+    /// Choose how long the fetch stack's cookie jar lives (#3161).
+    ///
+    /// Must run BEFORE [`Engine::with_js_strategy`], which builds the spec from
+    /// the value — `Engine::from_session` does exactly that. Leaving it alone
+    /// keeps [`JarScope::Shared`](crate::domain::JarScope::Shared), the
+    /// client-level jar every non-CLI caller already gets, so this builder is
+    /// inert unless a caller asks for `Operation`.
+    #[must_use]
+    pub fn with_cookie_jar_scope(mut self, scope: crate::domain::JarScope) -> Self {
+        self.cookie_jar_scope = scope;
+        self
     }
 
     /// Build an Engine from a validated [`CrawlSession`] (P6-2) — the ONLY
@@ -200,6 +229,9 @@ impl Engine {
         if transport.autoscale_enabled {
             engine = engine.with_autoscale();
         }
+        // #3161: the run's ranked jar scope reaches the spec `with_js_strategy`
+        // builds. Set BEFORE the strategy, which is what reads it.
+        engine = engine.with_cookie_jar_scope(transport.cookie_jar_scope);
         engine = engine.with_js_strategy(
             transport.js_strategy,
             transport.tls_emulation,
