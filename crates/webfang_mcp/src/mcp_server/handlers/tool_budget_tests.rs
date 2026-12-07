@@ -173,6 +173,53 @@ fn a_bounded_row_carries_no_justification() {
     }
 }
 
+/// #3309: the one-fetch deadline must sit strictly behind the worst case the
+/// hardened client can legitimately spend, or it fires as the fetch concludes
+/// and reports a completed fetch as timed out.
+///
+/// The worst case is the retry ladder's, computed from the production defaults
+/// the client actually runs with: `1 + max_retries` sends, each bounded by
+/// `timeout_secs`, plus `max_retries` sleeps, each bounded by the larger of
+/// the exponential cap and the Retry-After clamp (`10_000` ms — the value
+/// `domain::site::RETRY_AFTER_CEILING_MS` carries today, written here as the
+/// literal the issue measured).
+#[test]
+fn one_fetch_budget_exceeds_the_hardened_client_worst_case() {
+    use webfang_core::domain::http_config::HttpClientConfig;
+
+    const RETRY_AFTER_CEILING_MS: u64 = 10_000;
+
+    let worst_case_secs = |config: &HttpClientConfig| -> u64 {
+        let worst_delay_secs =
+            (RETRY_AFTER_CEILING_MS / 1000).max(config.backoff_max_ms / 1000);
+        (1 + config.max_retries as u64) * config.timeout_secs
+            + config.max_retries as u64 * worst_delay_secs
+    };
+
+    let defaults = HttpClientConfig::default();
+    let worst_at_defaults = worst_case_secs(&defaults);
+    assert!(
+        ONE_FETCH_BUDGET_SECS > worst_at_defaults,
+        "the one-fetch budget ({ONE_FETCH_BUDGET_SECS} s) must exceed the \
+         hardened ladder's worst case at production defaults ({worst_at_defaults} s): \
+         a fetch that behaves legitimately must not be reported as timed out \
+         as it concludes"
+    );
+
+    // At the clamp value: the exponential cap sits exactly on the Retry-After
+    // ceiling, so every retry sleep may spend the full clamped delay.
+    let at_clamp = HttpClientConfig {
+        backoff_max_ms: RETRY_AFTER_CEILING_MS,
+        ..HttpClientConfig::default()
+    };
+    let worst_at_clamp = worst_case_secs(&at_clamp);
+    assert!(
+        ONE_FETCH_BUDGET_SECS > worst_at_clamp,
+        "the one-fetch budget ({ONE_FETCH_BUDGET_SECS} s) must exceed the \
+         worst case at the clamp value ({worst_at_clamp} s)"
+    );
+}
+
 /// Two rows for one tool would let a stale number hide behind the first match,
 /// and the registry guard cannot see it (both rows pass the "registered tool"
 /// direction).
