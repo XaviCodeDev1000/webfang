@@ -946,6 +946,8 @@ pub(crate) async fn wait_content_get(server: &MockServer) {
     }
 }
 
+/// Poll until the server has seen at least `k` page fetches (the
+/// deterministic signal trigger), bounded by [`FETCH_TIMEOUT`].
 pub(crate) async fn wait_for_page_fetches(server: &MockServer, k: usize) {
     let deadline = Instant::now() + FETCH_TIMEOUT;
     loop {

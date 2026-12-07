@@ -587,18 +587,7 @@ async fn crash_during_cancel_drain_sigint_drain_kills_then_recovers() {
             DURING_CANCEL_DRAIN,
         );
     });
-    // Wait for a real content GET, not any non-robots request: the clean-ai
-    // mount answers POST /v1/embeddings, and
-    // `count_page_fetches`'s filter (only robots.txt and the sitemap are
-    // excluded) lets that startup probe satisfy the page-fetch trigger
-    // BEFORE the orchestrator installs the signal handler, so the SIGINT
-    // then landed in the default disposition and killed the child instead
-    // of draining it. Measured by the JUnit of push run 47772805172
-    // attempt 1 (job 146473066975): `child must die by SIGKILL(9); exit
-    // code ExitStatus(unix_wait_status(2))`. A content GET is only
-    // observable once the crawl runs, strictly after
-    // `ShutdownGuard::install()`.
-    wait_content_get(&t.server).await;
+    wait_for_page_fetches(&t.server, 1).await;
     send_signal(&child, "INT", DURING_CANCEL_DRAIN);
     let (crashed_status, crashed_stderr) = wait_exit(child, DURING_CANCEL_DRAIN);
     assert_killed_by_sigkill(&crashed_status, &crashed_stderr);
@@ -721,7 +710,18 @@ async fn crash_during_cancel_drain_clean_ai_sigint_kills_then_recovers() {
         // instead of reaching the drain.
         c.env("WEBFANG_CONFIG", &config_path);
     });
-    wait_for_page_fetches(&t.server, 1).await;
+    // Wait for a real content GET, not any non-robots request: the clean-ai
+    // mount answers POST /v1/embeddings, and
+    // `count_page_fetches`'s filter (only robots.txt and the sitemap are
+    // excluded) lets that startup probe satisfy the page-fetch trigger
+    // BEFORE the orchestrator installs the signal handler, so the SIGINT
+    // then landed in the default disposition and killed the child instead
+    // of draining it. Measured by the JUnit of push run 47772805172
+    // attempt 1 (job 146473066975): `child must die by SIGKILL(9); exit
+    // code ExitStatus(unix_wait_status(2))`. A content GET is only
+    // observable once the crawl runs, strictly after
+    // `ShutdownGuard::install()`.
+    wait_content_get(&t.server).await;
     send_signal(&child, "INT", DURING_CANCEL_DRAIN);
     let (crashed_status, crashed_stderr) = wait_exit(child, DURING_CANCEL_DRAIN);
     assert_killed_by_sigkill(&crashed_status, &crashed_stderr);
