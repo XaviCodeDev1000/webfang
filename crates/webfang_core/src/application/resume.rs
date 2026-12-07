@@ -10,6 +10,23 @@
 //! issues a fresh [`RunId`] and opens the store WITHOUT discarding prior
 //! records. A run without `--resume` simply never consults the skip branch;
 //! old records stay on disk and remain queryable.
+//!
+//! # The identity condition holds (S3, #3297)
+//!
+//! A key stored by an older run is resolved, never silently re-driven. The store
+//! re-keys every record it loads from that record's own `url` under the ACTIVE
+//! policy before this gate sees it — `record_store_alignment::align_records`,
+//! called from `RecordStore::load_under_lock` — and folds colliding variants
+//! into one record (newer `updated_at` wins) while reporting the counts. So this
+//! gate keeps computing exactly ONE key per URL under the run's identity, and
+//! the stored keys have already been mapped onto that identity.
+//!
+//! The condition is met by the envelope telling the truth about its own keys,
+//! which the writer guarantees: a pre-slice file has no `dedup_query_policy`
+//! field and means `drop` (the only rule that ever wrote one), while a file
+//! written after the field existed records the rule it used. A checkpoint whose
+//! declared policy contradicts its keys is the one case no read can repair,
+//! because nothing on disk then says which rule produced them.
 
 use std::path::Path;
 
