@@ -34,7 +34,7 @@ adapters/extractor/mod.rs	8	use	crate::extractor::extract_images
 adapters/url_path.rs	19	use	crate::domain::crawler_port::filename::is_windows_reserved
 adapters/url_path.rs	20	use	crate::domain::DomainError
 adapters/url_path.rs	21	use	crate::OutputFormat
-application/abandoned_bytes.rs	126	inline	crate::application::resume::preserve_abandoned_bytes
+application/abandoned_bytes.rs	149	inline	crate::application::resume::preserve_abandoned_bytes
 application/adaptive_engine/cache.rs	14	inline	crate::application::adaptive_engine::real::AdaptiveRepairOutcome
 application/adaptive_engine/mod.rs	53	use	crate::application::adaptive_engine::real::AdaptiveRepairOutcome
 application/adaptive_engine/mod.rs	53	use	crate::application::adaptive_engine::real::AdaptiveSelectorEngine
