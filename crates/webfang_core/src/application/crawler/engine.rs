@@ -88,6 +88,7 @@ mod tests_span;
 mod tests_stalled;
 #[cfg(test)]
 mod tests_termination;
+mod tests_line_ceiling;
 
 /// Shared shutdown signal — set to `true` when SIGINT/SIGTERM received.
 type ShutdownSignal = Arc<AtomicBool>;
