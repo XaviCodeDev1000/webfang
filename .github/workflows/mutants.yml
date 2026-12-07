@@ -128,7 +128,7 @@ jobs:
       shard_count: ${{ steps.scope.outputs.shard_count || steps.matrix.outputs.shard_count }}
       shards: ${{ steps.scope.outputs.shards || steps.matrix.outputs.shards }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
 
@@ -206,7 +206,7 @@ jobs:
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
 
       - name: Install cargo-mutants
-        uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
         with:
           tool: cargo-mutants@27.1.0
 
@@ -239,7 +239,7 @@ jobs:
       # The diff travels to the shards as an artifact: many full-history
       # checkouts would be wasteful, and the shards only need the diff.
       - name: Upload the diff
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: mutants-pr-diff
           path: git.diff
@@ -258,12 +258,12 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.mutants-pr-prepare.outputs.shards) }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
 
       - name: Download the PR diff
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: mutants-pr-diff
 
@@ -274,7 +274,7 @@ jobs:
         run: sudo apt-get install -y cmake
 
       - name: Install cargo-mutants
-        uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
         with:
           tool: cargo-mutants@27.1.0
 
@@ -301,7 +301,7 @@ jobs:
 
       - name: Upload results
         if: always()
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: mutants-pr-${{ matrix.shard }}
           # The shard is IN the file name: a merged download must keep one file
@@ -320,7 +320,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Download the shard results
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: mutants-pr-[0-9]*
           # merge-multiple is safe ONLY because each shard uploads a
@@ -397,7 +397,7 @@ jobs:
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95]
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
 
@@ -408,7 +408,7 @@ jobs:
         run: sudo apt-get install -y cmake
 
       - name: Install cargo-mutants
-        uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
         with:
           tool: cargo-mutants@27.1.0
 
@@ -444,7 +444,7 @@ jobs:
           fi
 
       - name: Upload results
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: mutants-${{ matrix.shard }}
@@ -460,7 +460,7 @@ jobs:
     needs: mutants-weekly
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: mutants-*
           # merge-multiple is safe because each shard uploads a shard-named

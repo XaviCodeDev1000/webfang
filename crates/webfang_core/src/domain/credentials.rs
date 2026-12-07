@@ -15,7 +15,6 @@
 //!
 //! ```
 //! use webfang_core::domain::credentials::{ApiKey, SecretCredential};
-//! use chrono::Utc;
 //!
 //! let api_key = ApiKey::new("sk-actual-key-here".to_string());
 //! let cred = SecretCredential::new("openai", api_key);
@@ -23,7 +22,7 @@
 
 use std::fmt::Debug;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use secrecy::ExposeSecret;
 
 // Re-export for external use
@@ -224,8 +223,9 @@ pub struct SecretCredential {
     /// The actual secret (API key or token) - NOT serialized
     #[serde(skip)]
     pub secret: ApiKey,
-    /// Optional expiry timestamp
-    pub expires_at: Option<DateTime<Utc>>,
+    /// Optional expiry timestamp — chrono's RFC 3339 `Z` shape on the wire.
+    #[serde(default, with = "crate::domain::timestamp::rfc3339_z_serde::option")]
+    pub expires_at: Option<Timestamp>,
 }
 
 impl Debug for SecretCredential {
@@ -252,7 +252,7 @@ impl SecretCredential {
     pub fn with_expiry(
         provider: impl Into<String>,
         secret: ApiKey,
-        expires_at: Option<DateTime<Utc>>,
+        expires_at: Option<Timestamp>,
     ) -> Self {
         Self {
             provider: provider.into(),
@@ -268,7 +268,7 @@ impl SecretCredential {
     /// `true` if expiry is set and has passed
     pub fn is_expired(&self) -> bool {
         match self.expires_at {
-            Some(exp) => Utc::now() > exp,
+            Some(exp) => Timestamp::now() > exp,
             None => false,
         }
     }
@@ -421,7 +421,7 @@ impl PartialEq for SensitiveString {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::Duration;
+    use jiff::SignedDuration;
 
     #[test]
     fn test_api_key_debug_shows_redacted() {
@@ -465,7 +465,7 @@ mod tests {
     #[test]
     fn test_secret_credential_with_expiry_not_expired() {
         let key = ApiKey::new("sk-abc123");
-        let expires = Utc::now() + Duration::hours(1);
+        let expires = Timestamp::now() + SignedDuration::from_hours(1);
         let cred = SecretCredential::with_expiry("openai", key, Some(expires));
 
         assert!(!cred.is_expired());
@@ -474,7 +474,7 @@ mod tests {
     #[test]
     fn test_secret_credential_with_expiry_expired() {
         let key = ApiKey::new("sk-abc123");
-        let expires = Utc::now() - Duration::hours(1);
+        let expires = Timestamp::now() - SignedDuration::from_hours(1);
         let cred = SecretCredential::with_expiry("openai", key, Some(expires));
 
         assert!(cred.is_expired());
@@ -574,7 +574,7 @@ mod tests {
         let cred = SecretCredential::with_expiry(
             "test-provider",
             key,
-            Some(Utc::now() + Duration::hours(1)),
+            Some(Timestamp::now() + SignedDuration::from_hours(1)),
         );
         store.add(cred);
 

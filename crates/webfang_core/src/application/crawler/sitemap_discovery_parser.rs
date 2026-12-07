@@ -35,7 +35,8 @@ pub(super) fn build_sitemap_parser(
         .max_depth(3)
         .concurrency(5)
         .batch_size(batch_size)
-        .pagination_enabled(true);
+        .pagination_enabled(true)
+        .dedup_query_policy(config.dedup_query_policy);
     if config.timeout_secs_explicit {
         sitemap = sitemap.timeout(std::time::Duration::from_secs(config.timeout_secs));
     }

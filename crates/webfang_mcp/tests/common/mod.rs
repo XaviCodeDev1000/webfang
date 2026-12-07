@@ -168,6 +168,21 @@ pub async fn start_test_server() -> (String, tokio::task::JoinHandle<()>) {
     start_server_with_options(anonymous_server_options()).await
 }
 
+/// Start a test server AND complete the MCP handshake, returning
+/// `(base_url, client, session_id, server_handle)`.
+///
+/// The ONE arrange prologue for the suites that drive real JSON-RPC over
+/// Streamable HTTP (#1757: helpers that used to be copied per test file). A
+/// suite whose calls need a live session arranges with this instead of a local
+/// copy. The handle MUST stay bound by the caller: dropping it kills the
+/// server.
+pub async fn live_session() -> (String, Client, String, tokio::task::JoinHandle<()>) {
+    let (base_url, handle) = start_test_server().await;
+    let client = Client::new();
+    let session_id = init_session(&client, &base_url).await;
+    (base_url, client, session_id, handle)
+}
+
 /// Start a test MCP server on a random port. Pass `Some(downloader)` to inject
 /// a shared `AssetDownloaderPort` (the production wiring in `mcp_server.rs`);
 /// pass `None` to exercise the per-call fallback downloader built from config.

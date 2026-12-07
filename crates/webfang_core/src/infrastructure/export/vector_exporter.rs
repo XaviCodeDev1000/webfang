@@ -11,8 +11,8 @@ use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use chrono::Utc;
 use fs2::FileExt;
+use jiff::Timestamp;
 
 use crate::domain::entities::DocumentChunkValidated;
 use crate::domain::exporter::{ExportResult, Exporter, ExporterConfig, ExporterError};
@@ -173,7 +173,9 @@ impl VectorExporter {
             file.seek(SeekFrom::End(0))?;
         } else {
             // New file or overwrite mode — header with reserved patch windows
-            let timestamp = Utc::now().to_rfc3339();
+            // Same bytes chrono's `Utc::now().to_rfc3339()` wrote: RFC 3339
+            // with a `+00:00` offset, not `Z`.
+            let timestamp = crate::domain::timestamp::rfc3339_offset(Timestamp::now());
             let header = self.build_header_line(&timestamp);
             write!(writer, "{header}")?;
         }

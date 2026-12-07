@@ -172,8 +172,11 @@ pub async fn discover_urls_single_fetch(
 
         // Extract links — through the composition-root seam: the scraper-backed
         // concrete stays in infrastructure (`container::build_link_extractor`).
-        let links =
-            crate::application::container::build_link_extractor().extract_links(&html, base_url)?;
+        let links = crate::application::container::build_link_extractor().extract_links(
+            &html,
+            base_url,
+            config.dedup_query_policy,
+        )?;
 
         // Filter and normalize URLs
         let mut urls = Vec::new();

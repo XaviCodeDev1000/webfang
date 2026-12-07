@@ -112,6 +112,12 @@ pub struct SitemapConfig {
     pub memory_limit_mb: usize,
     /// Enable crawl budget optimization (default: false)
     pub crawl_budget_enabled: bool,
+    /// Query policy used by the sitemap batch dedup (default: `drop`)
+    ///
+    /// Threaded from the run's `CrawlerConfig::dedup_query_policy` — the same
+    /// value the frontier uses — so `keep` survives sitemap extraction instead
+    /// of collapsing inside the batch dedup (#3185). `Drop` keeps today's bytes.
+    pub dedup_query_policy: DedupQueryPolicy,
     /// Fetch deadline for the parser's HTTP client (#2490).
     ///
     /// `None` keeps the parser's own default (a 10 s request timeout, the
@@ -136,6 +142,7 @@ impl Default for SitemapConfig {
             url_validation_enabled: false,
             memory_limit_mb: 500,
             crawl_budget_enabled: false,
+            dedup_query_policy: DedupQueryPolicy::default(),
             timeout: None,
         }
     }
@@ -163,6 +170,7 @@ pub struct SitemapConfigBuilder {
     url_validation_enabled: bool,
     memory_limit_mb: usize,
     crawl_budget_enabled: bool,
+    dedup_query_policy: DedupQueryPolicy,
     timeout: Option<Duration>,
 }
 
@@ -233,6 +241,12 @@ impl SitemapConfigBuilder {
         self
     }
 
+    /// Set the query policy the sitemap batch dedup uses (#3185)
+    pub fn dedup_query_policy(mut self, policy: DedupQueryPolicy) -> Self {
+        self.dedup_query_policy = policy;
+        self
+    }
+
     /// Set the fetch deadline for the parser's HTTP client (#2490).
     ///
     /// Unset, the parser keeps its own default; set, this is the operator's
@@ -278,6 +292,7 @@ impl SitemapConfigBuilder {
                 self.memory_limit_mb
             },
             crawl_budget_enabled: self.crawl_budget_enabled,
+            dedup_query_policy: self.dedup_query_policy,
             timeout: self.timeout,
         }
     }
@@ -374,6 +389,21 @@ pub trait RobotsPort: Send + Sync {
     /// [`RobotsDecision::PolicyRefused`] carrying the guard's cause (#1301,
     /// #1329) — the ONLY guard call in this chain.
     fn is_allowed<'a>(&'a self, url: &'a str, domain: &'a str) -> BoxFuture<'a, RobotsDecision>;
+
+    /// The site's declared `Crawl-delay` for `origin`, in seconds (#3138).
+    ///
+    /// `origin` is exactly the key [`origin_key`] produces, so an
+    /// implementation answers from the same per-origin cache it vets URLs
+    /// with. `None` means "nothing declared": no directive, no reachable
+    /// robots.txt, or an implementation that cannot expose the parsed value
+    /// (this default).
+    ///
+    /// Reporting the value is all this port does. Honoring it is an explicit
+    /// operator opt-in ([`crate::domain::CrawlerConfig::honor_crawl_delay`]);
+    /// a crawl that has not opted in never asks.
+    fn crawl_delay_secs(&self, _origin: &str) -> Option<f64> {
+        None
+    }
 }
 
 #[cfg(test)]

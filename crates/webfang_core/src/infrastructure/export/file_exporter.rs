@@ -63,7 +63,7 @@ impl FileExporter {
              {}",
             doc.title,
             doc.url,
-            doc.timestamp.format("%Y-%m-%d"),
+            doc.timestamp.strftime("%Y-%m-%d"),
             doc.content
         );
 
@@ -103,7 +103,7 @@ impl FileExporter {
              ========================================",
             doc.title,
             doc.url,
-            doc.timestamp.format("%Y-%m-%d %H:%M:%S"),
+            doc.timestamp.strftime("%Y-%m-%d %H:%M:%S"),
             if metadata.is_empty() {
                 "N/A".to_string()
             } else {
@@ -326,7 +326,7 @@ mod tests {
             metadata: [("author".to_string(), "Test Author".to_string())]
                 .into_iter()
                 .collect(),
-            timestamp: chrono::Utc::now(),
+            timestamp: jiff::Timestamp::now(),
             embeddings: None,
             correlation_id: None,
             _state: std::marker::PhantomData,

@@ -32,7 +32,10 @@
 //! 5. Batch order → `input` keeps the input order and vectors come back
 //!    positionally 1:1; `index` is parsed but **does not** re-sort.
 //! 6. DNS → reserved TLD name: transport error, never a panic.
+//! 7. The one production `as_any` downcast (`print_embedding_summary` in
+//!    `webfang_cli`) still finds its adapter and sees a non-zero request count.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use webfang_core::domain::providers::ProviderConfig;
@@ -86,6 +89,53 @@ async fn request_count(server: &MockServer) -> usize {
 /// The anonymous adapter under test, already built against the server.
 fn adapter_for(server: &MockServer) -> RemoteEmbeddingAdapter {
     RemoteEmbeddingAdapter::new(anonymous_config(server.uri())).expect("anonymous adapter builds")
+}
+
+/// #3010/T2: the one production downcast — `webfang_cli`'s
+/// `print_embedding_summary` — reaches `RemoteEmbeddingAdapter::metrics` only
+/// through `EmbeddingPort::as_any` then `downcast_ref`.
+///
+/// `as_any` is a required method now, so a port that forgets it does not
+/// compile. What this row adds is the runtime half: an implementor that returns
+/// its own type still satisfies that site, and the counter the summary gates on
+/// (`request_count > 0`, otherwise it prints nothing) is actually non-zero after
+/// a real call. A downcast that stopped matching would leave the summary silent
+/// with no error anywhere — the failure this row makes observable.
+#[tokio::test]
+async fn as_any_keeps_the_embedding_summary_downcast_working() {
+    /// A one-vector body that **also** reports `usage`: the adapter counts a
+    /// request only when the endpoint reports usage, and the summary prints
+    /// only when that counter is non-zero. Without the `usage` object the row
+    /// would pass on a silent summary.
+    const BODY_WITH_USAGE: &str =
+        r#"{"data":[{"embedding":[0.1]}],"usage":{"prompt_tokens":7,"total_tokens":7}}"#;
+
+    let server = MockServer::start().await;
+    mount_status(&server, 200, BODY_WITH_USAGE).await;
+
+    let erased: Arc<dyn EmbeddingPort> = Arc::new(adapter_for(&server));
+    erased
+        .embed_batch(&["uno".to_string()])
+        .await
+        .expect("the mock answers one vector");
+
+    // Verbatim the expression the telemetry site runs.
+    let adapter = erased
+        .as_any()
+        .downcast_ref::<RemoteEmbeddingAdapter>()
+        .expect("as_any must hand back the concrete adapter, never panic");
+    let metrics = adapter.metrics();
+
+    assert_eq!(
+        (
+            metrics.request_count,
+            metrics.prompt_tokens,
+            metrics.total_tokens
+        ),
+        (1, 7, 7),
+        "the summary prints exactly these counters after a metered call, and \
+         stays silent on a zero request count"
+    );
 }
 
 /// Mounts a constant `status` on the embedding endpoint.
@@ -228,15 +278,15 @@ async fn unparsable_retry_after_degrades_without_failing_the_request() {
 /// honored it sleeps for what it asks, ignored it falls back to exponential
 /// backoff.
 ///
-/// The header is built at `now + 4s` with `chrono`, and the assertion asks for
+/// The header is built at `now + 4s` with `jiff`, and the assertion asks for
 /// at least 3s. That margin absorbs the IMF-fixdate format's truncation to
 /// seconds and the milliseconds between building the header and reading it,
 /// without leaving room for the bug (which would produce ~1s).
 #[tokio::test]
 async fn status_429_with_future_http_date_waits_what_the_server_asked() {
     // RFC 9110 §10.2.3: IMF-fixdate is the form servers send.
-    let future = chrono::Utc::now() + Duration::from_secs(4);
-    let header = future.format("%a, %d %b %Y %H:%M:%S GMT").to_string();
+    let future = jiff::Timestamp::now() + jiff::SignedDuration::from_secs(4);
+    let header = future.strftime("%a, %d %b %Y %H:%M:%S GMT").to_string();
 
     let server = MockServer::start().await;
     mount_429_then_ok(&server, Some(&header)).await;

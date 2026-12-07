@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tracing::{info, warn};
 
 use crate::domain::exporter::DomainRecords;
+use crate::domain::page_state::PageStatus;
 use crate::domain::url_validation::DedupQueryPolicy;
 
 /// What aligning a loaded store with the run's dedup identity did (#3185, S4).
@@ -41,8 +42,8 @@ impl PolicyAlignment {
 /// collision:
 ///
 /// Collisions happen only when the active identity LOSES information (`keep` ->
-/// `drop`: two query variants become one document). The record with the newer
-/// `updated_at` survives; a tie keeps the first in the store's deterministic
+/// `drop`: two query variants become one document). A terminal record outranks a
+/// fresher non-terminal one; a tie keeps the first in the store's deterministic
 /// key order, so two runs over the same bytes always agree.
 #[must_use]
 pub(super) fn align_records(
@@ -63,7 +64,15 @@ pub(super) fn align_records(
             },
             std::collections::btree_map::Entry::Occupied(mut slot) => {
                 alignment.merged += 1;
-                if record.updated_at > slot.get().updated_at {
+                // A terminal record outranks a fresher non-terminal one: losing
+                // a COMMITTED record re-drives and re-exports a page the
+                // operator already paid for (#3185, S4).
+                let keep_new = match (record.status, slot.get().status) {
+                    (PageStatus::Committed, other) if other != PageStatus::Committed => true,
+                    (other, PageStatus::Committed) if other != PageStatus::Committed => false,
+                    _ => record.updated_at > slot.get().updated_at,
+                };
+                if keep_new {
                     slot.insert(record);
                 }
             },

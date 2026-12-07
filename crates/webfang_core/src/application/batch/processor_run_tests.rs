@@ -93,6 +93,25 @@ fn per_url_config_forces_seed_only_scrape() {
     );
 }
 
+/// #3138 / S7: the batch rebuilds a fresh `CrawlerConfig` per URL, so the
+/// `Crawl-delay` opt-in must ride along — otherwise `--honor-crawl-delay` is
+/// silently inert in batch mode, the same honest-knob defect #1369 fixed for
+/// `ignore_robots` / `js_strategy`.
+#[test]
+fn issue_3138_the_per_url_config_carries_the_crawl_delay_opt_in() {
+    let base = CrawlerConfig::builder(Url::parse("https://example.com").unwrap())
+        .honor_crawl_delay(true)
+        .build();
+
+    let per_url =
+        build_per_url_config("https://example.org/seed", &base).expect("valid per-URL seed");
+
+    assert!(
+        per_url.honor_crawl_delay,
+        "the operator's --honor-crawl-delay must survive the per-URL rebuild"
+    );
+}
+
 #[test]
 fn per_url_config_rejects_invalid_url() {
     let base = CrawlerConfig::new(Url::parse("https://example.com").unwrap());

@@ -12,7 +12,9 @@ use std::time::Duration;
 use tracing::{debug, instrument, warn};
 use url::Url;
 
+use super::crawl_delay::CRAWL_DELAY_SCOPE;
 use super::crawl_task_ctx::CrawlTaskCtx;
+use super::origin_floor::{Origin, ORIGIN_FLOOR_SCOPE};
 use crate::application::pipeline::{ScrapedItem, StageOutcome};
 use crate::application::rate_limiter::PacingContext;
 use crate::application::url_filter::is_allowed;
@@ -52,8 +54,45 @@ pub(crate) async fn run_crawl_task(
     // the wait attributable AND lets the `crawl_page` span carry the wait it
     // absorbed (`rate_limit_wait_ms`).
     let page_correlation = ctx.correlation_id.child();
+    let url_str = discovered_url.url.as_str();
+
+    // #3138: the PER-ORIGIN floor is waited on FIRST, before the run's global
+    // bucket and before anything is dialed. Order matters twice over: the
+    // fetch guard chain requires pacing before the network is touched, and a
+    // worker parked on its host's floor must not hold a global permit the rest
+    // of the crawl could have spent meanwhile.
+    let floor_wait = match Origin::of(&discovered_url.url) {
+        Some(origin) => {
+            let floor_ctx = PacingContext::bare(ORIGIN_FLOOR_SCOPE)
+                .with_url(url_str)
+                .with_correlation(&page_correlation);
+            match ctx
+                .origin_floor
+                .until_ready_or_cancel_observed(&origin, &floor_ctx, &ctx.cancel_token)
+                .await
+            {
+                Ok(waited) => waited,
+                Err(_cancelled) => {
+                    debug!(
+                        origin = %origin,
+                        "Per-origin politeness wait cancelled by engine shutdown — page skipped, nothing dialed"
+                    );
+                    return Err(CrawlError::Cancelled);
+                },
+            }
+        },
+        // No tuple origin (an opaque scheme such as `file:`): nothing to pace.
+        None => Duration::ZERO,
+    };
+
+    // #3138 T2: the SITE's own `Crawl-delay`, honored only when the operator
+    // opted in. Same ordering rule as the floor: per-origin politeness is paid
+    // BEFORE the run's global permit is taken, and a cancelled wait is a skip.
+    let crawl_delay_wait =
+        wait_for_crawl_delay(&ctx, &discovered_url.url, &page_correlation).await?;
+
     let wait_ctx = PacingContext::bare("crawl_discovery")
-        .with_url(discovered_url.url.as_str())
+        .with_url(url_str)
         .with_correlation(&page_correlation);
     let wait = match ctx
         .rate_limiter
@@ -67,7 +106,50 @@ pub(crate) async fn run_crawl_task(
         },
     };
 
-    run_crawl_task_inner(ctx, discovered_url, page_correlation, wait).await
+    // The span reports what this page REALLY paid in pacing: both waits.
+    run_crawl_task_inner(
+        ctx,
+        discovered_url,
+        page_correlation,
+        floor_wait
+            .saturating_add(crawl_delay_wait)
+            .saturating_add(wait),
+    )
+    .await
+}
+
+/// The opt-in `Crawl-delay` wait for one page (#3138 T2).
+///
+/// A wait abandoned by engine shutdown is a SKIP, not a failed fetch: the
+/// worker reports [`CrawlError::Cancelled`], nothing is dialed, and the
+/// origin's spacing window is left unconsumed (the fetch guard chain's rule —
+/// pacing happens BEFORE the network is touched).
+async fn wait_for_crawl_delay(
+    ctx: &CrawlTaskCtx,
+    url: &Url,
+    correlation: &CorrelationId,
+) -> Result<Duration, CrawlError> {
+    let Some(origin) = Origin::of(url) else {
+        // No tuple origin (an opaque scheme): the site declares nothing.
+        return Ok(Duration::ZERO);
+    };
+    let pacing = PacingContext::bare(CRAWL_DELAY_SCOPE)
+        .with_url(url.as_str())
+        .with_correlation(correlation);
+    match ctx
+        .crawl_delay
+        .wait(&origin, &pacing, &ctx.cancel_token)
+        .await
+    {
+        Ok(waited) => Ok(waited),
+        Err(_cancelled) => {
+            debug!(
+                origin = %origin,
+                "Crawl-delay wait cancelled by engine shutdown — page skipped, nothing dialed"
+            );
+            Err(CrawlError::Cancelled)
+        },
+    }
 }
 
 /// Inner implementation of [`run_crawl_task`] — carries the per-page
@@ -265,7 +347,10 @@ async fn extract_and_queue_links(
     if url_depth >= ctx.config.max_depth {
         return;
     }
-    match ctx.link_extractor.extract_links(response, url_str) {
+    match ctx
+        .link_extractor
+        .extract_links(response, url_str, ctx.config.dedup_query_policy)
+    {
         Ok(links) => {
             for link in links {
                 if let Ok(parsed_link) = Url::parse(&link) {
@@ -335,6 +420,10 @@ async fn robots_admits(ctx: &CrawlTaskCtx, link: &str, domain: &str) -> bool {
 #[cfg(test)]
 #[path = "crawl_task_support_tests.rs"]
 mod tests_support;
+
+#[cfg(test)]
+#[path = "crawl_task_fixture_tests.rs"]
+mod tests_fixtures;
 
 #[cfg(test)]
 #[path = "crawl_task_fetch_tests.rs"]

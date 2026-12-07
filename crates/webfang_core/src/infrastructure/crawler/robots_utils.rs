@@ -59,10 +59,13 @@ pub struct RobotsRules {
     pub crawl_delay_secs: Option<f64>,
 }
 
-/// Parse Crawl-delay from raw robots.txt content.
+/// Parse the `Crawl-delay` that applies to the `*` group.
 ///
-/// Searches for `Crawl-delay:` directives (case-insensitive) and returns
-/// the first valid numeric value found.
+/// robots.txt is a list of GROUPS: one or more `User-agent:` lines introduce a
+/// group and the directives that follow belong to it until the next
+/// `User-agent` line. Only a `Crawl-delay` inside a group naming `*` applies to
+/// webfang: a foreign group's value (`User-agent: Bingbot`) is somebody else's
+/// politeness budget and is never applied here (#3138 S8c).
 ///
 /// # Arguments
 ///
@@ -70,7 +73,9 @@ pub struct RobotsRules {
 ///
 /// # Returns
 ///
-/// Parsed Crawl-delay in seconds, or None if not found
+/// The first valid numeric `Crawl-delay` of the `*` group, in seconds, or
+/// `None` when that group declares none. A directive written outside any group
+/// (no preceding `User-agent` header) is the default group's, so it applies.
 ///
 /// # Examples
 ///
@@ -79,15 +84,45 @@ pub struct RobotsRules {
 ///
 /// assert_eq!(parse_crawl_delay("User-agent: *\nCrawl-delay: 5\n"), Some(5.0));
 /// assert_eq!(parse_crawl_delay("User-agent: *\n"), None);
+/// // No group at all: the default group applies.
+/// assert_eq!(parse_crawl_delay("Crawl-delay: 0\n"), Some(0.0));
+/// // A foreign group's directive never leaks into ours.
+/// assert_eq!(
+///     parse_crawl_delay("User-agent: Bingbot\nCrawl-delay: 30\n\nUser-agent: *\nDisallow: /\n"),
+///     None
+/// );
 /// ```
 pub fn parse_crawl_delay(content: &str) -> Option<f64> {
+    // A directive written before the first `User-agent` header belongs to no
+    // named group, so it is the default (wildcard) group's: it applies. Only a
+    // directive under an explicitly named FOREIGN group is somebody else's.
+    let mut in_star_group = true;
+    let mut agent_block_open = false;
     for line in content.lines() {
         let trimmed = line.trim();
-        if trimmed.to_lowercase().starts_with("crawl-delay:") {
-            if let Some(val_str) = trimmed.split(':').nth(1) {
-                if let Ok(val) = val_str.trim().parse::<f64>() {
-                    return Some(val);
-                }
+        // Blank lines and comments are not directives, and they never close a
+        // group on their own.
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some((field, value)) = trimmed.split_once(':') else {
+            continue;
+        };
+        if field.trim().eq_ignore_ascii_case("user-agent") {
+            // A `User-agent` line AFTER a rule opens a new group; consecutive
+            // ones extend the current group's agent list instead.
+            if !agent_block_open {
+                in_star_group = false;
+                agent_block_open = true;
+            }
+            in_star_group |= value.trim() == "*";
+            continue;
+        }
+        // Any other directive ends the agent list.
+        agent_block_open = false;
+        if in_star_group && field.trim().eq_ignore_ascii_case("crawl-delay") {
+            if let Ok(secs) = value.trim().parse::<f64>() {
+                return Some(secs);
             }
         }
     }
@@ -369,6 +404,13 @@ impl RobotsPort for RobotsFetcher {
         // UFCS selects the inherent async method (inherent impls take
         // precedence over trait methods), avoiding trait recursion.
         Box::pin(RobotsFetcher::is_allowed(self, url, domain))
+    }
+
+    /// #3138 T2: the parsed `Crawl-delay`, answered from the SAME per-origin
+    /// cache `is_allowed` filled — no second fetch, no second parse. `None`
+    /// when the origin has no reachable robots.txt or declares no directive.
+    fn crawl_delay_secs(&self, origin: &str) -> Option<f64> {
+        RobotsFetcher::get_crawl_delay(self, origin)
     }
 }
 

@@ -37,6 +37,19 @@ fn stage_config_file_crawl(book: &mut FieldBook, config: &ConfigDefaults) -> usi
             n += 1;
         }
     }
+    // #3161: the file route. The value arrived already parsed — through
+    // `JarScope::FromStr`, which is what makes an invalid one a load failure
+    // instead of a default — so the stage only ranks it.
+    if let Some(scope) = config.cookie_jar_scope {
+        if try_write(
+            &mut book.cookie_jar_scope,
+            scope,
+            ConfigSource::ConfigFile,
+            "cookie_jar_scope",
+        ) {
+            n += 1;
+        }
+    }
     if let Some(v) = config.jitter_ms {
         if try_write(
             &mut book.jitter_ms,

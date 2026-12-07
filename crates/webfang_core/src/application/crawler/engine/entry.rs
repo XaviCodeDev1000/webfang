@@ -225,6 +225,9 @@ async fn crawl_site_inner(
             session_pool_enabled: false,
             autoscale_enabled: false,
             ignore_robots,
+            // #3161: the legacy entry has no operator scope; `Shared` keeps the
+            // client-level jar it has always used.
+            cookie_jar_scope: crate::domain::JarScope::Shared,
         },
         content_sink,
         None,

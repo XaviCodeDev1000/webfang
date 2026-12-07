@@ -90,6 +90,19 @@ fn stage_env_cli_crawl(book: &mut FieldBook, args: &Args, sources: &ArgSources) 
             n += 1;
         }
     }
+    // #3161: `source_of` is the whole rank question. The clap arg always HAS a
+    // value (its declared default is `session`), so only provenance can say
+    // whether the operator named a scope or the default fills the gap.
+    if let Some(src) = sources.source_of("cookie_jar_scope") {
+        if try_write(
+            &mut book.cookie_jar_scope,
+            args.crawler.cookie_jar_scope,
+            src,
+            "cookie_jar_scope",
+        ) {
+            n += 1;
+        }
+    }
     n
 }
 

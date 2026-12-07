@@ -58,11 +58,15 @@ fn ban_waf_domain(ctx: &CrawlTaskCtx, parsed_url: &Url, waf_msg: &str) {
         banned_until: None,
         reason: waf_msg.to_string(),
     };
-    if let Ok(mut domains) = ctx.banned_domains.write() {
-        if !domains.iter().any(|d| d.domain == domain) {
-            domains.push(banned);
-            warn!(domain = %domain, reason = %waf_msg, "domain banned due to WAF challenge");
-        }
+    // Recovered, never dropped (#3163): a poisoned lock would otherwise lose
+    // the ban silently while the next fetch keeps walking into the same WAF.
+    let mut domains = ctx
+        .banned_domains
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !domains.iter().any(|d| d.domain == domain) {
+        domains.push(banned);
+        warn!(domain = %domain, reason = %waf_msg, "domain banned due to WAF challenge");
     }
 }
 

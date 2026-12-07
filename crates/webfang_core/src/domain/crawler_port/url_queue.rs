@@ -61,6 +61,9 @@ pub trait UrlQueuePort: Send + Sync {
     /// Query-bearing duplicates the frontier rejected under `drop` (#3185, S1).
     ///
     /// A synchronous counter read, not part of the async surface: nothing
-    /// waits on it, and the crawl summary reads it once at the end.
-    fn query_duplicates_rejected(&self) -> usize;
+    /// waits on it, and the crawl summary reads it once at the end. The default
+    /// keeps external implementors compiling: the counter is diagnostic.
+    fn query_duplicates_rejected(&self) -> usize {
+        0
+    }
 }

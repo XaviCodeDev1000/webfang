@@ -206,6 +206,23 @@ pub(super) fn unique_suffix() -> String {
     format!("{}-{}", std::process::id(), nonce)
 }
 
+/// Create the state directory and take the store's exclusive lock.
+///
+/// The one preamble of every write path (D2): the directory must exist before
+/// the lock file can be created in it, and the lock must be held before the
+/// file is read or renamed. The state path arrives from the caller, which
+/// computed it once for its own refusal check (#3292) and must not compute it
+/// a second time here.
+pub(super) fn lock_state_file(path: &std::path::Path) -> Result<StoreLock, RecordStoreError> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|source| RecordStoreError::Io {
+            path: parent.to_path_buf(),
+            source,
+        })?;
+    }
+    StoreLock::acquire(path)
+}
+
 impl RecordStore {
     /// Declare the dedup identity this store's keys are produced under
     /// (#3185, S2/S4). The composition root passes the run's ONE
@@ -357,7 +374,17 @@ impl RecordStore {
             backup = %backup_path.display(),
             "v1 state file migrated to v2 record store"
         );
-        self.report_policy_alignment(alignment, DedupQueryPolicy::default(), path, records.len());
+        // Only report an identity change that actually happened: a legacy file
+        // read under the default policy is not a change, and naming the same
+        // policy twice would read as one.
+        if self.dedup_query_policy != DedupQueryPolicy::default() {
+            self.report_policy_alignment(
+                alignment,
+                DedupQueryPolicy::default(),
+                path,
+                records.len(),
+            );
+        }
         Ok(LoadedStore {
             records,
             created_at,

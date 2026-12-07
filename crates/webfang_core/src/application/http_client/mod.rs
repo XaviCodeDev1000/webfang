@@ -50,3 +50,7 @@ pub use client::{
     create_http_client, create_http_client_with_config, get_random_user_agent_from_pool, HttpClient,
 };
 pub use scoped::{ScopedHttpClient, SessionCookieBinding};
+// #3161: the per-operation jar rule, shared with the CLI's wreq fetch stack.
+// `pub(crate)` rather than `pub` on purpose: it takes the `wreq` jar type, which
+// stays inside this crate.
+pub(crate) use scoped::operation_jar;

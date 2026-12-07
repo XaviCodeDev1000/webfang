@@ -10,7 +10,7 @@
 //!
 //! | Difference | `429` path | `5xx` path |
 //! |---|---|---|
-//! | Delay strategy | honors `Retry-After` (constant `secs * 1000` ms) when `> 0`, else exponential | always exponential backoff |
+//! | Delay strategy | honors `Retry-After` (constant `secs * 1000` ms, cut at `RETRY_AFTER_CEILING_MS`) when `> 0`, else exponential | always exponential backoff |
 //! | Retryable status | `429` **or** any `5xx` | any `5xx` only |
 //! | Exhaustion error | [`HttpError::RateLimited`] | [`HttpError::ServerError`] |
 //! | Tracing label | `"429"` | `"5xx"` |
@@ -38,9 +38,10 @@ use crate::domain::error::cause::FetchPhase;
 use crate::domain::error::mapping::{http_failure, url_host_of};
 use crate::domain::http_config::HttpClientConfig;
 use crate::domain::http_error::{HttpError, HttpResult};
+use crate::domain::site::RETRY_AFTER_CEILING_MS;
 use std::sync::Arc;
 use std::time::Duration;
-use tracing::debug;
+use tracing::{debug, warn};
 use wreq::cookie::Jar;
 use wreq::Client;
 
@@ -113,6 +114,19 @@ pub(super) async fn retry_with_backoff(
 ) -> HttpResult<String> {
     let mut attempt = 0;
     let url_host = url_host_of(url);
+    // #3293 (T5): never a silent cut — one event per ladder names the delay the
+    // server asked for and the one the scraping stack will actually sleep.
+    if let Some(requested) = policy.retry_after_secs.map(|s| s.saturating_mul(1_000)) {
+        let honored = requested.min(RETRY_AFTER_CEILING_MS);
+        if honored < requested {
+            warn!(
+                requested_ms = requested,
+                honored_ms = honored,
+                ceiling_ms = RETRY_AFTER_CEILING_MS,
+                "Retry-After clamped to the scraping ceiling"
+            );
+        }
+    }
     // #2841 (S3/S4): the LAST attempt's failure, already mapped through the one
     // classification seam with that attempt's timing. An attempt that failed
     // with a STATUS resets it — a status carries no transport cause.
@@ -202,10 +216,11 @@ pub(super) async fn retry_with_backoff(
 /// Compute the delay in milliseconds before retry attempt `attempt` (1-based).
 ///
 /// When `retry_after_secs` is `Some(secs)` with `secs > 0` — the `429` path
-/// honoring a `Retry-After` header — the delay is the constant
-/// `secs * 1000` ms. In every other case (the `5xx` path's `None`, or a `429`
-/// carrying `Retry-After: 0`) the delay is exponential backoff
-/// `base_ms * 2^(attempt - 1)` capped at `max_ms`.
+/// honoring a `Retry-After` header — the delay is the constant `secs * 1000` ms
+/// cut at [`RETRY_AFTER_CEILING_MS`] (#3293: a header is a hint, not a mandate;
+/// `u64::MAX` seconds used to overflow the multiplication). In every other case
+/// (the `5xx` path's `None`, or a `429` carrying `Retry-After: 0`) the delay is
+/// exponential backoff `base_ms * 2^(attempt - 1)` capped at `max_ms`.
 pub(super) fn compute_backoff_delay(
     attempt: u32,
     retry_after_secs: Option<u64>,
@@ -213,7 +228,7 @@ pub(super) fn compute_backoff_delay(
     max_ms: u64,
 ) -> u64 {
     match retry_after_secs {
-        Some(secs) if secs > 0 => secs * 1000,
+        Some(secs) if secs > 0 => secs.saturating_mul(1_000).min(RETRY_AFTER_CEILING_MS),
         _ => {
             let exponent = attempt.saturating_sub(1);
             let delay = base_ms * 2_u64.pow(exponent);
@@ -412,6 +427,25 @@ mod tests {
              failed attempt stored is offered again; it carried {:?} instead",
             carried(1)
         );
+    }
+
+    // #3293: a server `Retry-After` is a hint, never a mandate — the hardened
+    // scrape client slept it verbatim (`180` = 180 s per attempt; `u64::MAX`
+    // overflowed `secs * 1000`) while the LLM (30 s) and embeddings (60 s) paths
+    // already clamped. The literal below IS the contract: reading the
+    // implementation's own constant would assert `min(x, C) == C`.
+    #[test]
+    fn a_hostile_retry_after_is_cut_to_the_scraping_ceiling() {
+        for requested_secs in [180, u64::MAX] {
+            assert_eq!(
+                compute_backoff_delay(1, Some(requested_secs), 1_000, 10_000),
+                10_000,
+                "Retry-After: {requested_secs} s must be cut to the scraping ceiling"
+            );
+        }
+        // PRESERVE: at or below the ceiling a request is still honored exactly.
+        assert_eq!(compute_backoff_delay(1, Some(10), 1_000, 10_000), 10_000);
+        assert_eq!(compute_backoff_delay(1, Some(2), 1_000, 10_000), 2_000);
     }
 
     /// S4: when the last attempt failed with a STATUS, exhaustion stays bare —

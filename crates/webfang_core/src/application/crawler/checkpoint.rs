@@ -26,13 +26,12 @@
 
 use std::collections::HashSet;
 use std::fmt;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tracing::{debug, info, instrument, warn, Instrument};
+use tracing::{debug, info, instrument, warn};
 
 // ---------------------------------------------------------------------------
 // Sealed trait
@@ -41,6 +40,9 @@ use tracing::{debug, info, instrument, warn, Instrument};
 mod private {
     pub trait Sealed {}
 }
+
+/// The atomic write path — `[CRC32][JSON]` → `.tmp` → `sync_all` → `rename`.
+mod write;
 
 // ---------------------------------------------------------------------------
 // BannedDomain — a domain temporarily banned due to WAF or rate-limiting
@@ -51,8 +53,9 @@ mod private {
 pub struct BannedDomain {
     /// The banned domain (e.g. "example.com").
     pub domain: String,
-    /// When the ban expires. `None` means banned until restart.
-    pub banned_until: Option<DateTime<Utc>>,
+    /// When the ban expires (`None` = until restart); chrono's RFC 3339 `Z` on the wire.
+    #[serde(default, with = "crate::domain::timestamp::rfc3339_z_serde::option")]
+    pub banned_until: Option<Timestamp>,
     /// Reason for the ban (e.g. "WAF challenge", "rate limit exceeded").
     pub reason: String,
 }
@@ -225,7 +228,8 @@ pub trait CheckpointStore: private::Sealed {
     ///
     /// # Errors
     ///
-    /// Returns `Err` on serialization failure or I/O error during write.
+    /// Returns `Err` on serialization failure, on a refused write over bytes
+    /// whose backup failed (#3292), or on an I/O error during write.
     fn save(&self, state: &CrawlCheckpoint, path: &Path) -> Result<(), String>;
 
     /// Load checkpoint state from persistent storage.
@@ -287,33 +291,17 @@ impl private::Sealed for BincodeCheckpoint {}
 impl CheckpointStore for BincodeCheckpoint {
     #[instrument(skip(self, state), fields(path = %path.display()))]
     fn save(&self, state: &CrawlCheckpoint, path: &Path) -> Result<(), String> {
-        // Serialize to JSON
+        // #3292: the read that abandoned this file could not back it up.
+        if let Some(refusal) = crate::application::abandoned_bytes::unbacked_abandoned_bytes(path) {
+            return Err(refusal.to_string());
+        }
         let payload = serde_json::to_string(state)
             .map_err(|e| format!("checkpoint serialization failed: {e}"))?
             .into_bytes();
 
-        // Compute CRC32 of the payload
-        let checksum = crc32fast::hash(&payload);
-
-        // Write to .tmp file first
-        let tmp_path = tmp_path_for(path);
-        {
-            let mut file = std::fs::File::create(&tmp_path)
-                .map_err(|e| format!("create checkpoint tmp file: {e}"))?;
-            file.write_all(&checksum.to_ne_bytes())
-                .map_err(|e| format!("write checkpoint checksum: {e}"))?;
-            file.write_all(&payload)
-                .map_err(|e| format!("write checkpoint payload: {e}"))?;
-            file.sync_all()
-                .map_err(|e| format!("sync checkpoint file: {e}"))?;
-        }
-
-        // Atomic rename
-        if let Err(e) = std::fs::rename(&tmp_path, path) {
-            // Clean up tmp file on rename failure
-            let _ = std::fs::remove_file(&tmp_path);
-            return Err(format!("atomic rename checkpoint: {e}"));
-        }
+        // `[CRC32][payload]` → `<path>.tmp` → `sync_all` → `rename`. The writer
+        // owns the tmp-file lifecycle, so EVERY failure arm cleans up (#3163).
+        write::write_atomically(path, &payload)?;
 
         info!(
             "checkpoint saved: {} ({} bytes)",
@@ -400,8 +388,7 @@ fn migrate_legacy_checkpoint(data: &[u8], path: &Path) -> Option<CrawlCheckpoint
 ///
 /// A stale version means the on-disk shape predates a schema change, so its
 /// fields cannot be interpreted. The run starts fresh; the pre-migration file
-/// is preserved as a `.bak` sibling for inspection before the next save
-/// overwrites it (#1587).
+/// is preserved as a `.bak` sibling for inspection before the next save overwrites it (#1587).
 fn accept_version(state: CrawlCheckpoint, path: &Path) -> Option<CrawlCheckpoint> {
     if state.version == CURRENT_CHECKPOINT_VERSION {
         return Some(state);
@@ -462,58 +449,11 @@ impl BincodeCheckpoint {
 // Close-time IO helpers (P6-2 slice 2) — one implementation, two owners
 // ---------------------------------------------------------------------------
 
-/// Delete the checkpoint file after a fully-completed crawl (F-01).
-///
-/// Owned by [`CrawlSession::finish`](super::session::CrawlSession::finish)
-/// since P6-2 slice 2 (the engine's own close branch retired in slice 4).
-/// A missing file is a no-op; any other failure is logged, never fatal — the
-/// crawl result was already produced.
-pub(crate) fn delete_checkpoint_file(path: &Path) {
-    match std::fs::remove_file(path) {
-        Ok(()) => {
-            debug!(path = %path.display(), "checkpoint removed after successful crawl");
-        },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
-        Err(e) => {
-            warn!(
-                path = %path.display(),
-                error = %e,
-                "checkpoint cleanup failed"
-            );
-        },
-    }
-}
+mod close;
 
-/// Persist a checkpoint on a blocking thread (never blocks the event loop).
-pub(crate) async fn persist_checkpoint_state(
-    store: BincodeCheckpoint,
-    state: CrawlCheckpoint,
-    path: PathBuf,
-) -> Result<Result<(), String>, tokio::task::JoinError> {
-    tokio::task::spawn_blocking(move || store.save(&state, &path))
-        .in_current_span()
-        .await
-}
-
-/// Log the outcome of a checkpoint save attempt.
-///
-/// The messages are load-bearing: snapshots and the benchmark aggregator key
-/// on them — change only with tripwire re-verification.
-pub(crate) fn log_checkpoint_save(outcome: Result<Result<(), String>, tokio::task::JoinError>) {
-    match outcome {
-        Ok(Ok(())) => {
-            tracing::debug!("checkpoint saved successfully");
-        },
-        Ok(Err(e)) => {
-            tracing::error!(error = %e, "checkpoint save failed");
-        },
-        // LCOV_EXCL_START defensive: checkpoint-join-error — a JoinError occurs only when the spawned task panicked, a bug
-        Err(join_err) => {
-            tracing::error!(error = %join_err, "checkpoint save task panicked");
-        },
-        // LCOV_EXCL_STOP
-    }
-}
+pub(crate) use close::{
+    delete_checkpoint_file, log_checkpoint_save, persist_checkpoint_state, CheckpointRemoval,
+};
 
 impl Default for BincodeCheckpoint {
     fn default() -> Self {

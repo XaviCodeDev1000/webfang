@@ -1,15 +1,25 @@
 use super::*;
-use crate::domain::JsStrategy;
+use crate::domain::{JarScope, JsStrategy};
 use std::path::PathBuf;
 
 fn test_cookie_bridge() -> Arc<RwLock<CookieBridge>> {
     Arc::new(RwLock::new(CookieBridge::new()))
 }
 
-#[test]
-fn build_fetch_router_static_returns_static_variant() {
-    let router = build_fetch_router(
-        &JsStrategy::Static,
+/// Build the router the variant-selection cases share: identical operator
+/// settings (30s, Chrome145, no UA/headers/jar override) and the historical
+/// cookie scope, with only the three knobs each case actually observes varying.
+///
+/// ONE place: the five cases used to spell the same eighteen-argument literal
+/// out, so any new spec field had to be added five times and the repetition was
+/// itself counted by the duplication ratchet.
+fn router_for(
+    strategy: JsStrategy,
+    post_load_wait: PostLoadWait,
+    chrome_binary: Option<PathBuf>,
+) -> FetchRouter {
+    build_fetch_router(
+        &strategy,
         30,
         Profile::Chrome145,
         test_cookie_bridge(),
@@ -18,18 +28,23 @@ fn build_fetch_router_static_returns_static_variant() {
         Vec::new(),
         None,
         None,
+        // #3161: never a scope here — these cases observe variant selection.
+        JarScope::Shared,
         CancellationToken::new(),
         3,
         1000,
         10000,
         "obscura",
         50_000_000,
-        // F-52-b: variant-selection tests settle immediately.
-        PostLoadWait::None,
-        // F-52-c: variant-selection tests need no pinned binary.
-        None,
+        post_load_wait,
+        chrome_binary,
     )
-    .expect("static router must build");
+    .expect("router must build")
+}
+
+#[test]
+fn build_fetch_router_static_returns_static_variant() {
+    let router = router_for(JsStrategy::Static, PostLoadWait::None, None);
     assert!(
         matches!(router, FetchRouter::Static(_)),
         "Static strategy must produce FetchRouter::Static"
@@ -38,28 +53,7 @@ fn build_fetch_router_static_returns_static_variant() {
 
 #[test]
 fn build_fetch_router_hybrid_returns_hybrid_variant() {
-    let router = build_fetch_router(
-        &JsStrategy::Hybrid,
-        30,
-        Profile::Chrome145,
-        test_cookie_bridge(),
-        false,
-        None,
-        Vec::new(),
-        None,
-        None,
-        CancellationToken::new(),
-        3,
-        1000,
-        10000,
-        "obscura",
-        50_000_000,
-        // F-52-b: variant-selection tests settle immediately.
-        PostLoadWait::None,
-        // F-52-c: variant-selection tests need no pinned binary.
-        None,
-    )
-    .expect("hybrid router must build");
+    let router = router_for(JsStrategy::Hybrid, PostLoadWait::None, None);
     assert!(
         matches!(router, FetchRouter::Hybrid(_)),
         "Hybrid strategy must produce FetchRouter::Hybrid"
@@ -68,28 +62,7 @@ fn build_fetch_router_hybrid_returns_hybrid_variant() {
 
 #[test]
 fn build_fetch_router_full_returns_full_variant() {
-    let router = build_fetch_router(
-        &JsStrategy::Full,
-        30,
-        Profile::Chrome145,
-        test_cookie_bridge(),
-        false,
-        None,
-        Vec::new(),
-        None,
-        None,
-        CancellationToken::new(),
-        3,
-        1000,
-        10000,
-        "obscura",
-        50_000_000,
-        // F-52-b: variant-selection tests settle immediately.
-        PostLoadWait::None,
-        // F-52-c: variant-selection tests need no pinned binary.
-        None,
-    )
-    .expect("full router must build");
+    let router = router_for(JsStrategy::Full, PostLoadWait::None, None);
     assert!(
         matches!(router, FetchRouter::Full(..)),
         "Full strategy must produce FetchRouter::Full (chrome-direct), not Hybrid"
@@ -103,26 +76,7 @@ fn build_fetch_router_full_returns_full_variant() {
 #[test]
 fn build_fetch_router_full_passes_configured_chrome_binary() {
     let pinned = PathBuf::from("/opt/google/chrome/chrome");
-    let router = build_fetch_router(
-        &JsStrategy::Full,
-        30,
-        Profile::Chrome145,
-        test_cookie_bridge(),
-        false,
-        None,
-        Vec::new(),
-        None,
-        None,
-        CancellationToken::new(),
-        3,
-        1000,
-        10000,
-        "obscura",
-        50_000_000,
-        PostLoadWait::None,
-        Some(pinned.clone()),
-    )
-    .expect("full router must build");
+    let router = router_for(JsStrategy::Full, PostLoadWait::None, Some(pinned.clone()));
     match router {
         FetchRouter::Full(dl, _) => assert_eq!(
             dl.chrome_binary(),
@@ -186,26 +140,7 @@ fn build_obscura_layer_propagates_user_agent_and_cap() {
 #[cfg(feature = "chromium")]
 #[test]
 fn build_fetch_router_full_passes_configured_wait_mode() {
-    let router = build_fetch_router(
-        &JsStrategy::Full,
-        30,
-        Profile::Chrome145,
-        test_cookie_bridge(),
-        false,
-        None,
-        Vec::new(),
-        None,
-        None,
-        CancellationToken::new(),
-        3,
-        1000,
-        10000,
-        "obscura",
-        50_000_000,
-        PostLoadWait::Fixed(750),
-        None,
-    )
-    .expect("full router must build");
+    let router = router_for(JsStrategy::Full, PostLoadWait::Fixed(750), None);
     match router {
         FetchRouter::Full(dl, _) => assert_eq!(
             dl.post_load_wait(),

@@ -202,6 +202,11 @@ pub struct CrawlerArgs {
     /// Skip robots.txt enforcement
     pub ignore_robots: bool,
 
+    /// Honor robots.txt `Crawl-delay`, spacing this crawl's requests to each
+    /// origin. OFF by default: the directive is widely mis-grouped and Google
+    /// does not support it, so honoring it is always an explicit opt-in.
+    pub honor_crawl_delay: bool,
+
     /// Skip WAF/CAPTCHA classification (REQ-WAF-07): challenged responses are reported
     /// as plain HTTP errors instead of WAF blocks. It does not rescue the fetch — a
     /// challenge page is never scraped as content (F-11).
@@ -289,6 +294,7 @@ impl clap::FromArgMatches for CrawlerArgs {
             checkpoint_interval: extract::value(m, "checkpoint_interval")?,
             no_checkpoint: m.get_flag("no_checkpoint"),
             ignore_robots: m.get_flag("ignore_robots"),
+            honor_crawl_delay: m.get_flag("honor_crawl_delay"),
             ignore_waf: m.get_flag("ignore_waf"),
             autoscale: m.get_flag("autoscale"),
             no_session_health: m.get_flag("no_session_health"),

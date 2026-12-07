@@ -1,10 +1,224 @@
+use super::tests_fixtures::*;
 use super::tests_support::*;
 use super::*;
 
+use crate::application::crawler::checkpoint::BannedDomain;
+use crate::application::crawler::crawl_delay::{CrawlDelayPolicy, CRAWL_DELAY_SCOPE};
+use crate::application::crawler::origin_floor::{Origin, PerOriginFloor, ORIGIN_FLOOR_SCOPE};
+use crate::application::rate_limiter::PacingContext;
 use crate::domain::session_port::SessionId;
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 use url::Url;
+
+// ── Tests: per-origin politeness floor (#3138) ──
+
+/// #3138 / S8c: pacing happens BEFORE the dial on the crawl fetch path.
+///
+/// A wait cancelled by shutdown is a SKIP: the worker reports
+/// `CrawlError::Cancelled`, records no page, and NEVER calls the fetcher — a
+/// shutdown is not a failed fetch, and no request may leave the process while
+/// its origin is still being paced.
+#[tokio::test]
+async fn issue_3138_cancelled_origin_wait_never_dials_the_fetcher() {
+    let (collector, sent) = mock_collector();
+    let dials = Arc::new(AtomicUsize::new(0));
+    let cancel = CancellationToken::new();
+    let url = test_url("https://example.com/page1", 0);
+    let origin = Origin::of(&url.url).expect("tuple origin");
+
+    // Spend the origin's single burst permit: the worker's wait is then a real,
+    // blocking one — the state a shutdown interrupts.
+    let floor = PerOriginFloor::with_capacity(60_000, 8);
+    floor
+        .until_ready_or_cancel_observed(
+            &origin,
+            &PacingContext::bare(ORIGIN_FLOOR_SCOPE),
+            &CancellationToken::new(),
+        )
+        .await
+        .expect("the first call on a fresh origin is never paced");
+
+    let ctx = TestCtxBuilder::new(collector)
+        .fetcher(Arc::new(CountingPageFetcher {
+            dials: Arc::clone(&dials),
+        }))
+        .origin_floor(floor)
+        .cancel_token(cancel.clone())
+        .build();
+
+    let worker = tokio::spawn(async move { run_crawl_task(ctx, url).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    cancel.cancel();
+
+    let result = tokio::time::timeout(Duration::from_secs(1), worker)
+        .await
+        .expect("a cancelled wait must end the worker")
+        .expect("the worker task must not panic");
+    assert!(
+        matches!(result, Err(CrawlError::Cancelled)),
+        "a cancelled wait is a skip, not a fetch failure, got {result:?}"
+    );
+    assert_eq!(
+        dials.load(Ordering::SeqCst),
+        0,
+        "the per-origin floor must be waited on BEFORE the fetcher dials"
+    );
+    assert!(
+        sent.lock().expect("lock not poisoned").is_empty(),
+        "a skipped page must not reach the collector"
+    );
+}
+
+// ── Tests: opt-in Crawl-delay spacing (#3138 T2) ──
+
+/// #3138 / S7: the site's `Crawl-delay` is honored ONLY when the operator
+/// opted in — with the opt-in ON, the second page of one origin waits the
+/// declared delay before anything is dialed.
+#[tokio::test]
+async fn issue_3138_crawl_delay_spacing_applies_when_opted_in() {
+    let ctx = spaced_crawl_delay().0.build();
+
+    run_crawl_task(
+        Arc::clone(&ctx),
+        test_url("https://slow.example.com/one", 0),
+    )
+    .await
+    .expect("the first page on a fresh origin is never paced");
+
+    let second = tokio::time::timeout(
+        Duration::from_millis(200),
+        run_crawl_task(
+            Arc::clone(&ctx),
+            test_url("https://slow.example.com/two", 0),
+        ),
+    )
+    .await;
+    assert!(
+        second.is_err(),
+        "the second page of the same origin must wait the declared Crawl-delay, got {second:?}"
+    );
+}
+
+/// #3138 / S7 + wiring proof: with the opt-in OFF there is no crawl-delay wait
+/// at all — and the directive is not even read, so no pacing decision can
+/// depend on it.
+#[tokio::test]
+async fn issue_3138_crawl_delay_is_never_applied_when_the_opt_in_is_off() {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let policy = CrawlDelayPolicy::new(
+        false,
+        Arc::new(crate::domain::clock::SystemClock),
+        Arc::new(MockCrawlDelaySource {
+            secs: Some(60.0),
+            reads: Arc::clone(&reads),
+        }),
+    );
+    let (collector, sent) = mock_collector();
+    let ctx = TestCtxBuilder::new(collector).crawl_delay(policy).build();
+
+    for path in ["one", "two"] {
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            run_crawl_task(
+                Arc::clone(&ctx),
+                test_url(&format!("https://slow.example.com/{path}"), 0),
+            ),
+        )
+        .await
+        .expect("with the opt-in off no page waits for a Crawl-delay")
+        .expect("the page is fetched");
+    }
+
+    assert_eq!(
+        reads.load(Ordering::SeqCst),
+        0,
+        "with the opt-in off the Crawl-delay directive must not even be read"
+    );
+    assert_eq!(
+        sent.lock().expect("lock not poisoned").len(),
+        2,
+        "both pages are fetched, in order, with no crawl-delay pacing"
+    );
+}
+
+/// #3138 / S8d: cancelling during the crawl-delay wait consumes NO window,
+/// dials nothing, and the page counts as a skip — not a blocked fetch.
+#[tokio::test]
+async fn issue_3138_cancelling_the_crawl_delay_wait_consumes_no_window() {
+    let (builder, clock, policy, sent) = spaced_crawl_delay();
+    let dials = Arc::new(AtomicUsize::new(0));
+    let cancel = CancellationToken::new();
+    let ctx = builder
+        .fetcher(Arc::new(CountingPageFetcher {
+            dials: Arc::clone(&dials),
+        }))
+        .crawl_delay(policy.clone())
+        .cancel_token(cancel.clone())
+        .build();
+
+    // First page of the origin: released at t0, one dial.
+    run_crawl_task(
+        Arc::clone(&ctx),
+        test_url("https://slow.example.com/one", 0),
+    )
+    .await
+    .expect("the first page on a fresh origin is never paced");
+    assert_eq!(dials.load(Ordering::SeqCst), 1);
+
+    // Half the declared window passes on the injected clock, then shutdown.
+    clock.advance(Duration::from_secs(30));
+    let worker = {
+        let ctx = Arc::clone(&ctx);
+        tokio::spawn(async move {
+            run_crawl_task(ctx, test_url("https://slow.example.com/two", 0)).await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    cancel.cancel();
+
+    let result = tokio::time::timeout(Duration::from_secs(1), worker)
+        .await
+        .expect("a cancelled wait must end the worker")
+        .expect("the worker task must not panic");
+    assert!(
+        matches!(result, Err(CrawlError::Cancelled)),
+        "a cancelled Crawl-delay wait is a skip, not a fetch failure, got {result:?}"
+    );
+    assert_eq!(
+        dials.load(Ordering::SeqCst),
+        1,
+        "nothing may be dialed while its origin is still being paced"
+    );
+
+    assert_eq!(
+        sent.lock().expect("lock not poisoned").len(),
+        1,
+        "a skipped page must not reach the collector"
+    );
+
+    // The run's shared spacing state is untouched: exactly the ORIGINAL
+    // release + the declared delay, so the next worker is granted at once. A
+    // leaked window would still be 60s away from here.
+    clock.advance(Duration::from_secs(30));
+    let origin = Origin::of(&Url::parse("https://slow.example.com/three").expect("valid URL"))
+        .expect("tuple origin");
+    let granted = tokio::time::timeout(
+        Duration::from_millis(200),
+        policy.wait(
+            &origin,
+            &PacingContext::bare(CRAWL_DELAY_SCOPE),
+            &CancellationToken::new(),
+        ),
+    )
+    .await;
+    assert!(
+        matches!(granted, Ok(Ok(_))),
+        "the cancelled wait leaked a window: the origin is still paced, got {granted:?}"
+    );
+}
 
 // ── Tests: fetch success path ──
 
@@ -64,15 +278,21 @@ async fn test_fetch_success_increments_pages_crawled() {
 
 // ── Tests: WAF error handling ──
 
-#[tokio::test]
-async fn test_fetch_waf_error_bans_domain() {
+/// Test helper: a task context whose fetcher answers with a WAF challenge —
+/// the arrange every WAF test shares.
+fn ctx_with_waf_challenge() -> Arc<CrawlTaskCtx> {
     let (collector, _) = mock_collector();
-    let ctx = TestCtxBuilder::new(collector)
+    TestCtxBuilder::new(collector)
         .fetcher(Arc::new(MockPageFetcher {
             behavior: FetchBehavior::WafError("Cloudflare".to_string()),
             final_url: None,
         }))
-        .build();
+        .build()
+}
+
+#[tokio::test]
+async fn test_fetch_waf_error_bans_domain() {
+    let ctx = ctx_with_waf_challenge();
     let banned = Arc::clone(&ctx.banned_domains);
 
     let result = run_crawl_task(ctx, test_url("https://protected.com/page", 0)).await;
@@ -84,27 +304,58 @@ async fn test_fetch_waf_error_bans_domain() {
 
 #[tokio::test]
 async fn test_fetch_waf_error_returns_err() {
-    let (collector, _) = mock_collector();
-    let ctx = TestCtxBuilder::new(collector)
-        .fetcher(Arc::new(MockPageFetcher {
-            behavior: FetchBehavior::WafError("Cloudflare".to_string()),
-            final_url: None,
-        }))
-        .build();
+    let ctx = ctx_with_waf_challenge();
 
     let result = run_crawl_task(ctx, test_url("https://protected.com/", 0)).await;
     assert!(result.is_err());
 }
 
+/// Poison the shared ban list the way production poisons it: a panic while the
+/// write guard is held. `RwLock` stays poisoned from then on, and the marker it
+/// pushed stays in the list.
+fn poison_banned_domains(list: &Arc<std::sync::RwLock<Vec<BannedDomain>>>) {
+    let list = Arc::clone(list);
+    let _ = std::thread::spawn(move || {
+        let mut guard = list.write().expect("test lock is fresh");
+        guard.push(BannedDomain {
+            domain: "poison.example.com".to_string(),
+            banned_until: None,
+            reason: "injected poison (#3163)".to_string(),
+        });
+        panic!("poison the banned-domain list (#3163)");
+    })
+    .join();
+}
+
+/// #3163: a poisoned ban list must still RECORD the WAF ban.
+///
+/// `ban_waf_domain` used `if let Ok(mut domains) = self.banned_domains.write()`,
+/// so once the lock was poisoned — one panic anywhere while it was held — the ban
+/// was dropped in silence and the next fetch walked straight back into the same
+/// challenge, with nothing in the checkpoint naming the domain (#3163).
+#[tokio::test]
+async fn issue_3163_fetch_waf_error_bans_domain_despite_poisoned_lock() {
+    let ctx = ctx_with_waf_challenge();
+    let banned = Arc::clone(&ctx.banned_domains);
+    poison_banned_domains(&banned);
+
+    let result = run_crawl_task(ctx, test_url("https://protected.com/page", 0)).await;
+    assert!(result.is_err(), "a WAF challenge still fails the page");
+    let domains = banned
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert!(
+        domains.iter().any(|d| d.domain == "protected.com"),
+        "a poisoned lock must not drop the ban, got: {domains:?}"
+    );
+}
+
 #[tokio::test]
 async fn test_fetch_generic_error_returns_err_no_ban() {
-    let (collector, _) = mock_collector();
-    let ctx = TestCtxBuilder::new(collector)
-        .fetcher(Arc::new(MockPageFetcher {
-            behavior: FetchBehavior::NetworkError("connection refused".to_string()),
-            final_url: None,
-        }))
-        .build();
+    let ctx = fetching(FetchBehavior::NetworkError(
+        "connection refused".to_string(),
+    ))
+    .build();
     let banned = Arc::clone(&ctx.banned_domains);
 
     let result = run_crawl_task(ctx, test_url("https://example.com/", 0)).await;
@@ -117,13 +368,7 @@ async fn test_fetch_generic_error_returns_err_no_ban() {
 
 #[tokio::test]
 async fn test_session_pool_acquire_none_skips_url() {
-    let (collector, sent) = mock_collector();
-    let ctx = TestCtxBuilder::new(collector)
-        .session_pool(Arc::new(MockSessionPool {
-            acquire_result: None,
-            success_calls: Arc::new(Mutex::new(Vec::new())),
-        }))
-        .build();
+    let (ctx, _success_calls, sent) = ctx_with_session_pool(None);
 
     let result = run_crawl_task(ctx, test_url("https://example.com/", 0)).await;
     assert!(result.is_ok());
@@ -133,13 +378,7 @@ async fn test_session_pool_acquire_none_skips_url() {
 
 #[tokio::test]
 async fn test_session_pool_acquire_some_continues() {
-    let (collector, sent) = mock_collector();
-    let ctx = TestCtxBuilder::new(collector)
-        .session_pool(Arc::new(MockSessionPool {
-            acquire_result: Some(SessionId(0)),
-            success_calls: Arc::new(Mutex::new(Vec::new())),
-        }))
-        .build();
+    let (ctx, _success_calls, sent) = ctx_with_session_pool(Some(SessionId(0)));
 
     let result = run_crawl_task(ctx, test_url("https://example.com/", 0)).await;
     assert!(result.is_ok());
@@ -155,14 +394,9 @@ async fn test_session_pool_acquire_some_continues() {
 /// against a fix that miscounts rejections.
 #[tokio::test]
 async fn test_pipeline_rejection_consumes_neither_budget_nor_errors() {
-    let (collector, sent) = mock_collector();
-    let ctx = TestCtxBuilder::new(collector)
-        .pipeline(Arc::new(MockPipeline {
-            behavior: PipelineBehavior::Rejected(
-                crate::domain::pipeline_item::RejectReason::EmptyContent,
-            ),
-        }))
-        .build();
+    let (ctx, sent) = ctx_with_pipeline(PipelineBehavior::Rejected(
+        crate::domain::pipeline_item::RejectReason::EmptyContent,
+    ));
 
     let result = run_crawl_task(Arc::clone(&ctx), test_url("https://example.com/", 0)).await;
     assert!(result.is_ok());
@@ -182,14 +416,7 @@ async fn test_pipeline_rejection_consumes_neither_budget_nor_errors() {
 
 #[tokio::test]
 async fn test_session_pool_report_success_called() {
-    let (collector, _) = mock_collector();
-    let success_calls = Arc::new(Mutex::new(Vec::new()));
-    let ctx = TestCtxBuilder::new(collector)
-        .session_pool(Arc::new(MockSessionPool {
-            acquire_result: Some(SessionId(0)),
-            success_calls: Arc::clone(&success_calls),
-        }))
-        .build();
+    let (ctx, success_calls, _sent) = ctx_with_session_pool(Some(SessionId(0)));
 
     run_crawl_task(ctx, test_url("https://example.com/", 0))
         .await

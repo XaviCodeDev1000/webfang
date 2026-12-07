@@ -1,6 +1,6 @@
 //! Export-related entities
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 mod format;
@@ -25,7 +25,8 @@ struct RawExportState {
     version: u32,
     domain: String,
     processed_urls: Vec<String>,
-    last_export: Option<DateTime<Utc>>,
+    #[serde(default, with = "crate::domain::timestamp::rfc3339_z_serde::option")]
+    last_export: Option<Timestamp>,
     #[serde(default)]
     total_exported: Option<u64>,
 }
@@ -85,8 +86,12 @@ pub struct ExportState {
     domain: String,
     /// URLs that have been successfully exported
     pub processed_urls: Vec<String>,
-    /// Last export timestamp
-    pub last_export: Option<DateTime<Utc>>,
+    /// Last export timestamp.
+    ///
+    /// Serialized as `chrono` wrote it — RFC 3339 with a `Z` suffix — so an
+    /// existing `state/<domain>.json` keeps its exact bytes.
+    #[serde(default, with = "crate::domain::timestamp::rfc3339_z_serde::option")]
+    pub last_export: Option<Timestamp>,
 }
 
 impl ExportState {
@@ -140,7 +145,7 @@ impl ExportState {
 
     /// Update last export timestamp
     pub fn update_timestamp(&mut self) {
-        self.last_export = Some(Utc::now());
+        self.last_export = Some(Timestamp::now());
     }
 }
 
