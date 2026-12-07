@@ -264,7 +264,7 @@ mod tests {
         metadata: std::collections::HashMap<String, String>,
     ) -> DocumentChunkValidated {
         use crate::domain::Validated;
-        use chrono::Utc;
+        use jiff::Timestamp;
         use uuid::Uuid;
 
         crate::domain::DocumentChunkValidated {
@@ -273,7 +273,7 @@ mod tests {
             title: title.to_string(),
             content: content.to_string(),
             metadata,
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
             embeddings: None,
             correlation_id: None,
             _state: std::marker::PhantomData::<Validated>,
@@ -588,7 +588,7 @@ mod tests {
     #[test]
     fn test_webfang_metadata_extra_metadata_key_order_sorted() {
         use crate::domain::Validated;
-        use chrono::Utc;
+        use jiff::Timestamp;
         use uuid::Uuid;
 
         // Non-alphabetical insertion order: HashMap preserves no order here.
@@ -612,7 +612,7 @@ mod tests {
             title: "Order Pin".to_string(),
             content: "hello world content here".to_string(),
             metadata: meta,
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
             embeddings: None,
             correlation_id: None,
             _state: std::marker::PhantomData::<Validated>,

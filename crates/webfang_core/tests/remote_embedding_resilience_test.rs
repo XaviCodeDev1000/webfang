@@ -278,15 +278,15 @@ async fn unparsable_retry_after_degrades_without_failing_the_request() {
 /// honored it sleeps for what it asks, ignored it falls back to exponential
 /// backoff.
 ///
-/// The header is built at `now + 4s` with `chrono`, and the assertion asks for
+/// The header is built at `now + 4s` with `jiff`, and the assertion asks for
 /// at least 3s. That margin absorbs the IMF-fixdate format's truncation to
 /// seconds and the milliseconds between building the header and reading it,
 /// without leaving room for the bug (which would produce ~1s).
 #[tokio::test]
 async fn status_429_with_future_http_date_waits_what_the_server_asked() {
     // RFC 9110 §10.2.3: IMF-fixdate is the form servers send.
-    let future = chrono::Utc::now() + Duration::from_secs(4);
-    let header = future.format("%a, %d %b %Y %H:%M:%S GMT").to_string();
+    let future = jiff::Timestamp::now() + jiff::SignedDuration::from_secs(4);
+    let header = future.strftime("%a, %d %b %Y %H:%M:%S GMT").to_string();
 
     let server = MockServer::start().await;
     mount_429_then_ok(&server, Some(&header)).await;

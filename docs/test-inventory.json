@@ -983,6 +983,15 @@
       "tier": "integration_mock"
     },
     {
+      "path": "crates/webfang_core/tests/golden_chrono_outputs.rs",
+      "crate": "webfang_core",
+      "area": "core",
+      "test_count": 5,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "ai_model_semantic"
+    },
+    {
       "path": "crates/webfang_core/tests/harness_403_counts.rs",
       "crate": "webfang_core",
       "area": "core",
