@@ -77,4 +77,7 @@ Suites: refusal 10/10, record_store 41/41, resume 44/44, tail_window
 6/6. Golden regenerated. Local gate GREEN (PASS=51 FAIL=0 SKIP=2, exit 0). Risk:
 item 1 — irreversible data, both directions (false refusal blocks a
 write loudly; bounded slots mean a fourth distinct abandonment arms the
-refusal until an operator clears a slot, by design).
+refusal until an operator clears a slot, by design). Native assess over
+the committed range: medium / `under_budget`, `review_due=false` — no
+review lifecycle for this candidate. PR opened unmerged per the batch
+order.
