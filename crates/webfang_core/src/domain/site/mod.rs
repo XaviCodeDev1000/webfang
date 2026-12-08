@@ -35,12 +35,12 @@ const UA_ROTATION_ATTEMPTS: u32 = 1;
 ///
 /// # Two ceilings, deliberately, not one concept twice
 ///
-/// This is **not** a restatement of [`HttpClientConfig::backoff_max_ms`]. That
+/// This is **not** a restatement of `HttpClientConfig::backoff_max_ms`. That
 /// knob governs OUR OWN exponential doubling; this constant is an absolute cap
 /// on a STRANGER'S instruction, and a bound the crawl engine may rely on
 /// whatever the operator typed. On the PAGE ladder they compose as
 /// `min(backoff_max_ms, RETRY_AFTER_CEILING_MS)`
-/// ([`RetryBudget::retry_after_ceiling_ms`], the one implementation the
+/// (`RetryBudget::retry_after_ceiling_ms`, the one implementation the
 /// downloader and the bound both read): there the operator may TIGHTEN the cap,
 /// never widen it. An operator who raises `--backoff-max-ms` to 60 s gets a
 /// longer exponential ladder and a `Retry-After` still cut at 10 s, because the
@@ -51,7 +51,7 @@ const UA_ROTATION_ATTEMPTS: u32 = 1;
 /// The composition is NOT symmetric, and this doc states the measured shape
 /// instead of promising one rule to both ladders. The page ladder reads
 /// `min(backoff_max_ms, RETRY_AFTER_CEILING_MS)`
-/// ([`RetryBudget::retry_after_ceiling_ms`]); the hardened client's
+/// (`RetryBudget::retry_after_ceiling_ms`); the hardened client's
 /// `application::http_client::retry::compute_backoff_delay` cuts at THIS
 /// CONSTANT alone — `secs.saturating_mul(1_000).min(RETRY_AFTER_CEILING_MS)` —
 /// and never reads `backoff_max_ms`. So with `--backoff-max-ms 500` the page
@@ -59,7 +59,7 @@ const UA_ROTATION_ATTEMPTS: u32 = 1;
 /// to 10 s. That is not a regression (before #3293 the client's branch was
 /// unbounded), but it is what ships: this constant is the absolute ceiling for
 /// BOTH ladders, and the `min(backoff_max_ms, …)` tightening is what
-/// [`RetryBudget`] enforces on the page ladder only.
+/// `RetryBudget` enforces on the page ladder only.
 ///
 /// # A ceiling on harm, not a policy (this shape is PROVISIONAL)
 ///
@@ -84,16 +84,46 @@ const UA_ROTATION_ATTEMPTS: u32 = 1;
 /// policy, so `--backoff-max-ms 60000` silently reopened the unbounded-sleep
 /// hole. Keeping today's value here changes no wait while giving the header a
 /// ceiling that does not move with an unrelated setting. Both the ladder's sleep
-/// and [`RetryBudget::ladder_ceiling`] read this value, so the wait a page may
+/// and `RetryBudget::ladder_ceiling` read this value, so the wait a page may
 /// sleep and the bound that tolerates it cannot be two different numbers.
 ///
-/// # Known ordering race, tracked separately
+/// The hardened client's single-fetch worst case is a named formula over this
+/// ceiling — [`single_fetch_worst_case_secs`], which the MCP one-fetch budget
+/// derives from (#3309) — so the deadline and the ladder it tolerates cannot
+/// drift into equality unnoticed.
+pub const RETRY_AFTER_CEILING_MS: u64 = 10_000;
+
+/// The wall clock ONE fetch through the hardened client may legitimately
+/// spend (#3309), in seconds: the initial send plus `max_retries` retries,
+/// each send bounded by `timeout_secs`, each retry sleep bounded by the
+/// larger of [`RETRY_AFTER_CEILING_MS`] and the exponential cap
+/// `backoff_max_ms` (the Retry-After path sleeps at most the ceiling; the
+/// exponential path sleeps at most the cap).
 ///
-/// The hardened client's worst case is `3 attempts * 30 s + 3 * 10 s` = 120 s,
-/// which EQUALS the MCP one-fetch deadline (`ONE_FETCH_BUDGET_SECS`), so that
-/// deadline can fire as the fetch concludes. Pre-existing, out of this slice,
-/// tracked by #3309.
-pub(crate) const RETRY_AFTER_CEILING_MS: u64 = 10_000;
+/// This is the retry ladder's bound — the shape #3271 used for the crawl
+/// bound — named once so the MCP one-fetch budget can derive from it instead
+/// of asserting a number next to it: raising a default on either side alone
+/// fails the pinning test. It does not claim the UA-rotation cycles
+/// `HttpClient::get_inner` can chain on repeated 403s; those are a separate,
+/// pre-existing compounding outside this formula.
+#[must_use]
+pub const fn single_fetch_worst_case_secs(
+    max_retries: u32,
+    timeout_secs: u64,
+    backoff_max_ms: u64,
+) -> u64 {
+    let worst_delay_ms = if RETRY_AFTER_CEILING_MS > backoff_max_ms {
+        RETRY_AFTER_CEILING_MS
+    } else {
+        backoff_max_ms
+    };
+    let worst_ms = (1 + max_retries as u64)
+        .saturating_mul(timeout_secs.saturating_mul(1000))
+        .saturating_add((max_retries as u64).saturating_mul(worst_delay_ms));
+    // A bound, rounded up: a sub-second remainder is still time the ladder
+    // may spend, and truncating it would understate the worst case.
+    worst_ms.saturating_add(999) / 1000
+}
 
 /// The retry ladder ONE page may legitimately run, and the wall clock that
 /// covers it (#3266).
@@ -417,5 +447,19 @@ mod tests {
             Duration::from_secs(53),
             "23 s (Retry-After allowance) + 30 s (403 rotation request)"
         );
+    }
+
+    /// #3309: the hardened single-fetch ladder's worst case counts every
+    /// send and every sleep at its bound — initial send plus retries, each
+    /// sleep at the larger of the Retry-After ceiling and the exponential cap.
+    #[test]
+    fn single_fetch_worst_case_counts_every_send_and_sleep() {
+        // Production defaults + Retry-After at the clamp: 4 sends x 30 s
+        // plus 3 sleeps x 10 s.
+        assert_eq!(single_fetch_worst_case_secs(3, 30, 10_000), 150);
+        // An exponential cap raised above the ceiling binds instead.
+        assert_eq!(single_fetch_worst_case_secs(3, 30, 60_000), 300);
+        // No retries: one send, no sleeps.
+        assert_eq!(single_fetch_worst_case_secs(0, 30, 10_000), 30);
     }
 }

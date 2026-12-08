@@ -1974,7 +1974,7 @@ domain/site/crawler_config.rs	12	use	crate::domain::url_validation::DedupQueryPo
 domain/site/crawler_config/sitemap_mode.rs	5	use	crate::domain::ValidUrl
 domain/site/crawler_config/sitemap_mode.rs	49	inline	crate::error::Result
 domain/site/crawler_config/sitemap_mode.rs	54	inline	crate::ScraperError::invalid_url
-domain/site/mod.rs	268	inline	crate::domain::HttpClientConfig::default
+domain/site/mod.rs	298	inline	crate::domain::HttpClientConfig::default
 domain/ssrf_guard.rs	61	use	crate::domain::network_policy::NetworkPolicy
 domain/ssrf_guard.rs	62	use	crate::domain::providers::RedactedUrl
 domain/ssrf_guard.rs	63	use	crate::domain::proxy_config::ClientSecurityProfile
