@@ -627,3 +627,5 @@ mod tests;
 mod wiremock_fetch_tests;
 #[cfg(test)]
 mod wiremock_retry_tests;
+#[cfg(test)]
+mod dial_count_tests;
