@@ -93,7 +93,24 @@ persisted checkpoint precondition + exit status; (2) wiremock + temp;
 fixture; (6) no real network, no sleeps, per-test temp, absolute
 determinism. No snapshot output assertions because no output shape is
 claimed. `cargo check`, fmt, inventory, focused test, clippy observed;
-full gate results appended when run.
+full gate GREEN (see L6).
 
 Risk: item 6 — test-only change; no test would catch regression in what
 changes (new test itself), no production behavior change.
+
+L6 — Full local gate GREEN: `bash scripts/ci_fast_gate.sh`
+PASS=50 FAIL=0 SKIP=3 (code lane). Skipped, not run: pinned lint
+(changed scope); rustdoc; windows platform cross-target type-check.
+Coverage report read from `/tmp/opencode/gate3392.log`; local gate is
+not full CI. Re-run observed: `cargo fmt --all -- --check` exit 0,
+`scripts/check_test_inventory.sh` exit 0. Focused test + clippy +
+`cargo check` were green before the gate.
+
+L7 — Native assess over committed range (base `055edb971`,
+committed-only, commit `69632e02`): **high** / `review_due=true`
+(`high_risk`, shell_process on
+`crates/webfang_core/tests/empty_checkpoint_resume_binary_test.rs` —
+test drives the real binary). Lifecycle not entered and no consent
+requested, per the owner's batch order (deferred to the merge moment,
+as with #3312/#3314/#3323/#3335/#3389/#3388/#3390/#3391).
+Risk: item 6 — test-only. PR opened unmerged.
