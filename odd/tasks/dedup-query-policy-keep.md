@@ -96,3 +96,18 @@ commit `a6dbb59a2`, before trailing doc append): **high** /
 test drives real binary). Lifecycle not entered and no consent requested,
 per owner batch order (deferred to merge moment, as with prior high
 candidates). `Risk: item 6`; test-only. PR opened unmerged.
+Native review later completed: approved (reliability), authority
+burned; findings R3-001..006 informational/non-blocking.
+
+L8 — Native review lifecycle completed on owner instruction after the
+transport probe on #3392: fresh consent granted this candidate only;
+`review-reliability` capture completed on the first launch (reviewer
+model per owner config `nvidia/nemotron-3-ultra-550b-a55b`);
+state **approved**, findings R3-001/R3-004 (WARNING) and R3-002,
+R3-003, R3-005, R3-006 (SUGGESTION) all dispositioned
+informational/non-blocking by the final capture — no correction
+opened. Exact acknowledgement burned the authority
+(`gentle-ai.review-acknowledged/v1`, `authority: burned`, lineage
+`review-69f12a49fec63a71`, consumed revision `d69aff74...`).
+Review is informational only; delivery stays under ordinary
+repository policy. PR remains open unmerged for the batch merge.
