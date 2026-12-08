@@ -97,4 +97,11 @@ fail-if-flaky `batch_file_processes_urls` to a load timeout — TRY2 and a
 solo rerun pass, unrelated to this change). Risk: item 3 — error enums gain a field
 (additive, `#[non_exhaustive]` where it matters) and every crawl now
 waits out taught not-befores after 429/503 (default on, per owner
-decision; delay only after the server asked).
+decision; delay only after the server asked). Native assess over the
+committed range: **high** / `review_due=true` (`high_risk`,
+process_boundary on `origin_floor.rs`) — the first high of this batch.
+Lifecycle NOT entered: per the owner's standing order (no questions until
+everything is finished; all PRs merged together at the end, unmerged
+until then) no candidate consent was requested and none is claimed; the
+review decision belongs to that batch-merge moment, with this record as
+evidence. PR opened and left unmerged.
