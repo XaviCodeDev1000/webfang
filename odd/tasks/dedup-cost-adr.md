@@ -55,3 +55,16 @@ Risk: passive — documentation relocation only; no behaviour change.
 The risk line still applies per the battery: item 3 is NOT claimed
 because no contract surface changes (the enum, its default and its
 doc comment are untouched; only the module-level prose moves).
+
+L3 — Full local gate GREEN: PASS=50 FAIL=0 SKIP=3 (code lane).
+Skipped, not run: pinned lint (changed scope); nextest integration
+(comment-only `src/` change — classifier skipped the leg); windows
+platform cross-target type-check. Rustdoc DID run (src changed) and
+passed; also run directly before the gate with `-D warnings`.
+Coverage/non-covered lines read from `/tmp/opencode/gate3393.log`.
+
+L4 — Native assess over committed range (base `055edb971`,
+committed-only): **medium** / `review_due=false` (`under_budget`,
+executable_change signal on the module-doc-only edit). No review
+lifecycle entered — none due. Risk: passive (item 3 not claimed; no
+contract surface changes). PR opened unmerged.
