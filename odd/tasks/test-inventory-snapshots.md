@@ -60,4 +60,8 @@ runs clean (exit 0, snapshot selection now names only real users).
 Local gate GREEN (PASS=14 FAIL=0 SKIP=26, exit 0, docs+CI lanes for a
 scripts+docs diff). Risk: item 5 — tooling metadata
 only; the drift check is the verifier, and a wrong flag now fails it
-loudly instead of silently inflating counts.
+loudly instead of silently inflating counts. Native assess over the
+committed range: **high** / `review_due=true` (`high_risk`,
+shell_process on the generator) — lifecycle not entered and no consent
+requested, per the owner's batch order (deferred to the merge moment).
+PR opened unmerged.
