@@ -52,8 +52,8 @@ resolved on disk, report emitted). This slice is therefore coverage
 completion only: no product change was needed and none is claimed. The
 row's teeth are the same as rows 2–4 (hits unchanged, alignment fields
 exact, declared policy flips to keep on disk). Full file: 28/28.
-Local gate: see PR body. Risk: item 6 — a test-only change; the risk it
-retires is the unproven direction itself.
+Local gate + PR body record the observed result. Risk: item 6 — a
+test-only change; the risk it retires is the unproven direction itself.
 
 L5 — First gate attempt: the slice's test commit made the generated
 inventory's per-file test_count stale (4→5); `python3
@@ -63,3 +63,19 @@ did NOT run any test failure: the build died on `No space left on
 device` (plus a linker bus error from the full disk); no test verdict
 existed. Disk reclaimed WITHOUT deleting anything user-owned (scratch
 space freed); re-running the full gate.
+
+L6 — Full gate re-run (commit 3): PASS=49 FAIL=1 SKIP=3; every step
+green except nextest integration, whose only 2 failures are the known
+fail-if-flaky `common::spawn_latency_budget::a_failing_attempt_reports_
+its_own_verdict` + `a_healthy_attempt_returns_without_paying_the_budget`
+(`ssrf_rfc1918_e2e_test`, repo-documented spawn-latency flake under
+load; nextest retried both into passes but `flaky-result = fail`
+rejects a test that only passes on retry). The generated-inventory drift
+is resolved. NO test related to this slice failed. The two failed tests
+pass in isolation: 2 passed, 23 skipped, both verdicts reproduced.
+Recorded honestly; no retry-until-green. Known environmental failures
+for any re-check: those two exact test names on
+`cargo nextest run -p webfang_core --test ssrf_rfc1918_e2e_test`.
+Every other leg, including fmt, clippy -D warnings, full nextest
+integration with 5610 passed, cargo check/doc per the gate, is observed
+green.
