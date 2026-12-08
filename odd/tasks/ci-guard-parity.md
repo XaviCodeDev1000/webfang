@@ -73,4 +73,8 @@ self-tests green. Local gate GREEN on the auto-selected docs+CI lanes
 code lane's new invocations were verified by direct timed runs, all exit
 0, while S9 + self-test 25 ran in-gate via the structure harness). Risk: item 5 —
 CI configuration/tooling only (no product code); a parity false-positive
-class would fail the gate loudly, never silently green.
+class would fail the gate loudly, never silently green. Native assess
+over the committed range: **high** / `review_due=true` (`high_risk`,
+shell_process on the new checker + gate script) — lifecycle not entered
+and no consent requested, per the owner's batch order (deferred to the
+merge moment, as #3312/#3314). PR opened unmerged.
