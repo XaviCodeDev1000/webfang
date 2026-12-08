@@ -21,6 +21,8 @@ use std::time::SystemTime;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::application::crawl_options::CrawlOptions;
+#[cfg(all(test, feature = "persistence"))]
+use crate::infrastructure::persistence::{create_pool, pool::Pool, prune_older_than, setup_schema};
 
 /// What one retention pass removed. `files_removed` counts pruned files
 /// (directories are not counted); `db_rows_removed` counts deleted rows
@@ -199,6 +201,25 @@ mod tests {
             .expect("set mtime");
     }
 
+    /// `created_at` ISO string at an epoch second.
+    fn at(secs: i64) -> String {
+        use crate::domain::timestamp::rfc3339_offset;
+
+        rfc3339_offset(Timestamp::from_second(secs).expect("representable"))
+    }
+
+    async fn count_resources(pool: &Pool) -> i64 {
+        let conn = pool.get().await.expect("count conn");
+        conn.interact(|c| {
+            c.query_row("SELECT COUNT(*) FROM resources", rusqlite::params![], |r| {
+                r.get::<_, i64>(0)
+            })
+        })
+        .await
+        .expect("count interact")
+        .expect("count")
+    }
+
     fn cutoff_days_ago(days_ago: u64) -> Timestamp {
         Timestamp::now() - SignedDuration::from_secs(days_ago as i64 * 86_400)
     }
@@ -219,6 +240,125 @@ mod tests {
     /// with rows from fresh back to the epoch — zero rows deleted, zero
     /// files removed, no panic. The assertion is that the request is a
     /// no-op, never that it deletes.
+    /// The largest reachable `--retention-days` deletes nothing, measured
+    /// against a real vault and a real export tree.
+    ///
+    /// The pure conversion is pinned by `the_largest_reachable_retention_days_prune_nothing`
+    /// above; this test pins what the caller does with that cutoff, because
+    /// the arithmetic alone could move while `prune_older_than` and
+    /// `prune_exports` started deleting everything, and nothing else in the
+    /// suite would notice. Both arms carry a 7-day control that MUST delete
+    /// the aged rows and files, so a probe that had stopped observing
+    /// deletions at all would fail too.
+    #[cfg(feature = "persistence")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_largest_reachable_retention_days_delete_nothing_from_a_real_vault() {
+        use crate::domain::timestamp::rfc3339_offset;
+        let tmp = tempfile::TempDir::new().expect("tmp");
+        let pool = create_pool(&tmp.path().join("vault.db"), 1).expect("pool");
+        setup_schema(&pool).await.expect("schema");
+
+        let now = Timestamp::now().as_second();
+        let rows = [
+            ("https://example.test/fresh", at(now)),
+            ("https://example.test/one-year", at(now - 365 * 86_400)),
+            ("https://example.test/epoch", at(0)),
+        ];
+        {
+            let conn = pool.get().await.expect("conn");
+            conn.interact(move |c| {
+                for (url, created_at) in rows {
+                    c.execute(
+                        "INSERT INTO resources (url, created_at) VALUES (?1, ?2)",
+                        rusqlite::params![url, created_at],
+                    )?;
+                }
+                Ok::<_, rusqlite::Error>(())
+            })
+            .await
+            .expect("interact")
+            .expect("insert");
+        }
+
+        let before = count_resources(&pool).await;
+        let cutoff_iso = rfc3339_offset(retention_days_to_cutoff(u32::MAX as u64));
+
+        let removed = prune_older_than(&pool, &cutoff_iso)
+            .await
+            .expect("the real prune_older_than");
+        let after = count_resources(&pool).await;
+
+        let control_iso = rfc3339_offset(retention_days_to_cutoff(7));
+        let removed_control = prune_older_than(&pool, &control_iso)
+            .await
+            .expect("the control prune");
+        let after_control = count_resources(&pool).await;
+
+        assert_eq!(removed, 0, "u32::MAX must report deleting nothing");
+        assert_eq!(
+            before, after,
+            "u32::MAX must delete no row, from fresh back to the epoch"
+        );
+        assert_eq!(
+            removed_control, 2,
+            "the 7-day control must delete the two aged rows, or this probe \
+             could not observe a deletion"
+        );
+        assert_eq!(
+            after_control, 1,
+            "the control must leave only the fresh row"
+        );
+    }
+
+    /// The filesystem arm of the same contract, against the real
+    /// `prune_exports`: the saturated cutoff leaves every export file in
+    /// place, and a 7-day control removes the aged ones.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_largest_reachable_retention_days_delete_no_export_file() {
+        let tmp = tempfile::TempDir::new().expect("tmp");
+        let now = SystemTime::now();
+        let cutoff = retention_days_to_cutoff(u32::MAX as u64);
+
+        let root = tmp.path().join("out");
+        std::fs::create_dir_all(root.join("run-1")).expect("dir");
+        write_with_mtime(&root.join("run-1/fresh.md"), now);
+        write_with_mtime(
+            &root.join("run-1/one-year.md"),
+            now - Duration::from_secs(365 * 86_400),
+        );
+        write_with_mtime(&root.join("run-1/epoch.md"), SystemTime::UNIX_EPOCH);
+        let before = std::fs::read_dir(root.join("run-1"))
+            .expect("read out")
+            .count();
+
+        let removed = prune_exports(&root, cutoff).await;
+        let after = std::fs::read_dir(root.join("run-1"))
+            .expect("read out")
+            .count();
+        assert_eq!(before, 3, "arrange: three export files");
+        assert_eq!(
+            removed, 0,
+            "the saturated cutoff must remove no export file"
+        );
+        assert_eq!(after, 3, "every export file must survive");
+
+        let control_root = tmp.path().join("control");
+        std::fs::create_dir_all(control_root.join("run-1")).expect("control dir");
+        write_with_mtime(&control_root.join("run-1/fresh.md"), now);
+        write_with_mtime(
+            &control_root.join("run-1/one-year.md"),
+            now - Duration::from_secs(365 * 86_400),
+        );
+        write_with_mtime(&control_root.join("run-1/epoch.md"), SystemTime::UNIX_EPOCH);
+
+        let removed_control = prune_exports(&control_root, retention_days_to_cutoff(7)).await;
+        assert_eq!(
+            removed_control, 2,
+            "the 7-day control must remove the aged files, or this probe could \
+             not observe a deletion"
+        );
+    }
+
     #[test]
     fn the_largest_reachable_retention_days_prune_nothing() {
         let max_days = u32::MAX as u64;
