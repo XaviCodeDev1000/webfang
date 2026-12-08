@@ -471,3 +471,8 @@ async fn only_a_retry_after_the_server_sent_is_reported_as_clamped() {
         "the report must name the ceiling that cut it: {out}"
     );
 }
+
+/// #3311 declared-outcome rows. Child module so this file stays under the
+/// 500-line ratchet; same fixtures and helpers via `super::*`.
+#[path = "retry_after_3311_tests.rs"]
+mod declared_outcomes_3311;
