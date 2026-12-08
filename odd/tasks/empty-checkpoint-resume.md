@@ -4,7 +4,9 @@ Branch: `test/empty-checkpoint-resume` · Delivery: one PR, left OPEN
 unmerged (owner order 2026-12-08: batch merge at the end). NOTE: this
 issue was created by the agent under that order and carries no
 `status:approved` label by design (never self-approve) — the PR metadata
-gate stays red until the maintainer labels it. ·
+gate stays red until the maintainer labels it. Native review
+completed: approved (reliability lens), acknowledgement burned
+2026-12-08; findings R3-001..004 informational/non-blocking. ·
 Test runner: `cargo nextest run -p webfang_core --test empty_checkpoint_resume_binary_test`.
 
 ## Specs
@@ -114,3 +116,21 @@ test drives the real binary). Lifecycle not entered and no consent
 requested, per the owner's batch order (deferred to the merge moment,
 as with #3312/#3314/#3323/#3335/#3389/#3388/#3390/#3391).
 Risk: item 6 — test-only. PR opened unmerged.
+
+L8 — Native review lifecycle completed after transport recovery. First
+attempt (model `thinkingmachines/inkling-2-small`): provider stream
+ended without `finish_reason`; the aborted foreground Task left the
+Go relay dispatch "in progress" (`lens_already_in_progress` persisted
+across server restart and across declare/withdraw). Recovery used the
+documented maintainer path: lineage `review-541e4cfa0ef092ab`
+abandoned (`operator_disposition`, audit record committed, discarded
+work empty) with explicit maintainer authorization, then a fresh
+START on the same target with fresh consent. With the reviewer model
+switched per owner config to `nvidia/nemotron-3-ultra-550b-a55b`, the
+`review-reliability` capture completed on the first launch: state
+**approved**, findings R3-001 (WARNING) and R3-002..004 (SUGGESTION)
+all dispositioned informational/non-blocking by the final capture —
+no correction opened. Exact acknowledgement burned the authority
+(`gentle-ai.review-acknowledged/v1`, `authority: burned`, consumed
+revision `51a6a371...`). Review is informational only; delivery stays
+under ordinary repository policy.
