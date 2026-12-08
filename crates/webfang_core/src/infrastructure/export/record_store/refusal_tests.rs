@@ -178,3 +178,79 @@ fn a_later_successful_backup_clears_the_refusal() {
         "a successful backup must clear the refusal"
     );
 }
+
+/// #3333: every slot holds OTHER bytes — these abandoned bytes have no
+/// backup anywhere, so the marker arms and the destructive step refuses.
+#[test]
+fn a_second_abandonment_with_every_slot_holding_other_bytes_arms_the_refusal() {
+    let (_dir, artifact) = abandoned_artifact();
+    for (suffix, bytes) in [
+        ("", b"first abandoned bytes".as_slice()),
+        ("-1", b"second abandoned bytes".as_slice()),
+        ("-2", b"third abandoned bytes".as_slice()),
+    ] {
+        fs::write(
+            format!("{}{suffix}", backup_sibling(&artifact).display()),
+            bytes,
+        )
+        .expect("seed the slot");
+    }
+
+    preserve_abandoned_bytes(&artifact, b"fourth distinct bytes", "seam_test");
+
+    assert!(
+        unbacked_abandoned_bytes(&artifact).is_some(),
+        "no slot holds these bytes, so the refusal must arm (#3333)"
+    );
+    assert!(
+        preserve_abandoned_or_refuse(&artifact, b"fourth distinct bytes", "seam_test").is_err(),
+        "the destructive step refuses while these bytes are unbacked"
+    );
+}
+
+/// #3333: a second abandonment with different bytes takes the next free
+/// slot instead of being silently dropped — both abandonments survive,
+/// and no refusal is armed once the bytes are backed up.
+#[test]
+fn a_second_abandonment_with_different_bytes_takes_the_next_slot() {
+    let (_dir, artifact) = abandoned_artifact();
+    fs::write(backup_sibling(&artifact), b"first abandoned bytes").expect("seed first backup");
+
+    preserve_abandoned_bytes(&artifact, b"second abandoned bytes", "seam_test");
+
+    assert_eq!(
+        fs::read(backup_sibling(&artifact)).expect("read the first backup"),
+        b"first abandoned bytes",
+        "the first abandoned bytes still win their slot"
+    );
+    let slot1 = std::path::PathBuf::from(format!("{}-1", backup_sibling(&artifact).display()));
+    assert_eq!(
+        fs::read(&slot1).expect("read the second slot"),
+        b"second abandoned bytes",
+        "the second abandonment kept its own slot"
+    );
+    assert!(
+        unbacked_abandoned_bytes(&artifact).is_none(),
+        "backed up in slot 1: no refusal"
+    );
+}
+
+/// #3333 (S2): re-abandoning bytes a slot already holds never arms a
+/// refusal — including when another slot holds different bytes first.
+#[test]
+fn abandoning_bytes_a_slot_already_holds_never_arms() {
+    let (_dir, artifact) = abandoned_artifact();
+    fs::write(backup_sibling(&artifact), b"other bytes entirely").expect("seed foreign backup");
+    fs::write(
+        format!("{}-1", backup_sibling(&artifact).display()),
+        b"abandoned bytes",
+    )
+    .expect("seed the matching slot");
+
+    preserve_abandoned_bytes(&artifact, b"abandoned bytes", "seam_test");
+
+    assert!(
+        unbacked_abandoned_bytes(&artifact).is_none(),
+        "these exact bytes are already backed up in slot 1: no refusal"
+    );
+}
