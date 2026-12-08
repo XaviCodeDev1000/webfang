@@ -21,8 +21,6 @@ use crate::infrastructure::observability::test_log_capture::LogBuffer;
 #[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
 #[tokio::test]
 async fn a_redirect_chain_ending_in_429_dials_per_attempt_and_reports_each_hop() {
-    use crate::domain::ssrf_guard::SsrfGuard as _;
-
     let server = MockServer::start().await;
     for (from, to) in [("/r0", "/r1"), ("/r1", "/r2"), ("/r2", "/final")] {
         Mock::given(method("GET"))

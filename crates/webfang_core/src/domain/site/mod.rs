@@ -254,15 +254,18 @@ impl RetryBudget {
     ///   attempt counter (`RawRecord.attempts` exists but is documented as not
     ///   actuated). Inside a run the scheduler never re-queues a failed URL, so
     ///   the per-URL request count there IS the ladder below.
-    /// - **Redirect dials (#3315).** `domain::ssrf_guard::redirect_policy`
-    ///   delegates to `Policy::default()` = `Policy::limited(10)`, and every
-    ///   retry re-sends the GET and re-follows the chain: one URL can emit up to
-    ///   `5 attempts * 11` dials in a run. Time-wise they are covered (the chain
-    ///   lives INSIDE the per-request total timeout); dial-count-wise they are
-    ///   not counted here, because this is a time bound.
-    /// - **The MCP one-fetch budget (#3309).** `ONE_FETCH_BUDGET_SECS = 120`
-    ///   equals the hardened client's worst case, so that deadline can fire as a
-    ///   fetch concludes.
+    /// - **Redirect dials (#3315).** Every request re-follows the redirect
+    ///   chain up to `MAX_REDIRECT_HOPS` (10) hops, and every retry re-sends
+    ///   the GET: at production defaults one URL can emit **55 dials** in a
+    ///   run (5 requests × 11 dials — `one_page_can_dial_55_times…` in the
+    ///   tests below pins the arithmetic). Time-wise they are covered (the
+    ///   chain lives INSIDE the per-request total timeout); dials are not
+    ///   charged here, because this is a time bound — but each hop is
+    ///   observable (`redirect_hop` structured event in the redirect policy),
+    ///   so a trace can count them.
+    /// - **The MCP one-fetch budget (#3309).** Derived from
+    ///   [`single_fetch_worst_case_secs`] plus margin (180 s at defaults), so
+    ///   the deadline stays behind the ladder it tolerates.
     ///
     /// # Why this reads a Retry-After ceiling and not just the backoff ladder
     ///
@@ -354,6 +357,33 @@ mod tests {
         assert_eq!(
             RetryBudget::default().ladder_ceiling(Duration::from_secs(1)),
             Duration::from_secs(35)
+        );
+    }
+
+    /// #3315: one page can dial 55 times at production defaults — 5 requests
+    /// (initial + 3 retries + the 403 rotation) × 11 dials (1 + 10 redirect
+    /// hops). The time bound never sees this number; pinning the arithmetic
+    /// from the budget's own knobs and the named hop limit is what stops it
+    /// being folklore. The limit value itself is unchanged (S4).
+    #[test]
+    fn one_page_can_dial_55_times_at_production_defaults() {
+        use crate::domain::ssrf_guard::MAX_REDIRECT_HOPS;
+
+        let budget = RetryBudget::default();
+        assert_eq!(
+            budget.max_retries, 3,
+            "the production retry count the ladder charges"
+        );
+        assert_eq!(
+            MAX_REDIRECT_HOPS, 10,
+            "the redirect limit itself is unchanged (#3315 S4)"
+        );
+        let requests = 1 + budget.max_retries + UA_ROTATION_ATTEMPTS;
+        assert_eq!(requests, 5, "4 attempts + the rotation request");
+        assert_eq!(
+            requests * (1 + u32::try_from(MAX_REDIRECT_HOPS).expect("10 fits u32")),
+            55,
+            "5 requests x 11 dials: the dial bound the ladder doc states"
         );
     }
 

@@ -1974,13 +1974,11 @@ domain/site/crawler_config.rs	12	use	crate::domain::url_validation::DedupQueryPo
 domain/site/crawler_config/sitemap_mode.rs	5	use	crate::domain::ValidUrl
 domain/site/crawler_config/sitemap_mode.rs	49	inline	crate::error::Result
 domain/site/crawler_config/sitemap_mode.rs	54	inline	crate::ScraperError::invalid_url
-domain/site/mod.rs	298	inline	crate::domain::HttpClientConfig::default
+domain/site/mod.rs	301	inline	crate::domain::HttpClientConfig::default
 domain/ssrf_guard.rs	61	use	crate::domain::network_policy::NetworkPolicy
 domain/ssrf_guard.rs	62	use	crate::domain::providers::RedactedUrl
 domain/ssrf_guard.rs	63	use	crate::domain::proxy_config::ClientSecurityProfile
-domain/ssrf_guard.rs	294	choke	redirect
-domain/ssrf_guard.rs	342	choke	redirect
-domain/ssrf_guard.rs	375	choke	redirect
+domain/ssrf_guard.rs	323	choke	redirect
 domain/ssrf_guard/tests_resolved_dial.rs	231	inline	crate::domain::network_policy::NEVER_ALLOWABLE
 domain/ssrf_guard/tests_runtime.rs	107	inline	crate::domain::network_policy::NetworkPolicy
 domain/ssrf_guard/tests_runtime.rs	115	inline	crate::domain::proxy_config::ClientSecurityProfile
@@ -2271,6 +2269,8 @@ infrastructure/downloader/wreq_downloader.rs	231	inline	crate::domain::ssrf_guar
 infrastructure/downloader/wreq_downloader.rs	261	inline	crate::domain::JarScope::Shared
 infrastructure/downloader/wreq_downloader.rs	318	inline	crate::domain::error::mapping::download_failure
 infrastructure/downloader/wreq_downloader.rs	430	inline	crate::domain::error::mapping::is_resolution_failure
+infrastructure/downloader/wreq_downloader/dial_count_tests.rs	10	use	crate::infrastructure::observability::test_log_capture::LogBuffer
+infrastructure/downloader/wreq_downloader/dial_count_tests.rs	42	inline	crate::domain::ssrf_guard::ssrf_guard
 infrastructure/downloader/wreq_downloader/dns_budget.rs	19	use	crate::domain::downloader_port::DownloadError
 infrastructure/downloader/wreq_downloader/dns_budget.rs	53	inline	crate::domain::error::mapping::is_resolution_failure
 infrastructure/downloader/wreq_downloader/retry.rs	12	use	crate::domain::site::RetryBudget
