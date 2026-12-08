@@ -63,3 +63,7 @@ error path). Suites: outcome 2/2, retry_after 27/27, wiremock 27/27.
 Golden regenerated. Local gate GREEN (PASS=51 FAIL=0 SKIP=2, exit 0).
 Risk: item 3 —
 new INFO/WARN fields on existing events (trace volume); waits unchanged.
+Native assess over the committed range: medium / `under_budget`,
+`review_due=false` — no review lifecycle. PR opened and left unmerged per
+the owner's batch order; phases 2–3 (corpus + policy decision) remain
+open in #3313 by design.
