@@ -28,11 +28,16 @@ set -euo pipefail
 #      The lane vocabulary is DERIVED from the dispatcher, never restated: a
 #      hand-maintained copy of "the lanes" is the same drift class as a
 #      hand-maintained producer list, one level down.
+#   7. Guard parity (#3323): every `scripts/*.sh` a TSV-scoped (mirrored) CI
+#      job invokes is also invoked by the local gate, or carries a named
+#      exception with its reason in scripts/check_guard_parity.py. A guard
+#      added to CI without a local mirror — or a stale exception — fails.
 #
 # What this harness does NOT prove: that a row's lane column names the lane that
 # really runs that job's step. Step names are free text, so there is no static
-# mapping to check — this harness pins the job set and the lane vocabulary, and
-# nothing else. The report's LOGIC is pinned behaviourally in
+# mapping to check — this harness pins the job set, the lane vocabulary, and
+# (item 7) the guard inventory per mirrored job: which scripts, not which
+# lane really runs them. The report's LOGIC is pinned behaviourally in
 # scripts/test_ci_fast_gate.sh, but against its OWN fixture table (one assertion
 # per claim: a spaced lane list, `security` partial, `test-core` partial in the
 # code lane and covered in the full lane, notes on every line). A wrong lane
@@ -713,6 +718,17 @@ if [[ "$fail" -ne 0 ]]; then
   exit 1
 fi
 
+# --- S9: guard parity — mirrored CI guards run locally (#3323) ----------------
+# Item 7 of the contract above. The checker recomputes the per-job script
+# inventory from ci.yml + the coverage TSV and compares it with what the fast
+# gate invokes; a CI guard with no local mirror (and no named exception)
+# fails here instead of surfacing as a CI round after push.
+if python3 "$SCRIPT_DIR/check_guard_parity.py"; then
+  ok "guard parity: every mirrored CI guard runs locally or is excepted by name"
+else
+  bad "guard parity failed (see checker output above)"
+fi
+
 # --- Self-test: every guard must be able to FAIL -----------------------------
 # A structural guard that cannot red is indistinguishable from no guard at
 # all. Each case mutates a THROWAWAY copy (never the repository) and asserts
@@ -964,6 +980,17 @@ fi
 export CI_GATE_STRUCTURE_YML="$SELF/ci.yml"
 expect_fail "cache path moves away from the consumers"
 unset CI_GATE_STRUCTURE_YML
+
+# Case 25: guard parity loses a wired guard (S9 must go red when the fast
+# gate stops invoking a guard CI runs).
+sed '/check_file_size\.sh/d' "$FAST_GATE" > "$SELF/fast-gate.sh"
+if cmp -s "$SELF/fast-gate.sh" "$FAST_GATE"; then
+  bad "self-test 'guard parity loses a wired guard': the mutation did not apply"
+  exit 1
+fi
+export GUARD_PARITY_GATE="$SELF/fast-gate.sh"
+expect_fail "guard parity loses a wired guard"
+unset GUARD_PARITY_GATE
 
 if [ "$fail" -ne 0 ]; then
   echo "FAILED: at least one check or self-test went red; see the FAIL lines above." >&2
