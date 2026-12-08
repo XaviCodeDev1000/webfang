@@ -44,3 +44,22 @@ presence-honestly) and `log_attempt_outcome` (success at each 2xx return,
 terminal, retries_exhausted at ladder end). The existing warn block is
 replaced by a one-line helper call so the grandfathered
 `wreq_downloader.rs` does not grow.
+
+L4 — RED observed (commit 1 `24a129a7e`): retry record carried only the
+post-`max()` `delay_ms` — no `requested_ms`/`honored_ms`/`clamped`/`host`,
+no outcome. GREEN: `cookies::ParsedRetryAfter { requested_ms: Option<u64>,
+honored_ms }` (waits byte-identical: retry_after 27/27 incl. bound sums),
+`log_retry` enriches the existing warn in place (same message, same gate:
+only when a retry actually runs), `log_attempt_outcome` at every ladder
+conclusion (`success` at both 2xx returns, `terminal`, `retries_exhausted`
+— the last via a `last_attempt` tracker so cancelled ladders report the
+attempt they actually reached). `Option` fields render by omission, so
+"what fraction carry Retry-After" is countable as presences; pinned by
+capture tests (clamped ask 3600000→10, garbage ask absent, outcomes
+joined by attempt). Declared gap: the permanent-fatal early return inside
+the loop concludes without an outcome record (no retry decision is made
+there; its status is not recoverable at that site without reshaping the
+error path). Suites: outcome 2/2, retry_after 27/27, wiremock 27/27.
+Golden regenerated. Local gate GREEN (PASS=51 FAIL=0 SKIP=2, exit 0).
+Risk: item 3 —
+new INFO/WARN fields on existing events (trace volume); waits unchanged.

@@ -7,7 +7,9 @@
 use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
+use tracing::{info, warn};
 
+use super::cookies::ParsedRetryAfter;
 use super::WreqDownloader;
 use crate::domain::site::RetryBudget;
 
@@ -72,13 +74,73 @@ impl WreqDownloader {
         self.retry_budget().retry_after_ceiling_ms()
     }
 
-    /// The honoured `Retry-After` of a response, in milliseconds (#3293): the
-    /// header parsed by [`cookies::parse_retry_after_ms`] and cut at
-    /// [`Self::retry_after_ceiling_ms`]. The ONE place the fetch path turns a
+    /// The `Retry-After` reading of a response (#3293, #3313): the header
+    /// parsed by [`cookies::parse_retry_after_ms`] and cut at
+    /// [`Self::retry_after_ceiling_ms`]. The reading carries both sides of
+    /// the cut — what the server asked and what the ladder honored — for
+    /// the instrumentation record. The ONE place the fetch path turns a
     /// response into a wait; split out so the clamp chain (header → honoured
     /// value → scheduled delay) is drivable without a socket budget.
-    pub(super) fn retry_after_ms(&self, response: &wreq::Response) -> u64 {
+    pub(super) fn retry_after_ms(&self, response: &wreq::Response) -> ParsedRetryAfter {
         super::cookies::parse_retry_after_ms(response, self.retry_after_ceiling_ms())
+    }
+
+    /// The per-retry structured record (#3313 phase 1): what the server
+    /// asked, what the ladder honored, whether the ceiling cut it, on which
+    /// attempt and host. Presence only — this logs the decision
+    /// `fetch_inner` already made; it changes no wait.
+    ///
+    /// `requested_ms`/`honored_ms` are `Option`s on purpose: an absent or
+    /// unparsable header (or a non-429 retry, where nothing was parsed)
+    /// instructs nothing, and the record says so by omission — the corpus
+    /// question "what fraction carry Retry-After" is answered by counting
+    /// presences, which a defaulted 0 would corrupt.
+    pub(super) fn log_retry(
+        &self,
+        url: &url::Url,
+        attempt: u32,
+        status: u16,
+        delay_ms: u64,
+        parsed: Option<&ParsedRetryAfter>,
+    ) {
+        warn!(
+            url = %url,
+            host = url.host_str().unwrap_or_default(),
+            attempt = attempt,
+            max_retries = self.max_retries,
+            status = status,
+            delay_ms = delay_ms,
+            requested_ms = parsed.and_then(|reading| reading.requested_ms),
+            honored_ms = parsed.map(|reading| reading.honored_ms),
+            clamped = parsed.is_some_and(|reading| {
+                reading
+                    .requested_ms
+                    .is_some_and(|requested| requested > reading.honored_ms)
+            }),
+            "retrying after HTTP status"
+        );
+    }
+
+    /// The per-attempt conclusion (#3313 phase 1), joined to the retry
+    /// records above by the shared trace: `success` when a 2xx response was
+    /// received (before the body read — a body failure is a fetch error,
+    /// not an attempt outcome), `terminal` for a non-retriable status,
+    /// `retries_exhausted` when the ladder ends without recovery.
+    pub(super) fn log_attempt_outcome(
+        &self,
+        url: &url::Url,
+        attempt: u32,
+        status: u16,
+        outcome: &'static str,
+    ) {
+        info!(
+            url = %url,
+            host = url.host_str().unwrap_or_default(),
+            attempt = attempt,
+            status = status,
+            outcome = outcome,
+            "attempt outcome"
+        );
     }
 
     /// The wait this ladder schedules before the next attempt, in milliseconds

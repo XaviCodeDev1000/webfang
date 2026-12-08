@@ -92,9 +92,26 @@ pub(super) fn parse_set_cookie(header: &str, url: &Url) -> Option<Cookie> {
     })
 }
 
+/// What the parser read from one `Retry-After` header (#3313 phase 1).
+///
+/// The honored wait is the only field the ladder sleeps on; `requested_ms`
+/// exists so the retry record can state what the server actually asked —
+/// before #3313 the pre-clamp ask was discarded inside the parser.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ParsedRetryAfter {
+    /// The server's ask before the ceiling cut, when a delta-seconds value
+    /// was actually read. `None` when the header was absent or unparsable
+    /// (the historical 1 s default then decides `honored_ms`).
+    pub requested_ms: Option<u64>,
+    /// The wait honored after the cut.
+    pub honored_ms: u64,
+}
+
 /// Parse the `Retry-After` header (integer seconds) into milliseconds.
 ///
-/// Returns the delay in ms, defaulting to 1000ms if the header is absent or unparseable.
+/// Returns the reading (#3313): the server's ask before the cut when one was
+/// read, and the honored wait after it. The honored wait defaults to 1000 ms
+/// when the header is absent or unparsable — unchanged.
 ///
 /// `ceiling_ms` is the longest wait this stack will ever sleep for a
 /// server-dictated delay (#3293): `WreqDownloader::retry_after_ceiling_ms`, the
@@ -110,23 +127,26 @@ pub(super) fn parse_set_cookie(header: &str, url: &Url) -> Option<Cookie> {
 /// log one — a WARN naming a `Retry-After` the server never sent is a false
 /// report that sends the operator looking for a header that does not exist.
 ///
-pub(super) fn parse_retry_after_ms(response: &wreq::Response, ceiling_ms: u64) -> u64 {
+pub(super) fn parse_retry_after_ms(response: &wreq::Response, ceiling_ms: u64) -> ParsedRetryAfter {
     let requested_secs = response
         .headers()
         .get("retry-after")
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.trim().parse::<u64>().ok());
-    let requested_ms = requested_secs.unwrap_or(1).saturating_mul(1000);
-    let honored_ms = requested_ms.min(ceiling_ms);
-    if requested_secs.is_some() && honored_ms < requested_ms {
+    let requested_ms = requested_secs.map(|secs| secs.saturating_mul(1000));
+    let honored_ms = requested_ms.unwrap_or(1_000).min(ceiling_ms);
+    if requested_ms.is_some_and(|requested| honored_ms < requested) {
         warn!(
-            requested_ms = requested_ms,
+            requested_ms = requested_ms.unwrap_or_default(),
             honored_ms = honored_ms,
             ceiling_ms = ceiling_ms,
             "Retry-After clamped to the scraping ceiling"
         );
     }
-    honored_ms
+    ParsedRetryAfter {
+        requested_ms,
+        honored_ms,
+    }
 }
 
 /// Collect a `wreq` header map into the lowercased, single-valued form the WAF

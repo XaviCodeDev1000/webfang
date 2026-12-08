@@ -62,8 +62,8 @@ async fn a_clamped_retry_records_requested_honored_clamped_attempt_host_and_outc
         "honored_ms",
         "clamped=true",
         "attempt=0",
-        "host=127.0.0.1",
-        "success",
+        "host=\"127.0.0.1\"",
+        "outcome=\"success\"",
     ] {
         assert!(out.contains(expected), "missing {expected:?} in: {out}");
     }
@@ -89,11 +89,15 @@ async fn a_garbage_retry_after_records_no_ask_and_the_exhausted_outcome() {
 
     assert!(result.is_err(), "429 forever exhausts the one-retry ladder");
     let out = buffer.text();
-    for expected in ["clamped=false", "host=127.0.0.1", "retries_exhausted"] {
+    for expected in ["clamped=false", "host=\"127.0.0.1\"", "retries_exhausted"] {
         assert!(out.contains(expected), "missing {expected:?} in: {out}");
     }
     assert!(
         !out.contains("3600000"),
         "no server ask was ever read, so none may be reported: {out}"
+    );
+    assert!(
+        !out.contains("requested_ms="),
+        "the field itself is omitted — presence counts presences: {out}"
     );
 }

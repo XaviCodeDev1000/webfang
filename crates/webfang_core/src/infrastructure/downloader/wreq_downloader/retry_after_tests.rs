@@ -73,7 +73,7 @@ async fn parse_for(downloader: &WreqDownloader, retry_after: Option<&str>) -> u6
         .send()
         .await
         .expect("the fixture answers every request");
-    downloader.retry_after_ms(&response)
+    downloader.retry_after_ms(&response).honored_ms
 }
 
 /// The honoured value, derived INDEPENDENTLY of the parser (#3293 review).
