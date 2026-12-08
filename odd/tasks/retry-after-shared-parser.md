@@ -101,3 +101,16 @@ embeddings outcomes preserved by construction and suite. Native assess
 over the committed range: medium / `under_budget`, `review_due=false` —
 no review lifecycle for this candidate. PR opened and left unmerged per
 the owner's 2026-12-08 order (batch merge at the end).
+
+L-post — CI RED after opening (#3380): `Clippy (strict)` failed with
+`cognitive complexity (39/30)` on `retry_after_ms`
+(`wreq_downloader/retry.rs`) — every other check green, metadata
+green. Reproduced locally with the exact CI clippy command (exit
+101). Fix: extracted `clamped_retry_after_ms` (clamp + clamp-WARN)
+shared by the `DeltaSecs` and `FutureDate` arms; behaviour and WARN
+fields unchanged. After: clippy exit 0, fmt 0, lib `retry_after`
+tests 36/36, `retry_after_ceiling_test` 24/24 (one intermediate run
+lost a known fail-if-flaky spawn-latency test under load; passes on
+re-run and in isolation — no retry-until-green claimed for the
+record, just the observed flake pattern documented since #3313).
+Risk: unchanged (item 3, already declared for this PR).

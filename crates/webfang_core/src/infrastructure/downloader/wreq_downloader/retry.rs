@@ -27,6 +27,25 @@ pub(crate) enum BackoffWait {
     Cancelled,
 }
 
+/// Cut a server-requested wait to the ladder ceiling, WARNing the clamp
+/// under `case` when it bites (#3311). One helper for the delta-seconds
+/// and HTTP-date arms so the two clamps cannot drift apart — and so
+/// [`WreqDownloader::retry_after_ms`] stays under the cognitive
+/// complexity gate that CI enforces at 30.
+fn clamped_retry_after_ms(requested_ms: u64, ceiling_ms: u64, case: &'static str) -> u64 {
+    let honored_ms = requested_ms.min(ceiling_ms);
+    if honored_ms < requested_ms {
+        warn!(
+            retry_after_case = case,
+            requested_ms = requested_ms,
+            honored_ms = honored_ms,
+            ceiling_ms = ceiling_ms,
+            "Retry-After clamped to the scraping ceiling"
+        );
+    }
+    honored_ms
+}
+
 impl WreqDownloader {
     /// Share the run's cancellation token with the retry ladder (T7A, #3140).
     ///
@@ -124,20 +143,11 @@ impl WreqDownloader {
                 None
             },
             ParsedRetryAfter::DeltaSecs(0) => Some(self.zero_floor_ms(url, attempt)),
-            ParsedRetryAfter::DeltaSecs(secs) => {
-                let requested_ms = secs.saturating_mul(1000);
-                let honored_ms = requested_ms.min(ceiling_ms);
-                if honored_ms < requested_ms {
-                    warn!(
-                        retry_after_case = "delta_seconds",
-                        requested_ms = requested_ms,
-                        honored_ms = honored_ms,
-                        ceiling_ms = ceiling_ms,
-                        "Retry-After clamped to the scraping ceiling"
-                    );
-                }
-                Some(honored_ms)
-            },
+            ParsedRetryAfter::DeltaSecs(secs) => Some(clamped_retry_after_ms(
+                secs.saturating_mul(1000),
+                ceiling_ms,
+                "delta_seconds",
+            )),
             ParsedRetryAfter::Overflow => {
                 warn!(
                     retry_after_case = "overflow",
@@ -148,20 +158,11 @@ impl WreqDownloader {
                 Some(ceiling_ms)
             },
             ParsedRetryAfter::PastDate => Some(self.zero_floor_ms(url, attempt)),
-            ParsedRetryAfter::FutureDate(delay) => {
-                let requested_ms = u64::try_from(delay.as_millis()).unwrap_or(u64::MAX);
-                let honored_ms = requested_ms.min(ceiling_ms);
-                if honored_ms < requested_ms {
-                    warn!(
-                        retry_after_case = "http_date",
-                        requested_ms = requested_ms,
-                        honored_ms = honored_ms,
-                        ceiling_ms = ceiling_ms,
-                        "Retry-After clamped to the scraping ceiling"
-                    );
-                }
-                Some(honored_ms)
-            },
+            ParsedRetryAfter::FutureDate(delay) => Some(clamped_retry_after_ms(
+                u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
+                ceiling_ms,
+                "http_date",
+            )),
         }
     }
 
