@@ -96,4 +96,14 @@ async fn a_429_teaches_the_shared_floor_so_the_second_worker_waits() {
          nothing (#3312)",
         second_dial - taught_at
     );
+    // Upper bound (R3-001): the gate imposes approximately the taught
+    // wait — 40 ms honored + <1000 ms jitter, plus scheduling slack —
+    // never the 10 s cap a broken gate would wait out.
+    assert!(
+        second_dial < taught_at + Duration::from_millis(40 + 999 + 500),
+        "the second worker dialled {:?} after the 429 — past the taught wait \
+         plus maximum jitter and slack: the gate must impose approximately \
+         the taught wait, not the cap (#3312)",
+        second_dial - taught_at
+    );
 }

@@ -176,19 +176,22 @@ fn the_gate_never_sleeps_past_the_shared_cap_the_bound_charges() {
     );
 }
 
-/// #3312: the taught wait is the honored ask plus the deterministic
-/// jitter for (origin, teach sequence) — pinned exactly.
+/// #3312: the taught wait is the honored ask plus a deterministic
+/// jitter in [0, 1s) for (origin, teach sequence). The jitter VALUE is
+/// a hasher output and stays unpinned (R3-002): the behaviour under
+/// test is the range plus determinism, not one hasher's output.
 #[test]
-fn teach_adds_the_pinned_deterministic_jitter() {
-    let floor = PerOriginFloor::with_capacity(1, 8);
+fn teach_adds_deterministic_jitter_within_the_documented_range() {
     let origin = origin_of("https://a.example.com/page");
-    // bucket_for consumes tick 0; the teach draws tick 1 → 584 ms.
-    let taught = floor.teach_rate_limited(&origin, Duration::from_millis(30));
-    assert_eq!(
-        taught,
-        Duration::from_millis(614),
-        "30 ms honored + 584 ms pinned jitter"
+    let taught =
+        PerOriginFloor::with_capacity(1, 8).teach_rate_limited(&origin, Duration::from_millis(30));
+    assert!(
+        (Duration::from_millis(30)..Duration::from_millis(1030)).contains(&taught),
+        "30 ms honored + jitter in [0, 1000 ms): {taught:?}"
     );
+    let replayed =
+        PerOriginFloor::with_capacity(1, 8).teach_rate_limited(&origin, Duration::from_millis(30));
+    assert_eq!(taught, replayed, "same origin + teach tick, same jitter");
 }
 
 /// #3312: a taught origin waits; an untaught one is never paced by the
