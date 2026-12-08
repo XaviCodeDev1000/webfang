@@ -44,6 +44,8 @@
 
 use std::time::Duration;
 
+use webfang_core::domain::site::single_fetch_worst_case_secs;
+
 /// The one server-wide knob: an optional cap on every tool's declared budget.
 ///
 /// See the module table for the accepted values. Read once per handler
@@ -60,13 +62,20 @@ const LOCAL_BUDGET_SECS: u64 = 30;
 
 /// Budget of a tool that performs exactly ONE network fetch.
 ///
-/// The ceiling is the default client's, from `HttpClientConfig::default()`:
-/// `max_retries` 3 attempts x `timeout_secs` 30 s, plus exponential backoff
-/// (`backoff_base_ms` 1 s doubling to `backoff_max_ms` 10 s -> 1 + 2 + 4 = 7 s) —
-/// **97 s** worst case for one fetch. 120 s keeps the deadline behind the
-/// fetch's own typed error for every call that can still succeed, which is what
-/// makes a deadline that does not fire the common case.
-const ONE_FETCH_BUDGET_SECS: u64 = 120;
+/// Derived, not asserted (#3309): the hardened client's retry ladder may
+/// legitimately spend [`single_fetch_worst_case_secs`] — `(1 + max_retries)`
+/// sends bounded by `timeout_secs` plus `max_retries` sleeps bounded by the
+/// larger of the exponential cap and the Retry-After clamp. At production
+/// defaults (`HttpClientConfig::default()`: 3 retries, 30 s timeout, 10 s
+/// caps) that worst case is `(1 + 3) * 30 + 3 * 10 = 150` s. The budget adds
+/// [`ONE_FETCH_MARGIN_SECS`] — one more fetch ceiling — so the deadline stays
+/// behind the fetch's own typed error for every call that can still succeed,
+/// instead of firing as the fetch concludes. The literals are the production
+/// defaults pinned by test against `HttpClientConfig::default()`: raising a
+/// default on either side alone fails loudly.
+const ONE_FETCH_MARGIN_SECS: u64 = 30;
+const ONE_FETCH_BUDGET_SECS: u64 =
+    single_fetch_worst_case_secs(3, 30, 10_000) + ONE_FETCH_MARGIN_SECS;
 
 /// Why `crawl_site` and `crawl_with_sitemap` declare NO deadline of their own.
 ///

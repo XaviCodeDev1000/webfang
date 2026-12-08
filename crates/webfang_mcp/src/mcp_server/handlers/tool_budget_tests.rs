@@ -177,27 +177,21 @@ fn a_bounded_row_carries_no_justification() {
 /// hardened client can legitimately spend, or it fires as the fetch concludes
 /// and reports a completed fetch as timed out.
 ///
-/// The worst case is the retry ladder's, computed from the production defaults
-/// the client actually runs with: `1 + max_retries` sends, each bounded by
-/// `timeout_secs`, plus `max_retries` sleeps, each bounded by the larger of
-/// the exponential cap and the Retry-After clamp (`10_000` ms — the value
-/// `domain::site::RETRY_AFTER_CEILING_MS` carries today, written here as the
-/// literal the issue measured).
+/// Both sides read the one named formula (`domain::site`): the budget is
+/// derived from it at the production defaults, and this test recomputes the
+/// worst case from `HttpClientConfig::default()` through the same formula —
+/// so raising a default, the clamp, or the budget alone fails here.
 #[test]
 fn one_fetch_budget_exceeds_the_hardened_client_worst_case() {
     use webfang_core::domain::http_config::HttpClientConfig;
-
-    const RETRY_AFTER_CEILING_MS: u64 = 10_000;
-
-    let worst_case_secs = |config: &HttpClientConfig| -> u64 {
-        let worst_delay_secs =
-            (RETRY_AFTER_CEILING_MS / 1000).max(config.backoff_max_ms / 1000);
-        (1 + config.max_retries as u64) * config.timeout_secs
-            + config.max_retries as u64 * worst_delay_secs
-    };
+    use webfang_core::domain::site::{single_fetch_worst_case_secs, RETRY_AFTER_CEILING_MS};
 
     let defaults = HttpClientConfig::default();
-    let worst_at_defaults = worst_case_secs(&defaults);
+    let worst_at_defaults = single_fetch_worst_case_secs(
+        defaults.max_retries,
+        defaults.timeout_secs,
+        defaults.backoff_max_ms,
+    );
     assert!(
         ONE_FETCH_BUDGET_SECS > worst_at_defaults,
         "the one-fetch budget ({ONE_FETCH_BUDGET_SECS} s) must exceed the \
@@ -205,14 +199,21 @@ fn one_fetch_budget_exceeds_the_hardened_client_worst_case() {
          a fetch that behaves legitimately must not be reported as timed out \
          as it concludes"
     );
+    assert_eq!(
+        ONE_FETCH_BUDGET_SECS,
+        worst_at_defaults + ONE_FETCH_MARGIN_SECS,
+        "the budget's literals must track the production defaults plus \
+         exactly the named margin — a stale literal on either side is the \
+         drift #3309 exists to remove"
+    );
 
     // At the clamp value: the exponential cap sits exactly on the Retry-After
     // ceiling, so every retry sleep may spend the full clamped delay.
-    let at_clamp = HttpClientConfig {
-        backoff_max_ms: RETRY_AFTER_CEILING_MS,
-        ..HttpClientConfig::default()
-    };
-    let worst_at_clamp = worst_case_secs(&at_clamp);
+    let worst_at_clamp = single_fetch_worst_case_secs(
+        defaults.max_retries,
+        defaults.timeout_secs,
+        RETRY_AFTER_CEILING_MS,
+    );
     assert!(
         ONE_FETCH_BUDGET_SECS > worst_at_clamp,
         "the one-fetch budget ({ONE_FETCH_BUDGET_SECS} s) must exceed the \
