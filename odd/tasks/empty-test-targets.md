@@ -75,4 +75,8 @@ GREEN (PASS=52 FAIL=0 SKIP=4, exit 0, docs+CI lanes; the first run caught
 the TSV note naming a script ci.yml does not wire — reworded without the
 path token, harness green since). Risk: item 6 — the defect class itself
 (a test target silently compiling to zero tests); the guard going red is
-the failure mode, never a false green.
+the failure mode, never a false green. Native assess over the committed
+range: **high** / `review_due=true` (`high_risk`, shell_process on the
+guard script) — lifecycle not entered and no consent requested, per the
+owner's batch order (deferred to the merge moment, as #3312/#3314/#3323).
+PR opened unmerged.
