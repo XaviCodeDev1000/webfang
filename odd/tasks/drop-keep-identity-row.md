@@ -91,3 +91,12 @@ per the owner's batch order (deferred to the merge moment, as with
 --all -- --check` green (warnings only, no errors); inventory drift
 green. Full-gate exception above stands; not claiming a full-gate pass.
 PR opened unmerged.
+
+L8 — Native review lifecycle completed: fresh consent granted this
+candidate only; `review-reliability` capture completed on first launch
+(reviewer model per owner config `nvidia/nemotron-3-ultra-550b-a55b`);
+state **approved** with zero findings. Exact acknowledgement burned
+the authority (`gentle-ai.review-acknowledged/v1`, `authority:
+burned`, lineage `review-bcb5bcdec6f07c40`, consumed revision
+`e65ea703...`). Review is informational only; delivery stays under
+ordinary repository policy. PR remains open unmerged for batch merge.
