@@ -996,5 +996,5 @@ if [ "$fail" -ne 0 ]; then
   echo "FAILED: at least one check or self-test went red; see the FAIL lines above." >&2
   exit 1
 fi
-echo "All ci_gate_structure checks passed ($PASSED assertions, 23 self-tests)."
+echo "All ci_gate_structure checks passed ($PASSED assertions, 24 self-tests)."
 exit 0

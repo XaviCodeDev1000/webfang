@@ -55,3 +55,22 @@ wired locally), so the table cannot rot silently. Wired into
 that harness's every-guard-must-fail discipline. The lane-truth residual
 the harness already declares (a lane column naming the wrong lane) is
 unchanged; this closes the guard-inventory half.
+
+L4 — RED observed (commit 1): checker named the 10 unmirrored guards
+(`check_migration_evidence`, `check_toolchain_drift` + harnesses,
+`test_no_ai_attribution`, `test_miri_lane_invariants`, `test_topology`,
+`test_eol_line`, `test_empty_test_targets`,
+`test_external_link_workflow`); mutation self-test 25 green from the
+start (the checker can fail). GREEN: the 10 wired into the gate's code
+lane (measured ≤12s each, ≈24s added); the other 35 CI-only scripts are
+named exceptions by category (security-audit per TSV declaration,
+TSV-declared ci-only, release-flow path-gated machinery,
+harness-of-a-local-guard, heavyweight measured >120s, merge-queue
+semantics, gate self-test, pr-validation context) — each stale-proofed
+by the checker's second assertion. Harness: 62 assertions + 24
+self-tests green. Local gate GREEN on the auto-selected docs+CI lanes
+(PASS=20 FAIL=0 SKIP=24 — a scripts-only diff classifies non-code, so the
+code lane's new invocations were verified by direct timed runs, all exit
+0, while S9 + self-test 25 ran in-gate via the structure harness). Risk: item 5 —
+CI configuration/tooling only (no product code); a parity false-positive
+class would fail the gate loudly, never silently green.
