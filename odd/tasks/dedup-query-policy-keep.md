@@ -1,0 +1,79 @@
+# Binary test for `--dedup-query-policy keep` (#3391)
+
+Branch: `test/dedup-query-policy-keep` · Delivery: one PR, left OPEN
+unmerged (owner order 2026-12-08: batch merge at the end). NOTE: this
+issue was created by the agent under that order and carries no
+`status:approved` label by design (never self-approve) — the PR metadata
+gate stays red until the maintainer labels it. ·
+Test runner: `cargo nextest run -p webfang_core --test dedup_query_policy_keep_binary_test`.
+
+## Specs
+
+S1 — "A binary test drives `--dedup-query-policy keep` over two runs and
+asserts the kept-distinct behaviour from the mock server's request log."
+
+Verbatim acceptance from #3391: "A binary test drives
+`--dedup-query-policy keep` over two runs and asserts the kept-distinct
+behaviour from the mock server's request log."
+
+Flag value source: `DedupQueryPolicy::Keep.as_str()`; CLI flag spelling
+`--dedup-query-policy`. Policy value `keep`. No production change.
+
+## Tasks
+
+- T1 Measure — in-process `query_collapse_test` proves
+  `writer_and_reader_agree_under_keep` and
+  `writer_collapses_the_variants_under_drop`, but no real-binary test
+  passes `--dedup-query-policy keep`; help snapshot mentions are not
+  behavioural coverage. `query_collapse` trio is in-process; existing
+  resume-identity rows test other policy switches, not this flag.
+- T2 Coverage — add `dedup_query_policy_keep_binary_test`: real
+  `webfang_path` via `BehavioralTest::state_dir_cmd`; `wiremock`; temp
+  state; `mount_sitemap`. Two runs. Run 1 exposes `/list?page=1`;
+  run 2 exposes `/list?page=1` + `/list?page=2`. Assert `page=1` not
+  re-driven; `page=2` fetched as a DISTINCT query variant; totals across
+  two runs exactly one request per variant. No output snapshot because
+  no output shape is claimed; observable assertions are request logs.
+- T3 Close — fmt, generated inventory, focused test, clippy, full local
+  gate, PR opened unmerged.
+
+## Log
+
+L1 — Owner (2026-12-08): "adelante de ahora en adelante no me preguntes mas
+hasta terminar todo y esta vez deja las pr' abiertas sin merge y cuando
+terminas mergeamos todas las pr's"
+
+L2 — Measured at HEAD `055edb971`, alive: no `crates/webfang_core/tests`
+test drives `--dedup-query-policy keep`; `query_collapse_test` has
+in-process writer/reader + collapse proof under `DedupQueryPolicy::Keep`;
+CLI unit tests prove flag accepts `keep`; help snapshots are not a binary
+e2e. Product machinery already implements the policy (#3185); this slice
+adds missing test coverage, no product change.
+
+L3 — Test-shape measurement (recorded because my first attempts were
+honestly weaker): a one-sitemap two-run `page=1`+`page=2` test passes
+under BOTH policies, because `drop` can fetch both query variants before
+collapsing output and a later resume need not re-drive. Correct shape
+splits discovery across runs: run 1 `page=1`, run 2 `page=1`+`page=2`.
+Under `drop`, run 2 cannot fetch `page=2` because `page=1` already
+commits the query-stripped key; under `keep`, it must fetch `page=2`
+without re-driving `page=1`.
+
+L4 — Mutation check on the test itself: temporarily replace
+`DedupQueryPolicy::Keep.as_str()` with `DedupQueryPolicy::Drop.as_str()`;
+RED on `page=2 must be fetched as a DISTINCT query variant on resume`
+(left=0 right=1); restored; GREEN under `keep`. Restore verified. No
+RED/GREEN product implementation claimed because no production code
+changed; an earlier apparent "no RED" observation was due to test shape,
+not product, and was corrected.
+
+L5 — Six-node diagnostic: (1) observable real-binary request log;
+(2) wiremock + TempDir, no network; (3) semantic per-query invariants;
+(4) no production design change; (5) bounded fixtures; (6) injected
+wiremock server, per-test state, no sleeps; expectations derive from
+request query pairs, no policy labels hardcoded except testing `page`
+query field and policy VALUE `DedupQueryPolicy::Keep.as_str()`. Flag
+NAME `--dedup-query-policy` is the contract under test.
+
+Risk: item 6 — test-only change; no test previously proved this CLI
+binary path; no behaviour change in production.
