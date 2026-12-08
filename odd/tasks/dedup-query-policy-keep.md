@@ -77,3 +77,22 @@ NAME `--dedup-query-policy` is the contract under test.
 
 Risk: item 6 — test-only change; no test previously proved this CLI
 binary path; no behaviour change in production.
+
+L6 — Full local gate GREEN: `bash scripts/ci_fast_gate.sh`
+PASS=50 FAIL=0 SKIP=3, exit 0, `fast-gate: GREEN`. Skipped steps
+(printed, not run): pinned lint (changed scope); rustdoc; windows
+platform cross-target type-check. Full-gate coverage read; local gate is
+not full CI. Unrelated areas named uncovered are not claimed. Covered
+fmt, clippy `-D warnings`, nextest, inventory drift, repo guards where
+applicable. Re-run `cargo check`, `cargo fmt --all -- --check`, inventory
+drift, focused test; all green. Final source-mutating normalization done
+before verification; tree clean before this doc append; no generated
+inventory change pending.
+
+L7 — Native assess over committed range (base `055edb971`, committed-only,
+commit `a6dbb59a2`, before trailing doc append): **high** /
+`review_due=true` (`high_risk`, shell_process on
+`crates/webfang_core/tests/dedup_query_policy_keep_binary_test.rs` —
+test drives real binary). Lifecycle not entered and no consent requested,
+per owner batch order (deferred to merge moment, as with prior high
+candidates). `Risk: item 6`; test-only. PR opened unmerged.
