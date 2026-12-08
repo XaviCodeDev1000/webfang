@@ -143,8 +143,18 @@ manifest_test_targets() {
 # the gate would call a gated target "ungated" — a false PASS, which is the
 # worst failure mode a guard has.
 gate_features() {
-  grep -m1 '^#!\[cfg(' "$1" | grep -o 'feature[[:space:]]*=[[:space:]]*"[^"]*"' \
-    | sed 's/.*=[[:space:]]*"\([^"]*\)".*/\1/'
+  local line
+  line="$(grep -m1 '^#!\[cfg(' "$1" || true)"
+  [ -n "$line" ] || return 0
+  # Polarity matters (#3335): `not(feature = "F")` is a NEGATIVE gate —
+  # the target compiles only with F OFF (the inertness shape), so F absent
+  # from the default is exactly when it HAS tests. A bare `feature = "F"`
+  # (also inside `all(...)`) is positive. Emits `<pos|neg>:<feature>`
+  # tokens, space separated.
+  printf '%s\n' "$line" \
+    | sed -E 's/not\(feature[[:space:]]*=[[:space:]]*"([^"]*)"\)/neg:\1/g; s/feature[[:space:]]*=[[:space:]]*"([^"]*)"/pos:\1/g' \
+    | grep -oE '(pos|neg):[^", )]+' \
+    | tr '\n' ' '
 }
 
 # in_list <needle> <space separated haystack> → 0 when present.
@@ -218,7 +228,20 @@ for member in $members; do
     [ -n "$features" ] || continue
 
     CHECKED=$((CHECKED + 1))
-    for feature in $features; do
+    for token in $features; do
+      polarity="${token%%:*}"
+      feature="${token#*:}"
+      if [ "$polarity" = "neg" ]; then
+        # Negative gate (#3335): empty in the default build iff the
+        # feature IS in the default set. required-features cannot express
+        # "not F", so the fix is removing F from default or restructuring.
+        if in_list "$feature" "$default_features"; then
+          FAILURES=$((FAILURES + 1))
+          printf 'FAIL: check_empty_test_targets: %s compiles to ZERO tests in the default build: its gate requires feature "%s" OFF, but the package default enables it\n' "$rel" "$feature"
+          printf '      fix: remove "%s" from the default feature set of %s, or restructure the gate\n' "$feature" "$manifest"
+        fi
+        continue
+      fi
       in_list "$feature" "$default_features" && continue
       in_list "$feature" "$req" && continue
       FAILURES=$((FAILURES + 1))

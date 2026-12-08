@@ -57,3 +57,22 @@ positive-gated core targets (`checkpoint_resume_crash`,
 the MCP target needs no declaration once polarity is read correctly.
 Wire the guard into the gate's code lane beside the other repo guards
 and name that lane in the TSV repo-guards note (S3).
+
+L4 — RED observed (commit 1 `a3c1a707`): guard wired into the gate and
+failing at HEAD naming six targets (the issue's four plus
+`ledger_spelling_identity_test` and the MCP chromium target).
+GREEN: polarity-aware gate (`not(feature)` is a negative gate — empty in
+default iff the feature IS in default; the inertness and MCP shapes now
+pass on their merits, harness cases 5–7 pin both directions); four
+`required-features` declarations in webfang_core's manifest (crash_matrix
+completed, resume-crash + ledger-spelling on crash-injection,
+sqlite_durability on persistence); TSV repo-guards note names the lane.
+Verified: guard exits 0 (37 gated targets checked); harness cases 1–8
+pass; default build compiles with the declared targets excluded;
+crash-injection/persistence feature builds compile the declared targets;
+the inertness target RUNS in the default build (25 tests). Local gate
+GREEN (PASS=52 FAIL=0 SKIP=4, exit 0, docs+CI lanes; the first run caught
+the TSV note naming a script ci.yml does not wire — reworded without the
+path token, harness green since). Risk: item 6 — the defect class itself
+(a test target silently compiling to zero tests); the guard going red is
+the failure mode, never a false green.
