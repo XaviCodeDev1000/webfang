@@ -70,12 +70,14 @@ fn retention_days_to_cutoff_saturates_u32_max_to_timestamp_min() {
 }
 
 /// `created_at` ISO string at an epoch second.
+#[cfg(feature = "persistence")]
 fn at(secs: i64) -> String {
     use crate::domain::timestamp::rfc3339_offset;
 
     rfc3339_offset(Timestamp::from_second(secs).expect("representable"))
 }
 
+#[cfg(feature = "persistence")]
 async fn count_resources(pool: &Pool) -> i64 {
     let conn = pool.get().await.expect("count conn");
     conn.interact(|c| {
