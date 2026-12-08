@@ -49,3 +49,15 @@ every real insta use references `insta` or `assert_snapshot` in source
 (verified against known users). Update the module doc's snapshot_usage
 paragraph in the same commit so the description matches the mechanism.
 Regenerate the JSON by script in the same commit (never hand-edited).
+
+L4 — RED (commit 1): HEAD's committed JSON flags
+`resume_identity_binary_test.rs` snapshot_usage=true with no insta
+reference in the file (the sibling-directory clause). GREEN: content-only
+detection — regenerated inventory flips exactly 162 flags true→false
+(205→43 true of 229), every real insta user stays true (spot-checked),
+`check_test_inventory.sh` exits 0, and the consumer `ci_test_budget.sh`
+runs clean (exit 0, snapshot selection now names only real users).
+Local gate GREEN (PASS=14 FAIL=0 SKIP=26, exit 0, docs+CI lanes for a
+scripts+docs diff). Risk: item 5 — tooling metadata
+only; the drift check is the verifier, and a wrong flag now fails it
+loudly instead of silently inflating counts.

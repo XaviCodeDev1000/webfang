@@ -133,7 +133,7 @@
       "area": "core",
       "test_count": 7,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "ai_model_semantic"
     },
     {
@@ -142,7 +142,7 @@
       "area": "core",
       "test_count": 3,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -151,7 +151,7 @@
       "area": "core",
       "test_count": 7,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -160,7 +160,7 @@
       "area": "core",
       "test_count": 1,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "ai_model_semantic"
     },
     {
@@ -178,7 +178,7 @@
       "area": "core",
       "test_count": 4,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "ai_model_semantic"
     },
     {
@@ -187,7 +187,7 @@
       "area": "core",
       "test_count": 1,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "ai_model_semantic"
     },
     {
@@ -196,7 +196,7 @@
       "area": "core",
       "test_count": 6,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "ai_model_semantic"
     },
     {
@@ -205,7 +205,7 @@
       "area": "core",
       "test_count": 1,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "ai_model_semantic"
     },
     {
@@ -214,7 +214,7 @@
       "area": "core",
       "test_count": 33,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "ai_model_semantic"
     },
     {
@@ -223,7 +223,7 @@
       "area": "downloader",
       "test_count": 2,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -232,7 +232,7 @@
       "area": "core",
       "test_count": 13,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "ai_model_semantic"
     },
     {
@@ -241,7 +241,7 @@
       "area": "core",
       "test_count": 4,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -250,7 +250,7 @@
       "area": "core",
       "test_count": 2,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -268,7 +268,7 @@
       "area": "cli",
       "test_count": 18,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -286,7 +286,7 @@
       "area": "cli",
       "test_count": 1,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -304,7 +304,7 @@
       "area": "cli",
       "test_count": 11,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -313,7 +313,7 @@
       "area": "cli",
       "test_count": 3,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -322,7 +322,7 @@
       "area": "cli",
       "test_count": 1,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -340,7 +340,7 @@
       "area": "cli",
       "test_count": 6,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "ai_model_semantic"
     },
     {
@@ -349,7 +349,7 @@
       "area": "cli",
       "test_count": 3,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -358,7 +358,7 @@
       "area": "cli",
       "test_count": 6,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -394,7 +394,7 @@
       "area": "cli",
       "test_count": 0,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -412,7 +412,7 @@
       "area": "cli",
       "test_count": 5,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -430,7 +430,7 @@
       "area": "cli",
       "test_count": 8,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -457,7 +457,7 @@
       "area": "cli",
       "test_count": 1,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -475,7 +475,7 @@
       "area": "cli",
       "test_count": 2,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "ai_model_semantic"
     },
     {
@@ -484,7 +484,7 @@
       "area": "cli",
       "test_count": 2,
       "ignored_count": 1,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -502,7 +502,7 @@
       "area": "cli",
       "test_count": 10,
       "ignored_count": 1,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -529,7 +529,7 @@
       "area": "core",
       "test_count": 1,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -538,7 +538,7 @@
       "area": "core",
       "test_count": 13,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -547,7 +547,7 @@
       "area": "core",
       "test_count": 2,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -583,7 +583,7 @@
       "area": "core",
       "test_count": 0,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -601,7 +601,7 @@
       "area": "ai",
       "test_count": 0,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "ai_model_semantic"
     },
     {
@@ -610,7 +610,7 @@
       "area": "core",
       "test_count": 1,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -619,7 +619,7 @@
       "area": "core",
       "test_count": 10,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -628,7 +628,7 @@
       "area": "core",
       "test_count": 0,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -637,7 +637,7 @@
       "area": "core",
       "test_count": 0,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -646,7 +646,7 @@
       "area": "core",
       "test_count": 0,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -655,7 +655,7 @@
       "area": "core",
       "test_count": 0,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -664,7 +664,7 @@
       "area": "crawler",
       "test_count": 0,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -673,7 +673,7 @@
       "area": "core",
       "test_count": 0,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -682,7 +682,7 @@
       "area": "core",
       "test_count": 0,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -754,7 +754,7 @@
       "area": "core",
       "test_count": 5,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -763,7 +763,7 @@
       "area": "core",
       "test_count": 8,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -772,7 +772,7 @@
       "area": "core",
       "test_count": 7,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -781,7 +781,7 @@
       "area": "core",
       "test_count": 5,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -790,7 +790,7 @@
       "area": "core",
       "test_count": 17,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -799,7 +799,7 @@
       "area": "core",
       "test_count": 2,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -808,7 +808,7 @@
       "area": "core",
       "test_count": 16,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "ai_model_semantic"
     },
     {
@@ -817,7 +817,7 @@
       "area": "core",
       "test_count": 10,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -826,7 +826,7 @@
       "area": "core",
       "test_count": 4,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "ai_model_semantic"
     },
     {
@@ -835,7 +835,7 @@
       "area": "core",
       "test_count": 7,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -844,7 +844,7 @@
       "area": "core",
       "test_count": 2,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -853,7 +853,7 @@
       "area": "core",
       "test_count": 3,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -862,7 +862,7 @@
       "area": "core",
       "test_count": 1,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -880,7 +880,7 @@
       "area": "downloader",
       "test_count": 3,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -898,7 +898,7 @@
       "area": "core",
       "test_count": 1,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -907,7 +907,7 @@
       "area": "core",
       "test_count": 6,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -916,7 +916,7 @@
       "area": "core",
       "test_count": 1,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -925,7 +925,7 @@
       "area": "core",
       "test_count": 9,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "ai_model_semantic"
     },
     {
@@ -934,7 +934,7 @@
       "area": "core",
       "test_count": 2,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -943,7 +943,7 @@
       "area": "core",
       "test_count": 2,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "ai_model_semantic"
     },
     {
@@ -952,7 +952,7 @@
       "area": "core",
       "test_count": 7,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "ai_model_semantic"
     },
     {
@@ -961,7 +961,7 @@
       "area": "core",
       "test_count": 4,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -970,7 +970,7 @@
       "area": "core",
       "test_count": 6,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -988,7 +988,7 @@
       "area": "core",
       "test_count": 5,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "ai_model_semantic"
     },
     {
@@ -997,7 +997,7 @@
       "area": "core",
       "test_count": 2,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1006,7 +1006,7 @@
       "area": "downloader",
       "test_count": 2,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1015,7 +1015,7 @@
       "area": "core",
       "test_count": 7,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1024,7 +1024,7 @@
       "area": "core",
       "test_count": 14,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1033,7 +1033,7 @@
       "area": "core",
       "test_count": 3,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1042,7 +1042,7 @@
       "area": "core",
       "test_count": 5,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1051,7 +1051,7 @@
       "area": "core",
       "test_count": 6,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1069,7 +1069,7 @@
       "area": "core",
       "test_count": 1,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1078,7 +1078,7 @@
       "area": "core",
       "test_count": 2,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1087,7 +1087,7 @@
       "area": "downloader",
       "test_count": 3,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1105,7 +1105,7 @@
       "area": "core",
       "test_count": 24,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "ai_model_semantic"
     },
     {
@@ -1123,7 +1123,7 @@
       "area": "core",
       "test_count": 7,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1132,7 +1132,7 @@
       "area": "core",
       "test_count": 5,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1150,7 +1150,7 @@
       "area": "core",
       "test_count": 9,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1159,7 +1159,7 @@
       "area": "core",
       "test_count": 2,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "ai_model_semantic"
     },
     {
@@ -1168,7 +1168,7 @@
       "area": "core",
       "test_count": 5,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1177,7 +1177,7 @@
       "area": "core",
       "test_count": 4,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1186,7 +1186,7 @@
       "area": "core",
       "test_count": 3,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1195,7 +1195,7 @@
       "area": "core",
       "test_count": 4,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1204,7 +1204,7 @@
       "area": "core",
       "test_count": 1,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1213,7 +1213,7 @@
       "area": "core",
       "test_count": 9,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1222,7 +1222,7 @@
       "area": "core",
       "test_count": 2,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1231,7 +1231,7 @@
       "area": "core",
       "test_count": 10,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1240,7 +1240,7 @@
       "area": "core",
       "test_count": 6,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1258,7 +1258,7 @@
       "area": "ai",
       "test_count": 9,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "ai_model_semantic"
     },
     {
@@ -1267,7 +1267,7 @@
       "area": "core",
       "test_count": 20,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1276,7 +1276,7 @@
       "area": "core",
       "test_count": 4,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1294,7 +1294,7 @@
       "area": "core",
       "test_count": 12,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1312,7 +1312,7 @@
       "area": "core",
       "test_count": 1,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1321,7 +1321,7 @@
       "area": "core",
       "test_count": 11,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1330,7 +1330,7 @@
       "area": "core",
       "test_count": 1,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1339,7 +1339,7 @@
       "area": "core",
       "test_count": 6,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1348,7 +1348,7 @@
       "area": "core",
       "test_count": 58,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1366,7 +1366,7 @@
       "area": "core",
       "test_count": 18,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1375,7 +1375,7 @@
       "area": "core",
       "test_count": 6,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1384,7 +1384,7 @@
       "area": "core",
       "test_count": 6,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1393,7 +1393,7 @@
       "area": "core",
       "test_count": 15,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1402,7 +1402,7 @@
       "area": "core",
       "test_count": 9,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1420,7 +1420,7 @@
       "area": "crawler",
       "test_count": 8,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1429,7 +1429,7 @@
       "area": "crawler",
       "test_count": 1,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1438,7 +1438,7 @@
       "area": "crawler",
       "test_count": 3,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1447,7 +1447,7 @@
       "area": "crawler",
       "test_count": 16,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1456,7 +1456,7 @@
       "area": "crawler",
       "test_count": 4,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1465,7 +1465,7 @@
       "area": "crawler",
       "test_count": 3,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1474,7 +1474,7 @@
       "area": "core",
       "test_count": 3,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1483,7 +1483,7 @@
       "area": "core",
       "test_count": 2,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1492,7 +1492,7 @@
       "area": "core",
       "test_count": 17,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "ai_model_semantic"
     },
     {
@@ -1501,7 +1501,7 @@
       "area": "downloader",
       "test_count": 15,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1519,7 +1519,7 @@
       "area": "downloader",
       "test_count": 7,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1528,7 +1528,7 @@
       "area": "downloader",
       "test_count": 7,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "ai_model_semantic"
     },
     {
@@ -1537,7 +1537,7 @@
       "area": "downloader",
       "test_count": 12,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1546,7 +1546,7 @@
       "area": "downloader",
       "test_count": 9,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1555,7 +1555,7 @@
       "area": "core",
       "test_count": 3,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1564,7 +1564,7 @@
       "area": "core",
       "test_count": 1,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1573,7 +1573,7 @@
       "area": "core",
       "test_count": 1,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1582,7 +1582,7 @@
       "area": "core",
       "test_count": 5,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1600,7 +1600,7 @@
       "area": "downloader",
       "test_count": 5,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1627,7 +1627,7 @@
       "area": "core",
       "test_count": 5,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1636,7 +1636,7 @@
       "area": "core",
       "test_count": 1,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
@@ -1645,7 +1645,7 @@
       "area": "mcp",
       "test_count": 1,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1672,7 +1672,7 @@
       "area": "mcp",
       "test_count": 3,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1690,7 +1690,7 @@
       "area": "mcp",
       "test_count": 3,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1699,7 +1699,7 @@
       "area": "mcp",
       "test_count": 10,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1717,7 +1717,7 @@
       "area": "mcp",
       "test_count": 9,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1735,7 +1735,7 @@
       "area": "mcp",
       "test_count": 3,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1744,7 +1744,7 @@
       "area": "mcp",
       "test_count": 3,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1753,7 +1753,7 @@
       "area": "mcp",
       "test_count": 3,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1762,7 +1762,7 @@
       "area": "mcp",
       "test_count": 2,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1771,7 +1771,7 @@
       "area": "mcp",
       "test_count": 5,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1780,7 +1780,7 @@
       "area": "mcp",
       "test_count": 2,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1789,7 +1789,7 @@
       "area": "mcp",
       "test_count": 1,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1798,7 +1798,7 @@
       "area": "mcp",
       "test_count": 3,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1807,7 +1807,7 @@
       "area": "mcp",
       "test_count": 8,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1816,7 +1816,7 @@
       "area": "mcp",
       "test_count": 53,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1825,7 +1825,7 @@
       "area": "mcp",
       "test_count": 18,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1834,7 +1834,7 @@
       "area": "mcp",
       "test_count": 4,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1843,7 +1843,7 @@
       "area": "mcp",
       "test_count": 17,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1852,7 +1852,7 @@
       "area": "mcp",
       "test_count": 9,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1861,7 +1861,7 @@
       "area": "mcp",
       "test_count": 3,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1870,7 +1870,7 @@
       "area": "mcp",
       "test_count": 3,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1879,7 +1879,7 @@
       "area": "mcp",
       "test_count": 4,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1888,7 +1888,7 @@
       "area": "mcp",
       "test_count": 5,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1897,7 +1897,7 @@
       "area": "mcp",
       "test_count": 3,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1906,7 +1906,7 @@
       "area": "mcp",
       "test_count": 6,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1915,7 +1915,7 @@
       "area": "mcp",
       "test_count": 6,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1924,7 +1924,7 @@
       "area": "mcp",
       "test_count": 5,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1933,7 +1933,7 @@
       "area": "mcp",
       "test_count": 5,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "ai_model_semantic"
     },
     {
@@ -1942,7 +1942,7 @@
       "area": "mcp",
       "test_count": 3,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1951,7 +1951,7 @@
       "area": "mcp",
       "test_count": 5,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1960,7 +1960,7 @@
       "area": "mcp",
       "test_count": 5,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1969,7 +1969,7 @@
       "area": "mcp",
       "test_count": 5,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1978,7 +1978,7 @@
       "area": "mcp",
       "test_count": 2,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -1996,7 +1996,7 @@
       "area": "mcp",
       "test_count": 3,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -2014,7 +2014,7 @@
       "area": "mcp",
       "test_count": 2,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -2023,7 +2023,7 @@
       "area": "mcp",
       "test_count": 5,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {
@@ -2032,7 +2032,7 @@
       "area": "mcp",
       "test_count": 9,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "mcp_contract"
     },
     {

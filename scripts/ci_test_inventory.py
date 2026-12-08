@@ -26,8 +26,9 @@ structurally (e.g. 28 here vs 32 there); the inventory of record for the
 frozen budget is ``docs/test-inventory.md``.
 
 ``snapshot_usage`` is true when the file references insta
-(``insta`` word-boundary or ``assert_snapshot``) OR a sibling
-``snapshots/`` dir exists next to the file.
+(``insta`` word-boundary or ``assert_snapshot``). A sibling
+``snapshots/`` directory alone proves nothing — every test in a crate
+sharing that directory was flagged (#3389).
 
 Tier labels: ``integration_mock`` (default), ``ai_model_semantic`` for
 AI-gated files (path matches the classifier AI markers, or content
@@ -119,9 +120,9 @@ def classify_tier(rel_posix: str, area: str, text: str) -> str:
 
 
 def has_snapshot_usage(path: Path, text: str) -> bool:
-    if INSTA_RE.search(text):
-        return True
-    return (path.parent / "snapshots").is_dir()
+    # Content only (#3389): a sibling snapshots/ dir is shared by every
+    # test in the crate and flagged files that never touch insta.
+    return INSTA_RE.search(text) is not None
 
 
 def main() -> int:
