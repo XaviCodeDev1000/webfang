@@ -105,3 +105,21 @@ everything is finished; all PRs merged together at the end, unmerged
 until then) no candidate consent was requested and none is claimed; the
 review decision belongs to that batch-merge moment, with this record as
 evidence. PR opened and left unmerged.
+
+L-post — RDD lifecycle completed 2026-12-08 (owner ordered it after
+#3380's CI fix): lineage `review-cc5493dc9c699d0f`, consent granted
+per candidate. Lenses risk/resilience/reliability. Refuter
+corroborated two reliability BLOCKERs on the new tests (R3-001
+lower-bound-only gate-wait assertion; R3-002 jitter value pinned to
+DefaultHasher output). One bounded correction (commit `af4845ea`,
+33 changed lines vs 40 forecast): upper bound on the second dial;
+jitter asserted by range + determinism replay. Targeted validator
+passed original criteria + no regression. Final state **approved**;
+`gentle-ai.review-acknowledged/v1` burned the authority (consumed
+revision `a7a0fe13…`). Advisory non-blocking follow-ups recorded by
+the closure (503 teaching test, gate/governor interaction, cancel
+during gate wait, eviction reset, concurrent teach, wiremock e2e,
+direct Http/TransientHttp paths, named jitter constant, 503 ladder
+consistency, gate-wait observability) are separate later work and do
+not reopen this candidate. Review outcome is informational; merge
+stays the owner's batch decision.
