@@ -295,6 +295,12 @@ impl CheckpointStore for BincodeCheckpoint {
         if let Some(refusal) = crate::application::abandoned_bytes::unbacked_abandoned_bytes(path) {
             return Err(refusal.to_string());
         }
+        // #3334: the pre-migration backup of this file failed, so the bytes
+        // on disk are the only copy either. (Close-time deletion is a
+        // different verdict: it spares only the unbacked kind — see close.rs.)
+        if let Some(refusal) = crate::application::abandoned_bytes::backup_failed_bytes(path) {
+            return Err(refusal.to_string());
+        }
         let payload = serde_json::to_string(state)
             .map_err(|e| format!("checkpoint serialization failed: {e}"))?
             .into_bytes();

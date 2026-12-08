@@ -133,6 +133,92 @@ pub(crate) fn unbacked_abandoned_bytes(path: &Path) -> Option<UnbackedAbandonedB
     })
 }
 
+/// A pre-migration backup that could not be written (#3334): the bytes on
+/// disk are readable, but the COPY failed, so the next overwrite would
+/// destroy the only copy. Distinct from [`UnbackedAbandonedBytes`]: those
+/// bytes were ABANDONED by a writer that gave up on them; these were never
+/// abandoned — only their preservation failed. Writers refuse under either
+/// marker; close-time checkpoint deletion spares only the abandoned kind
+/// (a stale-version checkpoint whose backup failed is still deletable —
+/// the file, not its copy, is what close removes).
+#[derive(Debug)]
+pub(crate) struct BackupFailedBytes {
+    path: PathBuf,
+    stage: &'static str,
+}
+
+impl BackupFailedBytes {
+    /// The refusal WITHOUT the path: for a caller whose own error names it
+    /// (mirrors [`UnbackedAbandonedBytes::cause`]).
+    pub(crate) fn cause(&self) -> String {
+        format!(
+            "its pre-migration backup failed (stage {}), so the write is refused",
+            self.stage
+        )
+    }
+}
+
+impl std::fmt::Display for BackupFailedBytes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "refusing to overwrite {}: its pre-migration backup failed (stage {})",
+            self.path.display(),
+            self.stage
+        )
+    }
+}
+
+impl std::error::Error for BackupFailedBytes {}
+
+/// Failed pre-migration backups, per artifact, for the rest of the process
+/// (#3334). Same spelling discipline as [`UNBACKED_ABANDONED`]: canonical
+/// key, spelled path for messages.
+static BACKUP_FAILED: Mutex<BTreeMap<PathBuf, LedgerEntry>> = Mutex::new(BTreeMap::new());
+
+fn backup_failed_ledger() -> MutexGuard<'static, BTreeMap<PathBuf, LedgerEntry>> {
+    BACKUP_FAILED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Remember that the pre-migration backup of `path` failed (#3334).
+pub(crate) fn record_backup_failed(path: &Path, stage: &'static str) {
+    backup_failed_ledger().insert(
+        ledger_key(path),
+        LedgerEntry {
+            spelled_path: path.to_path_buf(),
+            stage,
+        },
+    );
+}
+
+/// Forget the backup-failed marker: a backup for `path` exists, or the
+/// artifact is gone (close-time deletion clears it — see close.rs).
+pub(crate) fn clear_backup_failed(path: &Path) {
+    backup_failed_ledger().remove(&ledger_key(path));
+}
+
+/// The refusal `path` is under for a failed pre-migration backup, if any;
+/// overwrite writers consult this beside [`unbacked_abandoned_bytes`].
+pub(crate) fn backup_failed_bytes(path: &Path) -> Option<BackupFailedBytes> {
+    let key = ledger_key(path);
+    backup_failed_ledger()
+        .get(&key)
+        .map(|entry| BackupFailedBytes {
+            path: entry.spelled_path.clone(),
+            stage: entry.stage,
+        })
+}
+
+/// The pathless refusal cause from either marker, if any (#3292/#3334):
+/// the ONE consult an overwrite writer whose own error already names the
+/// path makes before replacing bytes.
+pub(crate) fn overwrite_refusal_cause(path: &Path) -> Option<String> {
+    if let Some(refusal) = unbacked_abandoned_bytes(path) {
+        return Some(refusal.cause());
+    }
+    backup_failed_bytes(path).map(|refusal| refusal.cause())
+}
+
 /// [`preserve_abandoned_bytes`](crate::application::resume::preserve_abandoned_bytes)
 /// for a caller whose NEXT step destroys the bytes: a backup failure becomes an
 /// error instead of a log line (#3292).

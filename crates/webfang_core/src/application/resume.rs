@@ -197,22 +197,48 @@ pub(crate) fn preserve_abandoned_bytes(path: &Path, bytes: &[u8], stage: &'stati
 /// Shared by the export `StateStore` and the crawl checkpoint stores so the
 /// policy lives in exactly one place (duplication ratchet, #516).
 ///
-/// Best-effort: a backup failure is logged, never fatal — losing the backup
-/// must not fail a run that already decided to start fresh. An existing backup
-/// is kept as-is so the FIRST (pre-migration) bytes win over later
-/// fresh-version writes.
+/// Best-effort about the RUN, never about the bytes: a backup failure is
+/// logged and the run continues with fresh state, but it also arms the
+/// backup-failed marker (#3334) every later overwrite of this artifact
+/// consults — the copy failed, so the bytes on disk are the only copy and
+/// the next write is refused by name. An existing backup is kept as-is so
+/// the FIRST (pre-migration) bytes win over later fresh-version writes,
+/// and its presence spends any earlier marker.
 pub(crate) fn preserve_pre_migration_backup(path: &std::path::Path) {
     let backup = backup_sibling(path);
     if backup.exists() {
+        crate::application::abandoned_bytes::clear_backup_failed(path);
         return;
     }
-    if let Err(e) = std::fs::copy(path, &backup) {
-        tracing::warn!(
-            path = %path.display(),
-            backup = %backup.display(),
-            error = %e,
-            "pre-migration state backup failed; continuing with fresh state"
-        );
+    // Through the same seam as abandoned-byte backups: the test fuse can
+    // fail this copy on purpose (#3334), and a real failure arms the marker
+    // the checkpoint/record-store saves consult before overwriting.
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            tracing::warn!(
+                path = %path.display(),
+                backup = %backup.display(),
+                error = %e,
+                "pre-migration state file unreadable; its backup was not taken and the next overwrite is refused"
+            );
+            crate::application::abandoned_bytes::record_backup_failed(path, "pre-migration backup");
+            return;
+        },
+    };
+    match crate::application::abandoned_bytes::write_backup(path, &backup, &bytes) {
+        Ok(()) => {
+            crate::application::abandoned_bytes::clear_backup_failed(path);
+        },
+        Err(e) => {
+            tracing::warn!(
+                path = %path.display(),
+                backup = %backup.display(),
+                error = %e,
+                "pre-migration state backup failed; the bytes on disk are the only copy and the next overwrite is refused"
+            );
+            crate::application::abandoned_bytes::record_backup_failed(path, "pre-migration backup");
+        },
     }
 }
 

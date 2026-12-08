@@ -53,3 +53,19 @@ artifact. `preserve_pre_migration_backup` routes through the existing
 `write_backup` seam (test-injectable) and arms/clears the new marker;
 an existing `.bak` spends any earlier marker. StateStore is covered
 through RecordStore::save and documented at its load call site.
+
+L4 — RED observed (commit 1): save succeeded after the failed backup
+(`expect_err` panic), success-path pin green. GREEN: second ledger state
+`BackupFailedBytes` beside unbacked; checkpoint + record-store saves
+refuse under either marker (one combined consult on the record-store
+path); close-time delete spares only unbacked and clears the
+backup-failed marker on removal, so the stale checkpoint still dies at
+close and no refusal outlives its artifact. Suites: backup_refusal 2/2,
+checkpoint lib 61/61, record_store 38/38, resume_mode 12/12, state_store
+14/14. Local gate: PASS=50 FAIL=1 SKIP=2 — sole failing step is
+nextest-integration on four fail-if-flaky spawn-latency timeouts under
+machine load (each passes on retry and solo in ≤1.5s; the compile-fail
+budget test passes solo at 126s); no failure touches this change.
+Recorded as-is; CI judges finally. Risk: item 1 — irreversible data,
+inverted: a false refusal is loud and recoverable, a missed one is
+silent destruction (the status quo ante).
