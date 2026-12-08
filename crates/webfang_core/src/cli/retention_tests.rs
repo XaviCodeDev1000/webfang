@@ -4,6 +4,10 @@
 //! the wired `#[path]` keeps the module path of every test.
 
 use super::*;
+#[cfg(feature = "persistence")]
+use crate::infrastructure::persistence::pool::rusqlite;
+#[cfg(feature = "persistence")]
+use crate::infrastructure::persistence::pool::Pool;
 use std::fs::File;
 use std::time::Duration;
 
@@ -17,6 +21,52 @@ fn age_file(path: &Path, days_ago: u64) {
     let past = SystemTime::now() - Duration::from_secs(days_ago * 86_400);
     f.set_times(std::fs::FileTimes::new().set_modified(past))
         .expect("set mtime");
+}
+
+/// D78: the extracted cutoff is exactly the removed inline expression over
+/// the whole reachable domain: the window is `days` before now, and an absurd
+/// request saturates at the earliest instant instead of panicking.
+#[test]
+fn retention_days_to_cutoff_is_the_requested_window_before_now() {
+    for days in [0u64, 1, 7, 365] {
+        let secs = i64::try_from(days * 86_400).expect("fits");
+        let before = Timestamp::now();
+        let cutoff = retention_days_to_cutoff(days);
+        let after = Timestamp::now();
+        assert!(
+            cutoff
+                >= before
+                    .checked_sub(SignedDuration::from_secs(secs))
+                    .expect("repr"),
+            "days={days}: cutoff is later than the window before `before`"
+        );
+        assert!(
+            cutoff
+                <= after
+                    .checked_sub(SignedDuration::from_secs(secs))
+                    .expect("repr"),
+            "days={days}: cutoff is earlier than the window before `after`"
+        );
+    }
+}
+
+/// D78: `u32::MAX` (the largest `--retention-days` clap accepts) must land on
+/// `Timestamp::MIN` -- every real instant is newer, so it prunes nothing --
+/// never overflow and never move to the other end (which would wipe the vault).
+#[test]
+fn retention_days_to_cutoff_saturates_u32_max_to_timestamp_min() {
+    let cutoff = retention_days_to_cutoff(u32::MAX as u64);
+    assert_eq!(
+        cutoff,
+        Timestamp::MIN,
+        "u32::MAX must saturate, not overflow"
+    );
+    assert!(
+        Timestamp::now() > cutoff,
+        "the saturated cutoff prunes nothing"
+    );
+    // Control: the same helper still moves for a realistic window.
+    assert!(retention_days_to_cutoff(7) > Timestamp::MIN);
 }
 
 /// `created_at` ISO string at an epoch second.

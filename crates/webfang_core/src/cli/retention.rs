@@ -22,7 +22,7 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::application::crawl_options::CrawlOptions;
 #[cfg(all(test, feature = "persistence"))]
-use crate::infrastructure::persistence::{create_pool, pool::Pool, prune_older_than, setup_schema};
+use crate::infrastructure::persistence::{create_pool, prune_older_than, setup_schema};
 
 /// What one retention pass removed. `files_removed` counts pruned files
 /// (directories are not counted); `db_rows_removed` counts deleted rows
