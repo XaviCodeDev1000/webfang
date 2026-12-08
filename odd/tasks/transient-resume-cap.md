@@ -80,4 +80,8 @@ first gate run of this slice passed that step outright). Recorded as-is;
 CI judges finally. Risk: item 1 — persisted format gains
 a field (serde-default, version stays 2; older payloads load empty and
 re-drive more, never less) and resume semantics change for transient
-failures (the issue's declared outcome).
+failures (the issue's declared outcome). Native assess over the committed
+range: **high** / `review_due=true` (`high_risk`, process_boundary on
+`crawl_scheduler.rs`) — lifecycle not entered and no consent requested,
+per the owner's batch order (deferred to the merge moment, as #3312).
+PR opened unmerged.
