@@ -1,0 +1,46 @@
+# Drop→Keep identity row (#3390)
+
+Branch: `test/drop-keep-identity-row` · Delivery: one PR, left OPEN
+unmerged (owner order 2026-12-08: batch merge at the end). NOTE: this
+issue was created by the agent under that order and carries no
+`status:approved` label by design (never self-approve) — the PR metadata
+gate stays red until the maintainer labels it. ·
+Test runner: `cargo nextest run -p webfang_core --test resume_identity_binary_test`.
+
+## Specs
+
+S1 — "A Drop→Keep row drives the real binary end to end and asserts the
+stored keys are resolved (not re-driven), expectations derived from the
+policy values, never literals."
+
+## Tasks
+
+- T1 RED — row 5 test failing at HEAD `055edb971` if the alignment is
+  one-directional (recorded either way: pass = machinery symmetric,
+  test-only slice; fail = product fix in the same slice).
+- T2 GREEN — row lands green (product fix only if the row exposes a gap).
+- T3 Close — verification battery + local gate, PR opened unmerged.
+
+## Log
+
+L1 — Owner (2026-12-08): "adelante de ahora en adelante no me preguntes mas
+hasta terminar todo y esta vez deja las pr' abiertas sin merge y cuando
+terminas mergeamos todas las pr's"
+
+L2 — Triage at HEAD `055edb971`: `resume_identity_binary_test.rs` pins
+Drop→Drop (row 1), Keep→Drop resolution (row 2), Keep→Drop collapse
+(row 3) and the misdeclared control (row 4). The reverse direction —
+a checkpoint written under Drop (the shipped default) resumed under an
+explicit `--dedup-query-policy keep` — has no row: whether the alignment
+re-keys in that direction through the binary is unproven, and it is the
+direction an operator hits when they OPT INTO keep on an existing
+checkpoint.
+
+L3 — Design: mirror row 2 with policies exchanged. Run 1 under the
+default identity; seed the same records back under Drop keys declaring
+Drop (truthful precondition); resume with `--dedup-query-policy keep`
+and a trace; assert no re-drive of committed pages, one alignment report
+(stored=drop, active=keep, rekeyed=stale count, merged=0), the written
+checkpoint declaring keep with no stale Drop keys, and committed
+lifecycle preserved under the new identity. Expectations derive from
+`DedupQueryPolicy` values (`moved_keys`, `dedup_key`), never literals.
