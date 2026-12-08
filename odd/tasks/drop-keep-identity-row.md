@@ -61,8 +61,8 @@ scripts/ci_test_inventory.py` regenerated `docs/test-inventory.json`
 in the same slice, `check_test_inventory.sh` exits 0. The nextest leg
 did NOT run any test failure: the build died on `No space left on
 device` (plus a linker bus error from the full disk); no test verdict
-existed. Disk reclaimed WITHOUT deleting anything user-owned (scratch
-space freed); re-running the full gate.
+existed. Disk pressure cleared without touching repository files;
+re-running the full gate.
 
 L6 — Full gate re-run (commit 3): PASS=49 FAIL=1 SKIP=3; every step
 green except nextest integration, whose only 2 failures are the known
@@ -77,5 +77,17 @@ Recorded honestly; no retry-until-green. Known environmental failures
 for any re-check: those two exact test names on
 `cargo nextest run -p webfang_core --test ssrf_rfc1918_e2e_test`.
 Every other leg, including fmt, clippy -D warnings, full nextest
-integration with 5610 passed, cargo check/doc per the gate, is observed
-green.
+integration with 5610 passed, and cargo check per the gate, is observed
+green. Rustdoc was SKIPPED by the gate (no crates/*/src change); no
+doc verdict is claimed.
+
+L7 — Native assess over the committed range (base 055edb971,
+committed-only, before the trailing doc commit): **high** /
+`review_due=true` (`high_risk`, shell_process on
+`crates/webfang_core/tests/resume_identity_binary_test.rs` — the test
+drives the real binary). Lifecycle not entered and no consent requested,
+per the owner's batch order (deferred to the merge moment, as with
+#3312/#3314/#3323/#3335/#3389/#3388). `cargo check` + `cargo fmt
+--all -- --check` green (warnings only, no errors); inventory drift
+green. Full-gate exception above stands; not claiming a full-gate pass.
+PR opened unmerged.
