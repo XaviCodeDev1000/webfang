@@ -81,6 +81,16 @@ impl WreqDownloader {
         super::cookies::parse_retry_after_ms(response, self.retry_after_ceiling_ms())
     }
 
+    /// The honored `Retry-After` signal a finished attempt carries out of
+    /// the ladder (#3312): read on 429 and 503 — the two statuses the
+    /// per-host gate feeds on — `None` on every other status. Reading on
+    /// 503 changes no wait (the delay decision still passes the honored
+    /// value only on 429); it exists so the gate learns what the server
+    /// asked on the statuses that carry one.
+    pub(super) fn retry_after_signal(&self, status: u16, response: &wreq::Response) -> Option<u64> {
+        (status == 429 || status == 503).then(|| self.retry_after_ms(response))
+    }
+
     /// The wait this ladder schedules before the next attempt, in milliseconds
     /// (#3293 extraction: the ONE place the decision is made).
     ///

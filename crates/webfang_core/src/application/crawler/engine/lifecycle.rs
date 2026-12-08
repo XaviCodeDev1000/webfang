@@ -23,14 +23,11 @@ use crate::domain::crawler_port::UrlSource;
 use crate::domain::site::RetryBudget;
 use crate::domain::{CrawlError, CrawlResult, CrawlerConfig};
 
-/// The wait ONE page pays behind another worker's per-host `not_before` (#3312).
-///
-/// `Duration::ZERO` today because no shared per-host gate exists yet. The day one
-/// lands, this constant is where its worst-case wait goes: the bound already
-/// carries the term ([`RetryBudget::with_per_host_wait`]), so the gate cannot be
-/// wired without someone either setting this or leaving a zero the bound would
-/// silently under-count.
-const SHARED_PER_HOST_WAIT: Duration = Duration::ZERO;
+/// The wait ONE page pays behind another worker's per-host `not_before`
+/// (#3312): the gate's own cap, defined beside the gate so the bound
+/// charges exactly what the gate may sleep — one constant, two readers,
+/// no restatement to drift.
+use crate::application::crawler::origin_floor::SHARED_PER_HOST_WAIT;
 
 impl Engine {
     /// Spawn a signal handler that sets the shutdown flag on SIGINT/SIGTERM

@@ -8,7 +8,6 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::tests_fixtures::*;
 use super::tests_support::*;
 use super::*;
 
@@ -37,10 +36,16 @@ impl PageFetcher for TeachScriptedFetcher {
         let final_url = url.clone();
         Box::pin(async move {
             if is_first {
-                Err(CrawlError::Http {
-                    status: 429,
-                    url: final_url.to_string(),
-                })
+                // The production shape: `ProductionPageFetcher` maps the
+                // downloader's error through `From<DownloadError>`, which
+                // wraps it as `CrawlError::Download` — never a bare `Http`.
+                Err(CrawlError::Download(Box::new(
+                    crate::domain::downloader_port::DownloadError::Http {
+                        status: 429,
+                        message: "HTTP 429".to_string(),
+                        retry_after_ms: Some(40),
+                    },
+                )))
             } else {
                 Ok(FetchOutcome {
                     body: "<html></html>".to_string(),
@@ -69,11 +74,7 @@ async fn a_429_teaches_the_shared_floor_so_the_second_worker_waits() {
         .origin_floor(floor)
         .build();
 
-    let first = run_crawl_task(
-        Arc::clone(&ctx),
-        test_url("https://example.com/first", 0),
-    )
-    .await;
+    let first = run_crawl_task(Arc::clone(&ctx), test_url("https://example.com/first", 0)).await;
     assert!(first.is_err(), "the 429 page fails: {first:?}");
     // Upper bound on the teach instant: teaching happens inside the first
     // task, before it returns.
@@ -83,7 +84,9 @@ async fn a_429_teaches_the_shared_floor_so_the_second_worker_waits() {
         .await
         .expect("the second worker recovers once the gate opens");
 
-    let dials = dials.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let dials = dials
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     assert_eq!(dials.len(), 2, "one dial per worker: {dials:?}");
     let second_dial = dials[1];
     assert!(

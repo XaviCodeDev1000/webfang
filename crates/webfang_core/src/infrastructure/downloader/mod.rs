@@ -195,6 +195,7 @@ mod tests {
         let err = DownloadError::Http {
             status: 403,
             message: "forbidden".into(),
+            retry_after_ms: None,
         };
         assert!(err.to_string().contains("403"));
 
@@ -261,6 +262,7 @@ mod tests {
                 DownloadError::Http {
                     status: 503,
                     message: "x".into(),
+                    retry_after_ms: None,
                 },
                 ErrorClass::TransientRetriable,
             ),
@@ -268,6 +270,7 @@ mod tests {
                 DownloadError::Http {
                     status: 429,
                     message: "x".into(),
+                    retry_after_ms: None,
                 },
                 ErrorClass::TransientBackoff,
             ),
@@ -275,6 +278,7 @@ mod tests {
                 DownloadError::Http {
                     status: 404,
                     message: "x".into(),
+                    retry_after_ms: None,
                 },
                 ErrorClass::PermanentFatal,
             ),

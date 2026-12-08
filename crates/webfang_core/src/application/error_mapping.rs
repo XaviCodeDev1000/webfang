@@ -80,7 +80,7 @@ mod tests {
     fn test_client_error_maps_to_http_with_status() {
         let err = crawl_error_from_http(HttpError::ClientError(404), URL);
         assert!(
-            matches!(&err, CrawlError::Http { status: 404, url } if url == URL),
+            matches!(&err, CrawlError::Http { status: 404, url, .. } if url == URL),
             "expected Http 404 with url, got: {err:?}"
         );
     }
@@ -89,7 +89,7 @@ mod tests {
     fn test_server_error_maps_to_http_with_status() {
         let err = crawl_error_from_http(HttpError::ServerError(503), URL);
         assert!(
-            matches!(&err, CrawlError::Http { status: 503, url } if url == URL),
+            matches!(&err, CrawlError::Http { status: 503, url, .. } if url == URL),
             "expected Http 503 with url, got: {err:?}"
         );
     }
@@ -98,7 +98,7 @@ mod tests {
     fn test_forbidden_maps_to_http_403() {
         let err = crawl_error_from_http(HttpError::Forbidden, URL);
         assert!(
-            matches!(&err, CrawlError::Http { status: 403, url } if url == URL),
+            matches!(&err, CrawlError::Http { status: 403, url, .. } if url == URL),
             "expected Http 403, got: {err:?}"
         );
     }

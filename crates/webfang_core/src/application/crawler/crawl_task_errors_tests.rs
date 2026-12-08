@@ -73,6 +73,7 @@ fn http_403_increments_waf_category() {
         Ok(Err(CrawlError::Http {
             status: 403,
             url: "https://example.com".into(),
+            retry_after_ms: None,
         })),
         None,
         &error_count,
@@ -199,6 +200,7 @@ fn permanent_failures_are_terminal_settled() {
         CrawlError::Http {
             status: 404,
             url: "https://example.com/gone".into(),
+            retry_after_ms: None,
         },
         CrawlError::Network {
             message: "HTTP error: 404 Not Found".into(),
@@ -226,10 +228,12 @@ fn transient_and_unknown_failures_are_not_settled() {
         CrawlError::Http {
             status: 408,
             url: "https://example.com/slow".into(),
+            retry_after_ms: None,
         },
         CrawlError::Http {
             status: 429,
             url: "https://example.com/limited".into(),
+            retry_after_ms: None,
         },
         CrawlError::Network {
             message: "HTTP error: 429 Too Many Requests".into(),
@@ -290,6 +294,7 @@ fn http_status_boundaries_decode_the_terminal_rule() {
         let http = CrawlError::Http {
             status,
             url: "https://example.com/page".into(),
+            retry_after_ms: None,
         };
         assert_eq!(
             is_terminal_settled(&http),

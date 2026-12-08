@@ -422,11 +422,11 @@ async fn robots_admits(ctx: &CrawlTaskCtx, link: &str, domain: &str) -> bool {
 mod tests_support;
 
 #[cfg(test)]
-#[path = "crawl_task_fixture_tests.rs"]
-mod tests_fixtures;
-#[cfg(test)]
 #[path = "crawl_task_gate_tests.rs"]
 mod crawl_task_gate_tests;
+#[cfg(test)]
+#[path = "crawl_task_fixture_tests.rs"]
+mod tests_fixtures;
 
 #[cfg(test)]
 #[path = "crawl_task_fetch_tests.rs"]

@@ -76,3 +76,25 @@ was read); the downloader parses on 503 as well as 429 for the signal
 (delay unchanged); `crawl_task::fetch_page` teaches on final 429/503
 outcomes carrying `Some`. Gate tests move to sibling files (500-line
 ratchet on both `origin_floor.rs` and `crawl_task_fetch_tests.rs`).
+
+L4 — RED observed (commit 1): second worker dialled 905µs after the 429.
+GREEN: gate on `PerOriginFloor` (`teach_rate_limited`, deterministic jitter
+pinned at 584 ms for the fixture sequence, cap = `SHARED_PER_HOST_WAIT`
+moved beside the gate and now charged by the bound — the S5 mutation now
+fails two pins: the constant's value and the measured taught wait).
+Plumbing discovery worth the detour: production fetch errors arrive as
+`CrawlError::Download(Box<dyn Error>)`, never a bare `Http` — the first
+teach implementation matched only the mock's shape and would never have
+fired in production; the teach match now downcasts the boxed
+`DownloadError` (and the acceptance mock uses the production shape). The
+stall-bound engine test now charges the gate term (its bound grew by
+exactly the taught cap — the tie-to-reality S5 demands). Suites: gate
+1/1, floor 6/6, crawl_task 44/44, engine 148/148, retry_after 26/26,
+wiremock 27/27. Golden regenerated; `crawl_error.rs` tests split out and
+its baseline entry consolidated via the ratchet's own `--remove`. Local
+gate GREEN (PASS=51 FAIL=0 SKIP=2, exit 0; first run lost only the
+fail-if-flaky `batch_file_processes_urls` to a load timeout — TRY2 and a
+solo rerun pass, unrelated to this change). Risk: item 3 — error enums gain a field
+(additive, `#[non_exhaustive]` where it matters) and every crawl now
+waits out taught not-befores after 429/503 (default on, per owner
+decision; delay only after the server asked).

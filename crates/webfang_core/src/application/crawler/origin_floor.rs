@@ -43,6 +43,16 @@
 //! cancelled wait consumes no token and the worker reports a skip, never a
 //! failed fetch.
 //!
+//! # The rate-limit gate (#3312)
+//!
+//! The same bucket carries a server-taught `not_before`: a final 429/503
+//! outcome carrying an honored `Retry-After` teaches every worker of the
+//! run to hold that origin until the wait the server asked for (plus
+//! jitter, capped at [`SHARED_PER_HOST_WAIT`]) has elapsed. The gate delays
+//! only after the server asked — a healthy origin is never paced by it —
+//! and teaching is the seam a future #3313 policy (clamp / mark / defer)
+//! replaces without touching this wait.
+//!
 //! No lock guard is held across an `.await`: `Shared::bucket_for`'s
 //! critical section is synchronous and returns an `Arc` handle, and the wait
 //! borrows that handle.
@@ -51,8 +61,8 @@
 
 use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use dashmap::mapref::entry::Entry;
 use dashmap::DashMap;
@@ -80,6 +90,14 @@ pub(crate) const ORIGIN_FLOOR_SCOPE: &str = "crawl_origin_floor";
 /// worst case stays bounded instead of being a function of how many hosts the
 /// web happens to name. See `PerOriginFloor::tracked_origins`.
 pub(crate) const DEFAULT_ORIGIN_CAPACITY: usize = 1024;
+
+/// The longest wait the rate-limit gate can impose on one page (#3312):
+/// the same ceiling the page ladder honors for a server-dictated delay
+/// (10 s at production defaults), named here beside the gate that reads it
+/// so the crawl bound charges exactly what the gate may sleep
+/// (`RetryBudget::with_per_host_wait`, wired in `engine::lifecycle`). A
+/// gate sleeping past this constant would outlive the bound tolerating it.
+pub(crate) const SHARED_PER_HOST_WAIT: Duration = Duration::from_secs(10);
 
 /// One HTTP origin — scheme, host and port — the key of the politeness floor.
 ///
@@ -110,6 +128,10 @@ struct Bucket {
     limiter: CrawlRateLimiter,
     /// Monotonic access stamp; the smallest one is evicted first.
     last_used: AtomicU64,
+    /// Server-taught gate deadline (#3312): no worker dials this origin
+    /// before this instant. Birth time at creation — an untaught origin
+    /// never waits.
+    not_before: Mutex<Instant>,
 }
 
 impl Bucket {
@@ -162,6 +184,7 @@ impl PerOriginFloor {
                 capacity: capacity.max(1),
                 buckets: DashMap::new(),
                 ticks: AtomicU64::new(0),
+                gate_cap: SHARED_PER_HOST_WAIT,
             }),
         }
     }
@@ -202,6 +225,24 @@ impl PerOriginFloor {
         // only the `Arc` handle travels into the wait below.
         let bucket = self.shared.bucket_for(origin);
         observe_pacing_wait(ctx, async move {
+            // #3312 gate first: a server-taught not-before precedes the quota.
+            // The mutex guard exists only to copy the instant out and is
+            // dropped before any await; a teach landing mid-sleep extends
+            // the deadline and the loop re-reads it.
+            loop {
+                let deadline = *bucket
+                    .not_before
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let now = Instant::now();
+                if now >= deadline {
+                    break;
+                }
+                tokio::select! {
+                    () = tokio::time::sleep(deadline - now) => {},
+                    () = cancel.cancelled() => return Err(RateLimitCancelled),
+                }
+            }
             tokio::select! {
                 () = bucket.limiter.until_ready() => Ok(()),
                 () = cancel.cancelled() => Err(RateLimitCancelled),
@@ -209,6 +250,53 @@ impl PerOriginFloor {
         })
         .await
     }
+
+    /// Teach the gate from a final 429/503 outcome carrying an honored
+    /// `Retry-After` (#3312): every worker of this run holds `origin` until
+    /// the taught deadline. Returns the wait imposed, already cut at
+    /// [`SHARED_PER_HOST_WAIT`] — the same constant the crawl bound charges
+    /// (`RetryBudget::with_per_host_wait`), so the gate can never sleep past
+    /// what the bound tolerates.
+    ///
+    /// This is the pluggable seam for the #3313 policy decision: clamp /
+    /// mark-rate-limited / defer will replace this call site, not the gate.
+    pub(crate) fn teach_rate_limited(&self, origin: &Origin, honored: Duration) -> Duration {
+        let bucket = self.shared.bucket_for(origin);
+        let tick = self.shared.ticks.fetch_add(1, Ordering::Relaxed);
+        let wait = honored
+            .min(self.shared.gate_cap)
+            .saturating_add(gate_jitter_ms(origin, tick))
+            .min(self.shared.gate_cap);
+        let deadline = Instant::now() + wait;
+        let mut taught = bucket
+            .not_before
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if deadline > *taught {
+            *taught = deadline;
+        }
+        drop(taught);
+        tracing::info!(
+            origin = %origin,
+            wait_ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX),
+            "rate-limit gate taught"
+        );
+        wait
+    }
+}
+
+/// Deterministic gate jitter in `[0, 1s)` (#3312): a pure hash of (origin,
+/// teach sequence), so teaches landing at the same instant spread across
+/// their deadlines instead of firing together — the thundering herd the
+/// gate exists to prevent. No RNG state; the sequence makes successive
+/// teaches distinct.
+fn gate_jitter_ms(origin: &Origin, tick: u64) -> Duration {
+    use std::hash::{Hash, Hasher};
+
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    origin.to_string().hash(&mut hasher);
+    tick.hash(&mut hasher);
+    Duration::from_millis(hasher.finish() % 1_000)
 }
 
 /// The state every clone of one [`PerOriginFloor`] shares.
@@ -223,6 +311,8 @@ struct Shared {
     buckets: DashMap<Origin, Arc<Bucket>>,
     /// Monotonic access counter feeding [`Bucket::last_used`].
     ticks: AtomicU64,
+    /// The gate's ceiling: the longest taught wait ([`SHARED_PER_HOST_WAIT`]).
+    gate_cap: Duration,
 }
 
 impl Shared {
@@ -240,6 +330,7 @@ impl Shared {
         let fresh = Arc::new(Bucket {
             limiter: GovernorLimiter::direct_with_clock(self.quota, &self.clock),
             last_used: AtomicU64::new(tick),
+            not_before: Mutex::new(Instant::now()),
         });
         let (bucket, inserted) = match self.buckets.entry(origin.clone()) {
             Entry::Occupied(occupied) => {
@@ -301,159 +392,5 @@ impl Shared {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The period the isolation tests use: long enough that "not granted within
-    /// a 200ms probe" can only mean "paced", never "slow machine".
-    const LONG_PERIOD_MS: u64 = 60_000;
-
-    fn origin_of(url: &str) -> Origin {
-        Origin::of(&Url::parse(url).expect("valid test URL")).expect("tuple origin")
-    }
-
-    /// #3138 / S8a: quota is per origin. One origin's spend must not pace
-    /// another's, and spelling one origin differently must not escape it.
-    #[tokio::test]
-    async fn issue_3138_two_origins_do_not_share_the_per_origin_quota() {
-        let floor = PerOriginFloor::with_capacity(LONG_PERIOD_MS, 8);
-        let cancel = CancellationToken::new();
-        let ctx = PacingContext::bare(ORIGIN_FLOOR_SCOPE);
-
-        // Spend origin A's single burst permit.
-        floor
-            .until_ready_or_cancel_observed(&origin_of("https://a.example.com/page"), &ctx, &cancel)
-            .await
-            .expect("the first call on a fresh origin is never paced");
-
-        // A is spent: a second page on the SAME origin cannot be granted inside
-        // the period. The other spelling must resolve to the same key.
-        let same_origin = tokio::time::timeout(
-            Duration::from_millis(200),
-            floor.until_ready_or_cancel_observed(
-                &origin_of("https://A.EXAMPLE.com:443/other"),
-                &ctx,
-                &cancel,
-            ),
-        )
-        .await;
-        assert!(
-            same_origin.is_err(),
-            "a spent origin must pace its next request, got {same_origin:?}"
-        );
-
-        // B spent nothing: it must NOT inherit A's spend.
-        let other_origin = tokio::time::timeout(
-            Duration::from_millis(200),
-            floor.until_ready_or_cancel_observed(
-                &origin_of("https://b.example.com/page"),
-                &ctx,
-                &cancel,
-            ),
-        )
-        .await;
-        assert!(
-            matches!(other_origin, Ok(Ok(_))),
-            "one origin's spend must not pace another origin, got {other_origin:?}"
-        );
-        assert_eq!(floor.tracked_origins(), 2, "one bucket per distinct origin");
-    }
-
-    /// #3138 / S8b: the keyed map is bounded by its own ceiling, numerically.
-    ///
-    /// A crawl that discovers a huge number of origins inflates the map, and
-    /// residency time alone never shrinks it back (that is what `retain_recent`
-    /// bounds). The ceiling is therefore a hard one, asserted here as an exact
-    /// count of how many origins stay tracked.
-    #[tokio::test]
-    async fn issue_3138_the_keyed_map_stays_bounded_under_massive_discovery() {
-        const CAPACITY: usize = 64;
-        const DISCOVERED: usize = 10_000;
-
-        let floor = PerOriginFloor::with_capacity(1, CAPACITY);
-        let cancel = CancellationToken::new();
-        let ctx = PacingContext::bare(ORIGIN_FLOOR_SCOPE);
-
-        for n in 0..DISCOVERED {
-            floor
-                .until_ready_or_cancel_observed(
-                    &origin_of(&format!("https://host{n}.example.com/page")),
-                    &ctx,
-                    &cancel,
-                )
-                .await
-                .expect("a fresh origin is never paced");
-        }
-
-        assert_eq!(
-            floor.tracked_origins(),
-            CAPACITY,
-            "{DISCOVERED} discovered origins must not keep {DISCOVERED} buckets"
-        );
-        assert_eq!(
-            floor.capacity(),
-            CAPACITY,
-            "the bound asserted above is the one the floor was built with"
-        );
-    }
-
-    /// #3138 / S8c: a wait abandoned by shutdown consumes NO token.
-    ///
-    /// If the cancelled wait had spent the permit it was queued for, the next
-    /// caller would pay a SECOND period. That next wait must therefore land on
-    /// the first refill (~1 period after the start), not on the one after it.
-    #[tokio::test]
-    async fn issue_3138_cancelling_the_origin_wait_consumes_no_token() {
-        const PERIOD_MS: u64 = 500;
-
-        let floor = PerOriginFloor::with_capacity(PERIOD_MS, 8);
-        let origin = origin_of("https://a.example.com/page");
-        let ctx = PacingContext::bare(ORIGIN_FLOOR_SCOPE);
-        let never = CancellationToken::new();
-
-        // Spend the origin's burst permit.
-        floor
-            .until_ready_or_cancel_observed(&origin, &ctx, &never)
-            .await
-            .expect("burst permit");
-
-        let start = tokio::time::Instant::now();
-        let cancel = CancellationToken::new();
-        let waiter = {
-            let floor = floor.clone();
-            let origin = origin.clone();
-            let cancel = cancel.clone();
-            tokio::spawn(async move {
-                let ctx = PacingContext::bare(ORIGIN_FLOOR_SCOPE);
-                floor
-                    .until_ready_or_cancel_observed(&origin, &ctx, &cancel)
-                    .await
-            })
-        };
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        cancel.cancel();
-        assert!(
-            matches!(
-                tokio::time::timeout(Duration::from_secs(1), waiter).await,
-                Ok(Ok(Err(RateLimitCancelled)))
-            ),
-            "a wait cancelled before its permit must report the cancellation"
-        );
-
-        // The permit is still there for the first refill (~500ms from start).
-        let next = tokio::time::timeout(
-            Duration::from_secs(2),
-            floor.until_ready_or_cancel_observed(&origin, &ctx, &never),
-        )
-        .await;
-        assert!(
-            matches!(next, Ok(Ok(_))),
-            "the next caller must be granted, got {next:?}"
-        );
-        assert!(
-            start.elapsed() < Duration::from_millis(900),
-            "the cancelled wait leaked a token: the next grant took {:?}",
-            start.elapsed()
-        );
-    }
-}
+#[path = "origin_floor_tests.rs"]
+mod tests;

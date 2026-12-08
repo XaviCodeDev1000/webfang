@@ -128,7 +128,7 @@ impl From<crate::domain::error::CrawlError> for ScraperError {
                     )))
                 }
             },
-            CrawlError::Http { status, url } => ScraperError::Http { status, url },
+            CrawlError::Http { status, url, .. } => ScraperError::Http { status, url },
             CrawlError::InvalidUrl(msg) => ScraperError::InvalidUrl(msg),
             CrawlError::Io(e) => ScraperError::Io(e),
             CrawlError::WafChallenge { provider, url, .. } => {
@@ -161,7 +161,7 @@ impl From<crate::domain::error::CrawlError> for ScraperError {
             CrawlError::RetryExhausted { url, attempts } => ScraperError::Internal(format!(
                 "retry exhausted for {url} after {attempts} attempts"
             )),
-            CrawlError::TransientHttp { status, url } => ScraperError::Http { status, url },
+            CrawlError::TransientHttp { status, url, .. } => ScraperError::Http { status, url },
             CrawlError::RateLimited(retry_after) => ScraperError::RateLimited(retry_after),
             // Timeout/Connection carry a synthetic io::Error source so
             // is_transient_network's downcast recognizes them as transient
