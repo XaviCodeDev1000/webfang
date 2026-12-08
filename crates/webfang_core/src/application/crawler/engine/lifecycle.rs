@@ -236,9 +236,13 @@ impl Engine {
         // the crawl loop, and the close decision executed inside
         // `CrawlSession::finish` (P6-2). `shutdown()` performs no checkpoint
         // I/O, so no handle needs neutralizing here (issue #1823).
+        // #3314: a run carrying transient-attempt counts is never fully
+        // completed — deleting its checkpoint would silently reset the
+        // counts `--resume` must carry across the boundary.
         let completed_fully = !self.shutdown.load(std::sync::atomic::Ordering::SeqCst)
             && !self.scheduler.has_pending_work()
-            && !self.collector.is_full(self.config.max_pages);
+            && !self.collector.is_full(self.config.max_pages)
+            && !self.scheduler.has_transient_attempts();
         let close = session
             .finish(completed_fully, async || {
                 self.build_checkpoint_state().await

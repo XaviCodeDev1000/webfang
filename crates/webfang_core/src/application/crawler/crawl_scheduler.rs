@@ -68,6 +68,11 @@ pub(crate) struct CrawlScheduler {
     /// Owned by the engine's completion path (one writer, the loop thread), so
     /// a plain set is enough — no `Arc`, because no task mutates it.
     settled: HashSet<String>,
+    /// Transient-failure count per URL (#3314), owned by the same loop
+    /// thread: how many already-concluded runs failed this URL transiently.
+    /// Persisted in the checkpoint; at the bound the restore treats the URL
+    /// as settled.
+    transient_attempts: HashMap<String, u32>,
     /// Shared discovery queue — tasks push discovered links here. Erased
     /// behind the domain [`UrlQueuePort`]; `Arc`-shared with the
     /// per-page tasks so enqueue-time dedup stays global.
@@ -119,6 +124,7 @@ impl CrawlScheduler {
             visited: Arc::new(UrlDeduplicator::with_dedup_query_policy(dedup_query_policy)),
             visited_urls: Arc::new(RwLock::new(Vec::new())),
             settled: HashSet::new(),
+            transient_attempts: HashMap::new(),
             queue: crate::application::container::build_url_queue(dedup_query_policy),
             pending: VecDeque::new(),
             dispatched: HashMap::new(),
@@ -204,6 +210,31 @@ impl CrawlScheduler {
     /// run never lose an earlier verdict.
     pub(crate) fn restore_settled(&mut self, settled: HashSet<String>) {
         self.settled.extend(settled);
+    }
+
+    /// Record one more transient failure for `url` (#3314): the count a
+    /// later resume reads to decide whether re-driving is still owed.
+    pub(crate) fn record_transient_attempt(&mut self, url: &str) {
+        *self.transient_attempts.entry(url.to_string()).or_insert(0) += 1;
+    }
+
+    /// Snapshot the transient-attempt counts for checkpoint persistence.
+    pub(crate) fn snapshot_transient_attempts(&self) -> HashMap<String, u32> {
+        self.transient_attempts.clone()
+    }
+
+    /// Restore transient-attempt counts from a checkpoint, so later saves
+    /// of the same lineage never lose an earlier count.
+    pub(crate) fn restore_transient_attempts(&mut self, attempts: HashMap<String, u32>) {
+        self.transient_attempts.extend(attempts);
+    }
+
+    /// Whether any transient count survives in this scheduler (#3314):
+    /// while one does, the run is not fully completed — its checkpoint must
+    /// be kept, because deleting it would silently reset the counts
+    /// `--resume` is sworn to carry across the boundary.
+    pub(crate) fn has_transient_attempts(&self) -> bool {
+        !self.transient_attempts.is_empty()
     }
 
     /// Snapshot the visited-URL string mirror for checkpoint persistence.

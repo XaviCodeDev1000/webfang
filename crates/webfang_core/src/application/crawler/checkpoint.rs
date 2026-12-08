@@ -24,7 +24,7 @@
 //! - **Integrity**: CRC32 of payload stored as header; load verifies before deserializing.
 //! - **Generic state**: Accepts any `Serialize + Deserialize` type, not just a fixed struct.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -124,6 +124,11 @@ impl CheckpointPath {
 /// and made `--resume` drain a stale frontier from a different run.
 pub const CURRENT_CHECKPOINT_VERSION: u32 = 2;
 
+/// Transient failures of one URL after which a resume stops re-driving it
+/// (#3314): three driving runs, then the URL joins the settled set at
+/// restore. Stated here, beside the checkpoint that persists the count.
+pub const MAX_TRANSIENT_ATTEMPTS: u32 = 3;
+
 /// Default checkpoint version for forward-compatible schema evolution.
 ///
 /// Applied when a payload omits `version` entirely, i.e. it predates version
@@ -160,6 +165,12 @@ pub struct CrawlCheckpoint {
     /// re-drives more, never less.
     #[serde(default)]
     pub settled: HashSet<String>,
+    /// Transient-failure count per URL (#3314): runs that already failed
+    /// this URL transiently. At [`MAX_TRANSIENT_ATTEMPTS`] a resume stops
+    /// re-driving it (settled at restore). Absent is zero; `serde(default)`
+    /// keeps version 2, like `settled`.
+    #[serde(default)]
+    pub transient_attempts: HashMap<String, u32>,
     /// URLs discovered but not yet processed, truncated to the run's own
     /// `max_pages` budget when written.
     ///
@@ -189,6 +200,7 @@ impl CrawlCheckpoint {
         Self {
             visited: HashSet::new(),
             settled: HashSet::new(),
+            transient_attempts: HashMap::new(),
             queued: Vec::new(),
             pages_crawled: 0,
             banned_domains: Vec::new(),
@@ -267,9 +279,9 @@ impl From<OldCheckpointSchema> for CrawlCheckpoint {
     fn from(old: OldCheckpointSchema) -> Self {
         Self {
             visited: old.visited.into_iter().collect(),
-            // A superseded schema has no terminal verdicts; the payload is
-            // discarded by the version gate anyway.
+            // Superseded schema: no terminal verdicts; discarded by the version gate.
             settled: HashSet::new(),
+            transient_attempts: HashMap::new(),
             queued: old.queued,
             pages_crawled: old.pages_crawled,
             banned_domains: old.banned_domains,

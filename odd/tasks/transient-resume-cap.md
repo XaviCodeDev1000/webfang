@@ -58,3 +58,26 @@ map — a run with transient history keeps its checkpoint (Write verdict),
 so `--resume` cannot silently reset the count; clean and terminal-only
 runs delete exactly as today (S4 preserved). `resume_stats` applies the
 same one rule so the resume notice and the event cannot disagree.
+
+L4 — RED observed (commit 1): fourth resume dialled the seed a 16th time
+(sitemap shape first; corrected to the scrape shape after measuring that
+`--use-sitemap` resolves to Resume-only persistence at HEAD — the engine
+checkpoint never engages there, a pre-existing gap outside this slice).
+GREEN (scrape shape, through the binary): cumulative seed dials
+8/16/24/28 — the engine ladder stops at the bound; the remaining 4 per run
+are the CLI's pre-crawl scrape, outside checkpoint governance. Checkpoint
+after run 3 carries `{url: 3}` and the URL in `settled`;
+`completed_fully` now also requires an empty transient map, so a run with
+transient history keeps its checkpoint (Write) instead of deleting it —
+clean and terminal-only runs still delete exactly as today. Suites:
+binary cap test 1/1, checkpoint lib 59/59, crawl_task 43/43, engine
+148/148, checkpoint+identity integration 67/67. Golden regenerated.
+Local gate: PASS=50 FAIL=1 SKIP=2 — the sole failing step is
+nextest-integration, and only on fail-if-flaky spawn-latency timeouts
+(180s TRY1 under machine load 7–19 from concurrent user workloads; every
+affected test passes on retry inside the same run and solo in ≤1.5s; the
+first gate run of this slice passed that step outright). Recorded as-is;
+CI judges finally. Risk: item 1 — persisted format gains
+a field (serde-default, version stays 2; older payloads load empty and
+re-drive more, never less) and resume semantics change for transient
+failures (the issue's declared outcome).

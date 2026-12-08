@@ -14,7 +14,7 @@ use tracing::{debug, info, instrument, warn};
 use super::Engine;
 use crate::application::crawler::checkpoint::{
     log_checkpoint_save, persist_checkpoint_state, BannedDomain, BincodeCheckpoint, CheckpointPath,
-    CheckpointStore, CrawlCheckpoint, CURRENT_CHECKPOINT_VERSION,
+    CheckpointStore, CrawlCheckpoint, CURRENT_CHECKPOINT_VERSION, MAX_TRANSIENT_ATTEMPTS,
 };
 use crate::application::crawler::crawl_scheduler::CrawlScheduler;
 use crate::application::crawler::progress::CrawlProgress;
@@ -23,9 +23,10 @@ use crate::domain::result::ResumeStats;
 /// The resume decision a LOADED checkpoint implies, as the counts the user
 /// reads (#3097 / T4).
 ///
-/// One rule, stated once: only `visited ∩ settled` may be skipped, every other
-/// dispatched URL is re-driven, and the restored frontier drops the settled
-/// URLs. [`Engine::restore_checkpoint_state`] applies that same rule to the
+/// One rule, stated once: only `visited ∩ settled` and attempt-capped URLs
+/// (#3314) may be skipped, every other dispatched URL is re-driven, and the
+/// restored frontier drops the settled and capped URLs.
+/// [`Engine::restore_checkpoint_state`] applies that same rule to the
 /// scheduler; this function expresses it as numbers so the resume notice and
 /// the "resume decision" event cannot describe different decisions.
 ///
@@ -36,7 +37,17 @@ pub(crate) fn resume_stats(cp: &CrawlCheckpoint) -> Option<ResumeStats> {
     if cp.visited.is_empty() {
         return None;
     }
-    let skipped = cp.visited.intersection(&cp.settled).count();
+    let capped: HashSet<&String> = cp
+        .transient_attempts
+        .iter()
+        .filter(|(_, count)| **count >= MAX_TRANSIENT_ATTEMPTS)
+        .map(|(url, _)| url)
+        .collect();
+    let skipped = cp
+        .visited
+        .iter()
+        .filter(|url| cp.settled.contains(*url) || capped.contains(url))
+        .count();
     Some(ResumeStats {
         skipped,
         settled: cp.settled.len(),
@@ -44,7 +55,7 @@ pub(crate) fn resume_stats(cp: &CrawlCheckpoint) -> Option<ResumeStats> {
         queued: cp
             .queued
             .iter()
-            .filter(|url| !cp.settled.contains(*url))
+            .filter(|url| !cp.settled.contains(*url) && !capped.contains(url))
             .count(),
     })
 }
@@ -165,6 +176,7 @@ impl Engine {
             // The terminal verdicts of this run: a resume must not retry them,
             // while every other visited URL has to be driven again (#3079).
             settled: settled_set,
+            transient_attempts: self.scheduler.snapshot_transient_attempts(),
             // Bounded by the run's own budget (#1234 / F-39). The frontier is an
             // execution artefact, not a site map: a crawl never visits more than
             // max_pages, so anything past that is dead weight by definition, and an
@@ -207,14 +219,26 @@ impl Engine {
             return;
         };
 
-        // `visited ∩ settled`: the only URLs a resume may skip.
+        // `visited ∩ settled` plus attempt-capped URLs (#3314): the only
+        // URLs a resume may skip.
         let settled = cp.settled.clone();
-        let done: HashSet<String> = cp.visited.intersection(&settled).cloned().collect();
+        let capped: HashSet<String> = cp
+            .transient_attempts
+            .iter()
+            .filter(|(_, count)| **count >= MAX_TRANSIENT_ATTEMPTS)
+            .map(|(url, _)| url.clone())
+            .collect();
+        let done: HashSet<String> = cp
+            .visited
+            .intersection(&settled)
+            .chain(cp.visited.intersection(&capped))
+            .cloned()
+            .collect();
         let re_driving_count = cp.visited.len().saturating_sub(done.len());
         let queued: Vec<String> = cp
             .queued
             .iter()
-            .filter(|url| !settled.contains(*url))
+            .filter(|url| !settled.contains(*url) && !capped.contains(*url))
             .cloned()
             .collect();
         // The log is unconditional: a checkpoint that was LOADED is by
@@ -226,16 +250,22 @@ impl Engine {
         Self::restore_visited(&mut self.scheduler, &done);
         Self::restore_queued(&mut self.scheduler, &queued);
         let settled_count = settled.len();
-        self.scheduler.restore_settled(settled);
+        let capped_count = capped.len();
+        let mut scheduler_settled = settled;
+        scheduler_settled.extend(capped.iter().cloned());
+        self.scheduler.restore_settled(scheduler_settled);
+        self.scheduler
+            .restore_transient_attempts(cp.transient_attempts.clone());
         Self::restore_banned(&self.banned_domains, &cp.banned_domains);
         Self::restore_pages_crawled(&self.pages_crawled, cp.pages_crawled);
 
         info!(
             visited = done.len(),
             settled = settled_count,
+            capped = capped_count,
             re_driving = re_driving_count,
             queued = queued.len(),
-            "resume decision: skip only terminal URLs, re-drive the rest"
+            "resume decision: skip terminal and attempt-capped URLs, re-drive the rest"
         );
     }
 

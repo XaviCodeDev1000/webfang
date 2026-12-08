@@ -34,6 +34,7 @@ fn arb_checkpoint() -> impl proptest::strategy::Strategy<Value = CrawlCheckpoint
             |(visited, settled, queued, pages_crawled, banned_domains, version)| CrawlCheckpoint {
                 visited,
                 settled,
+                transient_attempts: HashMap::new(),
                 queued,
                 pages_crawled,
                 banned_domains,
@@ -55,6 +56,7 @@ fn sample_checkpoint() -> CrawlCheckpoint {
     CrawlCheckpoint {
         visited,
         settled,
+        transient_attempts: HashMap::new(),
         queued: vec![
             "https://example.com/contact".to_string(),
             "https://example.com/blog".to_string(),
