@@ -127,6 +127,27 @@ pub(crate) fn backup_sibling(path: &std::path::Path) -> std::path::PathBuf {
     }
 }
 
+/// Sibling backups one artifact may carry (#3333): `.bak`, `.bak-1`,
+/// `.bak-2`. Bounded so a long-lived export cannot grow backups without
+/// limit; numbering is deterministic, so it is stable across processes.
+const MAX_BACKUP_SLOTS: usize = 3;
+
+/// The candidate backup paths for `path`, in preference order (#3333):
+/// the historic `.bak` first (existing exports keep their first slot),
+/// then numbered siblings.
+pub(crate) fn backup_slots(path: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let first = backup_sibling(path);
+    (0..MAX_BACKUP_SLOTS)
+        .map(|slot| {
+            if slot == 0 {
+                first.clone()
+            } else {
+                std::path::PathBuf::from(format!("{}-{slot}", first.display()))
+            }
+        })
+        .collect()
+}
+
 /// Preserve abandoned state bytes as a `.bak` sibling BEFORE a destructive
 /// rewrite can destroy them (M3, #1617).
 ///
@@ -145,48 +166,58 @@ pub(crate) fn backup_sibling(path: &std::path::Path) -> std::path::PathBuf {
 ///
 /// Best-effort for the caller, never fatal: a failed backup is logged AND marks
 /// the artifact as unbacked, so every later write refuses instead of destroying
-/// the only copy (#3292). An existing READABLE backup still wins over later
-/// ones — it keeps the FIRST abandoned bytes — and leaves the marker exactly as
-/// it was; a `.bak` that cannot hold the bytes arms the marker instead.
+/// the only copy (#3292).
+///
+/// Backups are per-abandonment slots (#3333): `.bak`, `.bak-1`, `.bak-2`
+/// ([`MAX_BACKUP_SLOTS`], bounded so a long-lived export cannot grow backups
+/// without limit). A slot already holding THESE bytes is the protection; a
+/// slot holding other bytes — or unable to hold bytes at all — is skipped
+/// for the next free one. The marker arms only when no slot holds or could
+/// write these bytes.
 pub(crate) fn preserve_abandoned_bytes(path: &Path, bytes: &[u8], stage: &'static str) {
-    let backup = backup_sibling(path);
-    if backup.exists() {
-        // A backup protects THESE bytes only if it can hold them (#3292). A
-        // `.bak` that is a directory, or that cannot be read, never does, so
-        // the marker has to be armed: the bytes on disk are the only copy.
-        // A readable `.bak` proves nothing about whether it holds these
-        // bytes — it may hold an earlier abandonment's — so the ledger is
-        // left untouched rather than cleared: clearing would silently
-        // disarm a refusal armed for different bytes and re-permit the
-        // destructive rewrite. A marker's only source is a failed backup
-        // write, and only a successful write clears it.
-        if std::fs::read(&backup).is_ok() {
-            return;
+    for backup in backup_slots(path) {
+        if backup.exists() {
+            // A slot protects THESE bytes only when it provably holds them
+            // (#3333): byte equality is the only proof. A slot with other
+            // bytes is an earlier abandonment's copy (kept — first bytes
+            // win their slot); an unreadable slot (a directory wearing the
+            // backup name) holds nothing. Either way the next slot is
+            // tried; equality spends any marker armed for other bytes,
+            // because those bytes are superseded on disk and THESE are now
+            // provably backed up.
+            if std::fs::read(&backup).is_ok_and(|existing| existing == bytes) {
+                crate::application::abandoned_bytes::clear_unbacked(path);
+                return;
+            }
+            continue;
         }
-        tracing::warn!(
-            path = %path.display(),
-            backup = %backup.display(),
-            stage,
-            "abandoned state backup path is not a readable file; the bytes on disk are the only copy and the next write is refused"
-        );
-        crate::application::abandoned_bytes::record_unbacked(path, stage);
-        return;
+        match crate::application::abandoned_bytes::write_backup(path, &backup, bytes) {
+            Ok(()) => {
+                crate::application::abandoned_bytes::clear_unbacked(path);
+                return;
+            },
+            Err(e) => {
+                tracing::warn!(
+                    path = %path.display(),
+                    backup = %backup.display(),
+                    stage,
+                    error = %e,
+                    "abandoned state backup failed; the bytes on disk are the only copy and the next write is refused"
+                );
+                crate::application::abandoned_bytes::record_unbacked(path, stage);
+                return;
+            },
+        }
     }
-    match crate::application::abandoned_bytes::write_backup(path, &backup, bytes) {
-        Ok(()) => {
-            crate::application::abandoned_bytes::clear_unbacked(path);
-        },
-        Err(e) => {
-            tracing::warn!(
-                path = %path.display(),
-                backup = %backup.display(),
-                stage,
-                error = %e,
-                "abandoned state backup failed; the bytes on disk are now the only copy and the next write is refused"
-            );
-            crate::application::abandoned_bytes::record_unbacked(path, stage);
-        },
-    }
+    // Every slot holds other bytes (or cannot hold bytes): these bytes are
+    // the only copy anywhere (#3333). Arm the marker; the next overwrite
+    // refuses until an operator clears a slot.
+    tracing::warn!(
+        path = %path.display(),
+        stage,
+        "every backup slot holds other bytes; the bytes on disk are the only copy and the next write is refused"
+    );
+    crate::application::abandoned_bytes::record_unbacked(path, stage);
 }
 
 /// Preserve a pre-migration state file as a `.bak` sibling (#1587).

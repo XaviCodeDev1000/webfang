@@ -59,3 +59,22 @@ in the PR: the directory-named slot falls through to the next slot
 instead of arming, and a readable foreign `.bak` no longer leaves a
 marker armed once the bytes land in their own slot. The two tests the
 issue names as must-not-change pass unmodified.
+
+L4 — RED observed (commit 1 `15885947`): second abandonment silently
+returned on a readable foreign `.bak` (no slot written, no marker armed);
+the two must-not-change pins stayed green throughout. GREEN: three
+deterministic slots (`.bak`, `.bak-1`, `.bak-2` — bounded retention,
+stable numbering); equality is the only proof a slot protects these
+bytes, and it spends any marker armed for other, superseded bytes; all
+slots foreign → warn + marker (the refusal the next overwrite consults).
+Two pre-existing refusal tests changed expectation deliberately (the
+directory slot falls through instead of arming; a foreign readable
+`.bak` no longer leaves the marker untouched once the bytes land in
+their own slot) — both re-documented at their sites; the two tests the
+issue names as must-not-change pass unmodified, as does torn-tail
+recovery (second tear now backs up into slot 1 and still reopens).
+Suites: refusal 10/10, record_store 41/41, resume 44/44, tail_window
+6/6. Golden regenerated. Local gate GREEN (PASS=51 FAIL=0 SKIP=2, exit 0). Risk:
+item 1 — irreversible data, both directions (false refusal blocks a
+write loudly; bounded slots mean a fourth distinct abandonment arms the
+refusal until an operator clears a slot, by design).

@@ -87,18 +87,25 @@ fn the_fail_closed_conversion_carries_the_path() {
 
 /// A `.bak` that cannot hold the abandoned bytes is NOT a backup (#3292): a
 /// directory wearing the backup name passes `Path::exists()` and never stores
-/// a byte, so the early return it used to cause disarmed the guard on exactly
-/// the artifacts whose bytes are the only copy.
+/// a byte. Under the slot policy (#3333) it is skipped, not fatal: the
+/// bytes land in the next slot and no refusal arms (the directory held
+/// nothing, and losing the first slot loses no bytes).
 #[test]
-fn a_directory_wearing_the_backup_name_arms_the_refusal() {
+fn a_directory_wearing_the_backup_name_falls_through_to_the_next_slot() {
     let (_dir, artifact) = abandoned_artifact();
     fs::create_dir(backup_sibling(&artifact)).expect("a directory where the backup would be");
 
     preserve_abandoned_bytes(&artifact, b"abandoned bytes", "seam_test");
 
+    let slot1 = std::path::PathBuf::from(format!("{}-1", backup_sibling(&artifact).display()));
+    assert_eq!(
+        fs::read(&slot1).expect("read the second slot"),
+        b"abandoned bytes",
+        "the bytes landed in the next free slot"
+    );
     assert!(
-        unbacked_abandoned_bytes(&artifact).is_some(),
-        "a backup that cannot hold the bytes must arm the refusal"
+        unbacked_abandoned_bytes(&artifact).is_none(),
+        "backed up in slot 1: a directory in slot 0 arms no refusal"
     );
 }
 
@@ -125,21 +132,33 @@ fn a_preexisting_backup_still_allows_the_destructive_step() {
     );
 }
 
-/// A readable `.bak` proves nothing about THESE bytes: it may hold an earlier
-/// abandonment's. Clearing the marker in that branch would silently disarm a
-/// refusal armed for DIFFERENT bytes and re-permit the destructive rewrite, so
-/// the ledger must come out of it exactly as it went in (#3292).
+/// A readable `.bak` holding OTHER bytes proves nothing about THESE bytes
+/// (#3333 slots): they take the next free slot instead, and only THAT write
+/// — these bytes provably on disk somewhere — disarms the refusal.
+/// (Pre-#3333 this branch returned early and left the marker untouched;
+/// under slots the fresh write supersedes the ambiguity.)
 #[test]
-fn a_readable_backup_does_not_disarm_a_refusal_armed_for_other_bytes() {
+fn a_backup_of_other_bytes_gets_a_fresh_slot_and_clears_the_refusal() {
     let (_dir, artifact) = abandoned_with_a_failed_backup();
     let backup = backup_sibling(&artifact);
     fs::write(&backup, b"bytes an even earlier abandonment left").expect("seed an older backup");
 
     preserve_abandoned_bytes(&artifact, b"abandoned bytes", "seam_test");
 
+    assert_eq!(
+        fs::read(&backup).expect("read the first slot"),
+        b"bytes an even earlier abandonment left",
+        "the earlier abandonment keeps its slot"
+    );
+    let slot1 = std::path::PathBuf::from(format!("{}-1", backup.display()));
+    assert_eq!(
+        fs::read(&slot1).expect("read the second slot"),
+        b"abandoned bytes",
+        "these bytes landed in their own slot"
+    );
     assert!(
-        unbacked_abandoned_bytes(&artifact).is_some(),
-        "a readable backup holding OTHER bytes must not disarm the refusal for these ones"
+        unbacked_abandoned_bytes(&artifact).is_none(),
+        "backed up in slot 1: the refusal for these bytes is spent"
     );
 }
 
