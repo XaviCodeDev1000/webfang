@@ -485,3 +485,7 @@ fn tmp_path_for(path: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "checkpoint/backup_refusal_tests.rs"]
+mod backup_refusal_tests;
