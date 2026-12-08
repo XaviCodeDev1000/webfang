@@ -1,0 +1,78 @@
+# Per-host rate-limit gate (#3312)
+
+Branch: `feat/per-host-rate-gate` · Delivery: one PR, left OPEN unmerged
+(owner order 2026-12-08: batch merge at the end) · Test runner:
+`cargo test -p webfang_core --lib`.
+
+## Specs
+
+S1 — "A 429 (or a `Retry-After`) from host H is visible to every worker
+targeting H: a per-host `not-before` instant, or a per-host bucket, enforced
+where the request is issued rather than where each task happens to sleep."
+
+S2 — "A test drives two workers against one mock host that answers 429 with
+`Retry-After`, and asserts the second worker waits instead of firing: the
+defect is concurrency-shaped, so the test must be too."
+
+S3 — "The behaviour is either on by default or the default-off state is
+justified in the PR body against this exact scenario."
+
+S4 (owner decision) — "a **`not_before` instant per host**, fed **only** by
+429/503 carrying a `Retry-After`; with jitter, and capped by the **same
+ceiling** the page path honours, so it cannot outlive the bound; **delay
+only after the server asked** — it never paces a healthy host, which is why
+it can default to on with low risk; **pluggable**: the #3313 policy (clamp /
+mark rate-limited / defer) must be swappable without rewriting the gate."
+
+S5 (mutation requirement) — "`RetryBudget { per_host_wait }` exists at
+`Duration::ZERO` so this gate must set it… **Required here**: a test that
+measures the gate's actual wait and asserts it never exceeds the same
+constant the bound charges. If the gate can sleep without reading
+`SHARED_PER_HOST_WAIT`, the term is a comment with a type."
+
+Pool-off investigation (issue): "**Measure it** (git history on
+`session_pool`, the issues that introduced it) and put the answer in the
+PR body."
+
+## Tasks
+
+- T1 RED — two-worker test failing at HEAD `055edb971` (second worker
+  dials immediately; the 429 taught nothing).
+- T2 GREEN — gate on the shared `PerOriginFloor` (teach on 429/503 final
+  outcomes carrying an honored wait, cap = `SHARED_PER_HOST_WAIT` now
+  nonzero and read by the bound); pool-history answer in the PR body.
+- T3 Close — verification battery + local gate, PR opened unmerged.
+
+## Log
+
+L1 — Owner (2026-12-08): "adelante de ahora en adelante no me preguntes mas
+hasta terminar todo y esta vez deja las pr' abiertas sin merge y cuando
+terminas mergeamos todas las pr's"
+
+L2 — Triage at HEAD `055edb971`: `PerOriginFloor` (per-origin governor
+buckets over a shared DashMap) is already consulted before every dial and
+shared by all workers of a run — the natural home for `not_before`, in the
+same Bucket. Nothing feeds it a server ask: the honored `Retry-After`
+dies inside the downloader ladder, and `SHARED_PER_HOST_WAIT` is
+`Duration::ZERO` while `lifecycle.rs` already charges it into the budget
+(a mutation battery on #3293 proved the term invisible to tests).
+`DomainSessionPool` exists with the right idea but is default-off
+(`session_pool_enabled: false`, pinned by a batch-options test), mixes in
+WAF 403 bans, and its `report_failure` has no crawl-task caller — crawl
+reports successes only. History: wired into HttpClient in #261, consumed
+via the container seam in #1077; no commit records a decision to switch
+the crawl path off because it was never switched on there.
+
+L3 — Design: extend the floor, do not add a second per-domain structure.
+`Bucket` gains `not_before: Mutex<Instant>`; `teach_rate_limited(origin,
+honored) -> Duration` computes `min(honored, cap) + jitter` cut again at
+cap (`SHARED_PER_HOST_WAIT`, moved beside the gate as the single source;
+`lifecycle.rs` reads the same const into the bound) and raises the
+deadline — the seam where a future #3313 policy swaps in. The wait loop
+honors `not_before` before the governor quota, cancel-aware, no token
+consumed on cancel. Feeding: `DownloadError::Http` and `CrawlError::Http`
+gain `retry_after_ms: Option<u64>` (the honored wait, `None` when no ask
+was read); the downloader parses on 503 as well as 429 for the signal
+(delay unchanged); `crawl_task::fetch_page` teaches on final 429/503
+outcomes carrying `Some`. Gate tests move to sibling files (500-line
+ratchet on both `origin_floor.rs` and `crawl_task_fetch_tests.rs`).
