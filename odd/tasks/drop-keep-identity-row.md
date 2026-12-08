@@ -44,3 +44,22 @@ and a trace; assert no re-drive of committed pages, one alignment report
 checkpoint declaring keep with no stale Drop keys, and committed
 lifecycle preserved under the new identity. Expectations derive from
 `DedupQueryPolicy` values (`moved_keys`, `dedup_key`), never literals.
+
+L4 — Measured, not assumed: row 5 PASSES on current code (commit 1) —
+the alignment machinery is already symmetric Drop→Keep through the
+binary (rekeyed from each record's own `url`, no re-drive, stale aliases
+resolved on disk, report emitted). This slice is therefore coverage
+completion only: no product change was needed and none is claimed. The
+row's teeth are the same as rows 2–4 (hits unchanged, alignment fields
+exact, declared policy flips to keep on disk). Full file: 28/28.
+Local gate: see PR body. Risk: item 6 — a test-only change; the risk it
+retires is the unproven direction itself.
+
+L5 — First gate attempt: the slice's test commit made the generated
+inventory's per-file test_count stale (4→5); `python3
+scripts/ci_test_inventory.py` regenerated `docs/test-inventory.json`
+in the same slice, `check_test_inventory.sh` exits 0. The nextest leg
+did NOT run any test failure: the build died on `No space left on
+device` (plus a linker bus error from the full disk); no test verdict
+existed. Disk reclaimed WITHOUT deleting anything user-owned (scratch
+space freed); re-running the full gate.
