@@ -893,6 +893,15 @@
       "tier": "integration_mock"
     },
     {
+      "path": "crates/webfang_core/tests/empty_checkpoint_resume_binary_test.rs",
+      "crate": "webfang_core",
+      "area": "core",
+      "test_count": 1,
+      "ignored_count": 0,
+      "snapshot_usage": true,
+      "tier": "integration_mock"
+    },
+    {
       "path": "crates/webfang_core/tests/engine_js_strategy_timeout_test.rs",
       "crate": "webfang_core",
       "area": "core",

@@ -1,0 +1,99 @@
+# Dedicated empty-checkpoint resume test (#3392)
+
+Branch: `test/empty-checkpoint-resume` · Delivery: one PR, left OPEN
+unmerged (owner order 2026-12-08: batch merge at the end). NOTE: this
+issue was created by the agent under that order and carries no
+`status:approved` label by design (never self-approve) — the PR metadata
+gate stays red until the maintainer labels it. ·
+Test runner: `cargo nextest run -p webfang_core --test empty_checkpoint_resume_binary_test`.
+
+## Specs
+
+S1 — Verbatim issue summary: "Measured during triage: concurrent-access
+and corrupt-JSON resume coverage already exists
+(`record_store_transaction_test.rs`, `resume_mode_tests.rs`) — do not
+duplicate. The one missing shape is an EMPTY checkpoint (present file,
+no records/visited) resumed by the binary: it must behave as a fresh
+crawl, not as a resume of nothing."
+
+S2 — Acceptance, verbatim: "A dedicated test drives the binary against
+an empty checkpoint file and asserts fresh-crawl behaviour (seed fetched,
+no skip, no error). No duplication of the existing corrupt/concurrent
+shapes."
+
+No production change. Checkpoint shape tested: `CrawlCheckpoint::new()`
+saved through `BincodeCheckpoint` to `CheckpointPath::file_for_seed`, i.e.
+a PRESENT, VALID, EMPTY checkpoint file with no `visited`, `settled`,
+`queued`, `pages_crawled`; `RecordStore` state file absent. Binary path:
+real `webfang_path`; `BehavioralTest::state_dir_cmd`; `--resume`;
+temporary `--state-dir`; plain scrape (NOT `--use-sitemap`; NOT
+`--no-checkpoint`); `wiremock` seed `/`; temp output; `--delay-ms 0`;
+`--quiet`. No `status:approved`, `CHANGELOG`, docs outside `odd/`, or
+production edits.
+
+## Tasks
+
+- T1 Measure — `session_tests::begin_resumes_matching_checkpoint` already
+  saves `CrawlCheckpoint::new()` and checks session `resumed`, but does
+  not drive real binary, fetch seed, check no skip/no error, or produce
+  output. `session_tests::corrupt_checkpoint_file_starts_fresh_and_
+  resscrapes` covers corrupt, not valid empty. `record_store_transaction_
+  test` + `resume_mode_tests` cover concurrent/corrupt RecordStore, not
+  this. `query_collapse` etc are unrelated. `session_tests` uses
+  `PersistenceMode::Checkpoint`, not CLI `Full`; `resume_mode` uses v1
+  StateStore. We use `CrawlCheckpoint`, NOT `RecordStore`, because
+  `--resume` + checkpoint uses `PersistenceMode::Full` reading both;
+  `--use-sitemap` would hit measured Resume-only gap.
+- T2 Coverage — `empty_checkpoint_resume_binary_test`: assert checkpoint
+  file exists; `BincodeCheckpoint::load == Some(CrawlCheckpoint::new())`;
+  real binary succeeds; seed `/` request count >0; output `.md` exists.
+  Do not assert checkpoint remains readable after run.
+- T3 Close — generated inventory; fmt; focused test; clippy; full local
+  gate; PR opened unmerged.
+
+## Log
+
+L1 — Owner (2026-12-08): "adelante de ahora en adelante no me preguntes mas
+hasta terminar todo y esta vez deja las pr' abiertas sin merge y cuando
+terminas mergeamos todas las pr's"
+
+L2 — Measured at HEAD `055edb971`, alive. Code evidence:
+`application/crawler/checkpoint.rs::CrawlCheckpoint` fields `visited`,
+`settled`, `queued`, `pages_crawled`, `banned_domains`, `version`;
+`CrawlCheckpoint::new`; `BincodeCheckpoint` `[CRC32][JSON]`;
+`CheckpointPath::file_for_seed`; `session::begin` resume matching;
+`PersistenceMode::Full`; `close::delete_checkpoint_file`. Corrupt =
+separate `Corrupt`, discard-fresh behavior exists in `session_tests`
+(for `CrawlCheckpoint`) and corrupt RecordStore coverage exists, not
+duplicated. Concurrent access covered in `record_store_transaction_test`,
+not `CrawlCheckpoint`, but not this slice.
+
+L3 — Test construction evidence from code: `Url::parse(seed).to_string()`
+normalizes seed; checkpoint `seed_hash` uses normalized `seed`;
+`state_dir_cmd` passes `t.server.uri()`; checkpoint path created under
+temp `state_dir`. `CrawlCheckpoint::new()` is empty but valid, not an
+EMPTY BYTE FILE (which would be corrupt). We test empty records/visited,
+not zero-length bytes. We test persisted output + process success + request
+log, not merely absence of skip text. We first added an extra checkpoint
+readable-after-run assertion; it failed because `delete_checkpoint_file`
+removes checkpoint after fully completed crawl. It was unrelated to the
+issue and removed, not product-fixed. After correction test GREEN.
+
+L4 — Mutation/condition checks: test would fail if `save` removed
+(precondition `Some(CrawlCheckpoint::new())` not loaded); if checkpoint
+were missing it would not satisfy `checkpoint_file.is_file`; if resume
+skipped seed `seed_requests == 0`; if run errored `run` would fail; if
+no output `find_files("md")` would fail. We observed actual RED only on
+unrelated checkpoint-after-success assertion, then observed GREEN on
+correct issue shape; no product RED/GREEN claimed.
+
+L5 — Six-node diagnostic: (1) real binary request log + output +
+persisted checkpoint precondition + exit status; (2) wiremock + temp;
+(3) semantic fresh-crawl invariants; (4) no production change; (5) simple
+fixture; (6) no real network, no sleeps, per-test temp, absolute
+determinism. No snapshot output assertions because no output shape is
+claimed. `cargo check`, fmt, inventory, focused test, clippy observed;
+full gate results appended when run.
+
+Risk: item 6 — test-only change; no test would catch regression in what
+changes (new test itself), no production behavior change.
