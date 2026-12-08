@@ -68,4 +68,6 @@ machine load (each passes on retry and solo in ≤1.5s; the compile-fail
 budget test passes solo at 126s); no failure touches this change.
 Recorded as-is; CI judges finally. Risk: item 1 — irreversible data,
 inverted: a false refusal is loud and recoverable, a missed one is
-silent destruction (the status quo ante).
+silent destruction (the status quo ante). Native assess over the
+committed range: medium / `under_budget`, `review_due=false` — no review
+lifecycle for this candidate. PR opened unmerged per the batch order.
