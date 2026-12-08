@@ -1617,11 +1617,11 @@ cli/preflight/tests_obscura_binary.rs	4	use	crate::domain::JsStrategy
 cli/preflight/tests_obscura_version.rs	5	use	crate::domain::JsStrategy
 cli/preflight/tests_obscura_version.rs	192	use	crate::infrastructure::observability::test_log_capture::LogBuffer
 cli/retention.rs	23	use	crate::application::crawl_options::CrawlOptions
-cli/retention.rs	156	use	crate::infrastructure::autotuning::env_db_path
-cli/retention.rs	156	use	crate::infrastructure::autotuning::resolve_db_path
-cli/retention.rs	162	inline	crate::infrastructure::persistence::create_pool
-cli/retention.rs	169	inline	crate::domain::timestamp::rfc3339_offset
-cli/retention.rs	170	inline	crate::infrastructure::persistence::prune_older_than
+cli/retention.rs	158	use	crate::infrastructure::autotuning::env_db_path
+cli/retention.rs	158	use	crate::infrastructure::autotuning::resolve_db_path
+cli/retention.rs	164	inline	crate::infrastructure::persistence::create_pool
+cli/retention.rs	171	inline	crate::domain::timestamp::rfc3339_offset
+cli/retention.rs	172	inline	crate::infrastructure::persistence::prune_older_than
 cli/scrape_fingerprint.rs	8	use	crate::application::crawl_options::CrawlOptions
 cli/scrape_fingerprint.rs	9	use	crate::domain::ScrapedContent
 cli/scrape_fingerprint.rs	21	inline	crate::domain::fingerprint_repository::FingerprintRepository
