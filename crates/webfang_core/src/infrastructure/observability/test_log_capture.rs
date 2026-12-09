@@ -34,6 +34,12 @@
 //! fail depending on which test ran first. Events downgraded on purpose — the
 //! per-case `Retry-After` clamp (#3313) — are asserted through the `INFO`
 //! record that carries them.
+//!
+//! That rule is enforced by construction, not by convention:
+//! [`capturing_subscriber`] pins the level at `INFO`, so a `DEBUG` or `TRACE`
+//! event can never enter this buffer, whichever order tests run in. A test
+//! that needs to assert below `INFO` does not widen this helper; it captures
+//! through its own subscriber and owns the interest-cache hazard itself.
 
 use std::sync::{Arc, Mutex};
 
@@ -74,10 +80,16 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogBuffer {
 }
 
 /// Build the shared `fmt` subscriber every entry point below installs.
+///
+/// The level is pinned at `INFO` on purpose (#3410): it is the guard that
+/// keeps `DEBUG`/`TRACE` callsites out of every capture built here, so the
+/// process-wide interest cache can never make a capture test order-dependent
+/// through this helper. The `fmt` builder otherwise defaults to `TRACE`.
 fn capturing_subscriber(buffer: &LogBuffer, span_events: bool) -> impl tracing::Subscriber {
     let builder = tracing_subscriber::fmt()
         .with_writer(buffer.clone())
-        .with_ansi(false);
+        .with_ansi(false)
+        .with_max_level(tracing::Level::INFO);
     let builder = if span_events {
         builder.with_span_events(tracing_subscriber::fmt::format::FmtSpan::NEW)
     } else {
@@ -138,5 +150,33 @@ impl LogBuffer {
             Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
             Err(_) => String::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tracing::{debug, info};
+
+    use super::LogBuffer;
+
+    /// #3410: the pinned `INFO` ceiling is the guard, so pin it. A test that
+    /// captures `INFO` and `DEBUG` through the same helper and asserts on
+    /// both would be order-dependent (the interest cache); here the `DEBUG`
+    /// line must simply never arrive.
+    #[test]
+    fn capture_keeps_info_and_drops_debug() {
+        let captured = LogBuffer::run(|| {
+            info!("capture-guard-info");
+            debug!("capture-guard-debug");
+        });
+        let text = captured.text();
+        assert!(
+            text.contains("capture-guard-info"),
+            "INFO events are captured: {text:?}"
+        );
+        assert!(
+            !text.contains("capture-guard-debug"),
+            "DEBUG events stay out of the shared capture (#3410): {text:?}"
+        );
     }
 }
