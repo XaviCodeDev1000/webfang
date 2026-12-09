@@ -124,7 +124,24 @@ are now two stated sources for the same bound, enforcement uses the
 config). Escalation is terminal and informational — no receipt, no
 correction opened. Recorded as maintainer-actionable follow-up
 (single-source the default), not as a blocker for batch merge.
+Closed post-escalation in L7 (maintainer decision): grep showed the
+constant had zero runtime/test uses — a leftover of the config fix
+itself — so it was deleted and the default single-sourced.
 Delivery stays under ordinary repository policy; PR remains open
 unmerged. Reviewer model note: `inkling-2-small` streams died without
 `finish_reason` (attempt 1 of #3392); captures here ran on
 `nvidia/nemotron-3-ultra-550b-a55b` per owner config.
+
+L7 — Escalation follow-up closed by grep + single-sourcing (owner
+review 2026-12-09): `MAX_TRANSIENT_ATTEMPTS` had no runtime or test
+use left (definition + two doc references only; enforcement reads
+`CrawlerConfig::max_transient_attempts`). It was a leftover of the
+R3-002 correction, not a live second source. Deleted from
+`application/crawler/checkpoint.rs`; the one definition now lives in
+the domain as `DEFAULT_MAX_TRANSIENT_ATTEMPTS` and both
+`CrawlerConfig::new` and the builder derive their default from it, so
+drift between a stated bound and the enforced bound is
+unrepresentable. Verified: `cargo check`, clippy `-D warnings`,
+rustdoc `-D warnings`, file-size ratchet (805 <= 808 baseline),
+crawler_config + checkpoint + scheduler tests (86) and the binary
+e2e (24) all green.

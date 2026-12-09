@@ -179,7 +179,7 @@ pub use repositories::CrawlResultRepository;
 pub use repository::VectorRepository;
 pub use result::CrawlResult;
 pub use session_port::{SessionId, SessionPoolConfig, SessionPort};
-pub use site::{CrawlerConfig, CrawlerConfigBuilder};
+pub use site::{CrawlerConfig, CrawlerConfigBuilder, DEFAULT_MAX_TRANSIENT_ATTEMPTS};
 pub use url_validator::{StaticUrlValidator, UrlValidator, UrlValidatorTrait};
 pub use user_agent::{UserAgentPool, UserAgentProvider};
 pub use value_objects::{CorrelationId, Sha256Hex, ValidUrl};

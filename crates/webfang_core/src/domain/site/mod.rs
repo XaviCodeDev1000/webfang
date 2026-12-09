@@ -10,7 +10,7 @@ use std::time::Duration;
 /// discovery path resolves [`SitemapConfig`] from the config instead of
 /// reading the raw `use_sitemap` + `sitemap_url` pair.
 pub(crate) use crawler_config::SitemapConfig;
-pub use crawler_config::{CrawlerConfig, CrawlerConfigBuilder};
+pub use crawler_config::{CrawlerConfig, CrawlerConfigBuilder, DEFAULT_MAX_TRANSIENT_ATTEMPTS};
 
 /// Attempts a page may issue BEYOND its `1 + max_retries` ladder: the single
 /// 403 UA-rotation request (#3293 review finding).

@@ -17,6 +17,13 @@ pub(crate) use sitemap_mode::SitemapConfig;
 
 /// Default crawl concurrency (3) as a non-zero value — the literal is
 /// checked at compile time; `concurrency: 0` is unrepresentable (#1132).
+/// Default transient-failure bound across resumes (#3314): after this
+/// many recorded transient failures a resume settles the URL instead of
+/// re-driving it. The ONE definition — `CrawlerConfig::new` and the
+/// builder both derive their default from it, so the bound cannot drift
+/// between a stated constant and the enforced value.
+pub const DEFAULT_MAX_TRANSIENT_ATTEMPTS: u32 = 3;
+
 const fn default_concurrency() -> NonZeroUsize {
     match NonZeroUsize::new(3) {
         Some(v) => v,
@@ -112,9 +119,9 @@ pub struct CrawlerConfig {
     pub dedup_query_policy: DedupQueryPolicy,
     /// Transient-failure bound across resumes (#3314): a URL whose
     /// transient failures reach this count is settled at restore and
-    /// never re-driven again. Default 3, the historical
-    /// `MAX_TRANSIENT_ATTEMPTS` bound (`application/crawler/checkpoint.rs`):
-    /// flaky origins may raise it, strict budgets may lower it.
+    /// never re-driven again. Defaults to
+    /// [`DEFAULT_MAX_TRANSIENT_ATTEMPTS`]; flaky origins may raise it,
+    /// strict budgets may lower it.
     pub max_transient_attempts: u32,
 }
 
@@ -148,7 +155,7 @@ impl CrawlerConfig {
             pause_alert_after_secs: 300,
             pause_give_up_after_secs: 1800,
             dedup_query_policy: DedupQueryPolicy::default(),
-            max_transient_attempts: 3,
+            max_transient_attempts: DEFAULT_MAX_TRANSIENT_ATTEMPTS,
         }
     }
 
@@ -214,7 +221,7 @@ impl CrawlerConfigBuilder {
             pause_alert_after_secs: 300,
             pause_give_up_after_secs: 1800,
             dedup_query_policy: DedupQueryPolicy::default(),
-            max_transient_attempts: 3,
+            max_transient_attempts: DEFAULT_MAX_TRANSIENT_ATTEMPTS,
         }
     }
 
