@@ -169,6 +169,7 @@ mod tests {
             CrawlError::Http {
                 status: 503,
                 url: "https://example.com".to_string(),
+                retry_after_ms: None,
             },
             ErrorClass::TransientRetriable,
         );
@@ -181,6 +182,7 @@ mod tests {
             CrawlError::Http {
                 status: 429,
                 url: "https://example.com".to_string(),
+                retry_after_ms: None,
             },
             ErrorClass::TransientBackoff,
         );
@@ -193,6 +195,7 @@ mod tests {
             CrawlError::Http {
                 status: 404,
                 url: "https://example.com".to_string(),
+                retry_after_ms: None,
             },
             ErrorClass::PermanentFatal,
         );
@@ -205,6 +208,7 @@ mod tests {
             CrawlError::TransientHttp {
                 status: 500,
                 url: "https://example.com".to_string(),
+                retry_after_ms: None,
             },
             ErrorClass::TransientRetriable,
         );

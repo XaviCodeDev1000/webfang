@@ -11,6 +11,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
 use super::WreqDownloader;
+use crate::domain::downloader_port::DownloadError;
 use crate::domain::site::RetryBudget;
 use crate::infrastructure::retry_after::{parse_retry_after, ParsedRetryAfter};
 
@@ -276,6 +277,45 @@ impl WreqDownloader {
             outcome = outcome,
             "attempt outcome"
         );
+    }
+
+    /// The honored `Retry-After` signal a finished attempt carries out of
+    /// the ladder (#3312): read on 429 and 503 — the two statuses the
+    /// per-host gate feeds on — `None` on every other status. Reading on
+    /// The error a ladder that spent every attempt returns (#3312 tail):
+    /// the last transport error when there is one, else an `Http` carrying
+    /// the last observed status and the honored signal the gate feeds on.
+    pub(super) fn exhausted_error(
+        &self,
+        last_error: Option<DownloadError>,
+        last_status: u16,
+        retry_after_ms: Option<u64>,
+    ) -> DownloadError {
+        last_error.unwrap_or(DownloadError::Http {
+            status: last_status,
+            message: format!("retries exhausted at status {last_status}"),
+            retry_after_ms,
+        })
+    }
+
+    /// The honored signal and the delay verdict read together (#3312):
+    /// the signal is read on 429 and 503 (the statuses the per-host gate
+    /// feeds on); reading it on 503 changes no wait, because the delay
+    /// decision still passes the honored value only on 429.
+    pub(super) fn retry_after_pair(
+        &self,
+        status: u16,
+        url: &url::Url,
+        response: &wreq::Response,
+        attempt: u32,
+    ) -> (Option<u64>, Option<RetryAfterVerdict>) {
+        let verdict = self.retry_after_for(status, url, response, attempt);
+        let signal = match verdict.as_ref().and_then(|v| v.honored_ms()) {
+            Some(honored) => Some(honored),
+            None if status == 503 => self.retry_after_ms(url, response, attempt).honored_ms(),
+            None => None,
+        };
+        (signal, verdict)
     }
 
     /// The wait this ladder schedules before the next attempt, in milliseconds

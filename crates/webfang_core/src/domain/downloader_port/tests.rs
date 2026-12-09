@@ -19,6 +19,7 @@ fn test_download_error_display() {
     let err = DownloadError::Http {
         status: 403,
         message: "forbidden".into(),
+        retry_after_ms: None,
     };
     assert!(err.to_string().contains("403"));
 }
