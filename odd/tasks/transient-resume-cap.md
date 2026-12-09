@@ -85,3 +85,21 @@ range: **high** / `review_due=true` (`high_risk`, process_boundary on
 `crawl_scheduler.rs`) — lifecycle not entered and no consent requested,
 per the owner's batch order (deferred to the merge moment, as #3312).
 PR opened unmerged.
+
+L5 — Reliability-lens review of this slice (first lifecycle attempt,
+lineage since abandoned: resilience dispatch stuck
+`lens_already_in_progress` after the aborted capture) raised one
+verified CRITICAL: `transient_attempts` entries were never cleared on
+success, on settle, or at cap-restore, so `has_transient_attempts`
+stayed true forever and `completed_fully` could never hold after any
+transient failure — the checkpoint would survive a completed crawl.
+Fixed in this slice: `record_settled` clears the count,
+`clear_transient_attempt` runs on the success arm of
+`record_completion` and for attempt-capped URLs at restore. RED first
+(`transient_then_settled_clears_the_count` failed), then GREEN (both
+new scheduler tests pass; `transient_resume_cap_test` 24/24; inventory
+drift clean). The same lens's BLOCKER claim (bincode positional
+format) was checked and is wrong: the payload is `[CRC32][JSON]`
+(Debug `serde_json::to_string`), and the new field is
+`serde(default)`, so version 2 payloads from older runs load with an
+empty map. Recorded here so the re-review does not re-litigate it.

@@ -196,9 +196,20 @@ impl CrawlScheduler {
     }
 
     /// Mark a URL as permanently settled: its failure cannot be fixed by
-    /// retrying it, so no resume may re-drive it.
+    /// retrying it, so no resume may re-drive it. Settling also spends
+    /// the transient count: a settled URL's attempts no longer owe a
+    /// resume anything, and keeping them would pin
+    /// [`Self::has_transient_attempts`] true forever (#3314 review).
     pub(crate) fn record_settled(&mut self, url: &str) {
         self.settled.insert(url.to_string());
+        self.transient_attempts.remove(url);
+    }
+
+    /// Clear a URL's transient-failure count (#3314): called when the URL
+    /// later succeeds or settles at the cap on restore, so a completed
+    /// crawl is still recognised as fully completed.
+    pub(crate) fn clear_transient_attempt(&mut self, url: &str) {
+        self.transient_attempts.remove(url);
     }
 
     /// Snapshot the settled set for checkpoint persistence.

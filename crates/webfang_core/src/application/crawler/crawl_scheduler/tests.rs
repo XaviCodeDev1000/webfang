@@ -436,3 +436,44 @@ fn issue_3163_poisoned_visited_mirror_still_snapshots() {
         "the snapshot must survive a poisoned lock: {snap:?}"
     );
 }
+
+/// #3314 review CRITICAL: a URL that later settles (or succeeds) must not
+/// keep its transient count — otherwise `has_transient_attempts` stays
+/// true forever, `completed_fully` never holds, and the checkpoint is
+/// never deleted after a completed crawl.
+#[test]
+fn transient_then_settled_clears_the_count() {
+    let mut s = sched(4);
+    s.record_transient_attempt("https://example.com/flaky");
+    s.record_transient_attempt("https://example.com/flaky");
+    assert!(s.has_transient_attempts());
+
+    s.record_settled("https://example.com/flaky");
+
+    assert!(
+        !s.has_transient_attempts(),
+        "settling must clear the transient count: {:?}",
+        s.snapshot_transient_attempts()
+    );
+    assert!(
+        s.snapshot_settled().contains("https://example.com/flaky"),
+        "the settled verdict itself is kept"
+    );
+}
+
+/// #3314 review CRITICAL (success arm): a URL that fails transiently and
+/// later succeeds spends its count via `clear_transient_attempt`.
+#[test]
+fn transient_then_success_clears_the_count() {
+    let mut s = sched(4);
+    s.record_transient_attempt("https://example.com/flaky-then-ok");
+    assert!(s.has_transient_attempts());
+
+    s.clear_transient_attempt("https://example.com/flaky-then-ok");
+
+    assert!(!s.has_transient_attempts());
+    assert!(s.snapshot_transient_attempts().is_empty());
+    // Clearing an absent URL is a no-op, never a panic.
+    s.clear_transient_attempt("https://example.com/never-failed");
+    assert!(!s.has_transient_attempts());
+}

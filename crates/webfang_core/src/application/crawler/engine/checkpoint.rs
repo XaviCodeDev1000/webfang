@@ -256,6 +256,13 @@ impl Engine {
         self.scheduler.restore_settled(scheduler_settled);
         self.scheduler
             .restore_transient_attempts(cp.transient_attempts.clone());
+        // Attempt-capped URLs settle at restore (above): their counts are
+        // spent, so clear them — otherwise they pin `completed_fully`
+        // false and the checkpoint survives a completed crawl (#3314
+        // review).
+        for url in &capped {
+            self.scheduler.clear_transient_attempt(url);
+        }
         Self::restore_banned(&self.banned_domains, &cp.banned_domains);
         Self::restore_pages_crawled(&self.pages_crawled, cp.pages_crawled);
 

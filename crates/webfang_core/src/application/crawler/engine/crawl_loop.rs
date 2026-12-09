@@ -341,6 +341,11 @@ impl Engine {
                 // not a failure, and never spends the bound.
                 self.scheduler.record_transient_attempt(url);
             }
+        } else if let Ok((url, Ok(_))) = &result {
+            // #3314 review: a URL that eventually succeeds spends its
+            // transient count — leaving it would keep the checkpoint
+            // undeleted after a fully completed crawl.
+            self.scheduler.clear_transient_attempt(url);
         }
         handle_crawl_result(
             result.map(|(_, outcome)| outcome),
