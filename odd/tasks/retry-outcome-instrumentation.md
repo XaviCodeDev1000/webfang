@@ -67,3 +67,24 @@ Native assess over the committed range: medium / `under_budget`,
 `review_due=false` — no review lifecycle. PR opened and left unmerged per
 the owner's batch order; phases 2–3 (corpus + policy decision) remain
 open in #3313 by design.
+
+L5 — Unblock (#3382, 2026-12-09): #3380 (shared parser) is still OPEN, so
+its head was merged into this branch — a merge commit, never a rebase — and
+the instrumentation was reworked onto `infrastructure::retry_after`:
+`RetryAfterReading { requested_ms, honored_ms }` + `requested_ms_of`
+(`DeltaSecs(n)` → `n*1000` saturating, `FutureDate` → ms, `PastDate` → 0,
+`Overflow` → `u64::MAX`, absent/empty/unparsable → `None`);
+`retry_after_ms`/`retry_after_for` return the reading;
+`status_retry_delay_ms` keeps its signature (`reading.map(honored_ms)`), so
+`max(Retry-After, backoff)` is untouched. `cookies::{ParsedRetryAfter,
+parse_retry_after_ms}` deleted. One WARN per retry: `log_retry` keeps the
+WARN, every `retry_after_case` event dropped to `debug!` (a second WARN
+doubled each clamped retry). Tests: header→reading table in
+`retry_after_3311_tests`, one-WARN test in `retry_outcome_tests`, and
+`LogBuffer::capture_debug` (the fmt builder defaults to INFO, so a
+downgraded event was invisible). Verified: fmt clean, clippy `-D warnings`
+clean, `retry_after` 38/38, `retry_outcome` 3/3, file-size ratchet OK
+(`wreq_downloader.rs` 630, baseline 632). Open: #3380 not yet in main —
+this merge is the reconciliation and becomes a no-op merge base once it
+lands; the review's medium finding (jitter pinned to `DefaultHasher`'s
+unstable output) belongs to #3380 and was not changed here.
