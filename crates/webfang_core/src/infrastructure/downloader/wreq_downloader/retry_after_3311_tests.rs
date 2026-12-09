@@ -209,6 +209,80 @@ async fn explicit_zero_and_past_date_get_floor_plus_jitter() {
     }
 }
 
+/// #3311 (S5, endianness row): the attempt above is pinned at attempt 0,
+/// where little- and big-endian encodings coincide — so it cannot catch a
+/// `to_be_bytes` regression in the FNV layout production feeds. This row
+/// pins the same layout at attempt 1, whose encodings already differ
+/// (836-ms family at attempt `0x0102` saturates the backoff cap, so the pin
+/// sits where the step is still below the cap and the jitter is visible):
+/// little-endian is the declared layout, big-endian is the mutation.
+/// Changing the attempt encoding argues here, in the open.
+#[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
+#[tokio::test]
+async fn explicit_zero_jitter_pin_distinguishes_attempt_endianness() {
+    const ATTEMPT: u32 = 1;
+    let downloader = test_downloader_with_backoff(MAX_RETRIES, BACKOFF_BASE_MS, BACKOFF_MAX_MS);
+    let budget = RetryBudget::new(MAX_RETRIES, BACKOFF_BASE_MS, BACKOFF_MAX_MS);
+
+    // Ground truth, derived from the declared layout (host, 0, path, 0,
+    // attempt LE) over the wiremock fixture — NOT from production code, so
+    // a mutation in production cannot move both sides at once.
+    let expected_jitter_ms = {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut feed = |bytes: &[u8]| {
+            for &byte in bytes {
+                hash ^= u64::from(byte);
+                hash = hash.wrapping_mul(0x100_0000_01b3);
+            }
+        };
+        feed(b"127.0.0.1");
+        feed(&[0]);
+        feed(b"/");
+        feed(&[0]);
+        feed(&ATTEMPT.to_le_bytes());
+        hash % BACKOFF_BASE_MS
+    };
+    // The row only discriminates if the two encodings actually differ at
+    // this attempt; pin that precondition so a future span change cannot
+    // silently re-blind it (the way attempt 0 was blind).
+    let big_endian_jitter_ms = {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut feed = |bytes: &[u8]| {
+            for &byte in bytes {
+                hash ^= u64::from(byte);
+                hash = hash.wrapping_mul(0x100_0000_01b3);
+            }
+        };
+        feed(b"127.0.0.1");
+        feed(&[0]);
+        feed(b"/");
+        feed(&[0]);
+        feed(&ATTEMPT.to_be_bytes());
+        hash % BACKOFF_BASE_MS
+    };
+    assert_ne!(
+        expected_jitter_ms, big_endian_jitter_ms,
+        "attempt {ATTEMPT} must distinguish LE from BE or this row pins nothing"
+    );
+
+    let delay = |honored: Option<u64>| downloader.status_retry_delay_ms(ATTEMPT, honored);
+    let garbage_delay = delay(parse_for(&downloader, Some("garbage"), ATTEMPT).await);
+    let zero_delay = delay(parse_for(&downloader, Some("0"), ATTEMPT).await);
+    assert_eq!(
+        zero_delay,
+        garbage_delay + expected_jitter_ms,
+        "attempt {ATTEMPT} takes the exponential floor plus the declared-layout jitter (#3311 S5)"
+    );
+    assert!(
+        zero_delay < garbage_delay + BACKOFF_BASE_MS,
+        "the jitter is bounded by one base span: {zero_delay} ms"
+    );
+    assert!(
+        zero_delay <= budget.worst_case_wait_ms(ATTEMPT),
+        "the floored wait must stay inside the declared bound: {zero_delay} ms"
+    );
+}
+
 /// #3311 (S1, duplicated header row): when a response carries `Retry-After`
 /// twice, the FIRST value is the instruction — `HeaderMap::get` semantics,
 /// declared here so a future header-map change has to argue with a test. Both
