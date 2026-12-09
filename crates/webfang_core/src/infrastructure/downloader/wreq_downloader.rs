@@ -485,7 +485,7 @@ impl WreqDownloader {
             // Retry-After is captured BEFORE anything reads the body: `read_body_snippet`
             // consumes the response, and the 429 branch below still needs the server's
             // requested delay or #1231's backoff silently degrades.
-            let mut retry_after_ms = (last_status == 429).then(|| self.retry_after_ms(&response));
+            let mut retry_after_ms = self.retry_after_for(last_status, url, &response, attempt);
 
             if !self.ignore_waf {
                 let headers = lowercase_headers(response.headers());
@@ -555,7 +555,7 @@ impl WreqDownloader {
                         // guard above stays the single "no rotation spent
                         // yet" gate — no parallel flag.
                         last_status = res.status().as_u16();
-                        retry_after_ms = (last_status == 429).then(|| self.retry_after_ms(&res));
+                        retry_after_ms = self.retry_after_for(last_status, url, &res, attempt);
                     },
                     Err(e) => return Err(e),
                 }

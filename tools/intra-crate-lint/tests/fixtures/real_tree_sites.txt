@@ -2273,12 +2273,14 @@ infrastructure/downloader/wreq_downloader.rs	318	inline	crate::domain::error::ma
 infrastructure/downloader/wreq_downloader.rs	432	inline	crate::domain::error::mapping::is_resolution_failure
 infrastructure/downloader/wreq_downloader/dns_budget.rs	19	use	crate::domain::downloader_port::DownloadError
 infrastructure/downloader/wreq_downloader/dns_budget.rs	53	inline	crate::domain::error::mapping::is_resolution_failure
-infrastructure/downloader/wreq_downloader/retry.rs	14	use	crate::domain::site::RetryBudget
+infrastructure/downloader/wreq_downloader/retry.rs	15	use	crate::domain::site::RetryBudget
+infrastructure/downloader/wreq_downloader/retry.rs	16	use	crate::infrastructure::retry_after::ParsedRetryAfter
+infrastructure/downloader/wreq_downloader/retry.rs	16	use	crate::infrastructure::retry_after::parse_retry_after
 infrastructure/downloader/wreq_downloader/retry_after_loop_tests.rs	20	use	crate::domain::site::RetryBudget
 infrastructure/downloader/wreq_downloader/retry_after_loop_tests.rs	21	use	crate::infrastructure::downloader::Downloader
-infrastructure/downloader/wreq_downloader/retry_after_tests.rs	30	use	crate::domain::site::RETRY_AFTER_CEILING_MS
-infrastructure/downloader/wreq_downloader/retry_after_tests.rs	30	use	crate::domain::site::RetryBudget
-infrastructure/downloader/wreq_downloader/retry_after_tests.rs	31	use	crate::infrastructure::observability::test_log_capture::LogBuffer
+infrastructure/downloader/wreq_downloader/retry_after_tests.rs	27	use	crate::domain::site::RETRY_AFTER_CEILING_MS
+infrastructure/downloader/wreq_downloader/retry_after_tests.rs	27	use	crate::domain::site::RetryBudget
+infrastructure/downloader/wreq_downloader/retry_after_tests.rs	28	use	crate::infrastructure::observability::test_log_capture::LogBuffer
 infrastructure/downloader/wreq_downloader/retry_outcome_tests.rs	17	use	crate::infrastructure::observability::test_log_capture::LogBuffer
 infrastructure/downloader/wreq_downloader/scope.rs	31	inline	crate::domain::JarScope
 infrastructure/downloader/wreq_downloader/scope.rs	43	inline	crate::domain::JarScope::Operation
@@ -2514,6 +2516,8 @@ infrastructure/llm/remote_embedding/proxy_wiring.rs	10	use	crate::infrastructure
 infrastructure/llm/remote_embedding/proxy_wiring.rs	65	inline	crate::error::ScraperError::Config
 infrastructure/llm/remote_embedding/query.rs	16	inline	crate::domain::providers::merge_extra_body
 infrastructure/llm/remote_embedding/query.rs	33	inline	crate::domain::providers::merge_extra_body
+infrastructure/llm/remote_embedding/retry.rs	6	use	crate::infrastructure::retry_after::ParsedRetryAfter
+infrastructure/llm/remote_embedding/retry.rs	6	use	crate::infrastructure::retry_after::parse_retry_after
 infrastructure/llm/remote_embedding/wire.rs	10	inline	crate::domain::providers::ExtraBody
 infrastructure/network/session_pool.rs	50	use	crate::domain::budget::DomainSlots
 infrastructure/network/session_pool.rs	51	use	crate::domain::clock::Clock

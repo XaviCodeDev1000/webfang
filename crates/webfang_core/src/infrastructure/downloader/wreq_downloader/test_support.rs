@@ -117,6 +117,37 @@ pub(super) fn test_downloader_with_backoff(
     .expect("test downloader builds")
 }
 
+/// Parse `retry_after` through the production adapter and return the whole
+/// reading — the ask before the cut and the honoured wait after it.
+///
+/// One fixture for `retry_after_tests` and its declared-outcome child
+/// (`retry_after_3311_tests`): the clamp chain is drivable without a socket
+/// budget, and neither file has to restate the wiremock arrangement.
+pub(super) async fn retry_after_reading(
+    downloader: &WreqDownloader,
+    retry_after: Option<&str>,
+    attempt: u32,
+) -> Option<super::retry::RetryAfterReading> {
+    let mock_server = MockServer::start().await;
+    let mut template = ResponseTemplate::new(429);
+    if let Some(value) = retry_after {
+        template = template.insert_header("retry-after", value);
+    }
+    Mock::given(method("GET"))
+        .respond_with(template)
+        .mount(&mock_server)
+        .await;
+
+    let uri = mock_server.uri();
+    let url: Url = uri.parse().expect("the fixture uri parses");
+    let response = wreq::Client::new()
+        .get(uri)
+        .send()
+        .await
+        .expect("the fixture answers every request");
+    downloader.retry_after_ms(&url, &response, attempt)
+}
+
 /// Mount a `GET /` mock returning `body` (200), then fetch it via a fresh
 /// `WreqDownloader` and assert the basics (ok, status 200, body matches).
 /// Returns the fetched `FetchedPage` so callers can add extra assertions.

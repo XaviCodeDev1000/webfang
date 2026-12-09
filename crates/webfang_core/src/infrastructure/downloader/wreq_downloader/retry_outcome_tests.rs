@@ -69,6 +69,41 @@ async fn a_clamped_retry_records_requested_honored_clamped_attempt_host_and_outc
     }
 }
 
+/// #3313 S1: one WARN per retry. The per-retry record is the only WARN; the
+/// `retry_after_case` events are `debug!`, so a clamped retry reports itself
+/// once with every field instead of twice.
+#[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
+#[tokio::test]
+async fn a_clamped_retry_emits_one_warn_and_its_case_events_are_debug() {
+    let (server, _hits) = mount_429_then_ok("3600").await;
+    let downloader = super::test_support::test_downloader_with_backoff(3, 1, 10);
+    let url: Url = server.uri().parse().unwrap();
+
+    let (buffer, guard) = LogBuffer::capture_debug();
+    downloader.fetch(&url).await.expect("the retry recovers");
+    drop(guard);
+
+    let out = buffer.text();
+    let warns: Vec<&str> = out.lines().filter(|line| line.contains(" WARN ")).collect();
+    assert_eq!(
+        warns.len(),
+        1,
+        "one WARN per retry, got {warns:?} in: {out}"
+    );
+    assert!(
+        warns[0].contains("retrying after HTTP status"),
+        "the single WARN is the retry record: {out}"
+    );
+    let case = out
+        .lines()
+        .find(|line| line.contains("retry_after_case"))
+        .expect("the clamp still names its case");
+    assert!(
+        case.contains(" DEBUG "),
+        "the case event is debug, not warn: {case:?}"
+    );
+}
+
 /// #3313 S1: an unparsable header instructs nothing — `requested_ms` carries
 /// no server ask, `clamped` is false, and the exhausted ladder records its
 /// outcome instead of succeeding silently into the void.
