@@ -2278,9 +2278,10 @@ infrastructure/downloader/wreq_downloader/retry.rs	16	use	crate::infrastructure:
 infrastructure/downloader/wreq_downloader/retry.rs	16	use	crate::infrastructure::retry_after::parse_retry_after
 infrastructure/downloader/wreq_downloader/retry_after_loop_tests.rs	20	use	crate::domain::site::RetryBudget
 infrastructure/downloader/wreq_downloader/retry_after_loop_tests.rs	21	use	crate::infrastructure::downloader::Downloader
-infrastructure/downloader/wreq_downloader/retry_after_tests.rs	27	use	crate::domain::site::RETRY_AFTER_CEILING_MS
-infrastructure/downloader/wreq_downloader/retry_after_tests.rs	27	use	crate::domain::site::RetryBudget
-infrastructure/downloader/wreq_downloader/retry_after_tests.rs	28	use	crate::infrastructure::observability::test_log_capture::LogBuffer
+infrastructure/downloader/wreq_downloader/retry_after_reading.rs	9	use	crate::infrastructure::retry_after::ParsedRetryAfter
+infrastructure/downloader/wreq_downloader/retry_after_tests.rs	25	use	crate::domain::site::RETRY_AFTER_CEILING_MS
+infrastructure/downloader/wreq_downloader/retry_after_tests.rs	25	use	crate::domain::site::RetryBudget
+infrastructure/downloader/wreq_downloader/retry_after_tests.rs	26	use	crate::infrastructure::observability::test_log_capture::LogBuffer
 infrastructure/downloader/wreq_downloader/retry_outcome_tests.rs	17	use	crate::infrastructure::observability::test_log_capture::LogBuffer
 infrastructure/downloader/wreq_downloader/scope.rs	31	inline	crate::domain::JarScope
 infrastructure/downloader/wreq_downloader/scope.rs	43	inline	crate::domain::JarScope::Operation

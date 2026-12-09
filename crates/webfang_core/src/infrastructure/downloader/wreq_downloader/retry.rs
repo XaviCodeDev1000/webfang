@@ -15,6 +15,13 @@ use super::WreqDownloader;
 use crate::domain::site::RetryBudget;
 use crate::infrastructure::retry_after::{parse_retry_after, ParsedRetryAfter};
 
+#[path = "retry_after_reading.rs"]
+mod reading;
+
+pub(super) use self::reading::{
+    clamped_retry_after_ms, requested_ms_of, RetryAfterCase, RetryAfterReading, RetryAfterVerdict,
+};
+
 /// Outcome of the pre-retry wait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BackoffWait {
@@ -26,67 +33,6 @@ pub(crate) enum BackoffWait {
     /// pacing wait: the wait is abandoned, the work is not begun.
     Cancelled,
 }
-
-/// One `Retry-After` verdict, both sides of the cut (#3313 phase 1).
-///
-/// `honored_ms` is the only field the ladder sleeps on; `requested_ms` exists
-/// so the retry record can state what the server actually asked before
-/// [`WreqDownloader::retry_after_ceiling_ms`] cut it. `None` means no
-/// instruction was read (absent, empty or unparsable header) — presence is
-/// the signal, so a defaulted `0` would corrupt the corpus count.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct RetryAfterReading {
-    /// The server's ask before the ceiling cut, in milliseconds.
-    pub requested_ms: Option<u64>,
-    /// The wait honoured after the ladder's policy.
-    pub honored_ms: u64,
-}
-
-/// What a classified header asked for, in milliseconds (#3313 phase 1).
-///
-/// The `Some`/`None` split is the instrumentation contract, not the policy:
-/// an absent or unparsable header instructs nothing and says so by omission;
-/// a past date and an explicit `0` both ask for "now" (`Some(0)`); an
-/// overflowing delta is the most hostile magnitude a server can send, never a
-/// silent absence. What the ladder then honours for each form is
-/// [`WreqDownloader::retry_after_ms`]'s decision.
-fn requested_ms_of(parsed: ParsedRetryAfter) -> Option<u64> {
-    match parsed {
-        ParsedRetryAfter::DeltaSecs(secs) => Some(secs.saturating_mul(1_000)),
-        ParsedRetryAfter::FutureDate(delay) => {
-            Some(u64::try_from(delay.as_millis()).unwrap_or(u64::MAX))
-        },
-        ParsedRetryAfter::PastDate => Some(0),
-        ParsedRetryAfter::Overflow => Some(u64::MAX),
-        ParsedRetryAfter::Absent | ParsedRetryAfter::Empty | ParsedRetryAfter::Unparsable => None,
-    }
-}
-
-/// Cut a server-requested wait to the ladder ceiling, reporting the cut
-/// under `case` when it bites (#3311).
-///
-/// One helper for the delta-seconds and HTTP-date arms so the two clamps
-/// cannot drift apart — and so [`WreqDownloader::retry_after_ms`] stays
-/// under the cognitive complexity gate that CI enforces at 30.
-///
-/// The cut is `debug!`, not `warn!` (#3313): the per-retry record in
-/// [`WreqDownloader::log_retry`] is the one WARN a retry emits, and it
-/// already carries `requested_ms`/`honored_ms`/`clamped`. A second WARN here
-/// doubled every clamped retry.
-fn clamped_retry_after_ms(requested_ms: u64, ceiling_ms: u64, case: &'static str) -> u64 {
-    let honored_ms = requested_ms.min(ceiling_ms);
-    if honored_ms < requested_ms {
-        debug!(
-            retry_after_case = case,
-            requested_ms = requested_ms,
-            honored_ms = honored_ms,
-            ceiling_ms = ceiling_ms,
-            "Retry-After clamped to the scraping ceiling"
-        );
-    }
-    honored_ms
-}
-
 impl WreqDownloader {
     /// Share the run's cancellation token with the retry ladder (T7A, #3140).
     ///
@@ -138,13 +84,14 @@ impl WreqDownloader {
 
     /// The `Retry-After` reading of a response (#3293, #3311, #3313 phase 1):
     /// the header classified by the shared parser ([`parse_retry_after`]),
-    /// policy applied here. `None` means the server instructed nothing this
-    /// ladder can honour — the exponential step alone decides, in
-    /// [`Self::status_retry_delay_ms`].
+    /// policy applied here. The verdict always names its case; a `reading` of
+    /// `None` means the server instructed nothing this ladder can honour —
+    /// the exponential step alone decides, in [`Self::status_retry_delay_ms`].
     ///
     /// Declared outcomes per form, pinned by `retry_after_3311_tests`:
-    /// - absent → `None`, silent (no instruction was sent);
-    /// - empty / unparsable → `None`, with a `debug!` naming the case;
+    /// - absent → no reading, case `absent` (no instruction was sent);
+    /// - empty / unparsable → no reading, case `empty` / `unparsable`, plus a
+    ///   `debug!` carrying the raw header;
     /// - delta-seconds / future HTTP-date → the wait cut at
     ///   [`Self::retry_after_ceiling_ms`], the cut named at `debug!`;
     /// - delta-seconds overflowing `u64` → the ceiling: a valid instruction
@@ -152,17 +99,18 @@ impl WreqDownloader {
     /// - explicit `0` / past HTTP-date → the exponential floor plus jitter
     ///   ([`Self::zero_floor_ms`]), distinct from garbage.
     ///
-    /// The reading carries both sides of the cut, so the retry record can say
-    /// what the server asked and what was honored. The ONE place the fetch
-    /// path turns a response into a wait; split out so the clamp chain
-    /// (header → honoured value → scheduled delay) is drivable without a
-    /// socket budget.
+    /// The case rides the verdict so the one WARN a retry emits can tell a
+    /// garbage header from an absent one without DEBUG enabled; the reading
+    /// carries both sides of the cut, so that WARN can also say what the
+    /// server asked and what was honored. The ONE place the fetch path turns
+    /// a response into a wait; split out so the clamp chain (header →
+    /// honoured value → scheduled delay) is drivable without a socket budget.
     pub(super) fn retry_after_ms(
         &self,
         url: &url::Url,
         response: &wreq::Response,
         attempt: u32,
-    ) -> Option<RetryAfterReading> {
+    ) -> RetryAfterVerdict {
         let ceiling_ms = self.retry_after_ceiling_ms();
         let raw = response
             .headers()
@@ -170,14 +118,14 @@ impl WreqDownloader {
             .and_then(|value| value.to_str().ok());
         let parsed = parse_retry_after(raw, Timestamp::now());
         let requested_ms = requested_ms_of(parsed);
-        let honored_ms = match parsed {
-            ParsedRetryAfter::Absent => return None,
+        let (case, honored_ms) = match parsed {
+            ParsedRetryAfter::Absent => (RetryAfterCase::Absent, None),
             ParsedRetryAfter::Empty => {
                 debug!(
                     retry_after_case = "empty",
                     "Retry-After header is empty; falling back to exponential backoff"
                 );
-                return None;
+                (RetryAfterCase::Empty, None)
             },
             ParsedRetryAfter::Unparsable => {
                 debug!(
@@ -185,19 +133,31 @@ impl WreqDownloader {
                     raw = %raw.unwrap_or_default(),
                     "Retry-After header unparsable; falling back to exponential backoff"
                 );
-                return None;
+                (RetryAfterCase::Unparsable, None)
             },
-            ParsedRetryAfter::DeltaSecs(0) | ParsedRetryAfter::PastDate => {
-                self.zero_floor_ms(url, attempt)
+            ParsedRetryAfter::DeltaSecs(0) => {
+                (RetryAfterCase::Zero, Some(self.zero_floor_ms(url, attempt)))
             },
-            ParsedRetryAfter::DeltaSecs(_) => clamped_retry_after_ms(
-                requested_ms.unwrap_or(u64::MAX),
-                ceiling_ms,
-                "delta_seconds",
+            ParsedRetryAfter::PastDate => (
+                RetryAfterCase::PastDate,
+                Some(self.zero_floor_ms(url, attempt)),
             ),
-            ParsedRetryAfter::FutureDate(_) => {
-                clamped_retry_after_ms(requested_ms.unwrap_or(u64::MAX), ceiling_ms, "http_date")
-            },
+            ParsedRetryAfter::DeltaSecs(_) => (
+                RetryAfterCase::DeltaSeconds,
+                Some(clamped_retry_after_ms(
+                    requested_ms.unwrap_or(u64::MAX),
+                    ceiling_ms,
+                    "delta_seconds",
+                )),
+            ),
+            ParsedRetryAfter::FutureDate(_) => (
+                RetryAfterCase::HttpDate,
+                Some(clamped_retry_after_ms(
+                    requested_ms.unwrap_or(u64::MAX),
+                    ceiling_ms,
+                    "http_date",
+                )),
+            ),
             ParsedRetryAfter::Overflow => {
                 debug!(
                     retry_after_case = "overflow",
@@ -206,13 +166,16 @@ impl WreqDownloader {
                     ceiling_ms = ceiling_ms,
                     "Retry-After exceeds u64 seconds; clamped to the scraping ceiling"
                 );
-                ceiling_ms
+                (RetryAfterCase::Overflow, Some(ceiling_ms))
             },
         };
-        Some(RetryAfterReading {
-            requested_ms,
-            honored_ms,
-        })
+        RetryAfterVerdict {
+            case,
+            reading: honored_ms.map(|honored_ms| RetryAfterReading {
+                requested_ms,
+                honored_ms,
+            }),
+        }
     }
 
     /// The `Retry-After` a finished attempt carries into the delay decision:
@@ -225,10 +188,8 @@ impl WreqDownloader {
         url: &url::Url,
         response: &wreq::Response,
         attempt: u32,
-    ) -> Option<RetryAfterReading> {
-        (status == 429)
-            .then(|| self.retry_after_ms(url, response, attempt))
-            .flatten()
+    ) -> Option<RetryAfterVerdict> {
+        (status == 429).then(|| self.retry_after_ms(url, response, attempt))
     }
 
     /// The wait an explicit `0` — or a past HTTP-date asking for the same
@@ -253,7 +214,10 @@ impl WreqDownloader {
     ///
     /// This is the ONE WARN a retry emits: the case events in
     /// [`Self::retry_after_ms`] are `debug!`, so a clamped retry reports
-    /// itself once, with every field, instead of twice.
+    /// itself once, with every field, instead of twice. `retry_after_case`
+    /// keeps the reason in that WARN — `absent`, `empty`, `unparsable`,
+    /// `delta_seconds`, `zero`, `past_date`, `http_date`, `overflow` — so a
+    /// garbage header stays distinguishable from a missing one in production.
     ///
     /// `requested_ms`/`honored_ms` are `Option`s on purpose: an absent or
     /// unparsable header (or a non-429 retry, where nothing was parsed)
@@ -266,7 +230,7 @@ impl WreqDownloader {
         attempt: u32,
         status: u16,
         delay_ms: u64,
-        reading: Option<&RetryAfterReading>,
+        verdict: Option<&RetryAfterVerdict>,
     ) {
         warn!(
             url = %url,
@@ -275,12 +239,19 @@ impl WreqDownloader {
             max_retries = self.max_retries,
             status = status,
             delay_ms = delay_ms,
-            requested_ms = reading.and_then(|reading| reading.requested_ms),
-            honored_ms = reading.map(|reading| reading.honored_ms),
-            clamped = reading.is_some_and(|reading| {
-                reading
-                    .requested_ms
-                    .is_some_and(|requested| requested > reading.honored_ms)
+            retry_after_case = verdict.map(|verdict| verdict.case.as_str()),
+            requested_ms = verdict
+                .and_then(|verdict| verdict.reading)
+                .and_then(|reading| reading.requested_ms),
+            honored_ms = verdict
+                .and_then(|verdict| verdict.reading)
+                .map(|reading| reading.honored_ms),
+            clamped = verdict.is_some_and(|verdict| {
+                verdict.reading.is_some_and(|reading| {
+                    reading
+                        .requested_ms
+                        .is_some_and(|requested| requested > reading.honored_ms)
+                })
             }),
             "retrying after HTTP status"
         );

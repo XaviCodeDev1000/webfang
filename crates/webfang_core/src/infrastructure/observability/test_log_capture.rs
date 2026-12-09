@@ -19,13 +19,21 @@
 //! | Entry point | Subscriber scope | Span events | Used by |
 //! | --- | --- | --- | --- |
 //! | [`LogBuffer::capture`] | thread-local, for as long as the returned guard | no | tests that keep capturing after the code under test returns |
-//! | [`LogBuffer::capture_debug`] | thread-local, for as long as the returned guard, `DEBUG` admitted | no | tests asserting on deliberately downgraded events (`INFO` is the builder default) |
 //! | [`LogBuffer::run`] | only while the closure runs | no | tests that scope the capture to an exact block and assert afterwards |
 //! | [`LogBuffer::run_with_span_events`] | only while the closure runs | yes (`FmtSpan::NEW`) | tests that assert on span *creation*, not only on emitted events |
 //!
 //! Do not add a level filter, a custom formatter or a per-call-site writer
 //! here to accommodate one test: those tests get a named variant of this
 //! module instead, so the difference stays visible at the call site.
+//!
+//! **Assert on `INFO` and above only.** The subscriber is installed for one
+//! thread, but `tracing` caches a callsite's *interest* process-wide the first
+//! time that callsite fires: a `debug!` first hit under an `INFO` subscriber
+//! stays cached as disabled for the rest of the process, and `set_default`
+//! does not rebuild that cache. A `DEBUG` assertion would therefore pass or
+//! fail depending on which test ran first. Events downgraded on purpose — the
+//! per-case `Retry-After` clamp (#3313) — are asserted through the `INFO`
+//! record that carries them.
 
 use std::sync::{Arc, Mutex};
 
@@ -66,17 +74,9 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogBuffer {
 }
 
 /// Build the shared `fmt` subscriber every entry point below installs.
-///
-/// The level is explicit: the fmt builder defaults to `INFO`, so a test that
-/// asserts on a `debug!` event needs an entry point that admits it.
-fn capturing_subscriber(
-    buffer: &LogBuffer,
-    span_events: bool,
-    max_level: tracing::level_filters::LevelFilter,
-) -> impl tracing::Subscriber {
+fn capturing_subscriber(buffer: &LogBuffer, span_events: bool) -> impl tracing::Subscriber {
     let builder = tracing_subscriber::fmt()
         .with_writer(buffer.clone())
-        .with_max_level(max_level)
         .with_ansi(false);
     let builder = if span_events {
         builder.with_span_events(tracing_subscriber::fmt::format::FmtSpan::NEW)
@@ -98,26 +98,7 @@ impl LogBuffer {
     /// for a test that asserts on span creation.
     pub fn capture() -> (Self, tracing::subscriber::DefaultGuard) {
         let buffer = Self::default();
-        let guard = tracing::subscriber::set_default(capturing_subscriber(
-            &buffer,
-            false,
-            tracing::level_filters::LevelFilter::INFO,
-        ));
-        (buffer, guard)
-    }
-
-    /// Install a capturing subscriber that also admits `DEBUG` events.
-    ///
-    /// Identical to [`LogBuffer::capture`] except for the level: the plain
-    /// entry point stops at `INFO`, so an event the production code
-    /// deliberately downgraded to `debug!` is invisible to it.
-    pub fn capture_debug() -> (Self, tracing::subscriber::DefaultGuard) {
-        let buffer = Self::default();
-        let guard = tracing::subscriber::set_default(capturing_subscriber(
-            &buffer,
-            false,
-            tracing::level_filters::LevelFilter::DEBUG,
-        ));
+        let guard = tracing::subscriber::set_default(capturing_subscriber(&buffer, false));
         (buffer, guard)
     }
 
@@ -130,10 +111,7 @@ impl LogBuffer {
     /// when the capture must cover exactly one block.
     pub fn run(body: impl FnOnce()) -> Self {
         let buffer = Self::default();
-        tracing::subscriber::with_default(
-            capturing_subscriber(&buffer, false, tracing::level_filters::LevelFilter::INFO),
-            body,
-        );
+        tracing::subscriber::with_default(capturing_subscriber(&buffer, false), body);
         buffer
     }
 
@@ -145,10 +123,7 @@ impl LogBuffer {
     /// span was emitted at all.
     pub fn run_with_span_events(body: impl FnOnce()) -> Self {
         let buffer = Self::default();
-        tracing::subscriber::with_default(
-            capturing_subscriber(&buffer, true, tracing::level_filters::LevelFilter::INFO),
-            body,
-        );
+        tracing::subscriber::with_default(capturing_subscriber(&buffer, true), body);
         buffer
     }
 

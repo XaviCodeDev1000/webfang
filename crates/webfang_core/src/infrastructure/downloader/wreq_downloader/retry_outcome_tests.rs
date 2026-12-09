@@ -57,6 +57,7 @@ async fn a_clamped_retry_records_requested_honored_clamped_attempt_host_and_outc
     assert_eq!(hits.load(Ordering::SeqCst), 2, "one 429, one recovery");
     let out = buffer.text();
     for expected in [
+        "retry_after_case=\"delta_seconds\"",
         "requested_ms",
         "3600000",
         "honored_ms",
@@ -69,17 +70,17 @@ async fn a_clamped_retry_records_requested_honored_clamped_attempt_host_and_outc
     }
 }
 
-/// #3313 S1: one WARN per retry. The per-retry record is the only WARN; the
-/// `retry_after_case` events are `debug!`, so a clamped retry reports itself
-/// once with every field instead of twice.
+/// #3313 S1: one WARN per retry, and it carries the reason. The per-retry
+/// record is the only WARN; the `retry_after_case` events are `debug!`, so a
+/// clamped retry reports itself once with every field instead of twice.
 #[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
 #[tokio::test]
-async fn a_clamped_retry_emits_one_warn_and_its_case_events_are_debug() {
+async fn a_clamped_retry_emits_one_warn_that_names_its_case() {
     let (server, _hits) = mount_429_then_ok("3600").await;
     let downloader = super::test_support::test_downloader_with_backoff(3, 1, 10);
     let url: Url = server.uri().parse().unwrap();
 
-    let (buffer, guard) = LogBuffer::capture_debug();
+    let (buffer, guard) = LogBuffer::capture();
     downloader.fetch(&url).await.expect("the retry recovers");
     drop(guard);
 
@@ -94,19 +95,20 @@ async fn a_clamped_retry_emits_one_warn_and_its_case_events_are_debug() {
         warns[0].contains("retrying after HTTP status"),
         "the single WARN is the retry record: {out}"
     );
-    let case = out
-        .lines()
-        .find(|line| line.contains("retry_after_case"))
-        .expect("the clamp still names its case");
     assert!(
-        case.contains(" DEBUG "),
-        "the case event is debug, not warn: {case:?}"
+        warns[0].contains("retry_after_case=\"delta_seconds\"")
+            && warns[0].contains("clamped=true"),
+        "the one WARN names the case and the cut: {out}"
     );
 }
 
 /// #3313 S1: an unparsable header instructs nothing — `requested_ms` carries
 /// no server ask, `clamped` is false, and the exhausted ladder records its
 /// outcome instead of succeeding silently into the void.
+///
+/// The WARN still names the case (`unparsable`): with the case events at
+/// `debug!`, a garbage header must not become indistinguishable from an
+/// absent one in production.
 #[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
 #[tokio::test]
 async fn a_garbage_retry_after_records_no_ask_and_the_exhausted_outcome() {
@@ -134,5 +136,13 @@ async fn a_garbage_retry_after_records_no_ask_and_the_exhausted_outcome() {
     assert!(
         !out.contains("requested_ms="),
         "the field itself is omitted — presence counts presences: {out}"
+    );
+    let warn_line = out
+        .lines()
+        .find(|line| line.contains(" WARN "))
+        .expect("the retry emits its record");
+    assert!(
+        warn_line.contains("retry_after_case=\"unparsable\""),
+        "the WARN must distinguish a garbage header from an absent one: {warn_line}"
     );
 }

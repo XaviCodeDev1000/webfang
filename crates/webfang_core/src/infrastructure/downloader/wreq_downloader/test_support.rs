@@ -118,16 +118,16 @@ pub(super) fn test_downloader_with_backoff(
 }
 
 /// Parse `retry_after` through the production adapter and return the whole
-/// reading — the ask before the cut and the honoured wait after it.
+/// verdict — the case that decided, plus the ask and the honoured wait.
 ///
 /// One fixture for `retry_after_tests` and its declared-outcome child
 /// (`retry_after_3311_tests`): the clamp chain is drivable without a socket
 /// budget, and neither file has to restate the wiremock arrangement.
-pub(super) async fn retry_after_reading(
+pub(super) async fn retry_after_verdict(
     downloader: &WreqDownloader,
     retry_after: Option<&str>,
     attempt: u32,
-) -> Option<super::retry::RetryAfterReading> {
+) -> super::retry::RetryAfterVerdict {
     let mock_server = MockServer::start().await;
     let mut template = ResponseTemplate::new(429);
     if let Some(value) = retry_after {
