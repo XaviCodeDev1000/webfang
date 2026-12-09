@@ -145,3 +145,17 @@ unrepresentable. Verified: `cargo check`, clippy `-D warnings`,
 rustdoc `-D warnings`, file-size ratchet (805 <= 808 baseline),
 crawler_config + checkpoint + scheduler tests (86) and the binary
 e2e (24) all green.
+
+L8 — Fresh native review on the corrected tree (v4, lineage
+`review-c12a6e11a903d022`, reliability lens): capture completed,
+refuter **refuted** the sole CRITICAL (R3-008, relative increments —
+intentional anti-coupling design from the earlier corroborated fix),
+all other findings informational; final state **approved**, exact
+acknowledgement burned the authority (consumed revision
+`74d90caa...`). This supersedes the L6 escalation, whose sole
+escalated finding (dual-source bound) L7 removed. CI note: the
+Repo-guards job flagged the intra-crate lint golden set
+(`real_tree_sites.txt`) stale after the matching.rs split and the
+constant move; refreshed with
+`scripts/refresh_real_tree_golden.sh` and committed with this entry
+(real_tree test 2/2 green).
