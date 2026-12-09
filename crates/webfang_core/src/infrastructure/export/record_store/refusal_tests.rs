@@ -273,3 +273,30 @@ fn abandoning_bytes_a_slot_already_holds_never_arms() {
         "these exact bytes are already backed up in slot 1: no refusal"
     );
 }
+
+/// #3333: slot naming must not round-trip through `display()`. A non-UTF-8
+/// artifact path keeps its bytes, so two distinct artifacts can never
+/// collapse onto one slot.
+#[cfg(unix)]
+#[test]
+fn backup_slots_preserve_non_utf8_path_bytes() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let slots_of = |name: &[u8]| {
+        let path = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(name));
+        crate::application::resume::backup_slots(&path)
+    };
+    let a = slots_of(b"/tmp/a\xff.json");
+    let b = slots_of(b"/tmp/a\xfe.json");
+
+    assert_ne!(
+        a[1].as_os_str().as_bytes(),
+        b[1].as_os_str().as_bytes(),
+        "distinct non-UTF-8 artifacts must not share a slot"
+    );
+    assert!(
+        a[1].as_os_str().as_bytes().ends_with(b".json.bak-1"),
+        "the slot keeps the artifact's own bytes: {:?}",
+        a[1]
+    );
+}

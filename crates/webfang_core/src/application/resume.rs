@@ -137,14 +137,14 @@ const MAX_BACKUP_SLOTS: usize = 3;
 /// then numbered siblings.
 pub(crate) fn backup_slots(path: &std::path::Path) -> Vec<std::path::PathBuf> {
     let first = backup_sibling(path);
-    (0..MAX_BACKUP_SLOTS)
-        .map(|slot| {
-            if slot == 0 {
-                first.clone()
-            } else {
-                std::path::PathBuf::from(format!("{}-{slot}", first.display()))
-            }
-        })
+    // Bytes, not text (#3333): `display()` would substitute U+FFFD for a
+    // non-UTF-8 artifact path, so two distinct artifacts could share a slot.
+    std::iter::once(first.clone())
+        .chain((1..MAX_BACKUP_SLOTS).map(|slot| {
+            let mut raw = first.clone().into_os_string();
+            raw.push(format!("-{slot}"));
+            raw.into()
+        }))
         .collect()
 }
 
