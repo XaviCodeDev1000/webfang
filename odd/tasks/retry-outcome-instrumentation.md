@@ -88,3 +88,18 @@ clean, `retry_after` 38/38, `retry_outcome` 3/3, file-size ratchet OK
 this merge is the reconciliation and becomes a no-op merge base once it
 lands; the review's medium finding (jitter pinned to `DefaultHasher`'s
 unstable output) belongs to #3380 and was not changed here.
+
+
+L6 — Naming and ceiling correction (2026-12-09): the type production
+returns is `RetryAfterVerdict { reading: Option<RetryAfterReading>,
+case, clamped }` (`retry_after_ms -> RetryAfterVerdict`,
+`retry_after_for -> Option<RetryAfterVerdict>`); `RetryAfterReading
+{ requested_ms, honored_ms }` is the field it wraps, so "returns the
+reading" above should be read as "returns the verdict wrapping the
+reading". The `LogBuffer` ceiling is *stated* (`with_max_level(INFO)`,
+which equals the `fmt` default `DEFAULT_MAX_LEVEL=INFO` in
+tracing-subscriber 0.3.23) — a mutation removing it keeps
+`capture_keeps_info_and_drops_debug` green, so the test pins the ceiling
+against widening, not against the default. The FNV attempt-endianness
+pin (`retry_after_3311_tests`, #3380 `853d5873`) arrived through the same
+merge pending in #3382.
