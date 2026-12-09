@@ -11,7 +11,7 @@
 //! The contract: [`DedupQueryPolicy::Drop`] is the frozen default and
 //! [`DedupQueryPolicy::Keep`] the opt-in; the dedup key is the primary key
 //! of every record in the
-//! [`RecordStore`](crate::infrastructure::export::RecordStore) envelope, a
+//! [`RecordStore`](crate::infrastructure::export::RecordStore) envelope; a
 //! store records the policy that produced its keys, and a run under the
 //! other policy is re-keyed on load instead of re-driving. Why the default
 //! must not move, the rejected alternative, and what staying on `drop`
