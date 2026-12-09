@@ -293,10 +293,14 @@ pub const MAX_REDIRECT_HOPS: usize = 10;
 
 /// The one guarded-policy shape: hop event, caller's literal verdict, base.
 ///
-/// `stop_on_host` decides on the redirect target's host alone — every
-/// caller's verdict needs no more. `blocked_message` is the caller's
-/// existing WARN text, preserved verbatim per variant.
-fn guarded_redirect_policy<F>(stop_on_host: F, blocked_message: &'static str) -> Policy
+/// `stop_on_host` decides on the redirect target's host alone.
+/// `blocked_message` is the caller's WARN text; `loopback` its permit, kept
+/// in the WARN so a refused loopback hop stays explainable (`None`: no permit).
+fn guarded_redirect_policy<F>(
+    stop_on_host: F,
+    blocked_message: &'static str,
+    loopback: Option<bool>,
+) -> Policy
 where
     F: Fn(Option<&str>) -> bool + Send + Sync + 'static,
 {
@@ -315,6 +319,7 @@ where
         if stop_on_host(attempt.uri.host()) {
             tracing::warn!(
                 target_uri = %RedactedUrl::from_str_lossy(&attempt.uri.to_string()),
+                allow_loopback = ?loopback,
                 "{}",
                 blocked_message
             );
@@ -343,6 +348,7 @@ pub fn redirect_policy() -> Policy {
     guarded_redirect_policy(
         move |host| guard_enabled && host.is_some_and(is_forbidden_literal_host),
         "Redirect to forbidden literal IP blocked (SSRF guard)",
+        None,
     )
 }
 
@@ -355,6 +361,7 @@ pub fn redirect_policy_with_loopback(allow_loopback: bool) -> Policy {
     guarded_redirect_policy(
         move |host| redirect_literal_blocked(host, allow_loopback),
         "Redirect to forbidden literal IP blocked (SSRF guard)",
+        Some(allow_loopback),
     )
 }
 
@@ -369,6 +376,7 @@ pub fn redirect_policy_with_policy(allow_loopback: bool, policy: NetworkPolicy) 
     guarded_redirect_policy(
         move |host| redirect_literal_blocked_with_policy(host, allow_loopback, &policy),
         "Redirect to forbidden literal IP blocked (SSRF guard, provider network policy)",
+        Some(allow_loopback),
     )
 }
 
