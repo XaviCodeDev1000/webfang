@@ -449,7 +449,8 @@ pub(crate) mod dimension;
 mod fixtures;
 mod gate;
 mod http;
-mod http_date;
+// `http_date` moved to `infrastructure::retry_after` (#3311): the shared
+// Retry-After classifier both this stack and the page ladder read.
 mod proxy_auth;
 mod proxy_wiring;
 mod query;
