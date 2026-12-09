@@ -151,6 +151,13 @@ gate_features() {
   # from the default is exactly when it HAS tests. A bare `feature = "F"`
   # (also inside `all(...)`) is positive. Emits `<pos|neg>:<feature>`
   # tokens, space separated.
+  #
+  # Supported shapes are exactly: flat `not(feature = "F")` and
+  # `all(pos, neg)` mixtures. A NESTED negation such as
+  # `not(any(feature = "a", feature = "b"))` is NOT understood: the inner
+  # features read as positives, so the target fails loudly as "ungated".
+  # That is the safe direction (a false FAIL, never a false PASS), and
+  # `test_empty_test_targets.sh` covers only the supported shapes.
   printf '%s\n' "$line" \
     | sed -E 's/not\(feature[[:space:]]*=[[:space:]]*"([^"]*)"\)/neg:\1/g; s/feature[[:space:]]*=[[:space:]]*"([^"]*)"/pos:\1/g' \
     | grep -oE '(pos|neg):[^", )]+' \
