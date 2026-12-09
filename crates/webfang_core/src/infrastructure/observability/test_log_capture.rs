@@ -35,11 +35,15 @@
 //! per-case `Retry-After` clamp (#3313) — are asserted through the `INFO`
 //! record that carries them.
 //!
-//! That rule is enforced by construction, not by convention:
-//! [`capturing_subscriber`] pins the level at `INFO`, so a `DEBUG` or `TRACE`
-//! event can never enter this buffer, whichever order tests run in. A test
-//! that needs to assert below `INFO` does not widen this helper; it captures
-//! through its own subscriber and owns the interest-cache hazard itself.
+//! The rule is also stated in the builder, not left implicit:
+//! [`capturing_subscriber`] sets the level at `INFO` explicitly (which is
+//! `fmt`'s own default in tracing-subscriber 0.3, `DEFAULT_MAX_LEVEL`).
+//! Explicitness is the point — a future widening to `DEBUG` here would
+//! silently reintroduce order-dependent capture, and
+//! `capture_keeps_info_and_drops_debug` below pins the ceiling so that
+//! widening has to argue with a test. A test that needs to assert below
+//! `INFO` does not widen this helper; it captures through its own
+//! subscriber and owns the interest-cache hazard itself.
 
 use std::sync::{Arc, Mutex};
 
@@ -81,10 +85,12 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogBuffer {
 
 /// Build the shared `fmt` subscriber every entry point below installs.
 ///
-/// The level is pinned at `INFO` on purpose (#3410): it is the guard that
-/// keeps `DEBUG`/`TRACE` callsites out of every capture built here, so the
-/// process-wide interest cache can never make a capture test order-dependent
-/// through this helper. The `fmt` builder otherwise defaults to `TRACE`.
+/// The level is set at `INFO` explicitly on purpose (#3410). `fmt`'s own
+/// default is already `INFO` (`DEFAULT_MAX_LEVEL` in tracing-subscriber
+/// 0.3); spelling it out costs nothing and means a future change to the
+/// default — or an edit widening this helper to `DEBUG` — is a deliberate,
+/// test-visible decision instead of a silent behaviour change.
+/// `capture_keeps_info_and_drops_debug` pins the ceiling either way.
 fn capturing_subscriber(buffer: &LogBuffer, span_events: bool) -> impl tracing::Subscriber {
     let builder = tracing_subscriber::fmt()
         .with_writer(buffer.clone())
@@ -159,10 +165,11 @@ mod tests {
 
     use super::LogBuffer;
 
-    /// #3410: the pinned `INFO` ceiling is the guard, so pin it. A test that
-    /// captures `INFO` and `DEBUG` through the same helper and asserts on
-    /// both would be order-dependent (the interest cache); here the `DEBUG`
-    /// line must simply never arrive.
+    /// #3410: the `INFO` ceiling, stated explicitly in `capturing_subscriber`,
+    /// is pinned here. Dropping `.with_max_level(Level::INFO)` does NOT fail
+    /// this test (the `fmt` default is already `INFO`); what fails it is
+    /// widening the ceiling to `DEBUG`, which is exactly the change that
+    /// would reintroduce order-dependent capture through the interest cache.
     #[test]
     fn capture_keeps_info_and_drops_debug() {
         let captured = LogBuffer::run(|| {
