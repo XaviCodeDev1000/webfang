@@ -193,15 +193,21 @@ unsafe_code = "deny"
 unwrap_used = { level = "deny" }
 expect_used = { level = "deny" }
 
+# Dead declarations: a `[workspace.package]` field no member inherits, or a
+# member that silently forgets `[lints] workspace = true` and therefore loses
+# every workspace lint. Deny the class so it cannot slip back in.
+#
+# Two sibling cargo lints are deliberately absent because this workspace's CI
+# job shapes make them produce false errors:
+# - `unused_workspace_dependencies` cannot coexist with the Feature matrix job
+#   (`cargo hack check --each-feature --workspace --no-dev-deps`): dropping
+#   dev-dependencies makes every dev-only workspace entry look uninherited.
+# - `unused_dependencies` flags this tree's two structural cases — `arapuca` is
+#   depended on for the binary it builds, not its API, and `num_cpus` is called
+#   only from test code — and cargo has no per-dependency suppression.
 [workspace.lints.cargo]
-# Dead declarations: an entry that no member inherits reads as real
-# configuration but does nothing. Deny the class so it cannot slip back in.
-unused_workspace_dependencies = "deny"
 unused_workspace_package_fields = "deny"
 missing_lints_inheritance = "deny"
-# Direct dependencies that no cargo target uses only slow every build down.
-# The tree is clean today (`cargo machete`: 0); deny keeps it that way.
-unused_dependencies = "deny"
 
 [profile.dev]
 opt-level = 0
