@@ -3,6 +3,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 
 use super::{BACKOFF_BASE_MS, BACKOFF_MAX_MS, RETRY_AFTER_MAX_MS};
+use crate::infrastructure::retry_after::{parse_retry_after, ParsedRetryAfter};
 
 /// Retry delay in milliseconds before attempt `attempt` (1-based): the max
 /// of `Retry-After` and exponential backoff from the 1s base (capped at
@@ -63,6 +64,14 @@ fn clamp_retry_after(requested: Duration, raw: &str) -> Duration {
 /// (`"Sun, 06 Nov 1994 08:49:37 GMT"`) — each bounded by
 /// [`RETRY_AFTER_MAX_MS`], as described below.
 ///
+/// Classification is the shared parser's
+/// ([`crate::infrastructure::retry_after::parse_retry_after`], #3311): the
+/// zone gate, the obsolete-form refusals and the wide-epoch date handling
+/// live there and in its `http_date` submodule, in exactly one place. This
+/// function only maps the verdict onto this stack's outcomes, which are
+/// unchanged by the extraction — including `Overflow`, which answers
+/// [`None`] here exactly as the fall-through it replaces did.
+///
 /// `now` is a **parameter**, not a `Utc::now()` call inside: that is what
 /// makes the HTTP-date branch assertable with exact values from the in-crate
 /// test module — no clock mock, no sleeping. The conversion is pure, so it
@@ -75,7 +84,8 @@ fn clamp_retry_after(requested: Duration, raw: &str) -> Duration {
 ///
 /// A date at or before `now` yields [`Duration::ZERO`] ("retry now"),
 /// clamped explicitly: a stale date must never become a negative
-/// duration.
+/// duration. An explicit `"0"` yields the same `ZERO`, whose `is_zero` arm
+/// in the caller stands the exponential floor back up.
 ///
 /// Any honored delay is clamped to [`RETRY_AFTER_MAX_MS`] here, not at the
 /// call site, so both wire forms and the unit tests share one bound.
@@ -98,64 +108,22 @@ pub(super) fn retry_after_delay<A: Into<Timestamp>>(
     now: A,
 ) -> Option<Duration> {
     let now: Timestamp = now.into();
-    let raw = header?.trim();
-    if raw.is_empty() {
-        return None;
-    }
-    if let Ok(secs) = raw.parse::<u64>() {
-        return Some(clamp_retry_after(Duration::from_secs(secs), raw));
-    }
-    // RFC 9110 §10.2.3 names three HTTP-date forms. Verified empirically
-    // against both libraries — chrono 0.4.45 before this migration and jiff
-    // 1.1.0 now: the RFC 2822 parser accepts IMF-fixdate (the one servers
-    // actually send, and the regression this unit fixes); neither obsolete
-    // form — asctime nor RFC 850 — parses. An unsupported form degrades to
-    // exponential backoff behind the explicit `warn!` above: never silent,
-    // never a wrong sleep.
-    //
-    // The ZONE token is where the two libraries stop agreeing, so it is
-    // constrained here, before `jiff` sees the value. Measured side by side on
-    // `Sun, 06 Nov 1994 08:49:37 <ZONE>`: chrono 0.4.45 accepted 35 alphabetic
-    // tokens (its named obs-zone forms, any other single letter but `J`) and
-    // jiff 1.1.0 accepted 17 577 more — `chrono_only=0`, `jiff_only=17577`,
-    // e.g. `UTC`, `WET`, `BST`, `CET`, `MET`, `EET`, `XYZ`. Parsing those would
-    // not degrade anything, it would invent a sleep: `Sun, 06 Nov 1994
-    // 08:49:37 UTC` used to fall back to exponential backoff and would answer
-    // `0 ms`, and `Sat, 01 Jan 2050 00:00:00 UTC` used to back off 1 000 ms and
-    // would clamp to the 60 000 ms ceiling. Rejecting an out-of-set zone before
-    // the parse keeps every verdict chrono's.
-    if !super::http_date::zone_is_chrono_compatible(raw) {
-        return None;
-    }
-    let target = match jiff::fmt::rfc2822::DateTimeParser::new().parse_timestamp(raw) {
-        Ok(target) => target,
-        Err(_) => {
-            // `jiff`'s `Timestamp` ends at 9999-12-30T22:00:00Z and chrono's did
-            // not, so a header past that point would be discarded as unparsable
-            // and hand a hostile server an immediate retry. Recompute the same
-            // instant as wide integer seconds: the answer stays chrono's —
-            // a delay, clamped to the honored ceiling.
-            let epoch = super::http_date::epoch_second(raw)?;
-            let now_epoch = now.as_second();
-            return Some(if epoch <= now_epoch {
-                Duration::ZERO
-            } else {
-                let requested =
-                    u64::try_from(epoch - now_epoch).map_or(Duration::MAX, Duration::from_secs);
-                clamp_retry_after(requested, raw)
-            });
+    let raw = header.map_or("", str::trim);
+    match parse_retry_after(header, now) {
+        ParsedRetryAfter::DeltaSecs(secs) => {
+            Some(clamp_retry_after(Duration::from_secs(secs), raw))
         },
-    };
-    if target <= now {
-        return Some(Duration::ZERO);
+        ParsedRetryAfter::FutureDate(delay) => Some(clamp_retry_after(delay, raw)),
+        ParsedRetryAfter::PastDate => Some(Duration::ZERO),
+        // Absent, empty and unparsable answer the `None` they always have on
+        // this stack (exponential backoff behind the call site's warn), and
+        // `Overflow` answers it too — the verdict of the fall-through this
+        // match replaces, where digits beyond `u64` parsed in neither form.
+        ParsedRetryAfter::Absent
+        | ParsedRetryAfter::Empty
+        | ParsedRetryAfter::Overflow
+        | ParsedRetryAfter::Unparsable => None,
     }
-    // A delta too large for `std::time::Duration` (well past the year-9999
-    // case, which is ~2.5e11 s) is still an *oversized* instruction, not a
-    // retry-now one: saturate to `Duration::MAX` and let the shared clamp
-    // decide. The previous `unwrap_or(Duration::ZERO)` turned such a date
-    // into an immediate retry — the opposite of what the server asked for.
-    let requested = Duration::try_from(target - now).unwrap_or(Duration::MAX);
-    Some(clamp_retry_after(requested, raw))
 }
 
 /// The `chrono` names the frozen `retry_tests.rs` still writes, over `jiff`:
