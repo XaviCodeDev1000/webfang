@@ -10,14 +10,18 @@
 //!
 //! Shape note, measured: the default CLI shape scrapes the seed once
 //! (its own ladder, outside engine-checkpoint governance) and then crawls
-//! it through the engine — 8 dials per driving run. The cap is observable
-//! as the increment dropping from 8 to 4 on the fourth run: the engine
-//! ladder stops, the pre-crawl scrape remains. (The `--use-sitemap` shape
-//! never engages the engine checkpoint at HEAD — its session resolves to
-//! Resume-only persistence — so it cannot exercise this bound.)
+//! it through the engine. The cap is therefore observable RELATIVELY,
+//! never as an exact dial total: driving runs dial the seed the same
+//! number of times each, and the run after the bound is spent dials
+//! strictly fewer (the engine ladder stops; the pre-crawl scrape
+//! remains). Asserting exact totals would couple this test to the
+//! retry-ladder arithmetic instead of to the cap behaviour (#3314
+//! review, R3-001). (The `--use-sitemap` shape never engages the engine
+//! checkpoint at HEAD — its session resolves to Resume-only
+//! persistence — so it cannot exercise this bound.)
 //!
 //! Before #3314 every resume re-drove the page through the engine forever
-//! (32 dials by the fourth run) and each finish deleted the checkpoint.
+//! and each finish deleted the checkpoint.
 
 #[path = "common/mod.rs"]
 mod common;
@@ -50,11 +54,14 @@ async fn a_transiently_failing_page_stops_being_redriven_after_the_bound() {
         .await;
     let state_dir = TempDir::new().expect("state dir");
 
-    // Per driving run: scrape ladder (4) + engine ladder (4). The bound
-    // (#3314) is three engine drives; the fourth resume adds only the
-    // scrape ladder's 4.
-    let mut expected_total = 0_usize;
-    for run in 1..=4_usize {
+    // Relative shape (#3314 review R3-001): driving runs dial the seed
+    // equally often; once the bound (three engine drives) is spent, the
+    // next resume dials strictly fewer — the engine ladder stops while
+    // the pre-crawl scrape (outside checkpoint governance) remains.
+    // No exact totals: ladder arithmetic is not this test's contract.
+    let mut increments: Vec<usize> = Vec::new();
+    let mut previous_total = 0_usize;
+    for _run in 1..=4_usize {
         let mut cmd = t.state_dir_cmd(state_dir.path());
         cmd.arg("--delay-ms")
             .arg("0")
@@ -63,15 +70,21 @@ async fn a_transiently_failing_page_stops_being_redriven_after_the_bound() {
             .arg("--backoff-max-ms")
             .arg("10")
             .arg("--quiet");
+        // Exit status is not the contract here: a seed that answers 503
+        // forever makes every run a (partial) failure crawl. The dial
+        // increments below are the observable behaviour under test.
         let _output = cmd.output().expect("spawn the webfang binary");
-        expected_total += if run <= 3 { 8 } else { 4 };
-        assert_eq!(
-            dials(&t.server).await,
-            expected_total,
-            "after resume run {run}: the seed must have been dialled \
-             {expected_total} times in total (8 per driving run; the \
-             fourth resume adds only the pre-crawl scrape ladder once \
-             the transient bound is spent)"
-        );
+        let total = dials(&t.server).await;
+        increments.push(total - previous_total);
+        previous_total = total;
     }
+    assert!(
+        increments[0] > 0 && increments[1] == increments[0] && increments[2] == increments[0],
+        "the three driving runs must dial the seed equally often: {increments:?}"
+    );
+    assert!(
+        increments[3] < increments[0],
+        "after the bound is spent the engine must stop re-driving the \
+         seed (increment drops below a driving run): {increments:?}"
+    );
 }

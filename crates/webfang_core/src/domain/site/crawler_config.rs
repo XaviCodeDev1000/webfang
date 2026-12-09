@@ -24,6 +24,8 @@ const fn default_concurrency() -> NonZeroUsize {
     }
 }
 
+mod matching;
+
 /// Crawler configuration with builder pattern
 ///
 /// Following **api-builder**: Provides fluent builder API.
@@ -108,6 +110,12 @@ pub struct CrawlerConfig {
     /// the frontier, the visited set, the resume gate and the record keys the
     /// export writes. Defaults to [`DedupQueryPolicy::Drop`] — today's bytes.
     pub dedup_query_policy: DedupQueryPolicy,
+    /// Transient-failure bound across resumes (#3314): a URL whose
+    /// transient failures reach this count is settled at restore and
+    /// never re-driven again. Default 3, the historical
+    /// `MAX_TRANSIENT_ATTEMPTS` bound (`application/crawler/checkpoint.rs`):
+    /// flaky origins may raise it, strict budgets may lower it.
+    pub max_transient_attempts: u32,
 }
 
 impl CrawlerConfig {
@@ -140,6 +148,7 @@ impl CrawlerConfig {
             pause_alert_after_secs: 300,
             pause_give_up_after_secs: 1800,
             dedup_query_policy: DedupQueryPolicy::default(),
+            max_transient_attempts: 3,
         }
     }
 
@@ -151,27 +160,6 @@ impl CrawlerConfig {
     #[must_use]
     pub(crate) fn sitemap_config(&self) -> &SitemapConfig {
         &self.sitemap
-    }
-
-    /// Check if a URL matches the include patterns
-    #[inline]
-    #[must_use]
-    pub fn matches_include(&self, url: &str) -> bool {
-        if self.include_patterns.is_empty() {
-            return true;
-        }
-        self.include_patterns
-            .iter()
-            .any(|pattern| matches_pattern(url, pattern))
-    }
-
-    /// Check if a URL matches the exclude patterns
-    #[inline]
-    #[must_use]
-    pub fn matches_exclude(&self, url: &str) -> bool {
-        self.exclude_patterns
-            .iter()
-            .any(|pattern| matches_pattern(url, pattern))
     }
 }
 
@@ -200,6 +188,7 @@ pub struct CrawlerConfigBuilder {
     pause_alert_after_secs: u64,
     pause_give_up_after_secs: u64,
     dedup_query_policy: DedupQueryPolicy,
+    max_transient_attempts: u32,
 }
 
 impl CrawlerConfigBuilder {
@@ -225,6 +214,7 @@ impl CrawlerConfigBuilder {
             pause_alert_after_secs: 300,
             pause_give_up_after_secs: 1800,
             dedup_query_policy: DedupQueryPolicy::default(),
+            max_transient_attempts: 3,
         }
     }
 
@@ -378,6 +368,15 @@ impl CrawlerConfigBuilder {
         self
     }
 
+    /// Set the transient-failure bound across resumes (#3314).
+    ///
+    /// At this many recorded transient failures a resume settles the URL
+    /// instead of re-driving it. Default 3.
+    pub fn max_transient_attempts(mut self, bound: u32) -> Self {
+        self.max_transient_attempts = bound;
+        self
+    }
+
     /// Set how long an autoscale `Critical` pause is tolerated before the
     /// engine gives up on the run (#2338). Clamped to at least the alert
     /// threshold at `build` — a give-up earlier than the alert is a config
@@ -413,6 +412,7 @@ impl CrawlerConfigBuilder {
             budget_overrides: self.budget_overrides,
             pause_alert_after_secs: self.pause_alert_after_secs.max(1),
             dedup_query_policy: self.dedup_query_policy,
+            max_transient_attempts: self.max_transient_attempts,
             pause_give_up_after_secs: self
                 .pause_give_up_after_secs
                 .max(self.pause_alert_after_secs)

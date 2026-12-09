@@ -14,7 +14,7 @@ use tracing::{debug, info, instrument, warn};
 use super::Engine;
 use crate::application::crawler::checkpoint::{
     log_checkpoint_save, persist_checkpoint_state, BannedDomain, BincodeCheckpoint, CheckpointPath,
-    CheckpointStore, CrawlCheckpoint, CURRENT_CHECKPOINT_VERSION, MAX_TRANSIENT_ATTEMPTS,
+    CheckpointStore, CrawlCheckpoint, CURRENT_CHECKPOINT_VERSION,
 };
 use crate::application::crawler::crawl_scheduler::CrawlScheduler;
 use crate::application::crawler::progress::CrawlProgress;
@@ -33,14 +33,17 @@ use crate::domain::result::ResumeStats;
 /// `None` when the checkpoint carries no dispatched URL: a fresh run (or a run
 /// that created an empty checkpoint) resumed from nothing, and reporting zeroes
 /// would claim a resume that never happened.
-pub(crate) fn resume_stats(cp: &CrawlCheckpoint) -> Option<ResumeStats> {
+pub(crate) fn resume_stats(
+    cp: &CrawlCheckpoint,
+    max_transient_attempts: u32,
+) -> Option<ResumeStats> {
     if cp.visited.is_empty() {
         return None;
     }
     let capped: HashSet<&String> = cp
         .transient_attempts
         .iter()
-        .filter(|(_, count)| **count >= MAX_TRANSIENT_ATTEMPTS)
+        .filter(|(_, count)| **count >= max_transient_attempts)
         .map(|(url, _)| url)
         .collect();
     let skipped = cp
@@ -225,7 +228,7 @@ impl Engine {
         let capped: HashSet<String> = cp
             .transient_attempts
             .iter()
-            .filter(|(_, count)| **count >= MAX_TRANSIENT_ATTEMPTS)
+            .filter(|(_, count)| **count >= self.config.max_transient_attempts)
             .map(|(url, _)| url.clone())
             .collect();
         let done: HashSet<String> = cp
