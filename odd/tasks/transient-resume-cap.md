@@ -159,3 +159,10 @@ Repo-guards job flagged the intra-crate lint golden set
 constant move; refreshed with
 `scripts/refresh_real_tree_golden.sh` and committed with this entry
 (real_tree test 2/2 green).
+
+L9 — CI unblock (owner-reported red on #3384/#3385): upstream yanked
+serde 1.0.229, so `check_advisory_policy.sh` failed `-D warnings` on
+both locks (workspace + fuzz) — time-based advisory drift, identical
+on main's base. Bumped serde/serde_core/serde_derive to 1.0.230 in
+both lockfiles (commit `06eb373cb`, cherry-picked from the #3385
+branch where it was verified: advisory policy green).
