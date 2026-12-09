@@ -6,10 +6,13 @@
 
 use std::time::Duration;
 
+use jiff::Timestamp;
 use tokio_util::sync::CancellationToken;
+use tracing::warn;
 
 use super::WreqDownloader;
 use crate::domain::site::RetryBudget;
+use crate::infrastructure::retry_after::{parse_retry_after, ParsedRetryAfter};
 
 /// Outcome of the pre-retry wait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +24,25 @@ pub(crate) enum BackoffWait {
     /// and no further request is started. Same semantics as a cancelled
     /// pacing wait: the wait is abandoned, the work is not begun.
     Cancelled,
+}
+
+/// Cut a server-requested wait to the ladder ceiling, WARNing the clamp
+/// under `case` when it bites (#3311). One helper for the delta-seconds
+/// and HTTP-date arms so the two clamps cannot drift apart — and so
+/// [`WreqDownloader::retry_after_ms`] stays under the cognitive
+/// complexity gate that CI enforces at 30.
+fn clamped_retry_after_ms(requested_ms: u64, ceiling_ms: u64, case: &'static str) -> u64 {
+    let honored_ms = requested_ms.min(ceiling_ms);
+    if honored_ms < requested_ms {
+        warn!(
+            retry_after_case = case,
+            requested_ms = requested_ms,
+            honored_ms = honored_ms,
+            ceiling_ms = ceiling_ms,
+            "Retry-After clamped to the scraping ceiling"
+        );
+    }
+    honored_ms
 }
 
 impl WreqDownloader {
@@ -72,13 +94,106 @@ impl WreqDownloader {
         self.retry_budget().retry_after_ceiling_ms()
     }
 
-    /// The honoured `Retry-After` of a response, in milliseconds (#3293): the
-    /// header parsed by [`cookies::parse_retry_after_ms`] and cut at
-    /// [`Self::retry_after_ceiling_ms`]. The ONE place the fetch path turns a
-    /// response into a wait; split out so the clamp chain (header → honoured
-    /// value → scheduled delay) is drivable without a socket budget.
-    pub(super) fn retry_after_ms(&self, response: &wreq::Response) -> u64 {
-        super::cookies::parse_retry_after_ms(response, self.retry_after_ceiling_ms())
+    /// The honoured `Retry-After` of a response, in milliseconds (#3293,
+    /// #3311): classification by the shared parser
+    /// ([`parse_retry_after`]), policy here. `None` means the server
+    /// instructed nothing this ladder can honour — the exponential step
+    /// alone decides, in [`Self::status_retry_delay_ms`].
+    ///
+    /// Declared outcomes per form, pinned by `retry_after_3311_tests`:
+    /// - absent → `None`, silent (no instruction was sent);
+    /// - empty / unparsable → `None`, with a WARN naming the case;
+    /// - delta-seconds / future HTTP-date → the wait cut at
+    ///   [`Self::retry_after_ceiling_ms`], the cut WARN naming its case;
+    /// - delta-seconds overflowing `u64` → the ceiling: a valid instruction
+    ///   of absurd magnitude, clamped by decision — never the shortest wait;
+    /// - explicit `0` / past HTTP-date → the exponential floor plus jitter
+    ///   ([`Self::zero_floor_ms`]), distinct from garbage.
+    ///
+    /// The ONE place the fetch path turns a response into a wait; split out
+    /// so the clamp chain (header → honoured value → scheduled delay) is
+    /// drivable without a socket budget.
+    pub(super) fn retry_after_ms(
+        &self,
+        url: &url::Url,
+        response: &wreq::Response,
+        attempt: u32,
+    ) -> Option<u64> {
+        let ceiling_ms = self.retry_after_ceiling_ms();
+        let raw = response
+            .headers()
+            .get("retry-after")
+            .and_then(|value| value.to_str().ok());
+        match parse_retry_after(raw, Timestamp::now()) {
+            ParsedRetryAfter::Absent => None,
+            ParsedRetryAfter::Empty => {
+                warn!(
+                    retry_after_case = "empty",
+                    "Retry-After header is empty; falling back to exponential backoff"
+                );
+                None
+            },
+            ParsedRetryAfter::Unparsable => {
+                warn!(
+                    retry_after_case = "unparsable",
+                    raw = %raw.unwrap_or_default(),
+                    "Retry-After header unparsable; falling back to exponential backoff"
+                );
+                None
+            },
+            ParsedRetryAfter::DeltaSecs(0) => Some(self.zero_floor_ms(url, attempt)),
+            ParsedRetryAfter::DeltaSecs(secs) => Some(clamped_retry_after_ms(
+                secs.saturating_mul(1000),
+                ceiling_ms,
+                "delta_seconds",
+            )),
+            ParsedRetryAfter::Overflow => {
+                warn!(
+                    retry_after_case = "overflow",
+                    honored_ms = ceiling_ms,
+                    ceiling_ms = ceiling_ms,
+                    "Retry-After exceeds u64 seconds; clamped to the scraping ceiling"
+                );
+                Some(ceiling_ms)
+            },
+            ParsedRetryAfter::PastDate => Some(self.zero_floor_ms(url, attempt)),
+            ParsedRetryAfter::FutureDate(delay) => Some(clamped_retry_after_ms(
+                u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
+                ceiling_ms,
+                "http_date",
+            )),
+        }
+    }
+
+    /// The `Retry-After` a finished attempt carries into the delay decision:
+    /// parsed only on a `429` (the one status whose ladder the header
+    /// governs), `None` on every other status. One line at each `fetch_inner`
+    /// call site, so the grandfathered file does not grow (#3311 ratchet).
+    pub(super) fn retry_after_for(
+        &self,
+        status: u16,
+        url: &url::Url,
+        response: &wreq::Response,
+        attempt: u32,
+    ) -> Option<u64> {
+        (status == 429)
+            .then(|| self.retry_after_ms(url, response, attempt))
+            .flatten()
+    }
+
+    /// The wait an explicit `0` — or a past HTTP-date asking for the same
+    /// instant — is floored at (#3311): the exponential step for this attempt
+    /// PLUS deterministic jitter, itself cut at the declared worst single
+    /// wait ([`RetryBudget::worst_case_wait_ms`]) so the #3293 bound sums
+    /// exactly as declared. Never shorter than the step a polite client
+    /// sleeps on garbage; never a literal "retry now".
+    fn zero_floor_ms(&self, url: &url::Url, attempt: u32) -> u64 {
+        let budget = self.retry_budget();
+        let floor = budget.backoff_delay_ms(attempt);
+        let jitter = zero_jitter_ms(url, attempt, budget.backoff_base_ms);
+        floor
+            .saturating_add(jitter)
+            .min(budget.worst_case_wait_ms(attempt))
     }
 
     /// The wait this ladder schedules before the next attempt, in milliseconds
@@ -92,8 +207,7 @@ impl WreqDownloader {
     /// A `429` waits `max(Retry-After, backoff)` (BUG 6, #675: never faster
     /// than the server asked, never slower than our own ladder); every other
     /// status — 5xx and transport failures — uses the exponential step alone.
-    /// `retry_after_ms` is already clamped by
-    /// [`super::cookies::parse_retry_after_ms`].
+    /// `retry_after_ms` is already clamped by [`Self::retry_after_ms`].
     pub(super) fn status_retry_delay_ms(&self, attempt: u32, retry_after_ms: Option<u64>) -> u64 {
         std::cmp::max(retry_after_ms.unwrap_or(0), self.backoff_delay_ms(attempt))
     }
@@ -157,6 +271,39 @@ impl WreqDownloader {
             },
         }
     }
+}
+
+/// Deterministic jitter in `[0, span_ms)` for the zero floor (#3311).
+///
+/// A pure hash of (host, path, attempt): no RNG state to seed, inject or
+/// race, and the same input always waits the same jitter — which is what
+/// lets the test pin the exact value (the wiremock fixture's attempt-0
+/// jitter is pinned in `retry_after_3311_tests`). It spreads retries across
+/// hosts, paths and attempts; two workers hitting the identical URL at the
+/// identical attempt wait identically, behind the exponential floor that
+/// already bounds them.
+fn zero_jitter_ms(url: &url::Url, attempt: u32, span_ms: u64) -> u64 {
+    if span_ms == 0 {
+        return 0;
+    }
+    // FNV-1a over an explicit byte layout (host, 0, path, 0, attempt LE),
+    // not `DefaultHasher`: `SipHash` output is an implementation detail
+    // that may change between toolchain releases, which would silently
+    // move the pinned jitter value (and every operator-visible wait). The
+    // layout here is the contract; `retry_after_3311_tests` pins it.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut feed = |bytes: &[u8]| {
+        for &byte in bytes {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x100_0000_01b3);
+        }
+    };
+    feed(url.host_str().unwrap_or_default().as_bytes());
+    feed(&[0]);
+    feed(url.path().as_bytes());
+    feed(&[0]);
+    feed(&attempt.to_le_bytes());
+    hash % span_ms
 }
 
 #[cfg(test)]
