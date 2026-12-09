@@ -80,3 +80,14 @@ range: **high** / `review_due=true` (`high_risk`, shell_process on the
 guard script) — lifecycle not entered and no consent requested, per the
 owner's batch order (deferred to the merge moment, as #3312/#3314/#3323).
 PR opened unmerged.
+
+L8 — Native review lifecycle completed: fresh consent granted this
+candidate only; `review-reliability` capture completed on first launch
+(reviewer model per owner config `nvidia/nemotron-3-ultra-550b-a55b`);
+state **approved**, findings R3-001/R3-002 (WARNING) and R3-003/R3-004
+(SUGGESTION) all informational/non-blocking by the final capture — no
+correction opened. Exact acknowledgement burned the authority
+(`gentle-ai.review-acknowledged/v1`, `authority: burned`, lineage
+`review-06d5acde7c0b616c`, consumed revision `77c2319f...`).
+Review is informational only; delivery stays under ordinary
+repository policy. PR remains open unmerged for batch merge.
