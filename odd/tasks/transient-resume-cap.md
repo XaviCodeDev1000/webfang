@@ -103,3 +103,28 @@ format) was checked and is wrong: the payload is `[CRC32][JSON]`
 (Debug `serde_json::to_string`), and the new field is
 `serde(default)`, so version 2 payloads from older runs load with an
 empty map. Recorded here so the re-review does not re-litigate it.
+
+L6 — Native review lifecycle (two attempts, both blocked by relay
+dispatch stalls, recovered by maintainer-authorized abandons):
+attempt 1 (risk+resilience+reliability) captured risk+reliability,
+resilience dispatch stuck `lens_already_in_progress` permanently;
+its verified CRITICAL (transient counts never cleared) was fixed in
+commit `e6e69ec3`. Attempt 2 (reliability, successor lineage)
+corroborated two CRITICALs via refuter — exact dial-count coupling in
+the e2e and the hardcoded bound — corrected in commit `45e40985`
+(relative-increment e2e assertions; `max_transient_attempts` exposed
+on `CrawlerConfig` with builder, default 3; 135 changed lines within
+the 199 correction budget; file-size ratchet held by splitting
+`matches_include`/`matches_exclude` into `crawler_config/matching.rs`).
+Attempt 3 (reliability, fresh lineage after abandoning the successor
+whose first capture was inadmissible and whose dispatch then stuck):
+capture completed and closed **escalated** (`unknown_causality` on
+R3-001: the `MAX_TRANSIENT_ATTEMPTS` constant and the config default
+are now two stated sources for the same bound, enforcement uses the
+config). Escalation is terminal and informational — no receipt, no
+correction opened. Recorded as maintainer-actionable follow-up
+(single-source the default), not as a blocker for batch merge.
+Delivery stays under ordinary repository policy; PR remains open
+unmerged. Reviewer model note: `inkling-2-small` streams died without
+`finish_reason` (attempt 1 of #3392); captures here ran on
+`nvidia/nemotron-3-ultra-550b-a55b` per owner config.
