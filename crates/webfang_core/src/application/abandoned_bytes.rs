@@ -211,7 +211,9 @@ pub(crate) fn backup_failed_bytes(path: &Path) -> Option<BackupFailedBytes> {
 
 /// The pathless refusal cause from either marker, if any (#3292/#3334):
 /// the ONE consult an overwrite writer whose own error already names the
-/// path makes before replacing bytes.
+/// path makes before replacing bytes. Writers consult THIS, not the two
+/// markers individually: a writer that checks one re-permits the destruction
+/// the other marker exists to refuse.
 pub(crate) fn overwrite_refusal_cause(path: &Path) -> Option<String> {
     if let Some(refusal) = unbacked_abandoned_bytes(path) {
         return Some(refusal.cause());
