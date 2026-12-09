@@ -92,12 +92,14 @@ pub(crate) const ORIGIN_FLOOR_SCOPE: &str = "crawl_origin_floor";
 pub(crate) const DEFAULT_ORIGIN_CAPACITY: usize = 1024;
 
 /// The longest wait the rate-limit gate can impose on one page (#3312):
-/// the same ceiling the page ladder honors for a server-dictated delay
-/// (10 s at production defaults), named here beside the gate that reads it
-/// so the crawl bound charges exactly what the gate may sleep
-/// (`RetryBudget::with_per_host_wait`, wired in `engine::lifecycle`). A
-/// gate sleeping past this constant would outlive the bound tolerating it.
-pub(crate) const SHARED_PER_HOST_WAIT: Duration = Duration::from_secs(10);
+/// derived from the ladder's own ceiling
+/// ([`RETRY_AFTER_CEILING_MS`](crate::domain::site::RETRY_AFTER_CEILING_MS)),
+/// not restated as a second literal, so the gate can never sleep longer than
+/// the ceiling the page ladder honors for a server-dictated delay. The crawl
+/// bound charges what the gate may sleep (`RetryBudget::with_per_host_wait`,
+/// wired in `engine::lifecycle`).
+pub(crate) const SHARED_PER_HOST_WAIT: Duration =
+    Duration::from_millis(crate::domain::site::RETRY_AFTER_CEILING_MS);
 
 /// One HTTP origin — scheme, host and port — the key of the politeness floor.
 ///
