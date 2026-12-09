@@ -119,7 +119,7 @@ def classify_tier(rel_posix: str, area: str, text: str) -> str:
     return "integration_mock"
 
 
-def has_snapshot_usage(path: Path, text: str) -> bool:
+def has_snapshot_usage(text: str) -> bool:
     # Content only (#3389): a sibling snapshots/ dir is shared by every
     # test in the crate and flagged files that never touch insta.
     return INSTA_RE.search(text) is not None
@@ -148,7 +148,7 @@ def main() -> int:
                 "area": area,
                 "test_count": len(TEST_RE.findall(text)),
                 "ignored_count": len(IGNORE_RE.findall(text)),
-                "snapshot_usage": has_snapshot_usage(path, text),
+                "snapshot_usage": has_snapshot_usage(text),
                 "tier": classify_tier(rel, area, text),
             }
         )
