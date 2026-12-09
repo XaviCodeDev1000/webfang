@@ -4,7 +4,6 @@
 //! Extracted from `wreq_downloader.rs` to keep that grandfathered file from
 //! growing: a pure move, no behaviour change.
 
-use std::hash::{Hash, Hasher};
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -287,11 +286,24 @@ fn zero_jitter_ms(url: &url::Url, attempt: u32, span_ms: u64) -> u64 {
     if span_ms == 0 {
         return 0;
     }
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    url.host_str().unwrap_or_default().hash(&mut hasher);
-    url.path().hash(&mut hasher);
-    attempt.hash(&mut hasher);
-    hasher.finish() % span_ms
+    // FNV-1a over an explicit byte layout (host, 0, path, 0, attempt LE),
+    // not `DefaultHasher`: `SipHash` output is an implementation detail
+    // that may change between toolchain releases, which would silently
+    // move the pinned jitter value (and every operator-visible wait). The
+    // layout here is the contract; `retry_after_3311_tests` pins it.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut feed = |bytes: &[u8]| {
+        for &byte in bytes {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x100_0000_01b3);
+        }
+    };
+    feed(url.host_str().unwrap_or_default().as_bytes());
+    feed(&[0]);
+    feed(url.path().as_bytes());
+    feed(&[0]);
+    feed(&attempt.to_le_bytes());
+    hash % span_ms
 }
 
 #[cfg(test)]

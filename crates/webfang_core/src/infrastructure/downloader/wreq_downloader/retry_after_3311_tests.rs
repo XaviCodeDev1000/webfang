@@ -21,15 +21,25 @@ const PAST_HTTP_DATE: &str = "Sun, 06 Nov 1994 08:49:37 GMT";
 /// `explicit_zero_and_past_date_get_floor_plus_jitter` below, so a change to
 /// the production inputs fails there even though this restatement tracks it.
 pub(super) fn model_jitter_ms(attempt: u32, span_ms: u64) -> u64 {
-    use std::hash::{Hash, Hasher};
     if span_ms == 0 {
         return 0;
     }
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    "127.0.0.1".hash(&mut hasher);
-    "/".hash(&mut hasher);
-    attempt.hash(&mut hasher);
-    hasher.finish() % span_ms
+    // Same explicit FNV-1a layout as production `zero_jitter_ms` (host, 0,
+    // path, 0, attempt LE). Restated, not called, so the model stays an
+    // independent derivation; the literal pin below catches layout drift.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut feed = |bytes: &[u8]| {
+        for &byte in bytes {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x100_0000_01b3);
+        }
+    };
+    feed(b"127.0.0.1");
+    feed(&[0]);
+    feed(b"/");
+    feed(&[0]);
+    feed(&attempt.to_le_bytes());
+    hash % span_ms
 }
 
 /// The honoured value, derived INDEPENDENTLY of the parser (#3293 review,
@@ -167,13 +177,14 @@ async fn garbage_empty_and_negative_fall_back_to_the_exponential_step() {
 /// PLUS jitter, strictly above the plain exponential step garbage falls back
 /// to, and never above one base span over it.
 ///
-/// The jitter is pinned EXACTLY: 433 ms for (host `127.0.0.1`, path `/`,
-/// attempt 0, span 1 000 ms) — the hash inputs production feeds. Changing
-/// what feeds the jitter argues here, in the open.
+/// The jitter is pinned EXACTLY: 901 ms for (host `127.0.0.1`, path `/`,
+/// attempt 0, span 1 000 ms) — the FNV-1a layout production feeds (host, 0,
+/// path, 0, attempt LE). Changing what feeds the jitter argues here, in
+/// the open.
 #[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
 #[tokio::test]
 async fn explicit_zero_and_past_date_get_floor_plus_jitter() {
-    const PINNED_JITTER_MS: u64 = 433;
+    const PINNED_JITTER_MS: u64 = 901;
 
     let downloader = test_downloader_with_backoff(MAX_RETRIES, BACKOFF_BASE_MS, BACKOFF_MAX_MS);
     let budget = RetryBudget::new(MAX_RETRIES, BACKOFF_BASE_MS, BACKOFF_MAX_MS);

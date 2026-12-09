@@ -85,7 +85,7 @@ header first-wins pin green. GREEN: shared classifier
 via `git mv`, zone/epoch machinery unchanged); page mapping per claim —
 future date and overflow clamp at the ladder ceiling, garbage/empty →
 `None` (exponential), `0`/past date → floor + deterministic jitter pinned
-literally at 433 ms for the fixture (attempt 0, span 1 s), itself cut at
+literally at 901 ms for the fixture (attempt 0, span 1 s), itself cut at
 `RetryBudget::worst_case_wait_ms` so the #3293 bound sums are unchanged.
 Every anomaly names its `retry_after_case` in the WARN (overflow /
 unparsable / empty / http_date / delta_seconds), pinned by capture test.
