@@ -20,15 +20,12 @@
 
 use std::time::Duration;
 
-use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
-use wiremock::matchers::method;
-use wiremock::{Mock, MockServer, ResponseTemplate};
-
-use super::test_support::test_downloader_with_backoff;
+use super::test_support::{retry_after_verdict, test_downloader_with_backoff};
 use super::WreqDownloader;
 use crate::domain::site::{RetryBudget, RETRY_AFTER_CEILING_MS};
 use crate::infrastructure::observability::test_log_capture::LogBuffer;
+use rand::rngs::StdRng;
+use rand::{Rng, SeedableRng};
 
 /// Mirrors `domain::site`'s rotation term (`pub(crate)`, so this test restates
 /// the number the bound charges — as it must, to stay independent of it).
@@ -62,24 +59,9 @@ async fn parse_for(
     retry_after: Option<&str>,
     attempt: u32,
 ) -> Option<u64> {
-    let server = MockServer::start().await;
-    let mut template = ResponseTemplate::new(429);
-    if let Some(value) = retry_after {
-        template = template.insert_header("retry-after", value);
-    }
-    Mock::given(method("GET"))
-        .respond_with(template)
-        .mount(&server)
-        .await;
-
-    let uri = server.uri();
-    let url = url::Url::parse(&uri).expect("the fixture uri parses");
-    let response = wreq::Client::new()
-        .get(uri)
-        .send()
+    retry_after_verdict(downloader, retry_after, attempt)
         .await
-        .expect("the fixture answers every request");
-    downloader.retry_after_ms(&url, &response, attempt)
+        .honored_ms()
 }
 
 /// The budget the downloader was built with, as the domain type the crawl
@@ -392,25 +374,21 @@ async fn the_retry_after_forms_this_stack_honours_and_ignores() {
     }
 }
 
-/// #3293 — the clamp WARN names a header the server ACTUALLY sent, or nothing.
+/// #3293/#3311 — the retry record reports a cut only for a header the server
+/// actually sent.
 ///
-/// The clamp is a report, not a delay: `retry_after_ms` returns
-/// `min(requested, ceiling)` whether or not the WARN fires, so the log line is
-/// the ONLY observable the guard can change. Under #3311 there is no stack
-/// default to cut: absent and garbage honour `None` and cut nothing, so the
-/// negative half below asserts exactly that — while garbage's own
-/// `unparsable` WARN (a different message) proves this capture sees events,
-/// which is what makes the negative half evidence.
+/// Under #3311 there is no stack default to cut: absent and garbage honour
+/// `None`, so no reading exists and the record's `clamped` is false. The
+/// positive control proves the same record does report a real cut, with the
+/// numbers that were compared.
 ///
-/// Both directions are pinned in one test because the negative half is only
-/// evidence when the positive half proves this harness SEES the event: same
-/// downloader, same ceiling, same capture.
+/// The record is driven directly (`log_retry`) rather than through a DEBUG
+/// capture: `tracing`'s callsite interest cache is global, so a `debug!`
+/// callsite first reached under an `INFO` subscriber can stay disabled for a
+/// later `DEBUG` one — a test that depends on it is order-dependent.
 #[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
 #[tokio::test]
 async fn only_a_retry_after_the_server_sent_is_reported_as_clamped() {
-    /// The event's message text, verbatim from `parse_retry_after_ms`.
-    const CLAMP_WARN: &str = "Retry-After clamped to the scraping ceiling";
-
     let downloader = test_downloader_with_backoff(
         MAX_RETRIES,
         SUB_DEFAULT_BACKOFF_MAX_MS,
@@ -421,48 +399,52 @@ async fn only_a_retry_after_the_server_sent_is_reported_as_clamped() {
         SUB_DEFAULT_BACKOFF_MAX_MS,
         "the operator's cap must be the ceiling, or the default is never clamped"
     );
+    let url: url::Url = "http://127.0.0.1/".parse().expect("the fixture url parses");
 
-    // ── Half 1: no server instruction, so there is nothing to cut. The capture
-    // is a THREAD-LOCAL subscriber (`LogBuffer::capture` installs it with
-    // `set_default`, never `set_global_default`) and `#[tokio::test]` is a
-    // current_thread runtime, so the event is emitted on this thread.
+    // ── Half 1: no server instruction, so there is nothing to cut.
     for raw in [None, Some("garbage")] {
-        let (buffer, guard) = LogBuffer::capture();
-        let honored_ms = parse_for(&downloader, raw, 0).await;
-        drop(guard);
-
+        let verdict = retry_after_verdict(&downloader, raw, 0).await;
         assert_eq!(
-            honored_ms, None,
+            verdict.honored_ms(),
+            None,
             "absent and garbage instruct nothing: the exponential step alone \
              decides (#3311) — there is no stack default left to cut"
         );
+
+        let (buffer, guard) = LogBuffer::capture();
+        downloader.log_retry(&url, 0, 429, 0, Some(&verdict));
+        drop(guard);
         let out = buffer.text();
         assert!(
-            !out.contains(CLAMP_WARN),
+            !out.contains("clamped=true"),
             "Retry-After {raw:?} carries no server instruction, so nothing was \
              cut and no cut may be reported. Captured: {out}"
         );
-        if raw == Some("garbage") {
-            assert!(
-                out.contains("unparsable"),
-                "garbage IS reported — as unparsable, its own case, never as a cut: {out}"
-            );
-        }
     }
 
     // ── Half 2, the positive control: an instruction ABOVE the ceiling IS cut,
-    // and the cut is reported with the three numbers that were compared.
-    let (buffer, guard) = LogBuffer::capture();
-    let honored_ms = parse_for(&downloader, Some("3600"), 0).await;
-    drop(guard);
-
+    // and the record names the ask and the honoured wait.
+    let verdict = retry_after_verdict(&downloader, Some("3600"), 0).await;
+    let reading = verdict.reading.expect("an hour is an instruction");
     assert_eq!(
-        honored_ms,
-        Some(SUB_DEFAULT_BACKOFF_MAX_MS),
+        reading.honored_ms, SUB_DEFAULT_BACKOFF_MAX_MS,
         "an hour asked for, the operator's cap granted"
     );
+    assert!(
+        reading
+            .requested_ms
+            .is_some_and(|asked| asked > reading.honored_ms),
+        "the ask survives the cut: {reading:?}"
+    );
+
+    let (buffer, guard) = LogBuffer::capture();
+    downloader.log_retry(&url, 0, 429, reading.honored_ms, Some(&verdict));
+    drop(guard);
     let out = buffer.text();
-    assert!(out.contains(CLAMP_WARN), "the cut must be reported: {out}");
+    assert!(
+        out.contains("clamped=true"),
+        "the cut must be reported: {out}"
+    );
     assert!(
         out.contains("requested_ms=3600000"),
         "the report must name what the server asked for: {out}"
@@ -470,10 +452,6 @@ async fn only_a_retry_after_the_server_sent_is_reported_as_clamped() {
     assert!(
         out.contains(&format!("honored_ms={SUB_DEFAULT_BACKOFF_MAX_MS}")),
         "the report must name what was honoured: {out}"
-    );
-    assert!(
-        out.contains(&format!("ceiling_ms={SUB_DEFAULT_BACKOFF_MAX_MS}")),
-        "the report must name the ceiling that cut it: {out}"
     );
 }
 

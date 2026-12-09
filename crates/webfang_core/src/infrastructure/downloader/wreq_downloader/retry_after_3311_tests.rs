@@ -5,6 +5,7 @@
 //! declaration, never by widening the baseline. Hosts also the #3293 model
 //! (`model_honored_ms`) the parent's forms/random tests check against.
 
+use super::super::retry::{RetryAfterCase, RetryAfterReading};
 use super::*;
 
 /// HTTP-date far in the future (2042-01-01 is a Wednesday). A constant, not
@@ -113,14 +114,98 @@ async fn parse_for_raw_response(
         .send()
         .await
         .expect("the fixture answers every request");
-    let honored = downloader.retry_after_ms(&url, &response, attempt);
+    let honored = downloader
+        .retry_after_ms(&url, &response, attempt)
+        .honored_ms();
     server.await.expect("the fixture task completes");
     honored
+}
+
+/// #3313 phase 1: the verdict table — the case that decided, what each
+/// `Retry-After` form ASKS (`requested_ms`, before any ladder policy) and what
+/// this ladder HONOURS (`honored_ms`).
+///
+/// A `None` reading means no instruction was read, so nothing is reported and
+/// the exponential step alone decides — but the case still names *why* (absent,
+/// empty, unparsable), which is what keeps the one WARN honest. The honoured
+/// side comes from the #3293 model, which derives it independently of the
+/// parser.
+#[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
+#[tokio::test]
+async fn the_verdict_table_states_what_each_header_asks_and_honours() {
+    let downloader =
+        test_downloader_with_backoff(MAX_RETRIES, BACKOFF_BASE_MS, RAISED_BACKOFF_MAX_MS);
+    let ceiling = RETRY_AFTER_CEILING_MS;
+    let zero_floor = model_honored_ms(
+        Some("0"),
+        ceiling,
+        0,
+        BACKOFF_BASE_MS,
+        RAISED_BACKOFF_MAX_MS,
+    )
+    .expect("an explicit zero is a reading, never an absence");
+    let reading = |requested_ms, honored_ms| {
+        Some(RetryAfterReading {
+            requested_ms,
+            honored_ms,
+        })
+    };
+
+    let rows: &[(Option<&str>, RetryAfterCase, Option<RetryAfterReading>)] = &[
+        // No instruction: no reading, and the case says which kind of silence.
+        (None, RetryAfterCase::Absent, None),
+        (Some(""), RetryAfterCase::Empty, None),
+        (Some("   "), RetryAfterCase::Empty, None),
+        (Some("garbage"), RetryAfterCase::Unparsable, None),
+        (Some("-5"), RetryAfterCase::Unparsable, None),
+        // Delta-seconds: the ask survives the cut, the honoured side is cut.
+        (
+            Some("5"),
+            RetryAfterCase::DeltaSeconds,
+            reading(Some(5_000), 5_000),
+        ),
+        (
+            Some("120"),
+            RetryAfterCase::DeltaSeconds,
+            reading(Some(120_000), ceiling),
+        ),
+        // "Retry now" in both wire forms: an ask of zero, a floored wait.
+        (
+            Some("0"),
+            RetryAfterCase::Zero,
+            reading(Some(0), zero_floor),
+        ),
+        (
+            Some(PAST_HTTP_DATE),
+            RetryAfterCase::PastDate,
+            reading(Some(0), zero_floor),
+        ),
+        // The most hostile magnitudes a server can send are asks, not gaps.
+        (
+            Some("18446744073709551615"),
+            RetryAfterCase::DeltaSeconds,
+            reading(Some(u64::MAX), ceiling),
+        ),
+        (
+            Some("18446744073709551616"),
+            RetryAfterCase::Overflow,
+            reading(Some(u64::MAX), ceiling),
+        ),
+    ];
+
+    for (raw, case, want) in rows {
+        let verdict = retry_after_verdict(&downloader, *raw, 0).await;
+        assert_eq!(verdict.case, *case, "Retry-After {raw:?} case");
+        assert_eq!(verdict.reading, *want, "Retry-After {raw:?} reading");
+    }
 }
 
 /// #3311 (S2): a future HTTP-date is a long wait, not the 1 s default. The
 /// server asks until 2042 and must be cut at the scraping ceiling — at least
 /// what delta-seconds of the same instant would honour.
+///
+/// #3313 phase 1 adds the reading's other side: the ask is the whole distance
+/// to that date, reported before the ceiling cut.
 #[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
 #[tokio::test]
 async fn a_future_http_date_is_cut_at_the_ceiling_not_read_as_one_second() {
@@ -132,6 +217,19 @@ async fn a_future_http_date_is_cut_at_the_ceiling_not_read_as_one_second() {
         Some(RETRY_AFTER_CEILING_MS),
         "a future HTTP-date must be honoured like delta-seconds and cut at the \
          ceiling (#3311), never collapsed to the 1 s default"
+    );
+
+    let verdict = retry_after_verdict(&downloader, Some(FUTURE_HTTP_DATE), 0).await;
+    assert_eq!(verdict.case, RetryAfterCase::HttpDate);
+    let reading = verdict
+        .reading
+        .expect("a future date is an instruction, so it carries a reading");
+    assert_eq!(reading.honored_ms, RETRY_AFTER_CEILING_MS);
+    assert!(
+        reading
+            .requested_ms
+            .is_some_and(|asked| asked > RETRY_AFTER_CEILING_MS),
+        "the ask is the distance to that date, not the honoured ceiling: {reading:?}"
     );
 }
 
@@ -178,9 +276,8 @@ async fn garbage_empty_and_negative_fall_back_to_the_exponential_step() {
 /// to, and never above one base span over it.
 ///
 /// The jitter is pinned EXACTLY: 901 ms for (host `127.0.0.1`, path `/`,
-/// attempt 0, span 1 000 ms) — the FNV-1a layout production feeds (host, 0,
-/// path, 0, attempt LE). Changing what feeds the jitter argues here, in
-/// the open.
+/// attempt 0, span 1 000 ms) — the hash inputs production feeds. Changing
+/// what feeds the jitter argues here, in the open.
 #[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
 #[tokio::test]
 async fn explicit_zero_and_past_date_get_floor_plus_jitter() {
@@ -282,7 +379,6 @@ async fn explicit_zero_jitter_pin_distinguishes_attempt_endianness() {
         "the floored wait must stay inside the declared bound: {zero_delay} ms"
     );
 }
-
 /// #3311 (S1, duplicated header row): when a response carries `Retry-After`
 /// twice, the FIRST value is the instruction — `HeaderMap::get` semantics,
 /// declared here so a future header-map change has to argue with a test. Both
@@ -311,14 +407,19 @@ async fn a_duplicated_retry_after_reads_the_first_value() {
     );
 }
 
-/// #3311 (S3/S6): every anomaly names its case in the emitted event, so the
-/// forms the old parser merged into one silent 1 s — future date, garbage,
-/// overflow — are distinguishable in a trace, and only an actual cut carries
-/// the clamp message.
+/// #3311 (S3/S6) + #3313 phase 1: every anomaly names its case in the ONE
+/// retry record, so the forms the old parser merged into one silent 1 s —
+/// future date, garbage, overflow — stay distinguishable in production, and
+/// `clamped` is true only when a real ask was cut.
+///
+/// The record is driven directly (`log_retry`) instead of through a DEBUG
+/// capture: `tracing`'s callsite interest cache is global, so a `debug!`
+/// callsite first reached under an `INFO` subscriber can stay disabled for a
+/// later `DEBUG` one — a test that depends on it is order-dependent. The WARN
+/// is always enabled, and it is the record production reads.
 #[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
 #[tokio::test]
-async fn each_anomaly_names_its_case_in_the_event() {
-    const CLAMP_WARN: &str = "Retry-After clamped to the scraping ceiling";
+async fn each_anomaly_names_its_case_in_the_retry_record() {
     const CASES: [&str; 5] = [
         "overflow",
         "unparsable",
@@ -329,13 +430,14 @@ async fn each_anomaly_names_its_case_in_the_event() {
 
     let downloader =
         test_downloader_with_backoff(MAX_RETRIES, BACKOFF_BASE_MS, RAISED_BACKOFF_MAX_MS);
+    let url: url::Url = "http://127.0.0.1/".parse().expect("the fixture url parses");
 
     for (raw, case, expected, clamped) in [
         (
             "18446744073709551616",
             "overflow",
             Some(RETRY_AFTER_CEILING_MS),
-            false,
+            true,
         ),
         ("garbage", "unparsable", None, false),
         ("", "empty", None, false),
@@ -347,34 +449,34 @@ async fn each_anomaly_names_its_case_in_the_event() {
         ),
         ("3600", "delta_seconds", Some(RETRY_AFTER_CEILING_MS), true),
     ] {
+        let verdict = retry_after_verdict(&downloader, Some(raw), 0).await;
+        assert_eq!(
+            verdict.honored_ms(),
+            expected,
+            "Retry-After {raw:?} honoured outcome"
+        );
+
         let (buffer, guard) = LogBuffer::capture();
-        let honored = parse_for(&downloader, Some(raw), 0).await;
+        downloader.log_retry(&url, 0, 429, expected.unwrap_or(0), Some(&verdict));
         drop(guard);
         let out = buffer.text();
 
-        assert_eq!(honored, expected, "Retry-After {raw:?} honoured outcome");
         assert!(
-            out.contains("retry_after_case") && out.contains(case),
-            "the event for {raw:?} must name its case ({case}): {out}"
+            out.contains(&format!("retry_after_case=\"{case}\"")),
+            "the retry record for {raw:?} must name its case ({case}): {out}"
         );
         for other in CASES {
             if other != case {
                 assert!(
-                    !out.contains(other),
-                    "the event for {raw:?} must not wear another case's name ({other}): {out}"
+                    !out.contains(&format!("retry_after_case=\"{other}\"")),
+                    "the record for {raw:?} must not wear another case's name ({other}): {out}"
                 );
             }
         }
-        if clamped {
-            assert!(
-                out.contains(CLAMP_WARN),
-                "an actual cut carries the clamp report: {out}"
-            );
-        } else {
-            assert!(
-                !out.contains(CLAMP_WARN),
-                "no cut happened here, so no cut may be reported: {out}"
-            );
-        }
+        assert_eq!(
+            out.contains("clamped=true"),
+            clamped,
+            "the record's clamped flag for {raw:?}: {out}"
+        );
     }
 }

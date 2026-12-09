@@ -395,11 +395,13 @@ impl WreqDownloader {
 
         let mut last_status: u16 = 0;
         let mut last_error: Option<DownloadError> = None;
+        let mut last_attempt: u32 = 0;
         // ONE jar per operation (#3161): minted before the first attempt so the
         // retry ladder and the redirect hops below all share it.
         let operation_jar = self.operation_jar(url);
 
         for attempt in 0..=self.max_retries {
+            last_attempt = attempt;
             let response = match self
                 .send_request_on_dns_budget(url, operation_jar.as_ref())
                 .await
@@ -462,6 +464,7 @@ impl WreqDownloader {
             last_error = None;
 
             if response.status().is_success() {
+                self.log_attempt_outcome(url, attempt, response.status().as_u16(), "success");
                 return self.build_page(response, url).await;
             }
 
@@ -482,7 +485,7 @@ impl WreqDownloader {
             // Retry-After is captured BEFORE anything reads the body: `read_body_snippet`
             // consumes the response, and the 429 branch below still needs the server's
             // requested delay or #1231's backoff silently degrades.
-            let mut retry_after_ms = self.retry_after_for(last_status, url, &response, attempt);
+            let mut retry_after = self.retry_after_for(last_status, url, &response, attempt);
 
             if !self.ignore_waf {
                 let headers = lowercase_headers(response.headers());
@@ -535,6 +538,7 @@ impl WreqDownloader {
                     .await
                 {
                     Ok(res) if res.status().is_success() => {
+                        self.log_attempt_outcome(url, attempt, res.status().as_u16(), "success");
                         return self.build_page(res, url).await;
                     },
                     Ok(res) => {
@@ -551,7 +555,7 @@ impl WreqDownloader {
                         // guard above stays the single "no rotation spent
                         // yet" gate — no parallel flag.
                         last_status = res.status().as_u16();
-                        retry_after_ms = self.retry_after_for(last_status, url, &res, attempt);
+                        retry_after = self.retry_after_for(last_status, url, &res, attempt);
                     },
                     Err(e) => return Err(e),
                 }
@@ -566,7 +570,7 @@ impl WreqDownloader {
                 let delay_ms = self.status_retry_delay_ms(
                     attempt,
                     if last_status == 429 {
-                        retry_after_ms
+                        retry_after.as_ref().and_then(|v| v.honored_ms())
                     } else {
                         None
                     },
@@ -586,19 +590,13 @@ impl WreqDownloader {
                     ) {
                         break;
                     }
-                    warn!(
-                        url = %url,
-                        attempt = attempt,
-                        max_retries = self.max_retries,
-                        status = last_status,
-                        delay_ms = delay_ms,
-                        "retrying after HTTP status"
-                    );
+                    self.log_retry(url, attempt, last_status, delay_ms, retry_after.as_ref());
                 }
                 continue;
             }
 
             // Terminal error (4xx and anything else non-retriable).
+            self.log_attempt_outcome(url, attempt, last_status, "terminal");
             return Err(DownloadError::Http {
                 status: last_status,
                 message: format!("HTTP {last_status}"),
@@ -608,6 +606,7 @@ impl WreqDownloader {
         // Retries exhausted — surface the LAST observed status, not a hardcoded
         // one (#649 Bug 5): a run that started at 429 and ended at 500 must
         // report 500.
+        self.log_attempt_outcome(url, last_attempt, last_status, "retries_exhausted");
         Err(last_error.unwrap_or(DownloadError::Http {
             status: last_status,
             message: format!("retries exhausted at status {last_status}"),
@@ -619,6 +618,8 @@ impl WreqDownloader {
 mod retry_after_loop_tests;
 #[cfg(test)]
 mod retry_after_tests;
+#[cfg(test)]
+mod retry_outcome_tests;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]
