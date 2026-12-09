@@ -2273,9 +2273,9 @@ infrastructure/downloader/wreq_downloader.rs	318	inline	crate::domain::error::ma
 infrastructure/downloader/wreq_downloader.rs	430	inline	crate::domain::error::mapping::is_resolution_failure
 infrastructure/downloader/wreq_downloader/dns_budget.rs	19	use	crate::domain::downloader_port::DownloadError
 infrastructure/downloader/wreq_downloader/dns_budget.rs	53	inline	crate::domain::error::mapping::is_resolution_failure
-infrastructure/downloader/wreq_downloader/retry.rs	15	use	crate::domain::site::RetryBudget
-infrastructure/downloader/wreq_downloader/retry.rs	16	use	crate::infrastructure::retry_after::ParsedRetryAfter
-infrastructure/downloader/wreq_downloader/retry.rs	16	use	crate::infrastructure::retry_after::parse_retry_after
+infrastructure/downloader/wreq_downloader/retry.rs	14	use	crate::domain::site::RetryBudget
+infrastructure/downloader/wreq_downloader/retry.rs	15	use	crate::infrastructure::retry_after::ParsedRetryAfter
+infrastructure/downloader/wreq_downloader/retry.rs	15	use	crate::infrastructure::retry_after::parse_retry_after
 infrastructure/downloader/wreq_downloader/retry_after_loop_tests.rs	20	use	crate::domain::site::RetryBudget
 infrastructure/downloader/wreq_downloader/retry_after_loop_tests.rs	21	use	crate::infrastructure::downloader::Downloader
 infrastructure/downloader/wreq_downloader/retry_after_tests.rs	30	use	crate::domain::site::RETRY_AFTER_CEILING_MS
