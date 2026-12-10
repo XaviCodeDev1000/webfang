@@ -183,14 +183,10 @@ async fn oversize_blob_rejection_carries_too_long() {
 
 /// A numeric bound carries `out_of_range` (clamp it).
 ///
-/// The bound that exercises the `require_*` funnel — and not an inline
-/// envelope built in `params.rs`. `crawl_site`'s `max_depth` / `max_pages`
-/// are checked by `validate_max_depth` / `validate_max_pages`, which construct
-/// their envelope in `params.rs` (`invalid_params(field, msg)`, no slug) —
-/// outside this slice's edit surface, so those bounds still answer with a
-/// bare `{"field": …}`. That is a known, visible gap, not a silent one: see
-/// the report on slice 5. `scrape_batch`'s `concurrency` goes through
-/// `require_range_u64`, so it is the bound that carries the slug today.
+/// `crawl_site`'s `max_depth` / `max_pages` are checked by
+/// `validate_max_depth` / `validate_max_pages`, which also carry
+/// `out_of_range`; `scrape_batch`'s `concurrency` is another producer, going
+/// through `require_range_u64` — the producer this test exercises.
 #[tokio::test]
 async fn numeric_bound_rejection_carries_out_of_range() {
     let (base_url, client, session_id, _handle) = arranged().await;

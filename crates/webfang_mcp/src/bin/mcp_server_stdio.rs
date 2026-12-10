@@ -177,12 +177,11 @@ where
 /// (#1611 F7).
 ///
 /// rmcp's stdio transport reads with `read_until(b'\n', &mut line_buf)` over an
-/// UNBOUNDED `Vec<u8>` (`rmcp-1.8.0/src/transport/async_rw.rs:125-133`, and
-/// the `line_buf` field at `:52`), so a peer that never sends a newline picks
-/// how much memory this process allocates before a single byte is parsed. The
-/// `JsonRpcMessageCodec::new_with_max_length` knob that exists in the same file
-/// (`async_rw.rs:196`) cannot bound it: that is a `Decoder` setting, and the
-/// server's read path builds its codec with `default()` (`async_rw.rs:60-64`) —
+/// UNBOUNDED `Vec<u8>` (rmcp 3.12.1, `transport/async_rw.rs`), so a peer that
+/// never sends a newline picks how much memory this process allocates before
+/// a single byte is parsed. The `JsonRpcMessageCodec::new_with_max_length`
+/// knob that exists in the same file cannot bound it: that is a `Decoder`
+/// setting, and the server's read path builds its codec with `default()` —
 /// it is unreachable from here, so a read wrapper is the only place the bound
 /// can live.
 ///

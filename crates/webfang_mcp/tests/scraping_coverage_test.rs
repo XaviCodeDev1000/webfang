@@ -234,7 +234,7 @@ async fn test_scrape_url_invalid_url_is_invalid_params() {
     .await;
 
     // #1116: the invalid URL is rejected at the `McpUrl` deserialization
-    // boundary. rmcp 1.8.0 surfaces argument-deserialization failures as a
+    // boundary. rmcp surfaces argument-deserialization failures as a
     // tool-level error (isError:true); a JSON-RPC -32602 is also accepted.
     // The invariant: the call is rejected and never reaches a fetch.
     let rejected_as_protocol_error = resp
