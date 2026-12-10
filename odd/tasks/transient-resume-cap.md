@@ -240,3 +240,16 @@ paths, `capped_count` at restore, and the const doc is complete
 focal suites + binary targets green; unreachable-bound mutation still
 red on the merged tree. Fresh lineage next, scope reduced to the
 post-merge delta.
+
+L13 — Fresh lineage at reduced scope (owner-ordered, 2026-12-10,
+`review-23074266de98d661`, base = merge commit, 5 paths / 86 lines —
+the findings-fixes delta only): risk and reliability captured clean
+(no findings). readability: first capture inadmissible prose (this
+time with no findings in it — the reviewer read the delta correctly
+and still did not emit the schema), redispatch stuck at
+`lens_already_in_progress`; declared unachievable
+(`relay_transport_bound_exceeded`), STATUS `stop` /
+`unachievable_lens_slot`. Second lineage, second scope, same host
+defect: the readability reviewer agent on this host cannot produce an
+admissible artifact. No receipt for this delta either; merge remains
+under ordinary repository policy (gate GREEN on the final tree).
