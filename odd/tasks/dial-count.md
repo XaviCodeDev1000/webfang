@@ -77,3 +77,18 @@ item 3 — every guarded client's redirects gain an INFO event (trace
 volume); limit and SSRF verdicts unchanged. Native assess over the
 committed range: medium / `under_budget`, `review_due=false` — no review
 lifecycle. PR opened and left unmerged per the owner's batch order.
+
+L3 — Main-merge resolution (2026-12-10): merged `origin/main` (`d08ac74b3`,
+#3383) — `git merge`, no rebase. Semantic conflict in `fetch_inner`:
+main rewired the retry capture to `retry_after_pair`/`signal`/
+`verdict` + `log_retry`/`log_attempt_outcome` (#3380/#3382/#3383);
+this branch kept the pre-#3311 inline capture. Resolved by taking
+main's capture and keeping this branch's dial counting. The merged
+hub measured 631 lines > 630 baseline, so `effective_ua`/`send_request`
+moved to `wreq_downloader/request_build.rs` (hub: 587; the
+`crawl_error.rs` grandfather entry, 339 lines on main, was
+consolidated out). Golden regenerated in the merge commit; `cargo
+check` and clippy clean; the hostile-ceiling test passed on retry
+(10.323 s) after a cold first-run failure with no captured output —
+tracked in #3421. Security Audit red (yanked serde) fixed by #3407 in
+main. The 503-signal pin gap is #3422. Risk: item 3 (unchanged).
