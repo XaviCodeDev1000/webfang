@@ -60,22 +60,36 @@ async fn a_transiently_failing_page_stops_being_redriven_after_the_bound() {
     // resume dials strictly fewer than any of them — the engine ladder
     // stops while the pre-crawl scrape (outside checkpoint governance)
     // remains. No exact totals, no equality between runs: ladder
-    // arithmetic is not this test's contract.
+    // arithmetic is not this test's contract — per-run dial consistency
+    // is pinned where the ladder lives
+    // (`wreq_downloader/wiremock_retry_tests.rs`), and re-pinning it here
+    // would couple the cap behaviour to retry arithmetic again (the
+    // R3-001 WARNING trade, accepted deliberately).
     let mut increments: Vec<usize> = Vec::new();
     let mut previous_total = 0_usize;
-    for _run in 1..=4_usize {
+    let mut notice_at_bound = String::new();
+    for run in 1..=4_usize {
         let mut cmd = t.state_dir_cmd(state_dir.path());
         cmd.arg("--delay-ms")
             .arg("0")
             .arg("--backoff-base-ms")
             .arg("1")
             .arg("--backoff-max-ms")
-            .arg("10")
-            .arg("--quiet");
+            .arg("10");
+        // The fourth run is the first past the bound: it still reads the
+        // checkpoint that carries the spent count (its clean close then
+        // deletes it, S4), so it is the one run whose notice can name the
+        // cap. It alone runs unquiet so the line is observable (R3-003).
+        if run < 4 {
+            cmd.arg("--quiet");
+        }
         // Exit status is not the contract here: a seed that answers 503
         // forever makes every run a (partial) failure crawl. The dial
         // increments below are the observable behaviour under test.
-        let _output = cmd.output().expect("spawn the webfang binary");
+        let output = cmd.output().expect("spawn the webfang binary");
+        if run == 4 {
+            notice_at_bound = String::from_utf8_lossy(&output.stderr).into_owned();
+        }
         let total = dials(&t.server).await;
         increments.push(total - previous_total);
         previous_total = total;
@@ -90,5 +104,22 @@ async fn a_transiently_failing_page_stops_being_redriven_after_the_bound() {
             && increments[3] < increments[2],
         "after the bound is spent the engine must stop re-driving the seed \
          (increment drops below every bound-spending run): {increments:?}"
+    );
+
+    // R3-003: the same lineage, read through the operator surface. The
+    // first post-bound resume must NAME the capped URL in its checkpoint
+    // line — the dial count above proves the engine stopped; this proves
+    // the notice says why.
+    let line = notice_at_bound
+        .lines()
+        .find(|line| line.contains("webfang: checkpoint:"))
+        .unwrap_or_else(|| {
+            panic!(
+                "the post-bound resume notice must carry a checkpoint line; stderr:\n{notice_at_bound}"
+            )
+        });
+    assert!(
+        line.contains("1 capped"),
+        "the spent bound must be named in the checkpoint line: {line:?}"
     );
 }

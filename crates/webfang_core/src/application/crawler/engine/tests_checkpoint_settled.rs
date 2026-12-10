@@ -128,7 +128,17 @@ async fn orphan_transient_counts_are_pruned_at_restore() {
     checkpoint.transient_attempts.insert(driven.to_string(), 2);
     engine.checkpoint_state = Some(checkpoint);
 
-    engine.restore_checkpoint_state();
+    // The prune is operator-visible state, not just scheduler state: the
+    // resume-decision event must carry the count this restore dropped, or
+    // an operator cannot tell a pruned lineage from a clean one (R3-002).
+    let captured = crate::infrastructure::observability::test_log_capture::LogBuffer::run(|| {
+        engine.restore_checkpoint_state();
+    });
+    let decision = captured.text();
+    assert!(
+        decision.contains("pruned=1"),
+        "the resume decision must report the one pruned orphan count: {decision:?}"
+    );
 
     let restored = engine.scheduler.snapshot_transient_attempts();
     assert!(

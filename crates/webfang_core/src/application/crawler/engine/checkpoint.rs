@@ -249,13 +249,13 @@ impl Engine {
         // run will re-drive it, so no success, settle or cap will clear it.
         // Restored verbatim it would pin `has_transient_attempts` true
         // forever and the checkpoint would survive a completed crawl.
-        let counts: HashMap<&String, u32> = cp
+        let resolvable_counts: HashMap<&String, u32> = cp
             .transient_attempts
             .iter()
             .filter(|(url, _)| cp.visited.contains(*url) && !settled.contains(*url))
             .map(|(url, count)| (url, *count))
             .collect();
-        let pruned_count = cp.transient_attempts.len() - counts.len();
+        let pruned_count = cp.transient_attempts.len() - resolvable_counts.len();
         let re_driving_count = cp.visited.len().saturating_sub(done.len());
         let queued: Vec<String> = cp
             .queued
@@ -277,7 +277,7 @@ impl Engine {
         scheduler_settled.extend(capped.iter().cloned());
         self.scheduler.restore_settled(scheduler_settled);
         self.scheduler.restore_transient_attempts(
-            counts
+            resolvable_counts
                 .into_iter()
                 .map(|(url, count)| (url.clone(), count))
                 .collect(),
