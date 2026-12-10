@@ -84,3 +84,64 @@ fn a_successful_premigration_backup_never_arms_the_refusal() {
         .save(&CrawlCheckpoint::new(), &path)
         .expect("a backed-up artifact overwrites freely");
 }
+
+/// A pre-existing `.bak` must not spend the refusal: `write_backup` is a
+/// plain `fs::write`, so the file a failed write leaves behind can be
+/// truncated remains rather than a copy of these bytes. Its mere existence
+/// proves nothing about holding them (#3334, mirroring the #3292 rule).
+#[test]
+fn an_existing_bak_does_not_spend_the_backup_failed_refusal() {
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("checkpoint.json");
+    let stale = CrawlCheckpoint {
+        version: 1,
+        ..CrawlCheckpoint::new()
+    };
+    BincodeCheckpoint::new()
+        .save(&stale, &path)
+        .expect("seed the stale checkpoint");
+
+    let guard = crate::application::abandoned_bytes::FailingBackup::arm(&path);
+    assert!(
+        BincodeCheckpoint::new().load(&path).is_none(),
+        "stale version must be discarded"
+    );
+    drop(guard);
+
+    // The injected failure landed nothing; a real one can leave a truncated
+    // `.bak` behind. A second load sees it exists — that is not a backup.
+    let backup = crate::application::resume::backup_sibling(&path);
+    std::fs::write(&backup, b"truncated").unwrap();
+    assert!(BincodeCheckpoint::new().load(&path).is_none());
+
+    BincodeCheckpoint::new()
+        .save(&CrawlCheckpoint::new(), &path)
+        .expect_err("an existing .bak must not disarm the backup-failed refusal");
+}
+
+/// A `.bak` that exists but is not a readable file never held the bytes:
+/// the refusal arms instead of being spent (#3334, mirroring #3292).
+#[test]
+fn an_unreadable_bak_arms_the_backup_failed_refusal() {
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("checkpoint.json");
+    let stale = CrawlCheckpoint {
+        version: 1,
+        ..CrawlCheckpoint::new()
+    };
+    BincodeCheckpoint::new()
+        .save(&stale, &path)
+        .expect("seed the stale checkpoint");
+
+    let backup = crate::application::resume::backup_sibling(&path);
+    std::fs::create_dir(&backup).unwrap();
+    assert!(BincodeCheckpoint::new().load(&path).is_none());
+
+    let err = BincodeCheckpoint::new()
+        .save(&CrawlCheckpoint::new(), &path)
+        .expect_err("an unreadable .bak must arm the refusal, not spend it");
+    assert!(
+        err.contains(&path.display().to_string()),
+        "the refusal names the path: {err}"
+    );
+}

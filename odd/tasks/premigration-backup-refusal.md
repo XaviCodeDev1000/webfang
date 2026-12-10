@@ -71,3 +71,18 @@ inverted: a false refusal is loud and recoverable, a missed one is
 silent destruction (the status quo ante). Native assess over the
 committed range: medium / `under_budget`, `review_due=false` — no review
 lifecycle for this candidate. PR opened unmerged per the batch order.
+
+L5 — Pre-merge review of #3386 (comment 7558451508) addressed on the
+branch: its one missed gap also fixed here — `preserve_pre_migration_backup`
+treated an existing `.bak` as proof and spent the marker, contradicting
+the #3292 discipline its sibling documents (a truncated or unreadable
+`.bak` holds nothing). Now a readable `.bak` leaves the marker untouched
+and an unreadable one arms it; two behavioural tests pin both branches
+(RED observed at the `expect_err`s, then GREEN 4/4; refusal suite 16/16,
+preserve 50/50, clippy/fmt clean). The review's medium finding — the
+refusal ledger is in-memory only, so a restart forgets it and the next
+run overwrites the only copy — is split to follow-up #3444 (on-disk
+`.bak-failed` sentinel), per the review's own recommendation. Its low
+finding was already closed pre-comment: `RecordStore::save` uses the
+combined consult since `b4051c85d`; the checkpoint save must keep the
+individual markers because its error names the path itself.
