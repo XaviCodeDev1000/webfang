@@ -36,7 +36,8 @@ use std::sync::Arc;
 /// Shared state injected into the auth middleware.
 #[derive(Clone)]
 pub struct AuthState {
-    /// The expected Bearer token. When `None`, auth is disabled.
+    /// The expected Bearer token. When `None`, no token is configured:
+    /// requests are refused unless `allow_anonymous` is set.
     pub expected_token: Option<Arc<str>>,
     /// Whether the operator explicitly accepted token-less operation (#1611,
     /// G-18).

@@ -326,9 +326,9 @@ mod tests {
     #[test]
     fn test_extract_documents_excludes_invalid_hrefs() {
         // Base URL has a document-like path so that empty/fragment hrefs
-        // resolve to a URL whose path ends in .pdf. This ensures the guard
-        // at line 111 (&&) is the ONLY thing preventing extraction —
-        // killing the `&& -> ||` mutants.
+        // resolve to a URL whose path ends in .pdf. This ensures the
+        // `!href.is_empty() && !href.starts_with('#')` guard is the ONLY
+        // thing preventing extraction - killing the `&& -> ||` mutants.
         let html = r##"<html><body>
             <a href="">Empty</a>
             <a href="#section">Fragment</a>
@@ -343,7 +343,8 @@ mod tests {
 
         // Only the explicit /docs/valid.pdf link should be extracted.
         // Empty and fragment hrefs resolve to the base path (/report.pdf)
-        // which IS a document — the line-111 guard must reject them.
+        // which IS a document - the `!href.is_empty() && !href.starts_with('#')`
+        // guard must reject them.
         assert_eq!(docs.len(), 1);
         assert!(docs[0].url.as_str().ends_with("valid.pdf"));
     }

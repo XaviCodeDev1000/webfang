@@ -7,26 +7,26 @@
 //! schemas are ours.
 //!
 //! - **NS-04** — `concurrency` advertised `(default: 4)` in its doc comment
-//!   (`mcp_server/params.rs:363`) while the handler applied
+//!   (`mcp_server/params.rs`) while the handler applied
 //!   `ScraperConfig::default().scraper_concurrency`, which is **3**
-//!   (`handlers/scraping.rs:255-258` → `domain/config.rs:113`, consumed unclamped at
-//!   `application/scraper_service.rs:779`), and the rendered schema carried neither a
+//!   (`handlers/scraping.rs` → `domain/config.rs`, consumed unclamped at
+//!   `application/scraper_service.rs`), and the rendered schema carried neither a
 //!   `default` nor its real bounds (`minimum: 0`, a value the validator rejects).
 //!   Because `concurrency` has no CLI twin it is outside the OptionsSpec bridge
-//!   (`schema_bridge.rs:99-108`), so the parity suite never looked at it. The fix uses
+//!   (`schema_bridge.rs`), so the parity suite never looked at it. The fix uses
 //!   the mechanism that already handles this class of drift — `DefaultOverride::Set`
 //!   (#940 F1/F2, "schema truth outranks spec-default propagation",
-//!   `schema_bridge.rs:115-120`) — plus the `SetBounds` variant this issue adds.
+//!   `schema_bridge.rs`) — plus the `SetBounds` variant this issue adds.
 //! - **NS-02** — `discover_sitemap` advertises "Auto-discover a website's **sitemap
-//!   URL**" (`handlers/scraping.rs:633-637`) but returns the **page URLs inside** the
-//!   sitemap (`scraping.rs:655-676`); the real sitemap-URL discoverer
-//!   (`sitemap_discovery.rs:513`) is private. The wire payload is deliberately frozen
-//!   (`sitemap_discovery.rs:23-24`, `tests/discover_sitemap_wiremock.rs`), so the
+//!   URL**" (`handlers/scraping.rs`) but returns the **page URLs inside** the
+//!   sitemap (`scraping.rs`); the real sitemap-URL discoverer
+//!   (`sitemap_discovery.rs`) is private. The wire payload is deliberately frozen
+//!   (`sitemap_discovery.rs`, `tests/discover_sitemap_wiremock.rs`), so the
 //!   description is the half that moves.
 //!
 //! Run with: `cargo nextest run -p webfang_mcp --features mcp --test mcp_advertised_defaults_test`
 //!
-//! Measured red on `08eee306` (pre-fix): 4 of these 8 tests failed — every one of
+//! Measured red on `08eee306` (pre-fix): 4 of these 10 tests failed — every one of
 //! them an advertised-contract defect, not a harness artifact.
 
 #![cfg(feature = "mcp")]
@@ -54,7 +54,7 @@ const CONCURRENCY: &str = "concurrency";
 
 /// The root cause, pinned as a test instead of left as a comment.
 ///
-/// The four `*_input_schema()` helpers the router calls are the only thing
+/// The `*_input_schema()` helpers the router calls are the only thing
 /// standing between the override table and the wire. Re-applying the table to
 /// the SERVED properties must therefore be a no-op; when a helper passes `&[]`
 /// instead of `default_overrides_for_tool(tool)`, this is the assertion that
@@ -99,7 +99,7 @@ fn runtime_default_concurrency() -> u64 {
 /// derives plus `apply_overrides`), not a re-merge through
 /// `merged_input_schema` (#1612, BC-09). The re-merge was the gap: it
 /// applied `default_overrides_for_tool` by hand, so it stayed green while
-/// the four `*_input_schema()` helpers the router actually calls passed `&[]`
+/// the `*_input_schema()` helpers the router actually calls passed `&[]`
 /// and dropped every override on the floor. `scrape_batch` then served
 /// `concurrency` with the derive's `minimum: 0` and no `default` — the exact
 /// NS-04 lie this suite exists to prevent, still published.

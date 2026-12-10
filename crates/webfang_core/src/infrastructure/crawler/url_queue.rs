@@ -398,7 +398,7 @@ impl UrlQueue {
     ///
     /// # Returns
     ///
-    /// `Some(&DiscoveredUrl)` if queue has URLs, `None` if empty
+    /// `Some(DiscoveredUrl)` if queue has URLs, `None` if empty
     pub async fn peek(&self) -> Option<DiscoveredUrl> {
         self.queue.lock().await.peek().map(|p| p.url.clone())
     }

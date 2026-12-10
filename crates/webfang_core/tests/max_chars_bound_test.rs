@@ -72,9 +72,6 @@ const RETIRED_MAX_TOKENS_NOTICE_MARKER: &str = "--max-tokens está obsoleto";
 /// its own absence.
 const RETIRED_AI_MODEL_NOTICE_MARKER: &str = "el modelo local ya no existe";
 
-/// Mount a single catch-all page so a run that PASSES validation has a
-/// hermetic, instant success target instead of the real network — and so a run
-/// that should have been rejected still resolves its mock if the rejection
 /// Run one scrape of the mock with an explicit flag value.
 ///
 /// The spawn runs under the shared [`SPAWN_LATENCY_BUDGET`]: a hung child is

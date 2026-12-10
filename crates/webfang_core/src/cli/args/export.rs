@@ -3,8 +3,8 @@ use crate::domain::options_spec::export as export_specs;
 
 /// Export format and output configuration arguments.
 ///
-/// Parsing stays derive-driven (`FromArgMatches`); command assembly is
-/// spec-built from the `OptionsSpec` SSOT; see `cli::spec_command`.
+/// Parsing is a hand-written `FromArgMatches` over the spec-built command
+/// (`cli::spec_command`).
 #[derive(Debug, Default)]
 pub struct ExportArgs {
     // ========== Output ==========

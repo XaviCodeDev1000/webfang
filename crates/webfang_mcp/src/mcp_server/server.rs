@@ -184,9 +184,9 @@ where
         // neither of them by itself. `options.request_timeout_secs` still bounds
         // the request future, which is what this layer is for.
         // The other half of G-20 — "SSE channels uncapped" — no longer holds on
-        // rmcp 1.8.0: every session/event channel is built with
+        // rmcp 3.12.1: every session/event channel is built with
         // `SessionConfig::channel_capacity`, which defaults to 16
-        // (`session/local.rs:451,576,1179`). A body-idle timeout would mean
+        // (`session/local.rs`). A body-idle timeout would mean
         // wrapping the response stream, which can cut a legitimate long-running
         // crawl's event stream; that is a design decision, not a patch.
         .layer(RequestBodyLimitLayer::new(options.body_limit_bytes))

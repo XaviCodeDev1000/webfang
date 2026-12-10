@@ -239,11 +239,9 @@ async fn cached_rules_are_not_downgraded_by_later_failures() {
 // D4 (issue #3137, slice T11): robots.txt UNREACHABLE fails closed.
 //
 // RFC 9309 §2.3.1.4: a 5xx / network failure makes robots.txt *unreachable*
-// and the crawler MUST complete-disallow. The three tests below reproduce the
-// fail-open defects this slice replaces; each fails on the current tree for
-// the reason its name states, and turns green when the typed
-// `RobotsDecision::Unreachable` verdict, the truncating prefix read and the
-// origin-keyed cache land.
+// and the crawler MUST complete-disallow. The tests below assert the landed
+// fail-closed contract: the typed `RobotsDecision::Unreachable` verdict, the
+// truncating prefix read and the origin-keyed cache.
 // ============================================================================
 
 /// RED (D4): a 503 robots.txt must fail CLOSED, not open. Today every

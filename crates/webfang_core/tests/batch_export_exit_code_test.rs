@@ -76,7 +76,7 @@ async fn batch_export_failure_exits_io_error() {
     std::fs::create_dir(&vault).expect("create vault dir");
 
     // The RAG export dir is `-o` under --quick-save (`resolve_export_dir`):
-    // a plain FILE makes the export's create_dir_all fail with ENOTDIR.
+    // a plain FILE makes the export's create_dir_all fail deterministically.
     let blocked = t.out.path().join("blocked");
     std::fs::write(&blocked, b"not a directory").expect("create blocked file");
 

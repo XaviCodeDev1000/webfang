@@ -71,7 +71,7 @@ fn assert_ai_layout_in_every_shape(label: &str) {
     }
 }
 
-/// The AI group renders exactly three entries in every configuration.
+/// The AI group renders exactly four entries in every configuration.
 #[test]
 fn ai_args_has_four_entries() {
     assert_ai_layout_in_every_shape("always");

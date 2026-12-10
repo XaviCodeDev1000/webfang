@@ -7,7 +7,6 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-homepage.workspace = true
 
 [features]
 # #1813 T4: `default` is now an explicit EMPTY set. It used to be
