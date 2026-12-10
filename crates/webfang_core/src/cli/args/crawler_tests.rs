@@ -68,7 +68,7 @@ fn parse_rate_limit_burst_non_numeric_fails_closed_with_spanish_error() {
 ///
 /// Matching is case-insensitive and whitespace-tolerant for the same reason
 /// the sibling matches them: `ConcurrencyConfig::from_str` trims and
-/// lowercases before comparing (`domain/config.rs:391-393`), so `AUTO` and
+/// lowercases before comparing, so `AUTO` and
 /// `"  auto  "` are the same request there and must be here too.
 #[test]
 fn parse_rate_limit_burst_accepts_sibling_auto_keyword() {

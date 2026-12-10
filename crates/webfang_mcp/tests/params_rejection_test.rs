@@ -3,8 +3,9 @@
 //! End-to-end MCP parameter-validation rejection tests (issue #512, slice 2).
 //!
 //! Every test starts the real MCP server and invokes a tool over HTTP, then
-//! asserts on the JSON-RPC error *code* (never on message strings). Most
-//! handlers wire `params.validate()?` as the first statement, so invalid
+//! asserts on the JSON-RPC error code (the URL rows also check the reason
+//! names the scheme). Most handlers wire `params.validate()?` as the first
+//! statement, so invalid
 //! parameters are rejected at the protocol boundary with code `-32602`
 //! (invalid params) before any network access or semaphore acquisition.
 //! Exception: `detect_obsidian_vault` (accepts absolute paths) — see bug #590.
@@ -16,8 +17,8 @@
 //! unsupported URL schemes, `-32602` protocol rejections, and acceptance
 //! controls — each iterated by a single loop test. The unknown-field
 //! deserialization case keeps its own test: it asserts the tool-error channel
-//! (`isError: true`), not `-32602`. Case count: 24 before (one test per case),
-//! 24 after (4 + 13 + 6 table rows + 1 specialized test).
+//! (`isError: true`), not `-32602`. Case count: 23 after (4 + 13 + 5 table
+//! rows + 1 specialized test).
 //!
 //! Run with: cargo nextest run --test params_rejection_test --features mcp
 
@@ -55,7 +56,7 @@ async fn invoke(tool: &str, args: Value) -> Value {
 }
 
 /// #1116: an invalid URL is now rejected at the `McpUrl` deserialization
-/// boundary. rmcp 1.8.0 surfaces tool-ARGUMENT deserialization failures as a
+/// boundary. rmcp surfaces tool-ARGUMENT deserialization failures as a
 /// `CallToolResult::error` (`isError:true`) rather than a JSON-RPC protocol
 /// error (see `into_tool_argument_error` in rmcp's router). This helper
 /// accepts EITHER rejection shape and asserts the reason names the scheme —
@@ -323,7 +324,7 @@ async fn scrape_with_options_rejects_unknown_field() {
     )
     .await;
 
-    // rmcp 1.8.0 surfaces deserialization failures (deny_unknown_fields) as a
+    // rmcp surfaces deserialization failures (deny_unknown_fields) as a
     // tool-level error (isError:true), not a JSON-RPC -32602 protocol error.
     let result = resp
         .get("result")

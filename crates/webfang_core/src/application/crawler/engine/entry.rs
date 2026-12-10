@@ -88,9 +88,9 @@ pub async fn crawl_site(config: CrawlerConfig) -> Result<CrawlResult, CrawlError
 ///
 /// Same crawl semantics as [`crawl_site`], but the raw body of each fetched
 /// page is handed to the sink before link extraction discards it.
-/// [`CrawlResult`] carries metadata only, so this is the only way for a caller
-/// to obtain crawl content without a second HTTP round-trip — the gap that
-/// made `--batch` write zero files (#631).
+/// [`CrawlResult`] carries metadata only, so this is the dedicated capture
+/// shim; [`crawl_site_with_options`] also accepts a sink via
+/// [`EngineOptions::content_sink`].
 ///
 /// # Errors
 ///

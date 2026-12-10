@@ -49,7 +49,7 @@ impl<'a> ResumeContext<'a> {
         }
     }
 
-    /// The context for `store`, armed from the store's own dedup identity —
+    /// The context for `store` under the caller's dedup policy —
     /// THE only production-correct construction, and why the field stays
     /// private: the key written and the key looked up are one value.
     #[must_use]

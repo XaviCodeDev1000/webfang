@@ -10,7 +10,7 @@
 //!   Markdown lands INSIDE the vault and the default `./output` directory is
 //!   never created relative to the working directory.
 //! - The contradictory invocation `--vault <vault> -o <custom>` must fail the
-//!   step-6e preflight with exit 64 (sysexits EX_USAGE) and a Spanish usage
+//!   step-6e preflight with exit 64 (sysexits EX_USAGE) and an English usage
 //!   message BEFORE logging, vault validation, or any network I/O happens.
 //!
 //! Run with: `cargo nextest run --test vault_redirect_test`
@@ -99,7 +99,7 @@ async fn explicit_vault_redirects_output_into_vault() {
 /// The contradictory invocation (`--vault` + custom non-default `-o`) must
 /// fail the step-6e preflight with exit 64 — `CliExit::UsageError` maps to
 /// sysexits EX_USAGE (see `EXIT_USAGE_ERROR` in `cli/error.rs`) — and name
-/// the conflict in Spanish.
+/// the conflict.
 ///
 /// No mock server is needed on purpose: the process exits BEFORE any network
 /// phase, so a URL that parses but is never fetched also proves the early

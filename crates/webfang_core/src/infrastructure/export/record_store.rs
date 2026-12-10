@@ -369,12 +369,10 @@ impl RecordStore {
                 self.migrate_v1(path, &bytes, created_at)
             },
             found => {
-                // M3 (#1617): the DOWNGRADE rewrite. `load_or_init` turns this
-                // error into a fresh store, and the next `update()` renames a
-                // new file over this one — so the newer schema's bytes are
-                // destroyed by the older binary that refused them. The v1->v2
-                // upgrade above is backup-first; this direction had no backup at
-                // all, which is exactly the asymmetry the audit named.
+                // M3 (#1617): the DOWNGRADE direction. A caller that ignores
+                // this error and lets the next update() rename over the file
+                // would destroy the newer schema's bytes, so the load backs
+                // them up first; the v1->v2 upgrade above is backup-first too.
                 crate::application::resume::preserve_abandoned_bytes(
                     path,
                     &bytes,

@@ -139,7 +139,7 @@ impl crate::domain::exporter::Exporter for JsonlExporter {
         let line = self.serialize_line(&document)?;
         let session = self.session()?;
         // D3 step-1: export() returns only after the writer's OS-level flush
-        // ack \u2014 the ack IS the durability barrier for the record-store save
+        // ack — the ack IS the durability barrier for the record-store save
         // that follows in the commit protocol.
         session
             .append_blocking(format!("{line}\n").as_bytes())

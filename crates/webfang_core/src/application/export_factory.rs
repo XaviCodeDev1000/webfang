@@ -233,7 +233,7 @@ pub struct ExportOutcome {
 ///
 /// # Returns
 ///
-/// Domain string (e.g., "example.com" from `<https://www.example.com/docs/api/>`)
+/// Host string (e.g., "www.example.com" from `<https://www.example.com/docs/api/>`)
 ///
 /// # Examples
 ///

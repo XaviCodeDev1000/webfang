@@ -320,7 +320,3 @@ fn an_unusable_token_file_yields_no_token_and_the_missing_token_refusal() {
         "an unusable mounted file must not fall back to a stale flag value"
     );
 }
-
-// ------------------------------------------------------------------
-// F2 panic containment (#1611) — the HTTP-layer mapping
-// ------------------------------------------------------------------

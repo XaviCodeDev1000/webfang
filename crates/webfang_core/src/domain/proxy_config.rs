@@ -37,8 +37,8 @@ fn redact_error_origin(origin: &str) -> String {
     RedactedUrl::from_str_lossy(origin).to_string()
 }
 
-/// Error for proxy configuration and validation. User-facing:
-/// Spanish messages name the config field that can fix the problem.
+/// Error for proxy configuration and validation. User-facing: each
+/// message names the config field that can fix the problem.
 #[derive(Debug, thiserror::Error)]
 pub enum ProxyConfigError {
     /// Two `[[proxies]]` entries declare the same `id` — the catalog is

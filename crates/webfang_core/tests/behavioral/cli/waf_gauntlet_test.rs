@@ -32,13 +32,10 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const GAUNTLET_HTML: &str = r#"<html><body><article><h1>Gauntlet Passed</h1><p>The scraper survived the WAF and this page carries enough substantive text to clear the minimum content guard.</p></article></body></html>"#;
 
-/// Mount the 403 → 429 → 200 sequence on `mock_path`.
-///
-/// wiremock 0.6 iterates mocks in **FIFO** order (first mounted = first
 /// Mount the 403 → 429 → 200 sequence on `mock_path` using a single stateful mock.
 ///
 /// Uses an atomic counter to track request count and return the appropriate
-/// response. This avoids wiremock FIFO matching flakiness when UA changes.
+/// response, avoiding wiremock FIFO matching flakiness when the UA changes.
 async fn mount_waf_sequence(server: &MockServer, mock_path: &str) {
     let counter = Arc::new(AtomicUsize::new(0));
     let counter_clone = Arc::clone(&counter);

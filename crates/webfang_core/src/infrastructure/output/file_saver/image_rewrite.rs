@@ -4,8 +4,10 @@ use std::path::Path;
 
 /// Rewrite absolute image URLs in markdown to relative paths.
 ///
-/// Scans for `![alt](https://...)` patterns and rewrites to `![alt](./relative/path)`.
-/// Used as a fallback when `--download-images` is not enabled and `item.assets` is empty.
+/// Scans for `![alt](https://...)` patterns and rewrites each to
+/// `![alt](./<last two URL path segments>)`; `md_file_dir` is currently unused.
+/// Used as a fallback when `--download-images` is not enabled and
+/// `item.assets` is empty.
 pub(super) fn rewrite_image_urls_to_relative(content: &str, _md_file_dir: &Path) -> String {
     use regex::Regex;
 
@@ -25,7 +27,7 @@ pub(super) fn rewrite_image_urls_to_relative(content: &str, _md_file_dir: &Path)
         // Parse the URL to extract the path
         if let Ok(parsed) = url::Url::parse(url) {
             let path = parsed.path();
-            // Create a relative path from md_file_dir to the image
+            // Build a short path from the last two URL segments (md_file_dir is unused).
             // For simplicity, use the last 2 segments as the relative path
             let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
             let rel_path = if segments.len() >= 2 {

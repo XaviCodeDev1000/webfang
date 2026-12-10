@@ -95,8 +95,7 @@ pub struct ExtractionOptions {
 
 impl ExtractionOptions {
     /// Build from a [`crate::domain::config::ScraperConfig`] the way `extract_batch_content` does:
-    /// destructure WITHOUT `..` (L4) so a new config field cannot silently
-    /// sneak into the recorded identity without this type learning about it.
+    /// Copy only the conversion-affecting knobs (selector, ignore_waf); add a new field here deliberately.
     #[must_use]
     pub fn from_scraper_config(config: &crate::domain::config::ScraperConfig) -> Self {
         Self {

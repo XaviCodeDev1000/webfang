@@ -836,6 +836,19 @@ EOF
   else
     skip_step "merge-when-green wait bounds harness" "no merge-when-green files changed"
   fi
+  # The DEFAULT path's landing wait (#3402): on a merge-queue base
+  # `gh pr merge --<strategy>` only enqueues, so the remote head branch must
+  # not be deleted until the PR reads MERGED. The harness pins the event order
+  # (merge, poll…, ls-remote, delete), the closed-without-merging exit 3 and
+  # the deadline exit 4 — both keeping the branch — and that an invalid
+  # merge-wait timeout fails as a bad arg BEFORE any merge request. Triggered
+  # by the script or its harness. Offline fake `gh` + `git`, no network, no
+  # cargo, ~20s: three cases cross the real 5s poll interval.
+  if grep -Eq '^(scripts/merge-when-green\.sh|scripts/test_merge_when_green_queued_default\.sh)$' "$UNION_TMP" 2>/dev/null || [[ "$CI_HARNESS_MODE" == "always" ]]; then
+    run_step "queued-default landing wait (offline)" bash scripts/test_merge_when_green_queued_default.sh
+  else
+    skip_step "queued-default landing wait" "no merge-when-green files changed"
+  fi
   # The tag ruleset writer must never turn an API failure into "there is no
   # ruleset": that path POSTed a DUPLICATE ruleset on a 500. Offline fake
   # `gh`, no network, <1s.
