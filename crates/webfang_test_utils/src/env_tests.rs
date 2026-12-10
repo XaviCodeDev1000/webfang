@@ -284,8 +284,8 @@ fn entry_guard_restores_the_entry_hatch_after_a_panic_exit() {
 ///
 /// `ENV_LOCK` is not reentrant, so arranging "the hatch is set" inside
 /// this test necessarily means HOLDING the lock — and calling
-/// `EnvGuard::entry_guard_on` from there would re-acquire it on the same
-/// thread and self-deadlock, hanging the whole test binary instead of
+/// `EnvGuard::entry_guard_on` from there may re-acquire it on the same
+/// thread and may deadlock, hanging the whole test binary instead of
 /// failing an assertion. That is the exact hazard #1224 documents, and it
 /// is not observable as a test failure: the process just stops.
 ///

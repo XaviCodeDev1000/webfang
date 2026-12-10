@@ -14,11 +14,12 @@
 //!
 //! The fixture is the shape the issue names: an always-429 origin that asks for
 //! far more than the stack will ever grant, with the operator's exponential cap
-//! deliberately ABOVE the scraping ceiling (20 s > 10 s) so the clamp, not the
+//! deliberately ABOVE the scraping ceiling (60 s > 10 s) so the clamp, not the
 //! cap, is what shortens the wait. The run must end on its retained budget
 //! (`exit 69`, `HttpError::RateLimited`), and the clamp must be *visible*: the
-//! structured event names both numbers, because a silent cut is the other half
-//! of the defect.
+//! retry record names the case, both numbers and the cut itself, because a
+//! silent cut is the other half of the defect. The page ladder emits one WARN
+//! per retry (#3313), so that record is where the clamp has to appear.
 
 #[path = "common/mod.rs"]
 mod common;
@@ -111,11 +112,16 @@ async fn a_hostile_retry_after_cannot_park_the_scrape() {
          stderr: {stderr}"
     );
 
-    // T5 (#3293): the clamp is never silent — a structured event names what the
-    // server asked for and what the stack granted.
+    // T5 (#3293): the clamp is never silent. Since #3313 the page ladder reports
+    // it on the one retry WARN — the per-case clamp events are `debug!` — so the
+    // record itself must carry the cut, its case and both numbers.
     assert!(
-        stderr.contains("Retry-After clamped to the scraping ceiling"),
-        "the clamp must be reported as one structured event\nstderr: {stderr}"
+        stderr.contains("retrying after HTTP status") && names_field(&stderr, "clamped", "true"),
+        "the clamp must ride the retry record, marked as clamped\nstderr: {stderr}"
+    );
+    assert!(
+        names_field(&stderr, "retry_after_case", "\"delta_seconds\""),
+        "the retry record must name which form decided the wait\nstderr: {stderr}"
     );
     assert!(
         names_field(

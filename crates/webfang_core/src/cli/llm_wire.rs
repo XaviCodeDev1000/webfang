@@ -221,13 +221,13 @@ pub async fn build_embedding_provider_with_registry(
 /// separately from `CrawlOptions::embedding_provider` so no caller has to fake
 /// a `CrawlOptions` to reuse the embedding builder.
 ///
-/// **Absent means local, never the registry default (#1981).** The vault
+/// **Absent means no Tier 2 provider, never the registry default (#1981).** The vault
 /// slot's own contract — no `--embedding-provider` → first embedding-capable
 /// provider in config order — must not leak into Tier 2. A provider the
 /// operator enabled for vault search would otherwise be adopted for DOM
 /// inspection, which is the cross-domain egress #1977 forbids, and the consent
 /// gate below would fire over a path the operator never opened. So `None`
-/// resolves to the local pool `--ai` serves, with no config lookup and no dial.
+/// resolves to no Tier 2 provider at all, with no config lookup and no dial.
 ///
 /// # Errors
 ///
@@ -240,8 +240,8 @@ pub async fn build_tier2_embedding_provider(
     providers: &ProvidersConfig,
     offline: bool,
 ) -> Result<Option<Arc<RemoteEmbeddingAdapter>>, CliExit> {
-    // Absent id: the local pool serves Tier 2, nothing leaves the machine, and
-    // no provider is consulted — an explicit id is the only way into a remote
+    // Absent id: no Tier 2 provider, nothing leaves the machine, and no
+    // provider is consulted — an explicit id is the only way into a remote
     // Tier 2 slot (#1981).
     let Some(id) = tier2_provider else {
         return Ok(None);

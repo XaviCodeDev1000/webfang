@@ -18,11 +18,8 @@
 //! # Why opt-in, and never a silent default
 //!
 //! [`parse_crawl_delay`](crate::infrastructure::crawler::robots_utils::parse_crawl_delay)
-//! reads only the `*` group now, but the directive itself is unreliable in the
-//! wild: publishers commonly attach it to a foreign group (`User-agent:
-//! Bingbot`), and Google — the largest source of robots.txt — does not support
-//! it at all. Applying it silently would throttle a crawl on somebody else's
-//! politeness budget, so the operator opts in and the default honors nothing.
+//! reads only the `*` group. The operator opts in explicitly, and the
+//! default honors nothing.
 //!
 //! # Spacing, not a burst
 //!

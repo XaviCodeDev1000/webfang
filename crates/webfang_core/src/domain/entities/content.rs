@@ -448,7 +448,7 @@ impl<S> DocumentChunk<S> {
         self.embeddings.is_some()
     }
 
-    /// Get the text length (character count)
+    /// Get the text length in bytes
     #[must_use]
     pub fn text_length(&self) -> usize {
         self.content.len()

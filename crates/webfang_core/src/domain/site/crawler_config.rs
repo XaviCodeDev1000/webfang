@@ -737,8 +737,9 @@ mod tests {
     #[test]
     fn builder_clamps_max_pages_to_minimum_one() {
         // Bug #780: max_pages 0 reached ResultsCollector::new(0) →
-        // mpsc::channel(0) panic (SIGABRT). The builder is the last line of
-        // defense for programmatic/config-file paths that bypass CLI parsing.
+        // mpsc::channel(0) panic (SIGABRT). The builder clamps max_pages to at
+        // least 1, and ResultsCollector::new separately clamps channel capacity
+        // to at least 1.
         let seed = Url::parse("https://example.com").unwrap();
         let config = CrawlerConfig::builder(seed).max_pages(0).build();
         assert_eq!(config.max_pages, 1);

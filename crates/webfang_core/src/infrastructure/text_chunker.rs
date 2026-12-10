@@ -22,8 +22,7 @@ use crate::error::SemanticError;
 /// caller asked for.
 const MIN_CHUNK_CHARS: usize = 64;
 
-/// Budget used when the caller does not name one (mirrors the `--max-chars`
-/// default so an unwired caller and a defaulted run behave identically).
+/// Budget used when the caller does not name one.
 const DEFAULT_CHUNK_CHARS: usize = 4096;
 
 /// Splits Markdown into chunks of at most `max_chars` characters.

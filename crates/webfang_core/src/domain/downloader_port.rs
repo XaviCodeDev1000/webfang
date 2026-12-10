@@ -104,7 +104,13 @@ pub enum DownloadError {
     /// HTTP error response (non-2xx status).
     #[error("HTTP {status}: {message}")]
     #[allow(missing_docs)]
-    Http { status: u16, message: String },
+    Http {
+        status: u16,
+        message: String,
+        /// The honored `Retry-After` wait in ms when the ladder read one
+        /// (#3312 gate feed); `None` when no ask was read.
+        retry_after_ms: Option<u64>,
+    },
 
     /// WAF challenge detected.
     #[error("WAF challenge detected: {0}")]
@@ -205,9 +211,14 @@ impl Clone for DownloadError {
                     None => DownloadError::Io(std::io::Error::new(kind, e.to_string())),
                 }
             },
-            DownloadError::Http { status, message } => DownloadError::Http {
+            DownloadError::Http {
+                status,
+                message,
+                retry_after_ms,
+            } => DownloadError::Http {
                 status: *status,
                 message: message.clone(),
+                retry_after_ms: *retry_after_ms,
             },
             DownloadError::WafChallenge(s) => DownloadError::WafChallenge(s.clone()),
             DownloadError::SpaDetected(s) => DownloadError::SpaDetected(s.clone()),

@@ -1,6 +1,6 @@
 //! Elastic vector ingestion pipeline wiring.
 //!
-//! Builds and runs the optional vector ingestion pipeline (Elasticsearch-backed
+//! Builds and runs the optional vector ingestion pipeline (SQLite-backed
 //! or dependency-free JSONL stream) that the orchestrator drives after a scrape.
 
 use std::future::Future;

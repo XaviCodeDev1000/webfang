@@ -4,6 +4,7 @@ use super::tests_common::{
 };
 use super::*;
 use crate::application::crawler::crawl_task_ctx::CrawlTaskCtx;
+use crate::application::crawler::origin_floor::SHARED_PER_HOST_WAIT;
 use crate::domain::site::RetryBudget;
 use crate::domain::CrawlError;
 use url::Url;
@@ -128,7 +129,14 @@ async fn stalled_run_returns_partial_results_in_the_error() {
         .timeout_secs(1)
         .ignore_robots(true)
         .build();
-    let bound = Engine::worker_wait_bound(&config, &RetryBudget::default());
+    // The production term (#3312): the run's budget carries the gate's
+    // worst-case wait, so the bound under test must charge it too — a
+    // bound computed without it understates the run by exactly the gate
+    // term (the surviving mutation #3312 S5 exists to kill).
+    let bound = Engine::worker_wait_bound(
+        &config,
+        &RetryBudget::default().with_per_host_wait(SHARED_PER_HOST_WAIT),
+    );
     let mut executor = PipelineExecutor::new();
     executor.add_stage(Box::new(NeverStage));
     let mut engine = session_engine_with_pipeline(config, Arc::new(executor));

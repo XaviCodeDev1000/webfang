@@ -24,7 +24,7 @@
 //!
 //! What SURVIVES — and is what this file now pins — is the shape of the
 //! failure: `--clean-ai` without a resolvable remote embedding provider
-//! answers `CliExit::ConfigError` (exit 78) with a Spanish message naming
+//! answers `CliExit::ConfigError` (exit 78) with a message naming
 //! `--embedding-provider`, and the ERROR never tells the operator to rebuild
 //! with a Cargo feature that no longer exists. (The paso-5 ANNOUNCEMENT still
 //! mentions the removed feature on purpose — that is the whole point of an

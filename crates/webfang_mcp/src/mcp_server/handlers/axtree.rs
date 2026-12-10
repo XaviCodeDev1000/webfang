@@ -10,6 +10,7 @@ use super::McpHandler;
 #[cfg(not(feature = "chromium"))]
 use crate::mcp_server::feature_gate;
 use crate::mcp_server::params::*;
+#[cfg(any(feature = "chromium", test))]
 use crate::mcp_server::provenance;
 use rmcp::handler::server::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
@@ -27,6 +28,7 @@ use webfang_core::infrastructure::axtree::{
 
 /// Build an honest tool error (`isError:true`) carrying a Spanish message
 /// (same contract as `ai.rs` / `export.rs`).
+#[cfg(any(feature = "chromium", test))]
 fn honest_error(message: impl Into<String>) -> CallToolResult {
     provenance::neutralized_error(&message.into())
 }

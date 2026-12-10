@@ -2,9 +2,9 @@
 //!
 //! Functions for discovering URLs from websites (DOM link extraction) and the
 //! CLI single-URL scraping use case — the reusable entry point for one-off
-//! scrapes: discover → scrape. Sitemap crawling lives in `sitemap_discovery.rs`
-//! and sitemap XML parsing in the infrastructure layer (issue #442); both are
-//! re-exported here so existing import paths keep resolving.
+//! scrapes: discover → scrape. Sitemap crawling lives in
+//! `sitemap_discovery.rs` (re-exported here so existing import paths keep
+//! resolving) and sitemap XML parsing in the infrastructure layer (issue #442).
 
 use tracing::{debug, info, instrument, warn};
 use url::Url;

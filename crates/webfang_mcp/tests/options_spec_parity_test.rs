@@ -181,7 +181,7 @@ const TOOL_TABLES: &[ToolTablesErased] = &[
     ),
 ];
 
-/// Type-erased handle over [`ToolTable`] so the four typed tools can live in
+/// Type-erased handle over [`ToolTable`] so the six typed tools can live in
 /// one iterable slice while keeping their generic schema construction.
 struct ToolTablesErased {
     tool: &'static str,
@@ -447,11 +447,7 @@ fn no_group_overlapping_param_escapes_the_parity_table() {
 ///    `no_group_overlapping_param_escapes_the_parity_table` test would
 ///    catch any overlap with a current MCP param; this catches
 ///    internal-name collisions in the SSOT itself).
-/// 2. The AI group respects the cargo `ai` feature gate the same way
-///    the spec's `active()` does — without the feature, the spec is
-///    still on disk for parity-table completeness, but the runtime
-///    `ai_args` builder emits zero args (matching the pre-migration
-///    derive's all-fields-cfg-gated behavior).
+/// 2. Every AI-group entry is ungated and active in every build.
 #[test]
 fn slice5a_cli_only_groups_cover_their_specs() {
     // CLI-only groups have no MCP wire overlap; assert no internal id
