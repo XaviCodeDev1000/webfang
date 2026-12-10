@@ -64,8 +64,7 @@ pub(crate) const MCP_SESSION_ID_HEADER: &str = "mcp-session-id";
 
 /// What a request that carries no session id is fetched with.
 ///
-/// Pinned by `a_request_without_a_session_id_uses_the_process_jar`: the
-/// historical process jar, never a fresh one.
+/// The historical process jar, never a fresh one.
 pub(crate) const NO_SESSION_ID_POLICY: &str = "shared";
 
 /// The scope a configured value resolves to, plus the reason a value was

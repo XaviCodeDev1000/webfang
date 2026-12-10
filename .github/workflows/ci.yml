@@ -1176,6 +1176,17 @@ jobs:
       # ejection/timeout distinctly. Offline: fake `gh`, no network.
       - name: Merge-queue semantics harness
         run: bash scripts/test_merge_when_green_queue.sh
+      # Default-path landing wait (#3402). On a base protected by a merge
+      # queue, `gh pr merge --<strategy>` does not merge: it ENQUEUES and exits
+      # 0 while the PR stays OPEN. The script used to print "merged." and
+      # delete the head branch right there, which ejected the queue entry and
+      # closed the PR WITHOUT merging (observed on #3407). It now waits for
+      # state=MERGED before any cleanup, keeps the branch when the PR closes
+      # unmerged (exit 3) or the merge has not landed by the deadline (exit 4).
+      # Offline: fake `gh` + fake `git`, no network, no cargo, mktemp only.
+      # ~20s, because the order assertions cross the real poll interval.
+      - name: Queued-default landing wait harness
+        run: bash scripts/test_merge_when_green_queued_default.sh
       # merge_group ref harness: the queue ref is
       # `refs/heads/gh-readonly-queue/<base>/pr-<n>-<sha>`, not the PR head.
       # Also pins the `refs/heads/` strip in mutants.yml. Offline.

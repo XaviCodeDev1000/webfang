@@ -34,7 +34,8 @@ use crate::domain::LinkExtractor;
 ///
 /// # Returns
 ///
-/// * `Ok(Vec<String>)` - List of extracted, normalized URLs
+/// * `Ok(Vec<String>)` - List of extracted URLs in their raw resolved form
+///   (the dedup key is the normalized form)
 /// * `Err(CrawlError)` - Parse error
 ///
 /// This is the [`DedupQueryPolicy::Drop`] default, kept for the surfaces that

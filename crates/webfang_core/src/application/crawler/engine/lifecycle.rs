@@ -2,8 +2,8 @@
 //! handler, run cancellation, the run sequence and its drain/summary tail,
 //! extracted verbatim from `engine.rs` (file-size Ola 1, #2584). Inherent
 //! methods of [`Engine`]: the child module reaches the engine's private
-//! fields, and the module stays private — no re-export is needed because
-//! nothing here is part of the crate's public surface.
+//! fields, and the module stays private — the public surface is the `Engine`
+//! methods themselves.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,14 +23,11 @@ use crate::domain::crawler_port::UrlSource;
 use crate::domain::site::RetryBudget;
 use crate::domain::{CrawlError, CrawlResult, CrawlerConfig};
 
-/// The wait ONE page pays behind another worker's per-host `not_before` (#3312).
-///
-/// `Duration::ZERO` today because no shared per-host gate exists yet. The day one
-/// lands, this constant is where its worst-case wait goes: the bound already
-/// carries the term ([`RetryBudget::with_per_host_wait`]), so the gate cannot be
-/// wired without someone either setting this or leaving a zero the bound would
-/// silently under-count.
-const SHARED_PER_HOST_WAIT: Duration = Duration::ZERO;
+/// The wait ONE page pays behind another worker's per-host `not_before`
+/// (#3312): the gate's own cap, defined beside the gate so the bound
+/// charges exactly what the gate may sleep — one constant, two readers,
+/// no restatement to drift.
+use crate::application::crawler::origin_floor::SHARED_PER_HOST_WAIT;
 
 impl Engine {
     /// Spawn a signal handler that sets the shutdown flag on SIGINT/SIGTERM
@@ -384,7 +381,7 @@ impl Engine {
     ///   `30 + grace` aborted a whole crawl over one slow address. That shape no
     ///   longer exists: `.timeout()` is the TOTAL request ceiling and
     ///   `.connect_timeout()` is nested INSIDE it
-    ///   (`infrastructure/downloader/fetch_router.rs`) — a single attempt can
+    ///   (`infrastructure/downloader/fetch_router`) — a single attempt can
     ///   never spend both, so connecting is never added to the ceiling here. The
     ///   additive dimension that DOES exist is the retry ladder, which this
     ///   constant never counted: [`RetryBudget::ladder_ceiling`] counts attempts,

@@ -1,7 +1,8 @@
 //! Checkpoint persistence for crawl state — Application layer
 //!
 //! Saves and loads crawl state (visited URLs, pages crawled, banned domains).
-//! The queued frontier is deliberately NOT persisted — see `CrawlCheckpoint`.
+//! The queued frontier is persisted only up to the run's own `max_pages` bound
+//! — see `CrawlCheckpoint::queued`.
 //! using JSON serialization with CRC32 integrity checks and atomic writes.
 //!
 //! # Scope — PersistenceMode unification (persistencemode-5c / #980)
@@ -13,7 +14,6 @@
 //! gates `with_checkpoint` when the resolved mode is `Checkpoint` or `Full`.
 //! The export resume path (`StateStore` → `RecordStore v2`) and the engine
 //! checkpoint path remain separate files/formats (no combined envelope).
-//! See `COMPATIBILITY-MATRIX` and Engram obs #511 (design archive).
 //!
 //! # Design Decisions
 //!
@@ -118,10 +118,6 @@ impl CheckpointPath {
 // ---------------------------------------------------------------------------
 
 /// The checkpoint schema version this build writes and will resume from.
-///
-/// Version 2 dropped `queued` (#1234 / F-39): persisting the whole BFS frontier
-/// was unbounded, was never re-validated against the resumed run's `max_pages`,
-/// and made `--resume` drain a stale frontier from a different run.
 pub const CURRENT_CHECKPOINT_VERSION: u32 = 2;
 
 /// Default checkpoint version for forward-compatible schema evolution.

@@ -1039,9 +1039,9 @@ async fn test_semantic_cleaner_invalid_url_is_invalid_params() {
     )
     .await;
 
-    // #1116: invalid URL rejected at the `McpUrl` boundary; rmcp 1.8.0
-    // surfaces it as a tool-level error (isError:true) or a -32602 protocol
-    // error. Either shape proves the request never reached the cleaner.
+    // #1116: invalid URL rejected at the `McpUrl` boundary; rmcp
+    // surfaces it as a tool-level error or a -32602 protocol error.
+    // Either shape proves the request never reached the cleaner.
     let rejected_as_protocol_error = resp
         .get("error")
         .and_then(|e| e.get("code"))
@@ -1058,7 +1058,7 @@ async fn test_semantic_cleaner_invalid_url_is_invalid_params() {
     );
 }
 
-/// REQ-02: with no cleaner injected (bare container, `ai` feature off),
+/// REQ-02: with no cleaner injected (bare container),
 /// `semantic_cleaner` returns an honest `CallToolResult::error` (isError:true,
 /// Spanish) for a valid URL — never a protocol error, never a false success,
 /// and no fetch is attempted.
@@ -1521,9 +1521,9 @@ async fn semantic_cleaner_invalid_url_reject() {
     )
     .await;
 
-    // #1116: invalid URL rejected at the `McpUrl` boundary; rmcp 1.8.0
-    // surfaces it as a tool-level error (isError:true) or a -32602 protocol
-    // error. Either shape proves the request never reached the cleaner.
+    // #1116: invalid URL rejected at the `McpUrl` boundary; rmcp
+    // surfaces it as a tool-level error or a -32602 protocol error.
+    // Either shape proves the request never reached the cleaner.
     let rejected_as_protocol_error = resp
         .get("error")
         .and_then(|e| e.get("code"))

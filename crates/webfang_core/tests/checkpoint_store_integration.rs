@@ -3,7 +3,7 @@
 //! Integration tests for checkpoint persistence — real I/O with temp dirs.
 //!
 //! Exercises save/load roundtrip, resume from checkpoint, corrupt file
-//! handling, backward-compatible old-format loading, and TempDir cleanup.
+//! handling, old-format handling (a superseded format is discarded, not resumed), and TempDir cleanup.
 //! Uses the consolidated application-layer `CheckpointStore` trait API.
 
 use std::collections::HashSet;
@@ -203,9 +203,9 @@ async fn test_large_checkpoint_roundtrip() {
     assert_eq!(loaded.pages_crawled, 1000);
 
     // F-39's real cost was size: one interrupt on a link-dense page wrote a
-    // ~190 KB checkpoint holding 4955 frontier URLs against 49 visited. With no
-    // frontier field the payload grows only with `visited`, which is bounded by
-    // the crawl itself.
+    // ~190 KB checkpoint holding 4955 frontier URLs against 49 visited. With
+    // the frontier bounded to the run's own budget, the payload stays bounded
+    // too (#1234).
     let raw = fs::read(&path).unwrap();
     assert!(
         raw.len() < 60_000,

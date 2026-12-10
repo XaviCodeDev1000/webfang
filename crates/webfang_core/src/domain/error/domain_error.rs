@@ -37,7 +37,7 @@ pub enum DomainError {
     #[error("Validación de URL falló: {0}")]
     Validation(String),
 
-    /// Feature not yet implemented (gated for future release)
+    /// Carries the name of a feature that is not available.
     #[error("funcionalidad no disponible: {0}")]
     FeatureGated(String),
 

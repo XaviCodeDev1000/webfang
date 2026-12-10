@@ -325,13 +325,11 @@ async fn test_clean_ai_without_embedding_provider_fails_before_fetch() {
 // Tests: --clean-ai --offline with a CONFIGURED provider (S10)
 // ============================================================================
 
-/// Stable head of the offline guard's user-facing message.
-///
-/// Source: the `offline` arm of `build_embedding_provider`
-/// (`crates/webfang_core/src/cli/llm_wire.rs:138-150`), rendered by
-/// `CliExit::ConfigError` as `Error: {msg}` (`cli/error.rs:426-429`).
-/// Only the stable head of the sentence is asserted: the tail names the
-/// remedy and is free to change with the wording.
+/// Stable head of the offline guard's user-facing message. Source: the
+/// `offline` arm of `build_embedding_provider` (`cli::llm_wire`), rendered by
+/// `CliExit::ConfigError` as `Error: {msg}` (`cli::error`). Only the stable
+/// head of the sentence is asserted: the tail names the remedy and is free
+/// to change with the wording.
 const OFFLINE_REMOTE_FRAGMENT: &str = "offline mode with a remote embeddings provider";
 
 /// RFC 2606 reserved hostname: guaranteed never to resolve, so the
@@ -345,8 +343,7 @@ const REMOTE_PROVIDER_HOST: &str = "embeddings.invalid";
 /// `WEBFANG_EMBEDDING_PROVIDER` are both absent (the harness strips every
 /// `WEBFANG_*` variable), so the run resolves the CONFIG FILE's default
 /// provider — the first one declaring the `embedding` capability
-/// (`ProviderRegistry::resolve_default_embedding`,
-/// `crates/webfang_core/src/domain/providers.rs:322`).
+/// (`ProviderRegistry::resolve_default_embedding`, `domain::providers`).
 fn remote_provider_config() -> String {
     format!(
         r#"

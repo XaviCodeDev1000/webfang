@@ -5,7 +5,7 @@ use webfang_core::domain::waf::InspectionContext;
 use webfang_core::infrastructure::http::waf_engine::WafInspector;
 
 fn bench_waf_inspect(c: &mut Criterion) {
-    // Generate ~500KB HTML body with some WAF signatures embedded
+    // Generate a ~500KB clean HTML body
     let body = generate_html_body();
     let ctx = InspectionContext::default();
 

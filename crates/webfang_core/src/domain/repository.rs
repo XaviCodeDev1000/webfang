@@ -9,7 +9,7 @@
 //!
 //! # Dyn-compatibility (A1 desugar — core-slimming)
 //!
-//! The four trait methods use manual `async fn` desugaring to
+//! The trait methods use manual `async fn` desugaring to
 //! `Pin<Box<dyn Future<Output = …> + Send + '_>>` (BoxFuture) instead of native
 //! `async fn` in traits. This makes the trait **dyn-compatible** so
 //! `Arc<dyn VectorRepository + Send + Sync>` can be used for runtime dispatch

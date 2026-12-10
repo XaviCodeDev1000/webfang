@@ -151,10 +151,10 @@ fn burst_auto_keyword_stages_as_not_set() {
 
 /// **The regression guard for the #1813 design itself.** `From<Args>` used
 /// to parse the burst independently, so a valid `--rate-limit-burst` was
-/// delivered through TWO paths. This test reproduces `main.rs` step 6b
-/// literally — `normalize` → `into_crawl_options` → `From<Args>` →
-/// `merge_budget_overrides` — because deleting the second parse is only
-/// safe if the first one alone still delivers the override. If
+/// delivered through TWO paths. This test reproduces the `normalize` →
+/// `From<Args>` → `into_crawl_options` → `merge_budget_overrides` sequence
+/// of `webfang_cli::main` — because deleting the second parse is only safe
+/// if the first one alone still delivers the override. If
 /// `merge_budget_overrides` ever stops preferring `staged` when the CLI
 /// capture is `None`, the burst would be silently dropped for every
 /// operator and nothing else would notice.
@@ -165,18 +165,18 @@ fn main_flow_merge_preserves_valid_burst_override() {
     let mut sources = ArgSources::default();
     sources.set("rate_limit_burst", ConfigSource::Cli);
 
-    // main.rs:116
+    // `normalize`
     let normalized = normalize(&args, &sources, &dummy_config()).expect("normalize ok");
-    // main.rs:121 — the infallible projection; contributes no burst.
+    // `From<Args>` — the infallible projection; contributes no burst.
     let base = crate::application::crawl_options::CrawlOptions::from(args);
     assert_eq!(
         base.budget_overrides.rate_burst, None,
         "precondition: `From<Args>` supplies no burst"
     );
     let cli_budget = base.budget_overrides;
-    // main.rs:126
+    // `into_crawl_options`
     let projected = normalized.into_crawl_options();
-    // main.rs:156
+    // `merge_budget_overrides`
     let merged = merge_budget_overrides(cli_budget, projected.budget_overrides);
 
     assert_eq!(

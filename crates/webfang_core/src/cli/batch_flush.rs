@@ -49,7 +49,8 @@ pub struct FlushOutcome {
     pub failed: usize,
     /// Corrupt spool lines skipped (consumed bytes).
     pub skipped_corrupt: u64,
-    /// New durable watermark; equals `from_offset` when nothing was exported.
+    /// New durable watermark (the reader's consumed byte offset, clamped by
+    /// the caller to the sink's durable position).
     pub watermark: u64,
 }
 
@@ -370,11 +371,10 @@ pub struct FlushWatchParams {
 
 /// Run the checkpoint flush loop alongside the crawl (WU3, #2611).
 ///
-/// Every time `captured_now - captured_flushed >= checkpoint` (polled on the
-/// safety tick), the spool tail past the watermark is converted + written and
-/// the sidecar advances. Ends when `done` fires; the CALLER then runs the
-/// final flush under [`FLUSH_SHUTDOWN_TIMEOUT`] — this task never races the
-/// sink's own `finish()`.
+/// Every time `captured_now - captured_flushed >= checkpoint` (polled on the safety tick), the
+/// spool tail past the watermark is converted + written and the sidecar advances. Ends when `done`
+/// fires; this task then runs one final flush of the durable tail under [`FLUSH_SHUTDOWN_TIMEOUT`]
+/// before returning. It never races the sink's own `finish()`.
 ///
 /// Failure policy: a flush error is logged and retried on the next threshold
 /// crossing; the watermark stays where the last SUCCESSFUL flush left it, so

@@ -45,7 +45,7 @@ pub struct ObsidianRichMetadata {
     pub word_count: usize,
     /// Estimated reading time in minutes (200 WPM average)
     pub reading_time: usize,
-    /// Detected language (ISO 639-1 code, e.g. "en", "es", "fr")
+    /// Detected language (ISO 639-3 code, e.g. "eng", "spa")
     pub language: Option<String>,
     /// Inferred content type
     pub content_type: String,

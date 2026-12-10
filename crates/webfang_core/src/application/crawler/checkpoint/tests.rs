@@ -1,4 +1,4 @@
-// Test-only module: `.unwrap()`/`.expect()` below operate on unreachable
+// Test-only module: the `.unwrap()`/`.expect()` calls below operate on unreachable states.
 use super::*;
 use proptest::prelude::*;
 use std::fs;
@@ -236,7 +236,7 @@ fn checkpoint_display() {
     );
 }
 
-// ── Phase 1 RED: Tests for new behavior (types don't exist yet) ──────
+// ── Phase 1: tests for the banned-domain behavior ──────
 
 #[test]
 fn test_banned_domains_roundtrip() {

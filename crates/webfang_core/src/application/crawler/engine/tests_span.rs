@@ -70,7 +70,8 @@ fn crawl_site_with_options_span_records_outcome_and_summary_duration_ms() {
         });
     });
     drop(runtime);
-    // Flush before reading: the layer buffers and only drains on drop.
+    // Drop the layer before reading: each record is already flushed on write;
+    // dropping releases the file handle.
     drop(dispatch);
 
     let records: Vec<serde_json::Value> = std::fs::read_to_string(&trace_path)

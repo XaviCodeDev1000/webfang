@@ -16,7 +16,8 @@ use super::*;
 /// # Returns
 ///
 /// * `Some(Url)` - Successfully resolved URL
-/// * `None` - Empty input or resolution failure
+/// * `None` - Empty input, resolution failure, or a resolved host outside
+///   the seed domain (SSRF host validation)
 ///
 /// # Examples
 ///

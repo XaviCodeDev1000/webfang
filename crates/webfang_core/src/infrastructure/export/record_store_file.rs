@@ -125,7 +125,7 @@ impl StoreLock {
     /// Acquire an exclusive OS file lock at the owner-only `<state>.lock`.
     ///
     /// On Unix the permanent sentinel is created and kept at mode `0o600`: it
-    /// holds the owning PID, which must not be readable by other users. This
+    /// records the last opener's PID, which must not be readable by other users. This
     /// does not change the advisory nature of the lock described below.
     ///
     /// Semantics differ by platform (XP-F-04, #1608) — the lock is

@@ -7,7 +7,7 @@
 //! Following rust-skills best practices:
 //! - **True Streaming**: Writes chunks directly to disk, constant RAM (~8KB)
 //! - **Atomic Operations**: Temp file with UUID, atomic rename on success
-//! - **Init Once**: Directories pre-created in `new()`, zero runtime contention
+//! - **Lazy Dirs**: subdirectories are created on the first download (issue #606), so an asset-free run leaves no empty trees.
 //! - **Configurable**: User-Agent externalized to config
 //! - **Cleanup**: Temp file removed on size limit exceeded
 //! - **Hash On-The-Fly**: SHA256 computed during streaming, no buffer needed
@@ -24,9 +24,6 @@ use tokio::sync::OnceCell;
 use wreq::Client;
 use wreq_util::Profile;
 
-/// Entries retained per Asset-tier permit in the dedup cache (Q3 MEASURE
-/// FIRST: BEFORE data measured ~600 B/entry; default tier 3 x 8_192 =
-/// 24_576 entries ~= 15 MiB ceiling, far below the 50 MB materiality line).
 pub use crate::domain::config::AssetNamingStrategy;
 
 /// Result of a successful download
@@ -184,7 +181,7 @@ impl std::fmt::Debug for Downloader {
 impl Downloader {
     /// Create a new downloader with configuration.
     ///
-    /// Pre-creates output directories once to avoid runtime contention.
+    /// Output directories are created lazily on the first download (issue #606), never eagerly here.
     ///
     /// The dedup cache is bounded to
     /// `cache::DEFAULT_ASSET_CACHE_CAPACITY` entries (S17): an unbounded
@@ -277,10 +274,9 @@ impl Downloader {
         self.evict_over_capacity();
     }
 
-    /// FIFO-evict oldest entries while over capacity.
-    /// Uninitialized cells are skipped (a download is still in flight —
-    /// evicting them would allow a duplicate connection); they rotate to the
-    /// back of the order queue instead.
+    /// FIFO-evict oldest entries while over capacity. In-flight cells are never
+    /// evicted (rotated to the back); abandoned uninitialized cells are evicted
+    /// so error-heavy runs stay bounded.
     pub(crate) fn evict_over_capacity(&self) {
         if self.asset_cache_capacity == usize::MAX
             || self.downloaded_urls.len() <= self.asset_cache_capacity
@@ -401,7 +397,6 @@ impl crate::domain::asset_downloader_factory::AssetDownloaderFactory
     }
 }
 
-/// Convert a Response into a stream of bytes
 mod cache;
 mod fetch;
 mod naming;

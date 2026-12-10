@@ -154,8 +154,8 @@ fn save_as_markdown(
         // Convert HTML to Markdown.
         // The HTML stored in item.html should be clean HTML (already processed
         // by Readability/legible to remove nav, sidebar, footer, ads).
-        // We use htmd (turndown-like) as primary converter, with html_to_markdown
-        // as fallback.
+        // Convert HTML to Markdown through the repo's single converter path
+        // (HtmdConverter); the cleaned converter is the only one left (#2360).
         let markdown_content = if let Some(html) = &item.html {
             convert_html_to_markdown(html)
         } else if !item.content.is_empty() {

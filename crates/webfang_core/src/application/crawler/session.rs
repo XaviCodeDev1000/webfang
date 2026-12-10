@@ -192,8 +192,8 @@ pub(crate) struct BeginOutcome {
 /// Verdict of [`CrawlSession::finish`] over the checkpoint file.
 ///
 /// Derived internally by `finish` (P6-2 slice 2) and surfaced in
-/// [`SessionClose`]. Mirrors today's F-01 branches exactly
-/// (completed → delete, interrupted → save, disabled → skip).
+/// [`SessionClose`]. Mirrors today's F-01 branches (completed → delete,
+/// interrupted → save, or WriteFailed when that save fails, disabled → skip).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CheckpointAction {
     /// Run completed fully: delete the checkpoint (no stale resume).
