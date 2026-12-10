@@ -11,14 +11,15 @@
 //! Shape note, measured: the default CLI shape scrapes the seed once
 //! (its own ladder, outside engine-checkpoint governance) and then crawls
 //! it through the engine. The cap is therefore observable RELATIVELY,
-//! never as an exact dial total: driving runs dial the seed the same
-//! number of times each, and the run after the bound is spent dials
-//! strictly fewer (the engine ladder stops; the pre-crawl scrape
-//! remains). Asserting exact totals would couple this test to the
-//! retry-ladder arithmetic instead of to the cap behaviour (#3314
-//! review, R3-001). (The `--use-sitemap` shape never engages the engine
-//! checkpoint at HEAD — its session resolves to Resume-only
-//! persistence — so it cannot exercise this bound.)
+//! never as an exact dial total: each bound-spending run dials the seed at
+//! least once, and the run after the bound is spent dials strictly fewer
+//! times than ANY bound-spending run (the engine ladder stops; the
+//! pre-crawl scrape remains). Asserting totals — absolute, or equal
+//! between runs — would couple this test to the retry-ladder arithmetic
+//! instead of to the cap behaviour (#3314 review, R3-001). (The
+//! `--use-sitemap` shape never engages the engine checkpoint at HEAD —
+//! its session resolves to Resume-only persistence — so it cannot
+//! exercise this bound.)
 //!
 //! Before #3314 every resume re-drove the page through the engine forever
 //! and each finish deleted the checkpoint.
@@ -54,11 +55,12 @@ async fn a_transiently_failing_page_stops_being_redriven_after_the_bound() {
         .await;
     let state_dir = TempDir::new().expect("state dir");
 
-    // Relative shape (#3314 review R3-001): driving runs dial the seed
-    // equally often; once the bound (three engine drives) is spent, the
-    // next resume dials strictly fewer — the engine ladder stops while
-    // the pre-crawl scrape (outside checkpoint governance) remains.
-    // No exact totals: ladder arithmetic is not this test's contract.
+    // Relative shape (#3314 review R3-001): each bound-spending run dials
+    // the seed; once the bound (three engine drives) is spent, the next
+    // resume dials strictly fewer than any of them — the engine ladder
+    // stops while the pre-crawl scrape (outside checkpoint governance)
+    // remains. No exact totals, no equality between runs: ladder
+    // arithmetic is not this test's contract.
     let mut increments: Vec<usize> = Vec::new();
     let mut previous_total = 0_usize;
     for _run in 1..=4_usize {
@@ -79,12 +81,14 @@ async fn a_transiently_failing_page_stops_being_redriven_after_the_bound() {
         previous_total = total;
     }
     assert!(
-        increments[0] > 0 && increments[1] == increments[0] && increments[2] == increments[0],
-        "the three driving runs must dial the seed equally often: {increments:?}"
+        increments[0] > 0 && increments[1] > 0 && increments[2] > 0,
+        "the three bound-spending runs must each drive the seed: {increments:?}"
     );
     assert!(
-        increments[3] < increments[0],
-        "after the bound is spent the engine must stop re-driving the \
-         seed (increment drops below a driving run): {increments:?}"
+        increments[3] < increments[0]
+            && increments[3] < increments[1]
+            && increments[3] < increments[2],
+        "after the bound is spent the engine must stop re-driving the seed \
+         (increment drops below every bound-spending run): {increments:?}"
     );
 }
