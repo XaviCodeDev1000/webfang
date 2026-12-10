@@ -425,6 +425,7 @@ impl WreqDownloader {
             last_error = None;
 
             if response.status().is_success() {
+                self.log_attempt_outcome(url, attempt, response.status().as_u16(), "success");
                 return self.build_page(response, url).await;
             }
 
@@ -498,6 +499,7 @@ impl WreqDownloader {
                     .await
                 {
                     Ok(res) if res.status().is_success() => {
+                        self.log_attempt_outcome(url, attempt, res.status().as_u16(), "success");
                         return self.build_page(res, url).await;
                     },
                     Ok(res) => {
