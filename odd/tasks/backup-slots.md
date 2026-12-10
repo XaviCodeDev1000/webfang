@@ -1,15 +1,18 @@
 # Per-abandonment backup slots (#3333)
 
 Branch: `fix/backup-slots` · Delivery: one PR, left OPEN unmerged (owner
-order 2026-12-08: batch merge at the end). NOTE: this issue carries no
-`status:approved`/`type:*` labels at HEAD — the PR metadata gate stays red
-until the maintainer labels it at merge time. · Test runner:
+order 2026-12-08: batch merge at the end). #3333 carries `status:approved`
+and the PR `type:bug` since before the 2026-12-09 review; the metadata gate
+is green. · Test runner:
 `cargo test -p webfang_core --lib`.
 
 ## Specs
 
-S1 — "A second abandonment whose `.bak` holds other bytes records the
-marker and the next destructive write refuses, naming the path."
+S1 — "The ledger then records only when no backup could be written **for
+these bytes**" (issue Shape paragraph). The Acceptance wording — marker on
+any foreign `.bak` — is superseded by that paragraph: a foreign slot yields
+the next free slot, and the marker arms only when no slot holds or could
+write these bytes, naming the path, the probed slots and the remedy.
 
 S2 — "A second abandonment whose `.bak` holds **these** bytes does not arm
 a false refusal."
@@ -32,6 +35,9 @@ is found. The ledger then records only when no backup could be written
 - T2 GREEN — bounded backup slots (`.bak`, `.bak-1`, `.bak-2`); marker
   only when no slot holds/writes these bytes; pinned suites stay green.
 - T3 Close — verification battery + local gate, PR opened unmerged.
+- T4 Review fixes (2026-12-10) — atomic slot claim, byte-preserving sibling,
+  `backup_policy` extraction forced by the file-size gate, exhausted-slot
+  refusal message, escalated native assess. Code commit `0a2eca08`.
 
 ## Log
 
@@ -81,3 +87,25 @@ refusal until an operator clears a slot, by design). Native assess over
 the committed range: medium / `under_budget`, `review_due=false` — no
 review lifecycle for this candidate. PR opened unmerged per the batch
 order.
+
+L5 — Owner (2026-12-10): "arreglarlo todo luego pushear", after the
+2026-12-10 review of PR #3387 (pre-merge note + deep review). Applied:
+slot claiming is atomic (`create_new`; AlreadyExists falls to the next
+slot — no deterministic RED exists for the race, the pinned invariant is
+that an existing slot is never truncated); `backup_sibling` appends `.bak`
+to the path bytes (RED observed: non-UTF-8 final extensions `a.\xff` /
+`a.\xfe` collapsed onto one `.bak`); the pre-migration copy walks the same
+slots atomically; tests name slots via `backup_slots`, pin `.bak-2`, and
+assert next-slot landings in the three pins that kept the old docstrings;
+the exhausted-slot refusal names the probed slots and the remedy. The
+extraction to `application/backup_policy.rs` was forced, not chosen:
+`resume.rs` reached 583 lines against the 500-line hard limit and the
+commit hook denied. Golden regenerated in the same commit. Verified:
+refusal/backup_policy/resume/checkpoint/tail_window/record_store 52/52,
+`unbacked_overwrite_refusal_test` (crash-injection) 5/5, clippy strict
+clean, file-size ratchet OK. Native assess escalated `--escalate-item 1`:
+high / `review_due=true` — the RDD review lifecycle is PENDING before
+merge (PR stays open per batch order); the earlier medium/`under_budget`
+record at L4 predates the escalation. Branch `origin/main` merge pushed
+with it: the two red checks on the old head were the yanked `serde
+1.0.229` pins on `denied`/`Security Audit`, already fixed on main (#3407).
