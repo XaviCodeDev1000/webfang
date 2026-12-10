@@ -104,6 +104,45 @@ async fn settled_urls_are_restored_as_visited_and_never_queued() {
     );
 }
 
+/// #3314 review: a transient count whose URL was never dispatched (absent from
+/// `visited`) can never resolve — no run will re-drive it, so no success,
+/// settle or cap will ever clear it. Restored verbatim it would pin
+/// `has_transient_attempts` true forever and `completed_fully` could never
+/// hold, so the checkpoint would survive a completed crawl. The restore must
+/// prune it, and must keep the counts that can still resolve.
+#[tokio::test]
+#[cfg_attr(
+    miri,
+    ignore = "btls-sys FFI (wreq Client via session_engine) not supported by Miri: TLS_method"
+)]
+async fn orphan_transient_counts_are_pruned_at_restore() {
+    let seed = Url::parse("http://127.0.0.1:9/").expect("valid seed URL");
+    let config = CrawlerConfig::builder(seed).build();
+    let mut engine = session_engine(config);
+
+    let orphan = "http://127.0.0.1:9/never-dispatched";
+    let driven = "http://127.0.0.1:9/driven-but-failed";
+    let mut checkpoint = CrawlCheckpoint::new();
+    checkpoint.visited.insert(driven.to_string());
+    checkpoint.transient_attempts.insert(orphan.to_string(), 1);
+    checkpoint.transient_attempts.insert(driven.to_string(), 2);
+    engine.checkpoint_state = Some(checkpoint);
+
+    engine.restore_checkpoint_state();
+
+    let restored = engine.scheduler.snapshot_transient_attempts();
+    assert!(
+        !restored.contains_key(orphan),
+        "a count for a URL that was never dispatched can never resolve and \
+         must be pruned at restore: {restored:?}"
+    );
+    assert_eq!(
+        restored.get(driven),
+        Some(&2),
+        "the count of a dispatched URL must survive the restore verbatim: {restored:?}"
+    );
+}
+
 /// Mount a seed page linking to one live page and one 404. The bodies clear
 /// the minimum-content guard so the live page is exported.
 async fn mount_site_with_missing_page(server: &MockServer) {
