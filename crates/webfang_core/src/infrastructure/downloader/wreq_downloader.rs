@@ -29,6 +29,7 @@ use crate::infrastructure::user_agent::UserAgentCache;
 mod cookies;
 pub(crate) mod dns_budget;
 mod downloader_impl;
+mod request_build;
 mod retry;
 mod scope;
 mod wreq_body;
@@ -284,47 +285,6 @@ impl WreqDownloader {
 }
 
 impl WreqDownloader {
-    /// Describe the effective User-Agent of a request for tracing (#503):
-    /// the request-level override (403 rotation), else the pinned value,
-    /// else the emulation-profile default.
-    fn effective_ua<'a>(&'a self, request_ua: Option<&'a str>) -> &'a str {
-        request_ua
-            .or(self.pinned_ua.as_deref())
-            .unwrap_or("emulation-default")
-    }
-
-    #[instrument(skip(self), fields(url = %url, ua = %self.effective_ua(user_agent)))]
-    async fn send_request(
-        &self,
-        url: &Url,
-        user_agent: Option<&str>,
-        operation_jar: Option<&Arc<Jar>>,
-    ) -> Result<wreq::Response, DownloadError> {
-        let builder = self.client.get(url.as_str());
-        let builder = match user_agent {
-            Some(ua) => builder.header("User-Agent", ua),
-            None => builder,
-        };
-        // #3161: the per-operation jar rides the REQUEST builder, so the retry
-        // that re-sends this request and every redirect hop it follows carry
-        // the same jar. `wreq` applies one store per request, so the client's
-        // own jar is not consulted when this is set.
-        let builder = match operation_jar {
-            Some(jar) => builder.cookie_provider(Arc::clone(jar)),
-            None => builder,
-        };
-        let request_started = std::time::Instant::now();
-        builder.send().await.map_err(|e| {
-            crate::domain::error::mapping::download_failure(
-                e,
-                self.timeout_secs,
-                FetchPhase::Connect,
-                url.host_str(),
-                request_started,
-            )
-        })
-    }
-
     /// Consume a successful response into a [`FetchedPage`].
     async fn build_page(
         &self,
@@ -395,11 +355,14 @@ impl WreqDownloader {
 
         let mut last_status: u16 = 0;
         let mut last_error: Option<DownloadError> = None;
+        let (mut last_attempt, mut signal, mut verdict) = (0, None, None);
+        let _ = &verdict;
         // ONE jar per operation (#3161): minted before the first attempt so the
         // retry ladder and the redirect hops below all share it.
         let operation_jar = self.operation_jar(url);
 
         for attempt in 0..=self.max_retries {
+            last_attempt = attempt;
             let response = match self
                 .send_request_on_dns_budget(url, operation_jar.as_ref())
                 .await
@@ -482,7 +445,7 @@ impl WreqDownloader {
             // Retry-After is captured BEFORE anything reads the body: `read_body_snippet`
             // consumes the response, and the 429 branch below still needs the server's
             // requested delay or #1231's backoff silently degrades.
-            let mut retry_after_ms = (last_status == 429).then(|| self.retry_after_ms(&response));
+            (signal, verdict) = self.retry_after_pair(last_status, url, &response, attempt);
 
             if !self.ignore_waf {
                 let headers = lowercase_headers(response.headers());
@@ -551,7 +514,7 @@ impl WreqDownloader {
                         // guard above stays the single "no rotation spent
                         // yet" gate — no parallel flag.
                         last_status = res.status().as_u16();
-                        retry_after_ms = (last_status == 429).then(|| self.retry_after_ms(&res));
+                        (signal, verdict) = self.retry_after_pair(last_status, url, &res, attempt);
                     },
                     Err(e) => return Err(e),
                 }
@@ -566,7 +529,7 @@ impl WreqDownloader {
                 let delay_ms = self.status_retry_delay_ms(
                     attempt,
                     if last_status == 429 {
-                        retry_after_ms
+                        verdict.as_ref().and_then(|v| v.honored_ms())
                     } else {
                         None
                     },
@@ -586,32 +549,25 @@ impl WreqDownloader {
                     ) {
                         break;
                     }
-                    warn!(
-                        url = %url,
-                        attempt = attempt,
-                        max_retries = self.max_retries,
-                        status = last_status,
-                        delay_ms = delay_ms,
-                        "retrying after HTTP status"
-                    );
+                    self.log_retry(url, attempt, last_status, delay_ms, verdict.as_ref());
                 }
                 continue;
             }
 
             // Terminal error (4xx and anything else non-retriable).
+            self.log_attempt_outcome(url, attempt, last_status, "terminal");
             return Err(DownloadError::Http {
                 status: last_status,
                 message: format!("HTTP {last_status}"),
+                retry_after_ms: None,
             });
         }
 
         // Retries exhausted — surface the LAST observed status, not a hardcoded
         // one (#649 Bug 5): a run that started at 429 and ended at 500 must
         // report 500.
-        Err(last_error.unwrap_or(DownloadError::Http {
-            status: last_status,
-            message: format!("retries exhausted at status {last_status}"),
-        }))
+        self.log_attempt_outcome(url, last_attempt, last_status, "retries_exhausted");
+        Err(self.exhausted_error(last_error, last_status, signal))
     }
 }
 

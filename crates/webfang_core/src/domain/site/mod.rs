@@ -153,16 +153,16 @@ pub(crate) struct RetryBudget {
     pub(crate) backoff_max_ms: u64,
     /// The wait a page pays behind ANOTHER worker's per-host `not_before`.
     ///
-    /// `ZERO` today because no shared per-host wait exists — and it is a named
-    /// TERM, not a comment, so the day #3312 adds that gate the compiler makes
-    /// its author set this field instead of remembering it. A shared wait that
-    /// is not added here under-counts every page that queues behind a peer.
+    /// Named term of the bound (#3312): the gate's worst-case taught wait,
+    /// charged by `engine::lifecycle` from the same constant the gate caps
+    /// itself at — a page queueing behind a peer's server-taught wait is
+    /// counted here, never silently under-counted.
     pub(crate) per_host_wait: Duration,
 }
 
 impl RetryBudget {
-    /// Build the budget from a run's three knobs, with no shared per-host wait
-    /// (none exists yet — see [`Self::with_per_host_wait`]).
+    /// Build the budget from a run's three knobs; the caller adds the
+    /// gate's term via [`Self::with_per_host_wait`].
     #[must_use]
     pub(crate) const fn new(max_retries: u32, backoff_base_ms: u64, backoff_max_ms: u64) -> Self {
         Self {

@@ -13,15 +13,18 @@ impl From<crate::domain::http_error::HttpError> for CrawlError {
             HttpError::Forbidden => CrawlError::Http {
                 status: 403,
                 url: String::new(),
+                retry_after_ms: None,
             },
             HttpError::RateLimited(retry_after) => CrawlError::RateLimited(retry_after),
             HttpError::ClientError(code) => CrawlError::Http {
                 status: code,
                 url: String::new(),
+                retry_after_ms: None,
             },
             HttpError::ServerError(code) => CrawlError::Http {
                 status: code,
                 url: String::new(),
+                retry_after_ms: None,
             },
             HttpError::Timeout { source } => CrawlError::Timeout { source },
             HttpError::Connection { message, source } => CrawlError::Connection { message, source },
