@@ -166,3 +166,32 @@ both locks (workspace + fuzz) — time-based advisory drift, identical
 on main's base. Bumped serde/serde_core/serde_derive to 1.0.230 in
 both lockfiles (commit `06eb373cb`, cherry-picked from the #3385
 branch where it was verified: advisory policy green).
+
+L10 — Owner-authorized review of the pre-merge note + six fixes in this
+PR (2026-12-10): the note's verdict (merge, medium) could not stand —
+native assess said high and a note never lowers the tier — and it missed
+six gaps, all closed here: (1) orphan transient counts for URLs absent
+from `visited` (or already settled) could never resolve, pinning
+`has_transient_attempts` forever, so the checkpoint survived a completed
+crawl — prune at restore, reported as `pruned` on the resume-decision
+event; RED observed, then GREEN. (2) `ResumeStats` gained a `capped`
+count: a capped URL was skipped but appeared in no figure, so the CLI
+line described a different decision than the scheduler took; the notice
+now reads settled/capped/re-driving/queued and the crash-resume parser
+reads four numbers (snapshot regenerated after diff inspection). (3)
+`DEFAULT_MAX_TRANSIENT_ATTEMPTS` landed between `default_concurrency`'s
+doc and the fn, so the pub const documented itself as concurrency —
+reordered, net zero (file on its 808 baseline). (4)
+`max_transient_attempts(1)` pin test: a single failure settles at restore
+at bound 1; the default-literal mutation fails it. (5) The binary cap
+test no longer requires equal dial increments between driving runs; the
+post-bound run must dial fewer than every driving run (unreachable-bound
+mutation verified red). (6) PR body rewritten: the deleted
+`MAX_TRANSIENT_ATTEMPTS` name and the 12 omitted files (config surface,
+both lockfiles, inventory, this record) now appear. Verification on the
+final tree: fmt clean, clippy `-D warnings` clean, rustdoc `-D warnings`
+clean, lib 3378/3378, resume_message 26/26 (+ crash fixture green under
+`crash-injection`), transient cap target 24/24, intra-crate lint green,
+file-size ratchet holds, local gate `code` lane PASS=51 FAIL=0 SKIP=2.
+Risk: item 1 stands. The L8 approval does not cover these commits; the
+new range needs a fresh assess before merge.
