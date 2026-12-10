@@ -127,10 +127,9 @@ async fn wired_engine_resolves_repair_through_tier2() {
 /// foreign trait for `Arc<T>` — and `Arc<CountingEmbedder>` would be the
 /// otherwise-natural shape.
 ///
-/// Ungated: the fixture needs only the core
-/// `EmbeddingPort` trait, and the test it serves (the Tier 2 slot stays
-/// bound to the port it was handed) is a TYPE-level invariant that
-/// outlived the local ONNX pool.
+/// Gated with the test it serves (`adaptive-selectors`): the fixture needs
+/// only the core EmbeddingPort trait, and the test it serves is a
+/// TYPE-level invariant that outlived the local ONNX pool.
 #[cfg(feature = "adaptive-selectors")]
 struct CountingEmbedder {
     inner: Arc<CountingInner>,
