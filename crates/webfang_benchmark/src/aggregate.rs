@@ -196,7 +196,7 @@ fn classify(line: TraceLine, line_no: usize, out: &mut Vec<TraceRecord>) -> Resu
         return Ok(());
     }
 
-    // WAF events: message matches the analyze_trace wad... waf query shape.
+    // WAF events: message matches the analyze_trace waf query shape.
     if let Some(message) = line.message.as_deref() {
         if message.contains("WAF") || message.contains("Banned domain") {
             out.push(TraceRecord::WafEvent);

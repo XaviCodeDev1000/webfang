@@ -1,14 +1,13 @@
-//! analyze_trace — Rust port of `scripts/analyze-trace.sh` (the trace cookbook).
+//! analyze_trace — query cookbook for WebFang FileTraceLayer JSONL output.
 //!
 //! Reuses the FileTraceLayer parser in `webfang_benchmark::aggregate`: each
 //! line is deserialized into `aggregate::TraceLine`, the same stage-1 model
 //! the benchmark parser uses. The raw line is kept for the commands that echo
 //! input records (`summary`, `trace`, `waf`), matching `jq -c` on compact JSONL.
 //!
-//! The differential harness
-//! `scripts/test_artifact_analyze_trace_differential.sh` compares stdout,
-//! stderr and exit code against the Bash script for all 13 commands, missing
-//! files, missing arguments and injected trace ids.
+//! The `scripts/test_artifact_analyze_trace.sh` harness exercises the Rust
+//! binary's `trace <id>` handling: plain, quoted and crafted ids, and a
+//! missing id.
 //!
 //! Commands: errors, slow \[N\], stages, progress, summary, counts,
 //! urls-failed, trace `&lt;id&gt;`, waf, pacing, pacing-hot \[N\], admission,
