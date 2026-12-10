@@ -92,3 +92,18 @@ check` and clippy clean; the hostile-ceiling test passed on retry
 (10.323 s) after a cold first-run failure with no captured output —
 tracked in #3421. Security Audit red (yanked serde) fixed by #3407 in
 main. The 503-signal pin gap is #3422. Risk: item 3 (unchanged).
+
+L5 — Follow-up corrections (owner review, 2026-12-10): (a) baseline
+restored 632 -> 630 in `fa1e5d22` (the 632 pre-existed in this
+branch's pre-merge head at 631 lines; `git diff origin/main --
+scripts/quality-baselines.json` now empty). (b) Test-count mismatch
+resolved by name: the merged tree listed 38 `retry_after` tests vs
+39 on `origin/main` — the merge had silently dropped the
+`mod retry_outcome_tests;` declaration (the file arrived, compiles
+never). Restored in `46085dfe`; lists now identical by name
+(39 = 39), restored test PASS. (c) Mutation coverage of
+`request_build.rs` and `retry_after_reading.rs` declared NOT
+demonstrated in the PR body note: local cargo-mutants aborted at
+the unmutated-baseline gate (unrelated cli::preflight/url_discovery
+intermittent failures under full-suite load), stopped per owner
+instruction. No coverage claim made.
