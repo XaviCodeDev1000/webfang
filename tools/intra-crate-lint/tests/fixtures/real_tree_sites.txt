@@ -468,7 +468,7 @@ application/crawler/engine/checkpoint.rs	15	use	crate::application::crawler::che
 application/crawler/engine/checkpoint.rs	19	use	crate::application::crawler::crawl_scheduler::CrawlScheduler
 application/crawler/engine/checkpoint.rs	20	use	crate::application::crawler::progress::CrawlProgress
 application/crawler/engine/checkpoint.rs	21	use	crate::domain::result::ResumeStats
-application/crawler/engine/checkpoint.rs	74	inline	crate::domain::persistence::PersistenceMode
+application/crawler/engine/checkpoint.rs	79	inline	crate::domain::persistence::PersistenceMode
 application/crawler/engine/crawl_loop.rs	15	use	crate::application::crawler::crawl_scheduler::CrawlScheduler
 application/crawler/engine/crawl_loop.rs	16	use	crate::application::crawler::crawl_task::handle_crawl_result
 application/crawler/engine/crawl_loop.rs	16	use	crate::application::crawler::crawl_task::is_terminal_settled
@@ -562,7 +562,7 @@ application/crawler/engine/tests_checkpoint_robustness.rs	13	use	crate::applicat
 application/crawler/engine/tests_checkpoint_robustness.rs	116	use	crate::application::crawler::session::CheckpointAction
 application/crawler/engine/tests_checkpoint_robustness.rs	116	use	crate::application::crawler::session::SessionClose
 application/crawler/engine/tests_checkpoint_robustness.rs	117	use	crate::infrastructure::observability::test_log_capture::LogBuffer
-application/crawler/engine/tests_checkpoint_settled.rs	145	use	crate::application::crawler::checkpoint::CheckpointStore
+application/crawler/engine/tests_checkpoint_settled.rs	225	use	crate::application::crawler::checkpoint::CheckpointStore
 application/crawler/engine/tests_common.rs	3	use	crate::application::crawler::crawl_task_ctx::CrawlTaskCtx
 application/crawler/engine/tests_common.rs	4	use	crate::application::crawler::session::CrawlExec
 application/crawler/engine/tests_common.rs	5	use	crate::domain::downloader_factory::DEFAULT_OBSCURA_BINARY
