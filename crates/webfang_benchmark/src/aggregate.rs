@@ -1,6 +1,6 @@
 //! Trace JSONL parsing + metric computation (FR-3).
 //!
-//! Normative shape contract: the records `scripts/analyze-trace.sh` queries —
+//! Normative shape contract: the records `analyze_trace` queries —
 //! engine summary (`message == "crawl completed"` with numeric fields under
 //! `fields`), `span_close` records with top-level `span_duration_ms`, ERROR
 //! events carrying `fields.url`, and WAF challenge events. Pinned by golden
@@ -32,7 +32,7 @@ pub struct TraceLine {
     #[serde(default)]
     pub message: Option<String>,
     /// Top-level `span` field (span-close records; the `slow`, `stages` and
-    /// `counts` queries in `scripts/analyze-trace.sh` read it).
+    /// `counts` queries in `analyze_trace` read it).
     #[serde(default)]
     pub span: Option<String>,
     /// Top-level correlation id of the trace line (`trace <trace_id>` query).
@@ -59,19 +59,19 @@ pub enum TraceRecord {
         /// Wall-clock duration of the span, in milliseconds.
         duration_ms: f64,
     },
-    /// ERROR event naming a failed URL (`fields.url`, per analyze-trace.sh
+    /// ERROR event naming a failed URL (`fields.url`, per analyze_trace
     /// urls-failed query).
     UrlsFailed {
         /// Number of failed URLs reported by the event.
         count: u64,
     },
-    /// WAF challenge / banned-domain event (analyze-trace.sh waf query).
+    /// WAF challenge / banned-domain event (analyze_trace waf query).
     WafEvent,
     /// Any benign line that carries no metric we consume.
     Ignored,
 }
 
-/// The engine's `crawl completed` payload (11 numeric fields + duration +
+/// The engine's `crawl completed` payload (12 numeric counters + duration +
 /// throughput + optional trace id). Exact-equality pinned by goldens.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CrawlSummary {
@@ -190,13 +190,13 @@ fn classify(line: TraceLine, line_no: usize, out: &mut Vec<TraceRecord>) -> Resu
         return Ok(());
     }
 
-    // urls-failed: ERROR event carrying fields.url (analyze-trace.sh query).
+    // urls-failed: ERROR event carrying fields.url (analyze_trace query).
     if line.level.as_deref() == Some("ERROR") && line.fields.contains_key("url") {
         out.push(TraceRecord::UrlsFailed { count: 1 });
         return Ok(());
     }
 
-    // WAF events: message matches the analyze-trace.sh wad... waf query shape.
+    // WAF events: message matches the analyze_trace wad... waf query shape.
     if let Some(message) = line.message.as_deref() {
         if message.contains("WAF") || message.contains("Banned domain") {
             out.push(TraceRecord::WafEvent);

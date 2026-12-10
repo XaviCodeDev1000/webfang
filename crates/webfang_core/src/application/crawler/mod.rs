@@ -29,9 +29,9 @@ pub use discovery::{
 };
 pub use engine::{crawl_site_with_options, EngineOptions};
 pub use sitemap_session::crawl_with_sitemap_session;
-// #1369: the deprecated shims stay exported at their historical paths until
-// removal — the lint on the `pub use` itself is inherent to that contract
-// (callers must still see the warning at their own use sites).
+// Deprecated shims stay exported at their historical paths; the lint on the
+// `pub use` itself is inherent to that contract (callers must still see the
+// warning at their own use sites).
 #[allow(deprecated)]
 pub use engine::{crawl_site, crawl_site_capturing};
 pub use progress::CrawlProgress;

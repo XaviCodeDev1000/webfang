@@ -8,7 +8,7 @@
 //! reading a log cannot tell "the name did not resolve" from "the SYN never
 //! got through", and the two are indistinguishable in the tool's own output.
 //!
-//! This module owns the **vocabulary**: the stable values, the Spanish
+//! This module owns the **vocabulary**: the stable values, the user-facing
 //! messages, and the carrier that keeps a classified failure typed all the way
 //! up the error chain (the chain is preserved — `ScraperError::Network` keeps
 //! its `#[source]` — so the cause never has to be flattened to a string).

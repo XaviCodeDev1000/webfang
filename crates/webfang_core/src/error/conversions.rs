@@ -11,8 +11,8 @@ use wreq::Error as WreqError;
 
 /// The `io::ErrorKind` the transport text implies.
 ///
-/// Split out of [`io_error_for_network_message`] so the caller that DOES have a
-/// typed cause can keep this class and still attach the cause (#2784).
+/// The caller that DOES have a typed cause can keep this class and still
+/// attach the cause (#2784).
 fn io_kind_for_network_message(message: &str) -> std::io::ErrorKind {
     let msg = message.to_ascii_lowercase();
     if msg.contains("connection refused")

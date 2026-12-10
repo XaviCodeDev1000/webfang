@@ -2,15 +2,15 @@
 // this attribute is the test-only carve-out, preserving the semantics the old
 // per-crate `cfg_attr(not(test), deny)` copies had.
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
-// Rustdoc lints are allow-by-default (docs-truthfulness audit, S5), so
-// CI's `-D warnings` never reaches them: each allow below is deliberate.
+// The three rustdoc lints allowed below default to `allow` in rustdoc 1.100.0,
+// so CI's `-D warnings` never reaches them;
+// each allow is deliberate. Lints that default to `warn` are not covered here.
 #![allow(rustdoc::missing_crate_level_docs)]
 #![allow(rustdoc::private_doc_tests)]
 #![allow(rustdoc::unescaped_backticks)]
 //! WebFang Core — Core scraping library
 //!
 //! Contains domain, application, and infrastructure layers for web scraping.
-//! AI, MCP, and TUI adapters live in separate crates.
 //!
 //! # Architecture
 //!

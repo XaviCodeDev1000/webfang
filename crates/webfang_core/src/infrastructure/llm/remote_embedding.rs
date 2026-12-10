@@ -161,13 +161,6 @@ pub fn render_error_chain(err: &(dyn std::error::Error + 'static)) -> String {
     rendered
 }
 
-/// Pure wire parse: response body → one vector per input, in order.
-///
-/// Tolerant by contract (unknown fields ignored); honest on degenerate
-/// bodies — invalid JSON, missing `data`, empty `data`, an empty vector, or
-/// a vector count that does not match the input count are all
-/// [`SemanticError::Inference`]. The count check keeps chunk↔vector
-/// alignment from silently shifting when a vendor truncates.
 /// Result of parsing an embedding response body.
 #[derive(Debug)]
 struct ParsedEmbeddingBody {

@@ -12,8 +12,8 @@
 //!
 //! | Row | Target                                  | Pinned outcome |
 //! |-----|-----------------------------------------|----------------|
-//! | 1   | loopback seed + `--use-sitemap`         | exit 69, Spanish typed SSRF error, 0 outbound |
-//! | 2   | hostname seed + explicit forbidden-lit  | exit 69, Spanish typed SSRF error, 0 outbound |
+//! | 1   | loopback seed + `--use-sitemap`         | exit 69, typed SSRF error, 0 outbound |
+//! | 2   | hostname seed + explicit forbidden-lit  | exit 69, typed SSRF error, 0 outbound |
 //!
 //! Determinism notes (test-quality rule 6):
 //! - Wiremock binds `127.0.0.1` as the zero-outbound tripwire; every rejected
@@ -86,7 +86,7 @@ async fn run_production_sitemap(seed: &str, sitemap_url: Option<&str>) -> (Outpu
 
 /// Assert the pinned rejection contract for a forbidden sitemap-path target:
 /// exit 69 (EX_UNAVAILABLE — the CLI classifies the typed InvalidUrl as a
-/// hard scrape failure), the Spanish SSRF message naming the offending
+/// hard scrape failure), the SSRF message naming the offending
 /// address, and zero outbound requests.
 async fn assert_rejected_sitemap(seed: &str, sitemap_url: Option<&str>, expected_ip: &str) {
     let (output, mock_server) = run_production_sitemap(seed, sitemap_url).await;

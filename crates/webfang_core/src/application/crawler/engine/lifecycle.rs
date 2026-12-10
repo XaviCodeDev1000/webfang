@@ -2,8 +2,8 @@
 //! handler, run cancellation, the run sequence and its drain/summary tail,
 //! extracted verbatim from `engine.rs` (file-size Ola 1, #2584). Inherent
 //! methods of [`Engine`]: the child module reaches the engine's private
-//! fields, and the module stays private — no re-export is needed because
-//! nothing here is part of the crate's public surface.
+//! fields, and the module stays private — the public surface is the `Engine`
+//! methods themselves.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -377,7 +377,7 @@ impl Engine {
     ///   `30 + grace` aborted a whole crawl over one slow address. That shape no
     ///   longer exists: `.timeout()` is the TOTAL request ceiling and
     ///   `.connect_timeout()` is nested INSIDE it
-    ///   (`infrastructure/downloader/fetch_router.rs`) — a single attempt can
+    ///   (`infrastructure/downloader/fetch_router`) — a single attempt can
     ///   never spend both, so connecting is never added to the ceiling here. The
     ///   additive dimension that DOES exist is the retry ladder, which this
     ///   constant never counted: [`RetryBudget::ladder_ceiling`] counts attempts,

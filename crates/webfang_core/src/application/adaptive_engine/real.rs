@@ -22,7 +22,8 @@ use super::cache::{CachedEntry, FnvHasher};
 /// Whether the repair succeeded and how.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RepairStatus {
-    /// Original selector was kept (score > 0.85, no repair needed).
+    /// Original selector was kept (score exceeded `lexical_threshold`, default 0.85;
+    /// no repair needed).
     Original,
     /// Selector was repaired by Tier 1 or Tier 2.
     Repaired,
@@ -75,9 +76,7 @@ impl AdaptiveRepairOutcome {
 pub struct AdaptiveSelectorOptions {
     /// Tier 1 score above which we trust lexical (skip Tier 2).
     pub lexical_threshold: f64,
-    /// Tier 1 score below which we skip Tier 2 (go straight to semantic).
-    /// Wait — actually below 0.70 we still go to Tier 2. This is the
-    /// lower bound of the ambiguity band.
+    /// Option value for the Tier 1 escalation lower bound; default 0.70.
     pub escalation_lower_bound: f64,
     /// Tier 2 confidence threshold for accepting a semantic match.
     pub semantic_threshold: f32,

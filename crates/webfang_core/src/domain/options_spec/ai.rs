@@ -62,9 +62,9 @@ pub const DEFAULT_THRESHOLD: f32 = 0.3;
 /// # The default is orphaned
 ///
 /// [`DEFAULT_THRESHOLD`] is calibrated for Granite — the local ONNX model
-/// that v3.0.0 removed. Any remote endpoint retains differently under the
-/// same number, so the CLI warns while the threshold is still the default and
-/// no model is calibrated (see
+/// this build does not compile in. Any remote endpoint retains differently
+/// under the same number, so the CLI warns while the threshold is still the
+/// default and no model is calibrated (see
 /// [`crate::cli::args::ai::orphan_threshold_notice`]).
 pub const THRESHOLD: OptionSpec = OptionSpec {
     id: "threshold",
@@ -94,9 +94,9 @@ pub const THRESHOLD: OptionSpec = OptionSpec {
 ///
 /// The semantic cleaner no longer tokenizes anything: it embeds each chunk
 /// through the domain [`EmbeddingPort`](crate::domain::embedding_port::EmbeddingPort),
-/// which may be a local ONNX model or a remote HTTP endpoint. A token count
-/// would be a number the CLI could not compute for either backend, so the knob
-/// counts what every backend can be told about — characters.
+/// which is a remote HTTP endpoint (the local ONNX stack was removed). A
+/// token count would be a number the CLI could not compute for that backend,
+/// so the knob counts characters.
 ///
 /// # Why there is NO ceiling
 ///

@@ -14,7 +14,7 @@
 //!
 //! The fixture is the shape the issue names: an always-429 origin that asks for
 //! far more than the stack will ever grant, with the operator's exponential cap
-//! deliberately ABOVE the scraping ceiling (20 s > 10 s) so the clamp, not the
+//! deliberately ABOVE the scraping ceiling (60 s > 10 s) so the clamp, not the
 //! cap, is what shortens the wait. The run must end on its retained budget
 //! (`exit 69`, `HttpError::RateLimited`), and the clamp must be *visible*: the
 //! retry record names the case, both numbers and the cut itself, because a

@@ -166,7 +166,7 @@ async fn test_discover_urls_single_fetch_respects_connect_timeout() {
     // TLS blackhole: accept TCP connections and hold them open without ever
     // completing the TLS handshake. wiremock cannot simulate this (it always
     // finishes TCP+TLS), so a raw listener is used. This exercises the connect
-    // timeout, which covers TCP+TLS establishment (reqwest semantics).
+    // timeout, which covers TCP+TLS establishment.
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {

@@ -6,8 +6,7 @@ use super::*;
 /// entries. When `handle_sitemap_index` is true, also handles `<sitemap>`
 /// entries in sitemap index files and returns `is_index`.
 ///
-/// Uses `read_text_into` for robust `<loc>` content consumption (handles
-/// mixed Text/CDATA/GeneralRef). When `url_validator` is provided, filters
+/// When `url_validator` is provided, filters
 /// invalid URL patterns per domain rules.
 #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
 pub(super) fn parse_sitemap_core<R>(
@@ -110,7 +109,7 @@ where
                 }
             },
             Ok(Event::Text(ref e)) if in_loc => {
-                // Fallback for text content not captured by read_text_into
+                // Text content in <loc>
                 let text = e
                     .decode()
                     .map_err(|e| SitemapError::XmlError(e.to_string()))?;
