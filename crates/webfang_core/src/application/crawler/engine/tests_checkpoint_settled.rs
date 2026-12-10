@@ -143,6 +143,47 @@ async fn orphan_transient_counts_are_pruned_at_restore() {
     );
 }
 
+/// #3314 review: the configured bound is the enforced bound. With
+/// `max_transient_attempts(1)`, a single recorded transient failure must cap
+/// the URL at restore — a restore that read a hardcoded literal instead of
+/// the config would leave it re-drivable and this test would fail.
+#[tokio::test]
+#[cfg_attr(
+    miri,
+    ignore = "btls-sys FFI (wreq Client via session_engine) not supported by Miri: TLS_method"
+)]
+async fn configured_transient_bound_caps_at_one() {
+    let seed = Url::parse("http://127.0.0.1:9/").expect("valid seed URL");
+    let config = CrawlerConfig::builder(seed)
+        .max_transient_attempts(1)
+        .build();
+    let mut engine = session_engine(config);
+
+    let flaky = "http://127.0.0.1:9/flaky-once";
+    let mut checkpoint = CrawlCheckpoint::new();
+    checkpoint.visited.insert(flaky.to_string());
+    checkpoint.transient_attempts.insert(flaky.to_string(), 1);
+    engine.checkpoint_state = Some(checkpoint);
+
+    engine.restore_checkpoint_state();
+
+    assert!(
+        engine.scheduler.snapshot_settled().contains(flaky),
+        "one failure at a bound of one must settle the URL at restore"
+    );
+    assert!(
+        engine.scheduler.snapshot_visited().contains(flaky),
+        "a capped URL joins the done set, so discovery cannot replay it"
+    );
+    assert!(
+        !engine
+            .scheduler
+            .snapshot_transient_attempts()
+            .contains_key(flaky),
+        "the spent count is cleared so completed_fully can hold"
+    );
+}
+
 /// Mount a seed page linking to one live page and one 404. The bodies clear
 /// the minimum-content guard so the live page is exported.
 async fn mount_site_with_missing_page(server: &MockServer) {
