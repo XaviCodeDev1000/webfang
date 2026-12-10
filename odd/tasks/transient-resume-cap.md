@@ -195,3 +195,24 @@ clean, lib 3378/3378, resume_message 26/26 (+ crash fixture green under
 file-size ratchet holds, local gate `code` lane PASS=51 FAIL=0 SKIP=2.
 Risk: item 1 stands. The L8 approval does not cover these commits; the
 new range needs a fresh assess before merge.
+
+L11 — Fresh RDD assess over the L10 range (owner-authorized 2026-12-10,
+lineage `review-410a36e8e8b0e8d1`, base `c51d85674`, 10 paths / 267
+lines): risk **high** / `review_due=true` (`process_boundary` on
+`resume_message_test.rs`); owner granted consent for this candidate.
+Lenses risk, readability, reliability launched in one concurrent group.
+risk captured (no findings); reliability captured (1 WARNING — the
+e2e relaxation no longer pins equal dial increments between driving
+runs — plus 2 SUGGESTIONs: `pruned` event field unasserted, and no
+integration coverage of a `capped > 0` notice line). readability's
+first capture returned inadmissible prose and its redispatch stuck at
+`lens_already_in_progress`: two relaunches refused by the host relay,
+a `--withdraw=true` no-op (nothing declared), then an explicit
+unachievable declaration (`relay_transport_bound_exceeded`) so the
+transaction could terminate honestly. Final STATUS: `stop` /
+`unachievable_lens_slot` — terminal, no receipt, no approval, no
+correction. Same dispatch-stall shape as L6. The code verdicts that
+did land (risk clean; reliability's WARNING is the deliberate
+anti-coupling trade recorded in L10) are not blockers: merge proceeds
+under ordinary repository policy unless the owner orders a fresh
+lineage.
