@@ -1,9 +1,4 @@
 //! Elastic ingestion pipeline tuning.
-//!
-//! Split out of `crawl_options/mod.rs` as a pure move: the parent module hit
-//! the 500-line hard limit only in the merge (branch 500, main 498, union 502
-//! — neither side over on its own). Both blocks below are byte-identical to
-//! their text in the parent module at the merge base.
 
 use std::path::PathBuf;
 

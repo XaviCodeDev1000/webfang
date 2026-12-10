@@ -6,7 +6,7 @@
 //!
 //! - **mem-with-capacity**: Pre-allocate when size is known
 //! - **own-borrow-over-clone**: Accept references not owned values
-//! - **clean-architecture**: Converts reqwest::Error → CrawlError::Network (NO reqwest in Domain)
+//! - **clean-architecture**: Converts wreq::Error → CrawlError::Network
 
 use std::time::Duration;
 
@@ -91,7 +91,7 @@ pub fn create_rate_limited_client(delay_ms: u64, tls_emulation: Profile) -> Scra
 /// Fetch a URL and return the response plus its final URL, status, and cookies
 ///
 /// Following **own-borrow-over-clone**: Accepts `&str` and `&CrawlerConfig`.
-/// Following **clean-architecture**: Converts reqwest::Error → CrawlError::Network
+/// Following **clean-architecture**: Converts wreq::Error → CrawlError::Network
 ///
 /// # Arguments
 ///
@@ -138,8 +138,7 @@ pub fn create_rate_limited_client(delay_ms: u64, tls_emulation: Profile) -> Scra
 /// # Errors
 ///
 /// [`CrawlError::InvalidUrl`] when the host is a forbidden IP literal, carrying
-/// the guard's Spanish message verbatim -- the same text the CLI and MCP entry
-/// points produce, because it is the same guard. `InvalidUrl` is terminal: the
+/// the guard's message verbatim. `InvalidUrl` is terminal: the
 /// engine does not retry it and does not escalate to the JS downloader, so a
 /// refused target stays refused.
 pub async fn fetch_url(url: &str, config: &CrawlerConfig) -> Result<HttpFetchResult, CrawlError> {

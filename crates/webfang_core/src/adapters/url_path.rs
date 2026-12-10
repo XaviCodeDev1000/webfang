@@ -143,9 +143,8 @@ impl UrlPath {
 
     /// Create an [`UrlPath`] from a full URL, preserving query + fragment.
     ///
-    /// Unlike [`Self::from_url`], this appends a sanitized query/fragment suffix
-    /// to `raw` so that URLs differing only only by query params or fragments
-    /// produce distinct filenames (no silent overwrite).
+    /// Unlike [`Self::from_url`], this appends a sanitized query/fragment suffix to `raw` so that URLs
+    /// differing only by query params or fragments produce distinct filenames (no silent overwrite).
     ///
     /// Special characters (`?`, `&`, `:`, `=`, `#`, `/`) in the query/fragment
     /// are replaced with `_`. `is_root` and `ends_with_slash` reflect the path only.
@@ -195,7 +194,8 @@ impl UrlPath {
     /// Checks Windows reserved names (CON, PRN, AUX, etc.) and appends `_safe` suffix
     /// to prevent crashes on Windows systems.
     ///
-    /// Uses OutputFormat to determine file extension (default: .md for Markdown).
+    /// Generates a safe filename with the default extension (`.md`, Markdown);
+    /// use `to_safe_filename_with_format` for an explicit format.
     pub fn to_safe_filename(&self) -> String {
         self.to_safe_filename_with_format(None)
     }

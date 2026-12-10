@@ -106,8 +106,17 @@ case "${1:-}" in
           # The script reads `state` and `mergeStateStatus` in ONE call (the
           # already-merged detection, #1970). Serving only that combined
           # projection keeps ONE reader: a regression to a single-field read
-          # fails loudly here instead of silently working.
-          state,mergeStateStatus) emit '{"state":"OPEN","mergeStateStatus":"CLEAN"}' "$jqexpr" ;;
+          # fails loudly here instead of silently working. The state tracks
+          # the merge request: OPEN before it, MERGED once `pr merge` was
+          # recorded, so the #3402 landing wait ends on its first poll exactly
+          # as a real non-queue merge does.
+          state,mergeStateStatus)
+            if [[ -f "$state/merged" ]]; then
+              emit '{"state":"MERGED","mergeStateStatus":"CLEAN"}' "$jqexpr"
+            else
+              emit '{"state":"OPEN","mergeStateStatus":"CLEAN"}' "$jqexpr"
+            fi
+            ;;
           headRefName) emit '{"headRefName":"fixture-branch"}' "$jqexpr" ;;
           headRepositoryOwner) emit '{"headRepositoryOwner":{"login":"fork-owner"}}' "$jqexpr" ;;
           title,commits,headRefOid)

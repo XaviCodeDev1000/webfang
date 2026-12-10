@@ -1,4 +1,4 @@
-//! Crawl4AI adapter skeleton (slice 2): request-building/validation only.
+//! Crawl4AI adapter skeleton: request-building/validation only.
 //!
 //! Endpoint layout per documented self-host server (`POST {base}/crawl`,
 //! optional gateway bearer token from `CRAWL4AI_API_KEY`). Sizing/pricing

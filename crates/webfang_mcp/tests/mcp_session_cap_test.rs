@@ -400,8 +400,9 @@ async fn post_sessionless_authorized(
 
 /// rmcp reads the session header as
 /// `part.headers.get(HEADER_SESSION_ID).and_then(|v| v.to_str().ok())`
-/// (`tower.rs:1059-1060`) and allocates in the `else` arm, so a header that is
-/// PRESENT but not valid UTF-8 makes rmcp allocate a session. obs-text bytes
+/// (in rmcp's `StreamableHttpService`) and allocates in the `else` arm, so
+/// a header that is PRESENT but not valid UTF-8 makes rmcp allocate a
+/// session. obs-text bytes
 /// (0x80-0xFF) are perfectly legal `HeaderValue` bytes, so this is a request
 /// any client can send — which is exactly what makes a `contains_key`-shaped
 /// predicate a one-byte bypass: unbounded sessions, and never a 429.

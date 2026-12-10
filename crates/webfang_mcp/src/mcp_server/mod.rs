@@ -176,13 +176,13 @@ pub fn spawn_ai_wiring(_container: Arc<webfang_core::application::container::Con
 
 /// The DOM inspector every MCP server instance ships with (#1294 NS-01).
 ///
-/// `McpState::inspector` defaults to `None` (`state.rs:164`) and no MCP
-/// composition root ever set one, while the scrape handlers pass
-/// `state.inspector.as_deref()` straight into the scrape use case
-/// (`handlers/scraping.rs:155`). The CLI has wired [`DefaultDomInspector`] in
-/// production since that port landed (`webfang_cli/src/main.rs:428`), so every
-/// CSS-selector diagnostic — the DOM structure report and the near-miss
-/// suggestions — silently degraded to "no diagnostics" for MCP clients only.
+/// `McpState::inspector` defaults to `None` in `McpState::new`; both MCP
+/// binaries set it via `with_inspector(default_dom_inspector())`, and the
+/// scrape handlers pass `state.inspector.as_deref()` straight into the
+/// scrape use case. The CLI has wired [`DefaultDomInspector`] in production
+/// since that port landed, so MCP clients get the same CSS-selector
+/// diagnostics (DOM structure report and near-miss suggestions) as CLI
+/// clients.
 ///
 /// One shared constructor keeps both transports on the same implementation, the
 /// way [`build_shared_downloader`] keeps the asset-download policy shared.

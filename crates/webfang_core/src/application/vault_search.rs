@@ -30,7 +30,7 @@ pub struct VaultSearchResult {
     pub note_path: String,
     /// The matching chunk's text content.
     pub content: String,
-    /// Cosine similarity score (0.0 to 1.0).
+    /// Cosine similarity score (-1.0 to 1.0).
     pub score: f32,
     /// Zero-based chunk index within the note.
     pub chunk_index: i64,

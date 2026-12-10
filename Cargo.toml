@@ -17,15 +17,12 @@ rust-version = "1.100"
 license = "MIT OR Apache-2.0"
 authors = ["GazaDev"]
 repository = "https://github.com/XaviCodeDev1000/webfang"
-homepage = "https://github.com/XaviCodeDev1000/webfang"
 
 [workspace.dependencies]
 # Internal crates — version is REQUIRED for `cargo package` (used by the
 # release-plz git_only change detection). release-plz keeps these in sync
 # with the workspace version on every bump.
 webfang_core = { path = "crates/webfang_core", version = "11.0.1", default-features = false }
-webfang_mcp = { path = "crates/webfang_mcp", version = "11.0.1" }
-webfang_cli = { path = "crates/webfang_cli", version = "11.0.1" }
 webfang_test_utils = { path = "crates/webfang_test_utils" }
 
 # Async runtime
@@ -93,9 +90,6 @@ governor = "0.6"
 dashmap = "6"
 ahash = { version = "0.8", features = ["std"] }
 
-# Thread pool channels
-crossbeam-channel = "0.5"
-
 # Observability
 indicatif = { version = "0.17", features = ["improved_unicode"] }
 
@@ -109,13 +103,6 @@ deadpool-sync = "0.1"
 
 # Observability
 tracing-tree = "0.4"
-
-# MIME detection
-
-# AI features
-unicode-segmentation = "1.12"
-smallvec = "1.13"
-wide = "0.7"
 
 # MCP features
 rmcp = { version = "=3.12.1", default-features = false, features = ["server", "macros", "schemars", "transport-streamable-http-server"] }
@@ -131,7 +118,6 @@ schemars = "1.0"
 
 # CLI
 clap = { version = "4", features = ["derive", "env"] }
-nonzero_ext = "0.3"
 
 # Competitive Features
 crc32fast = "1"
@@ -205,6 +191,22 @@ unsafe_code = "deny"
 # carry the explicit allow at their own root instead.
 unwrap_used = { level = "deny" }
 expect_used = { level = "deny" }
+
+# Dead declarations: a `[workspace.package]` field no member inherits, or a
+# member that silently forgets `[lints] workspace = true` and therefore loses
+# every workspace lint. Deny the class so it cannot slip back in.
+#
+# Two sibling cargo lints are deliberately absent because this workspace's CI
+# job shapes make them produce false errors:
+# - `unused_workspace_dependencies` cannot coexist with the Feature matrix job
+#   (`cargo hack check --each-feature --workspace --no-dev-deps`): dropping
+#   dev-dependencies makes every dev-only workspace entry look uninherited.
+# - `unused_dependencies` flags this tree's two structural cases — `arapuca` is
+#   depended on for the binary it builds, not its API, and `num_cpus` is called
+#   only from test code — and cargo has no per-dependency suppression.
+[workspace.lints.cargo]
+unused_workspace_package_fields = "deny"
+missing_lints_inheritance = "deny"
 
 [profile.dev]
 opt-level = 0

@@ -28,13 +28,14 @@ use tokio::sync::oneshot;
 /// Domain-owned DTO; `infrastructure::bridge` re-exports it
 /// so infra-internal consumers keep compiling unchanged.
 ///
-/// `embedding` is `None` until the orchestrator's async ONNX layer wires
-/// inference (Decision 5); the sync CPU bridge ships text extraction only.
+/// `embedding` is `None` on the sync CPU-bridge path; the async
+/// semantic-cleaner path fills it from the run's `EmbeddingPort`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProcessedChunk {
     /// Cleaned, visible text for this chunk.
     pub content: String,
-    /// 384-dim embedding once ONNX inference is wired; `None` until then.
+    /// Embedding vector when produced by the semantic cleaner; `None` on the
+    /// CPU-bridge path.
     pub embedding: Option<Vec<f32>>,
     /// Byte spans of this chunk inside the text it was segmented from
     /// (#2429 AC2). `None` for the CPU path, whose text extraction has no

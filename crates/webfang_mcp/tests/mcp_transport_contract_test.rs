@@ -4,7 +4,8 @@
 //!
 //! Root cause of both reported items: the Streamable HTTP transport answers
 //! protocol-shape problems at the **HTTP** layer, before any JSON-RPC dispatch.
-//! This suite pins exactly which of those answers belong to `rmcp 1.8.0` so the
+//! This suite pins exactly which of those answers belong to the pinned
+//! `rmcp` so the
 //! boundary stops being re-litigated, and closes the two items with evidence
 //! instead of a code change.
 //!
@@ -12,10 +13,12 @@
 //!
 //! - **P5-1** — the reported `422` for an unknown JSON-RPC method is NOT a
 //!   missing method-not-found implementation: it is rmcp's stateful session gate
-//!   (`tower.rs:1149/1160` → `server_side_http.rs:164-169`), which fires for any
+//!   (rmcp's `StreamableHttpService` session gate in
+//!   `transport/streamable_http_server/tower.rs` and `server_side_http.rs`),
+//!   which fires for any
 //!   session-less POST whose message is not `initialize`. The probe in the issue
 //!   never handshook. Inside an established session the same method DOES produce
-//!   `-32601` (`handler/server.rs:329`; our `McpHandler` does not override
+//!   `-32601` (`handler/server.rs`; our `McpHandler` does not override
 //!   `on_custom_request`). [`unknown_method_on_live_session_is_jsonrpc_32601`]
 //!   proves it.
 //! - **P5-2** — a JSON-RPC 1.0 body is answered `400` with rmcp's own `-32600`
@@ -44,7 +47,8 @@ use wreq::Client;
 const JSONRPC_METHOD_NOT_FOUND: i64 = -32601;
 
 /// The exact `Accept` value a spec-compliant MCP client must send: rmcp rejects
-/// anything that does not contain BOTH media types (`tower.rs:1018-1031`).
+/// anything that does not contain BOTH media types (rmcp's
+/// `StreamableHttpService` in `transport/streamable_http_server/tower.rs`).
 const MCP_ACCEPT: &str = "application/json, text/event-stream";
 
 /// POST one JSON-RPC body and return `(status, raw body text)`.
@@ -123,7 +127,7 @@ async fn control_tools_list_on_live_session_returns_result() {
 /// P5-1 evidence: inside an established session an unknown JSON-RPC method is a
 /// proper `-32601` protocol error over HTTP 200.
 ///
-/// This is rmcp's own default `on_custom_request` (`handler/server.rs:329`);
+/// This is rmcp's own default `on_custom_request` (`handler/server.rs`);
 /// webfang supplies no method-dispatch layer of its own, so there is nothing to
 /// fix here — only a contract to pin.
 #[tokio::test]
@@ -226,8 +230,8 @@ async fn jsonrpc_1_0_body_is_framework_400_protocol_error() {
 }
 
 /// Framework gate, same boundary as P5-2: without an `Accept` naming BOTH media
-/// types the request is rejected `406` before anything is parsed
-/// (`tower.rs:1018-1031`).
+/// types the request is rejected `406` before anything is parsed (rmcp's
+/// `StreamableHttpService` in `transport/streamable_http_server/tower.rs`).
 #[tokio::test]
 async fn accept_gate_rejects_406_when_both_media_types_are_not_advertised() {
     let (base_url, client, _session_id, _handle) = live_session().await;

@@ -5,8 +5,7 @@
 //!
 //! The persistence ports and record DTOs moved to [`crate::domain::persistence`]
 //! (the unified persistence seam); this module re-exports them below so the
-//! merged public paths (every `StateStorePort` consumer) keep compiling for
-//! at least one release cycle.
+//! merged public paths (every `StateStorePort` consumer) keep compiling.
 
 use std::path::PathBuf;
 
@@ -110,9 +109,6 @@ impl ExporterConfig {
     /// The `filename` is confined to a single safe path component (#1125):
     /// `../escape` becomes `export`. Use [`ExporterConfig::output_path`]
     /// for the contained join.
-    ///
-    /// # Errors
-    /// Returns InvalidConfig if output_dir is not a valid directory path
     pub fn new(output_dir: PathBuf, format: ExportFormat, filename: impl Into<String>) -> Self {
         Self {
             output_dir,
@@ -275,9 +271,8 @@ impl<T: Exporter> ExporterExt for T {}
 // Persistence ports + record DTOs — re-exports (one unified persistence seam)
 //
 // The canonical definitions now live in `crate::domain::persistence`. These
-// `pub use` re-exports keep the old public paths valid for at least one
-// release cycle (the churn is paid once: the merged public paths keep
-// compiling for the existing `StateStorePort` consumers).
+// `pub use` re-exports keep the old public paths compiling for the existing
+// `StateStorePort` consumers.
 // ---------------------------------------------------------------------------
 
 pub use crate::domain::persistence::{
