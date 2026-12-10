@@ -173,9 +173,9 @@ fn forward_detector_stderr(stderr: &[u8]) {
     }
 }
 
-/// Run one of the Bash detectors from the repository root, capturing both
-/// streams. A non-zero status is reported as an error carrying its stderr, so
-/// the caller can forward the detector's explanation once, without re-running it.
+/// Captured stdout of a Bash detector. A non-zero status is returned as
+/// `Err(stderr)` by `detector`, so the caller can forward the explanation
+/// without re-running it.
 struct DetectorOutput {
     stdout: String,
 }

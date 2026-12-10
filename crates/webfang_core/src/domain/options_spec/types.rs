@@ -143,8 +143,7 @@ pub struct NumericPolicy {
     /// Complete message raised when the value is below [`NumericPolicy::min`].
     pub below_min_message: &'static str,
     /// Complete message raised when the value is above
-    /// [`NumericPolicy::max`]. Unreachable (and empty) when `max` is
-    /// `None` or when `min = 0` already accepts every valid value below it.
+    /// [`NumericPolicy::max`]. Empty when `max` is `None`.
     pub above_max_message: &'static str,
     /// Verbatim parse-failure message overriding the default
     /// `` `{raw}` is not {parse_failure_detail} `` rendering, with `{value}`

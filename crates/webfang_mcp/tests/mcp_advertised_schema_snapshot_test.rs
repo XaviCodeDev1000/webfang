@@ -16,10 +16,10 @@
 //!    own idea of the schema; a snapshot of the router's `inputSchema` pins
 //!    what a client is actually served.
 //!
-//! 2. **The rmcp 1.8.0 normalization facts**, which SD-07 recorded as
+//! 2. **The rmcp 3.12.1 normalization facts**, which SD-07 recorded as
 //!    unverified ("the bridge preserves raw `root`, `$schema` and
-//!    `definitions`, and rmcp 1.8.0 behavior was never read"). They are now
-//!    *read* from rmcp 1.8.0's `handler/server/common.rs` and asserted
+//!    `definitions`, and rmcp 3.12.1 behavior was never read"). They are now
+//!    *read* from rmcp 3.12.1's `handler/server/common.rs` and asserted
 //!    empirically against the emitted schema rather than assumed:
 //!    - rmcp's `validate_and_strip` removes ONLY root `title` and
 //!      `description`; it does **not** touch `$schema`, `$defs` or
@@ -119,7 +119,7 @@ const EXPECTED_DEFS: &[(&str, &[&str])] = &[
 /// nested definitions actually live.
 ///
 /// The audit recorded this finding as unverified and named the draft-07
-/// `definitions` keyword. It is read now from rmcp 1.8.0's
+/// `definitions` keyword. It is read now from rmcp 3.12.1's
 /// `handler/server/common.rs` and asserted against the *emitted* schema, so
 /// the two claims that were guesses become observations:
 ///
@@ -138,7 +138,7 @@ fn rmcp_normalization_is_pinned() {
         let schema = advertised(tool);
 
         // rmcp rejects any inputSchema whose root type is not "object"
-        // (`validate_and_strip`, rmcp 1.8.0). Every bridged root must carry
+        // (`validate_and_strip`, rmcp 3.12.1). Every bridged root must carry
         // it or the router would fail to build.
         assert_eq!(
             schema["type"],
@@ -159,7 +159,7 @@ fn rmcp_normalization_is_pinned() {
 
         // rmcp leaves `$schema` in place — the bridge's `derived_root` comment
         // asserts it mirrors `validate_and_strip`; this is the assertion that
-        // the mirror holds, and it pins the dialect rmcp 1.8.0 actually emits.
+        // the mirror holds, and it pins the dialect rmcp 3.12.1 actually emits.
         assert_eq!(
             schema["$schema"],
             Value::String("https://json-schema.org/draft/2020-12/schema".into()),

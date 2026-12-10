@@ -3,7 +3,7 @@
 //! The [`BatchManager`] holds a queue of [`BatchJob`]s and processes them
 //! through the existing [`BatchProcessor`]. It adds:
 //!
-//! - Job queue management (submit, status查询)
+//! - Job queue management (submit, status query)
 //! - URL ingestion from stdin or files
 //! - Batch result aggregation
 //!

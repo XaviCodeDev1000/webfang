@@ -8,10 +8,10 @@
 //! infrastructure, and the composition root
 //! (`application::container::build_url_queue`) names it.
 //!
-//! The surface is exactly the production consumption set
-//! (`push_prioritized`, `snapshot_urls`, `drain_all`); test-only methods
-//! (`push`, `pop`, `len`, `is_empty`, `peek`, `seen_count`, `clear`,
-//! `get_all`) stay on the concrete.
+//! The port surface is `push_prioritized`, `snapshot_urls`,
+//! `snapshot_urls_bounded`, `drain_all`, `len`, `is_empty` and
+//! `query_duplicates_rejected`; other helpers stay on the concrete
+//! `UrlQueue`.
 //!
 //! # Async desugaring
 //!

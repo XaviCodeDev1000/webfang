@@ -94,15 +94,15 @@ pub(super) fn is_mcp_endpoint(path: &str) -> bool {
 /// Whether this request is one rmcp will turn into a new session.
 ///
 /// Deliberately NOT "the body says `initialize`". The predicate mirrors
-/// rmcp 1.8.0's own allocation trigger, and mirrors it EXACTLY — including the
+/// rmcp 3.12.1's own allocation trigger, and mirrors it EXACTLY — including the
 /// string conversion. `handle_post` reads the header as
 ///
 /// ```text
 /// let session_id = part.headers.get(HEADER_SESSION_ID).and_then(|v| v.to_str().ok());
 /// ```
 ///
-/// (`transport/streamable_http_server/tower.rs:1059-1060`) and calls
-/// `session_manager.create_session()` in exactly one place (`tower.rs:1129`):
+/// (`transport/streamable_http_server/tower.rs`) and calls
+/// `session_manager.create_session()` in exactly one place (`tower.rs`):
 /// the `else` arm of "do we have a session id?". The charged condition is
 /// therefore "carries no USABLE `mcp-session-id`", and a `to_str()` failure
 /// counts as absent.
@@ -132,7 +132,7 @@ pub(super) fn creates_session(request: &axum::http::Request<axum::body::Body>) -
 /// # The finding
 ///
 /// `build_mcp_router` composes rmcp's `LocalSessionManager::default()`
-/// (`session/local.rs:30-34`), whose only knobs are `SessionConfig`'s timeouts
+/// (`session/local.rs`), whose only knobs are `SessionConfig`'s timeouts
 /// and channel capacity: `keep_alive` bounds the life of ONE session, never how
 /// many exist, and neither `SessionManager` nor `StreamableHttpServerConfig`
 /// carries a count anywhere in the crate. A client can therefore open sessions
@@ -156,8 +156,8 @@ pub(super) fn creates_session(request: &axum::http::Request<axum::body::Body>) -
 /// The counter is charged by `creates_session`, i.e. by rmcp's own allocation
 /// trigger (see that function). Counting `initialize` *bodies* instead would
 /// leave the resource uncapped through a path this crate does not own: rmcp
-/// allocates the session at `tower.rs:1129` and only THEN checks that the
-/// message is an initialize request (`tower.rs:1146`), so a session-less POST
+/// allocates the session at `tower.rs` and only THEN checks that the
+/// message is an initialize request (`tower.rs`), so a session-less POST
 /// of anything else is answered `422` and still leaves an entry in the session
 /// map — whose worker gives up on `init_timeout` without the manager ever
 /// removing it. The predicate therefore charges the requests that allocate,

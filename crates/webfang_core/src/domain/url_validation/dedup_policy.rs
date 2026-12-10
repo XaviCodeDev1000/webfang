@@ -176,8 +176,7 @@ impl NormalizeConfig {
     /// The dedup identity's configuration: unify `www.` and keep or drop the
     /// query exactly as `policy` says.
     ///
-    /// THE construction every dedup key goes through: [`dedup_key`] is the
-    /// only caller, and it reads the run's one [`DedupQueryPolicy`].
+    /// THE construction dedup identity keys go through: [`dedup_key`] and the other dedup surfaces construct through it; some pass the run's [`DedupQueryPolicy`], others an explicitly named `Drop` for non-identity projections.
     #[must_use]
     pub fn dedup(policy: DedupQueryPolicy) -> Self {
         Self {

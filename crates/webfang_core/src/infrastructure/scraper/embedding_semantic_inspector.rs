@@ -61,8 +61,8 @@ use crate::error::SemanticError;
 
 /// Tier 2 semantic inspector over an erased embedding port.
 ///
-/// The whole type is two fields: which port to ask, and the confidence bar a
-/// candidate must clear. Everything backend-shaped — tokenizer, inference
+/// The type is minimal: which port to ask, the confidence bar a candidate must
+/// clear, and an optional batch cap. Everything backend-shaped — tokenizer, inference
 /// engine, model resolution — belongs to the port implementation, which is why
 /// this type compiles with no ONNX in the graph.
 pub struct EmbeddingSemanticInspector {

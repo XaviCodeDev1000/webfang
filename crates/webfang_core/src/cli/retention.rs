@@ -21,6 +21,8 @@ use std::time::SystemTime;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::application::crawl_options::CrawlOptions;
+#[cfg(all(test, feature = "persistence"))]
+use crate::infrastructure::persistence::{create_pool, prune_older_than, setup_schema};
 
 /// What one retention pass removed. `files_removed` counts pruned files
 /// (directories are not counted); `db_rows_removed` counts deleted rows
@@ -37,6 +39,20 @@ impl RetentionOutcome {
     }
 }
 
+/// The cutoff instant `--retention-days N` measures against.
+///
+/// Pure, so an absurd day count can be asserted without a filesystem or a
+/// clock. The multiply saturates into the widest seconds value an `i64` holds
+/// and the subtraction lands on the earliest representable instant, which is
+/// the whole contract of this conversion: an absurd request must degrade,
+/// never panic and never overflow.
+pub(crate) fn retention_days_to_cutoff(days: u64) -> Timestamp {
+    let clamped = i64::try_from(days.saturating_mul(86_400)).unwrap_or(i64::MAX);
+    Timestamp::now()
+        .checked_sub(SignedDuration::from_secs(clamped))
+        .unwrap_or(Timestamp::MIN)
+}
+
 /// Apply `--retention-days` at the end of a run. Disabled (`0`) returns
 /// immediately and performs no I/O — the default must be zero-cost.
 pub(crate) async fn apply_retention(opts: &CrawlOptions) -> RetentionOutcome {
@@ -46,11 +62,7 @@ pub(crate) async fn apply_retention(opts: &CrawlOptions) -> RetentionOutcome {
     }
     // An absurd `--retention-days` saturates at the oldest timestamp we can
     // represent (everything is older than it) instead of overflowing.
-    let cutoff = Timestamp::now()
-        .checked_sub(SignedDuration::from_secs(
-            i64::try_from(days.saturating_mul(86_400)).unwrap_or(i64::MAX),
-        ))
-        .unwrap_or(Timestamp::MIN);
+    let cutoff = retention_days_to_cutoff(days);
 
     let files_removed = prune_exports(&opts.export.output_dir, cutoff).await;
     let db_rows_removed = prune_vault_db(opts, cutoff).await;
@@ -171,198 +183,8 @@ async fn prune_vault_db(_opts: &CrawlOptions, _cutoff: Timestamp) -> u64 {
     0
 }
 
+// Unit tests live in `retention_tests.rs`, wired below so the module path
+// of every test is unchanged.
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs::File;
-    use std::time::Duration;
-
-    /// Age a file's mtime into the past via std (`File::set_times`,
-    /// stable since 1.75) — no extra dev-dependency needed.
-    fn age_file(path: &Path, days_ago: u64) {
-        let f = File::options()
-            .append(true)
-            .open(path)
-            .expect("open for times");
-        let past = SystemTime::now() - Duration::from_secs(days_ago * 86_400);
-        f.set_times(std::fs::FileTimes::new().set_modified(past))
-            .expect("set mtime");
-    }
-
-    fn cutoff_days_ago(days_ago: u64) -> Timestamp {
-        Timestamp::now() - SignedDuration::from_secs(days_ago as i64 * 86_400)
-    }
-
-    #[test]
-    fn old_files_pruned_recent_kept_root_survives() {
-        let tmp = tempfile::TempDir::new().expect("tmp");
-        let root = tmp.path().join("out");
-        std::fs::create_dir_all(root.join("run-1")).expect("dir");
-        std::fs::write(root.join("run-1/old.md"), "old").expect("old");
-        std::fs::write(root.join("run-1/fresh.md"), "fresh").expect("fresh");
-        age_file(&root.join("run-1/old.md"), 30);
-
-        let removed = prune_dir_and_count(&root, cutoff_days_ago(7));
-        assert_eq!(removed, 1, "only the aged file is pruned");
-        assert!(!root.join("run-1/old.md").exists());
-        assert!(root.join("run-1/fresh.md").exists(), "recent file survives");
-        assert!(root.exists(), "the export root itself is never removed");
-    }
-
-    /// Drive [`prune_exports`] synchronously through its blocking body.
-    fn prune_dir_and_count(root: &Path, cutoff: Timestamp) -> u64 {
-        let mut removed = 0_u64;
-        prune_dir(root, cutoff, &mut removed, true);
-        removed
-    }
-
-    /// A fixed instant, read through the serde boundary the resume files use,
-    /// so this golden pin names no timestamp type and calls no clock: the same
-    /// bytes must hold before and after the clock-type migration.
-    const FIXED_STATE_JSON: &str = r#"{"version":1,"domain":"retention.test","processed_urls":[],"last_export":"2025-01-01T00:00:00Z"}"#;
-
-    /// `2025-01-01T00:00:00Z` as epoch seconds — the same instant as
-    /// [`FIXED_STATE_JSON`]'s `last_export`, spelled this way so the file
-    /// mtimes need no timestamp type either.
-    const CUTOFF_EPOCH_SECOND: u64 = 1_735_689_600;
-
-    #[test]
-    fn cutoff_boundary_keeps_the_file_that_is_exactly_at_the_cutoff() {
-        let cutoff = serde_json::from_str::<crate::domain::entities::ExportState>(FIXED_STATE_JSON)
-            .expect("fixture parses")
-            .last_export
-            .expect("fixture carries an instant");
-        let at_cutoff = SystemTime::UNIX_EPOCH + Duration::from_secs(CUTOFF_EPOCH_SECOND);
-        let one_second_older = at_cutoff - Duration::from_secs(1);
-
-        let tmp = tempfile::TempDir::new().expect("tmp");
-        let root = tmp.path().join("out");
-        std::fs::create_dir_all(&root).expect("dir");
-        write_with_mtime(&root.join("at-cutoff.json"), at_cutoff);
-        write_with_mtime(&root.join("one-second-older.json"), one_second_older);
-
-        let removed = prune_dir_and_count(&root, cutoff);
-
-        assert_eq!(removed, 1, "only the strictly older file is pruned");
-        assert!(
-            root.join("at-cutoff.json").exists(),
-            "the cutoff comparison is strict: a file exactly at the cutoff survives"
-        );
-        assert!(!root.join("one-second-older.json").exists());
-    }
-
-    /// Write `path` and pin its mtime to `modified` — the boundary case needs
-    /// an exact instant, which [`age_file`] cannot express.
-    fn write_with_mtime(path: &Path, modified: SystemTime) {
-        std::fs::write(path, "x").expect("write");
-        let file = File::options()
-            .append(true)
-            .open(path)
-            .expect("open for times");
-        file.set_times(std::fs::FileTimes::new().set_modified(modified))
-            .expect("set mtime");
-    }
-
-    #[test]
-    fn emptied_directories_are_removed_but_never_the_root() {
-        let tmp = tempfile::TempDir::new().expect("tmp");
-        let root = tmp.path().join("out");
-        std::fs::create_dir_all(root.join("stale")).expect("dir");
-        std::fs::write(root.join("stale/a.md"), "a").expect("file");
-        age_file(&root.join("stale/a.md"), 30);
-
-        let removed = prune_dir_and_count(&root, cutoff_days_ago(7));
-        assert_eq!(removed, 1);
-        assert!(!root.join("stale").exists(), "emptied dir is removed");
-        assert!(root.exists());
-    }
-
-    #[test]
-    fn missing_output_root_is_a_noop() {
-        let removed = prune_dir_and_count(
-            Path::new("/nonexistent/webfang-retention"),
-            cutoff_days_ago(7),
-        );
-        assert_eq!(removed, 0);
-    }
-
-    #[cfg(feature = "persistence")]
-    #[tokio::test]
-    async fn vault_db_rows_older_than_cutoff_are_pruned_children_first() {
-        // `_tmp` holds the TempDir alive: the DB file lives as long as the test.
-        let (_tmp, pool) = test_pool_with_rows().await;
-
-        let removed = crate::infrastructure::persistence::prune_older_than(
-            &pool,
-            &crate::domain::timestamp::rfc3339_offset(cutoff_days_ago(7)),
-        )
-        .await
-        .expect("prune");
-
-        // 1 resource + 1 chunk + 1 note + 1 note_chunk, all aged.
-        assert_eq!(removed, 4, "aged rows across all four tables");
-        let remaining = count_rows(&pool).await;
-        assert_eq!(
-            remaining, 4,
-            "every fresh row survives (resource, chunk, note, note_chunk)"
-        );
-    }
-
-    #[cfg(feature = "persistence")]
-    async fn test_pool_with_rows() -> (
-        tempfile::TempDir,
-        crate::infrastructure::persistence::pool::Pool,
-    ) {
-        let tmp = tempfile::TempDir::new().expect("tmp");
-        let db_path = tmp.path().join("crawl.db");
-        let pool = crate::infrastructure::persistence::create_pool(&db_path, 1).expect("pool");
-        crate::infrastructure::persistence::setup_schema(&pool)
-            .await
-            .expect("schema");
-
-        pool.get()
-            .await
-            .expect("conn")
-            .interact(|c| {
-                c.execute_batch("PRAGMA foreign_keys = ON;")?;
-                c.execute_batch(
-                    "INSERT INTO resources (url, title, status, created_at, updated_at) VALUES \
-                     ('https://old.example/a', 'old', 'ok', '2020-01-01T00:00:00+00:00', '2020-01-01T00:00:00+00:00'),\
-                     ('https://new.example/b', 'new', 'ok', datetime('now'), datetime('now'));\
-                     INSERT INTO chunks (id, resource_url, chunk_index, content, created_at) VALUES \
-                     ('old-chunk', 'https://old.example/a', 0, 'x', '2020-01-01T00:00:00+00:00'),\
-                     ('new-chunk', 'https://new.example/b', 0, 'y', datetime('now'));\
-                     INSERT INTO notes (path, content_hash, mtime_secs, created_at, updated_at) VALUES \
-                     ('/old.md', 'h1', 1, '2020-01-01T00:00:00+00:00', '2020-01-01T00:00:00+00:00'),\
-                     ('/new.md', 'h2', 2, datetime('now'), datetime('now'));\
-                     INSERT INTO note_chunks (note_id, chunk_index, content, created_at) VALUES \
-                     (1, 0, 'x', '2020-01-01T00:00:00+00:00'),\
-                     (2, 0, 'y', datetime('now'));",
-                )
-            })
-            .await
-            .expect("interact")
-            .expect("seed rows");
-        (tmp, pool)
-    }
-
-    #[cfg(feature = "persistence")]
-    async fn count_rows(pool: &crate::infrastructure::persistence::pool::Pool) -> i64 {
-        pool.get()
-            .await
-            .expect("conn")
-            .interact(|c| {
-                c.query_row(
-                    "SELECT (SELECT count(*) FROM resources) + \
-                          (SELECT count(*) FROM chunks) + \
-                          (SELECT count(*) FROM notes) + \
-                          (SELECT count(*) FROM note_chunks)",
-                    [],
-                    |r| r.get::<_, i64>(0),
-                )
-            })
-            .await
-            .expect("interact")
-            .expect("count")
-    }
-}
+#[path = "retention_tests.rs"]
+mod tests;

@@ -342,18 +342,18 @@ pub(super) fn check_adaptive_selectors_feature_with(
 /// runs is not a validation, it is a suggestion. `--rate-limit-burst` went into
 /// [`stage_budget_overrides`] precisely so argv, env, TOML and programmatic
 /// `Args` all share ONE accept/reject semantic. This gate was wired straight
-/// into `webfang_cli/src/main.rs` step 6e2 instead, so it was reachable from
-/// exactly one caller — and `main.rs:116` (`normalize`) runs long before
-/// `main.rs:220` (the gate), which is the ordering proof that every `Args`
+/// into `webfang_cli/src/main.rs` instead, so it was reachable from
+/// exactly one caller — and `preflight::normalize` runs long before
+/// that gate in `main.rs`, which is the ordering proof that every `Args`
 /// front door passes through the staging pipeline on its way to the binary.
 ///
 /// ## Why `Args`, not `CrawlOptions`
 ///
 /// `normalize` stages [`Args`]; `CrawlOptions` does not exist yet at that point
-/// (it is built from `Args` afterwards, `main.rs:121`). The request itself is
+/// (it is built from `Args` afterwards). The request itself is
 /// unambiguous — `From<Args>` copies `args.crawler.adaptive_selectors` verbatim
 /// into [`CrawlOptions::adaptive_selectors`], so the two can never disagree —
-/// and `ConfigDefaults::adaptive_selectors` (`domain/config.rs:98`) is declared
+/// and `ConfigDefaults::adaptive_selectors` is declared
 /// but read by NOTHING, so TOML is not a fourth front door for this flag.
 ///
 /// # Errors

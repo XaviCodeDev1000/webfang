@@ -1,16 +1,14 @@
-//! Wizard de setup inicial de providers (doc `ai-providers-design.md` §8).
+//! Provider setup wizard (doc `ai-providers-design.md` §8).
 //!
-//! Setup interactivo, NO runtime resolver: durante la ejecución normal
-//! `AuthSource::resolve()` obtiene las credenciales; este módulo solo se usa
-//! en la configuración inicial para guiar al usuario.
+//! Interactive setup, NOT a runtime resolver: during a normal run
+//! `AuthSource::resolve()` obtains the credentials; this module only guides
+//! initial configuration.
 //!
-//! Contrato §8 (decisiones cerradas antes de escribir código):
-//! - Primer run en Linux genera la identity automáticamente (modelo SSH),
-//!   pero el wizard lo dice en voz alta ([`wizard_message_for_new_identity`]).
-//! - Dos flujos por SO sin abstracción unificadora (Linux `EncryptedFile`
-//!   vs macOS/Windows `Keyring`).
-//! - Pérdida de identity → rotate explícito ([`RotationPlan`]), nunca
-//!   "re-configurar" silencioso que deje `.age` huérfanos.
+//! §8 contract: the first Linux run generates the identity (SSH model) but
+//! says so loudly; two per-OS flows with no unifying abstraction (Linux
+//! EncryptedFile vs macOS/Windows Keyring); losing an identity is an explicit
+//! rotate (RotationPlan), never a silent reconfigure that leaves orphan .age
+//! files.
 
 pub mod identity;
 pub mod rotate;

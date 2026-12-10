@@ -196,7 +196,6 @@ impl From<Args> for crate::application::crawl_options::CrawlOptions {
     }
 }
 
-/// Parse the CLI URL into a [`url::Url`] for the `From<Args> -> CrawlOptions`
 /// Take the already-hardened seed URL from the args.
 ///
 /// #1239: parsing and hardening happen at the argv boundary

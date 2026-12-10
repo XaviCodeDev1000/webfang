@@ -4,6 +4,7 @@
 //! - Asset downloading (images, documents)
 //! - URL extraction from HTML
 //! - MIME type detection
+//! - URL path handling (url_path)
 
 pub mod detector;
 pub mod downloader;

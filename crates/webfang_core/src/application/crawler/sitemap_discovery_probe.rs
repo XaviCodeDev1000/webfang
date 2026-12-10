@@ -125,7 +125,7 @@ async fn fetch_robots_sitemap(
     Ok(extract_robots_sitemap_directive(&content, base))
 }
 
-/// Log the robots.txt body (capped to the first 500 chars for instrumentation).
+/// Log the robots.txt body (capped to the first 500 bytes for instrumentation).
 fn log_robots_content(content: &str) {
     tracing::info!(
         "robots.txt content (first 500 chars):\n{}",
