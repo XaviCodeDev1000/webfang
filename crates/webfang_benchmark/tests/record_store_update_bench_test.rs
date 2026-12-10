@@ -30,6 +30,7 @@ const REPORTED_SIZES: [usize; 2] = [1_000, 10_000];
 /// Updates one exported page costs: a commit marks the page in flight and then
 /// marks it committed (S14). The per-commit read count is therefore the
 /// per-update count doubled — 2 after T8, 4 before it.
+#[cfg(target_os = "linux")]
 const UPDATES_PER_COMMIT: u32 = 2;
 
 /// The precision `reads_per_update` is reported with, and therefore the
@@ -41,6 +42,7 @@ const UPDATES_PER_COMMIT: u32 = 2;
 /// term does NOT scale with the file size or with the number of reads, and the
 /// fixture below is large enough to keep it under the third decimal — a second
 /// read of the state file would add a whole `1.000`, not a thousandth.
+#[cfg(target_os = "linux")]
 const REPORTED_READS_SCALE: f64 = 1_000.0;
 
 /// A `/proc/self/io` snapshot with all six documented counters, in kernel
