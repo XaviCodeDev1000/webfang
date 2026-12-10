@@ -15,8 +15,6 @@ mod sitemap_mode;
 
 pub(crate) use sitemap_mode::SitemapConfig;
 
-/// Default crawl concurrency (3) as a non-zero value — the literal is
-/// checked at compile time; `concurrency: 0` is unrepresentable (#1132).
 /// Default transient-failure bound across resumes (#3314): after this
 /// many recorded transient failures a resume settles the URL instead of
 /// re-driving it. The ONE definition — `CrawlerConfig::new` and the
@@ -24,6 +22,8 @@ pub(crate) use sitemap_mode::SitemapConfig;
 /// between a stated constant and the enforced value.
 pub const DEFAULT_MAX_TRANSIENT_ATTEMPTS: u32 = 3;
 
+/// Default crawl concurrency (3) as a non-zero value — the literal is
+/// checked at compile time; `concurrency: 0` is unrepresentable (#1132).
 const fn default_concurrency() -> NonZeroUsize {
     match NonZeroUsize::new(3) {
         Some(v) => v,
