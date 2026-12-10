@@ -45,9 +45,10 @@ use webfang_mcp::mcp_server::state::McpState;
 // (`init_ssrf_disabled`) and the relative output dir (`RelTempDir`) are
 // shared via `common` (mcp_request/extract_json live there too).
 mod common;
+#[cfg(feature = "chromium")]
+use common::RelTempDir;
 use common::{
-    call_tool, init_session_with_name, init_ssrf_disabled, is_tool_error, mount_page_200,
-    tool_text, RelTempDir,
+    call_tool, init_session_with_name, init_ssrf_disabled, is_tool_error, mount_page_200, tool_text,
 };
 
 /// Minimal article HTML that Readability extracts deterministically (mirrors
@@ -1128,6 +1129,7 @@ fn chrome_present_for_e2e() -> bool {
 /// Crawl one page through the tool, then export the session buffer, returning
 /// the concatenated exported text. Fresh server per call so captures never
 /// leak across runs.
+#[cfg(feature = "chromium")]
 async fn crawl_then_export_text(tool_args: Value, out_name: &str) -> String {
     // Surface engine error logs (fetch failures, guard rejections) in the
     // captured test output; the harness otherwise drops tracing events.
