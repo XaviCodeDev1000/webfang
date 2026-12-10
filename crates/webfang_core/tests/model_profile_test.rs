@@ -52,7 +52,7 @@ fn granite_97m_carries_the_values_verifiable_in_this_repo() {
     assert!(!profile.matryoshka);
     // The same authority — output_dim() => 384 for both tiers.
     assert_eq!(profile.output_dim(), 384);
-    // options_spec/ai.rs:158 — the 32 768-token sequence length.
+    // The 32 768-token sequence length behind options_spec::ai::DEFAULT_MAX_CHARS.
     assert_eq!(profile.context, 32_768);
 }
 
@@ -283,7 +283,7 @@ fn max_chars_is_derived_from_context_and_chars_per_token() {
         .resolve(GRANITE_97M_PROFILE_ID)
         .expect("granite-97m is a builtin profile");
 
-    // options_spec/ai.rs:113 — DEFAULT_CHARS_PER_TOKEN = 3.0.
+    // options_spec::ai::DEFAULT_CHARS_PER_TOKEN = 3.0.
     assert_eq!(profile.chars_per_token, 3.0);
     assert_eq!(profile.max_chars(), 98_304);
 }

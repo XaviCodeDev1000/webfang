@@ -37,8 +37,8 @@
 //! The longest such line here (`start_test_server_ssrf_enabled` in
 //! security_tools_test.rs / obsidian_tools_test.rs) measures 96 chars. Only
 //! past 100 does the wrap become mandatory, as in
-//! sitemap_crawl_run_staleness_test.rs:40, whose single-line form would be
-//! 102 chars.
+//! `sitemap_crawl_run_staleness_test.rs`, whose single-line import form
+//! would be 152 chars.
 //!
 //! Page fixtures live here too: [`mount_page_200`] is the ONE canonical way an
 //! MCP test mounts an HTML page (#1371) — do not hand-roll a second one.

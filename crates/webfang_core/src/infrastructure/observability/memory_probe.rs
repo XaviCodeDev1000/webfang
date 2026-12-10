@@ -11,7 +11,7 @@
 //!   detection only); parser fixtures are exact by construction.
 //! - No new dependencies and no `unsafe` (plain std fs reads).
 //! - Report destination is env-driven: `WEBFANG_MEMORY_REPORT_PATH`
-//!   (default `target/memory-report.md`).
+//!   (unset prints to stdout).
 
 use std::fs::OpenOptions;
 use std::io::Write;

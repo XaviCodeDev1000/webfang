@@ -49,7 +49,7 @@ impl RedactedUrl {
     /// Render an optional URL for an output field.
     ///
     /// A missing URL keeps the fixed `unknown` literal; a present one is
-    /// redacted, and an unparseable one fails closed to `unknown` too. This
+    /// redacted, and an unparseable one fails closed to the redacted placeholder. This
     /// keeps every URL-valued tracing field credential-free.
     #[must_use]
     pub fn from_option_str(raw: Option<&str>) -> Self {

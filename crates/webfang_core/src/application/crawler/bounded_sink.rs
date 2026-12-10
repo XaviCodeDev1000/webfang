@@ -7,9 +7,10 @@
 //! [`BoundedFileSink`] replaces that unbounded buffer with a bounded
 //! [`tokio::sync::mpsc`] channel plus a background writer task that appends each
 //! page to a JSONL spool file. Peak memory is therefore
-//! `buffer_size * average_page_size` instead of `total_pages * average_page_size`,
-//! and consumers stream the spool back one page at a time through
-//! [`CapturedPageReader`].
+//! `buffer_size * average_page_size + max_backlog_bytes` bytes (where
+//! `max_backlog_bytes` defaults to `DEFAULT_MAX_BACKLOG_BYTES`) instead of
+//! `total_pages * average_page_size`, and consumers stream the spool back
+//! one page at a time through [`CapturedPageReader`].
 //!
 //! ```text
 //! crawl worker ── capture() ──► mpsc(buffer_size) ─┐

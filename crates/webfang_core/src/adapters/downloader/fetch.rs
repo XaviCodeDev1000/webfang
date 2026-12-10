@@ -69,14 +69,14 @@ impl Downloader {
     /// - Streams chunks directly to disk (constant RAM)
     /// - Computes hash on-the-fly
     /// - Atomic rename on success
-    /// - Cleanup temp file on failure
+    /// - Remove the temp file when the size limit trips (other failures leave it for diagnosis)
     /// - Retry with exponential backoff on transient network errors
     ///
     /// # Errors
     ///
     /// Returns `ScraperError::Network` if HTTP request fails.
     /// Returns `ScraperError::Io` if file operations fail.
-    /// Returns `ScraperError::Download` if file exceeds size limit.
+    /// Returns `ScraperError::PayloadTooLarge` if the file exceeds the size limit.
     /// Download one asset. The parameter is the validated [`ValidUrl`]
     /// typestate (#1117): hostile strings (non-http schemes, embedded
     /// credentials) are rejected by the caller's boundary —
@@ -383,7 +383,7 @@ impl Downloader {
 
         let base_name = match self.config.asset_naming {
             AssetNamingStrategy::Hash => {
-                // Use first 12 characters of hash (96 bits of entropy)
+                // Use the first 12 hex characters of the hash (48 bits)
                 format!("{}.{}", &content_hash[..12], extension)
             },
             AssetNamingStrategy::Slug => {

@@ -239,8 +239,8 @@ fn domain_contention_holds_slot_limits_and_independence() {
             .expect("contention worker joins (no deadlock)");
     }
 
-    // Every contended domain is tracked; independence: banning one domain
-    // leaves its siblings acquirable.
+    // Every contended domain is tracked; after the storm all sessions
+    // reported success, so acquisition still works.
     assert_eq!(pool.total_domains(), DOMAINS);
     let banned = pool.acquire("contended-zero.test");
     // After the storm every session reported success, so acquisition works.

@@ -257,8 +257,8 @@ pub fn init_console_output_encoding() {
 // `SetConsoleCP`/`SetConsoleOutputCP` are raw `extern "system"` bindings with
 // no safe wrapper, and there is no way to reach them without one. The
 // workspace denies unsafe by default (`[workspace.lints.rust] unsafe_code`);
-// crash injection is the only other place in `webfang_core` that opts out, and
-// it opts out the same way.
+// crash injection and `force_exit` are other places in `webfang_core` that opt
+// out with an item-level `#[allow(unsafe_code)]`.
 #[allow(unsafe_code)]
 fn set_utf8_code_page() {
     use tracing::warn;

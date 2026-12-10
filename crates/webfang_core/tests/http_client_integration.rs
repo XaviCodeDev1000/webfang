@@ -146,7 +146,7 @@ async fn test_mock_server_429_rate_limit() {
 
     let result = get_route(&client, &mock_server, "/rate-limited").await;
 
-    // After retry, should still fail with RateLimited error
+    // After retry, the request still fails
     assert!(
         result.is_err(),
         "Should return error for 429, got: {result:?}"

@@ -5,8 +5,8 @@ use url::Url;
 
 use crate::domain::value_objects::ValidUrl;
 
-/// Helper: URL with trailing slash removed for consistent assertions.
-/// Url::parse normalizes "https://a.com" to "https://a.com/"
+/// Helper: parses the URL as `Url` for consistent assertions; `Url::parse`
+/// normalizes "https://a.com" to "https://a.com/".
 fn make_content(url_str: &str, title: &str) -> ScrapedContent {
     let url = Url::parse(url_str).unwrap();
     ScrapedContent {

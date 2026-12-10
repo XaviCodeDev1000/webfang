@@ -101,7 +101,7 @@ fn run_strategy(
     let tmp = tempfile::TempDir::new()?;
     let trace_path = tmp.path().join("trace.jsonl");
 
-    // Exact subscriber recipe from benches/tracing_overhead.rs:58-60.
+    // Exact subscriber recipe mirrored from `benches/tracing_overhead.rs`.
     let layer = FileTraceLayer::new(trace_path.clone())?;
     let subscriber = tracing_subscriber::registry().with(layer);
     let dispatch = tracing::Dispatch::new(subscriber);

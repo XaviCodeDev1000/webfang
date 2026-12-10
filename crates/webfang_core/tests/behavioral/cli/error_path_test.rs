@@ -62,7 +62,7 @@ fn unreachable_host_stderr_mentions_failure() {
 // ---------------------------------------------------------------------------
 
 /// An unrecognized `--h2-profile` is a configuration error: the run must abort
-/// with exit code 78 (`EX_CONFIG`) and a Spanish user-facing message, before any
+/// with exit code 78 (`EX_CONFIG`) and an English user-facing message, before any
 /// network I/O happens.
 #[test]
 fn unknown_h2_profile_exits_78_with_spanish_message() {
@@ -357,7 +357,7 @@ async fn server_error_response_exit_code_nonzero() {
 // ---------------------------------------------------------------------------
 
 /// `webfang --output-vectors <file>` WITHOUT `--clean-ai` must fail fast with
-/// exit 65 (EX_DATA) and a Spanish explanation — never run the scrape and drop
+/// exit 65 (EX_DATA) and an English explanation — never run the scrape and drop
 /// a 0-byte vectors file into a RAG pipeline (issue #703, class S1).
 ///
 /// The check runs BEFORE any network I/O or sink wiring, so a live mock server
@@ -515,8 +515,8 @@ const JS_SHELL_BODY: &str = "<!DOCTYPE html><html><head><title>App</title>\
              </head><body><div id=\"app\"></div></body></html>";
 
 /// A JS-shell page (CE-1): fetch succeeds, extraction returns <50 chars with
-/// SPA markers → the run must exit 65 (DataFormatError) with the Spanish
-/// per-URL failure plus the Spanish summary, never exit 69 or a fake success.
+/// SPA markers → the run must exit 65 (DataFormatError) with the
+/// per-URL failure plus the summary, never exit 69 or a fake success.
 /// Drives the real binary through `BehavioralTest` (wiremock + TempDir) so it
 /// exercises the full CLI funnel: extract_content guard → report_phase 65
 /// routing.

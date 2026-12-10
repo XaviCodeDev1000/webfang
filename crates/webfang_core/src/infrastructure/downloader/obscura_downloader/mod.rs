@@ -21,7 +21,7 @@
 //! subprocess against ~200 MB + CDP). That is the whole claim: it is NOT an
 //! anti-WAF guarantee. webfang never passes obscura's `-stealth` variant, and
 //! a WAF challenge surfaced at any layer aborts the escalation instead of
-//! being retried against it (see `hybrid_router.rs`). The L2-vs-L3 hit-rate
+//! being retried against it (see `hybrid_router`). The L2-vs-L3 hit-rate
 //! is derived from the per-layer log events the router already emits — there
 //! are no layer counters, and no strict mode.
 //!

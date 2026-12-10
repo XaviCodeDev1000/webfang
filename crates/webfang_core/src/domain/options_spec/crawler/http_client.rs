@@ -7,7 +7,9 @@
 //! resolving to the same path.
 use crate::domain::options_spec::{DefaultValue, OptionSpec, ValueKind};
 
-/// `--max-retries <MAX_RETRIES>` — metadata-only (no bound today).
+/// `--max-retries <MAX_RETRIES>`: the value is carried as
+/// `NetworkOptions::max_retries` into the downloader retry bound
+/// (`0..=max_retries`); the spec kind is `ValueKind::uint_unbounded()`.
 pub const MAX_RETRIES: OptionSpec = OptionSpec {
     id: "max_retries",
     value_name: "MAX_RETRIES",

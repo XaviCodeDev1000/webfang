@@ -1,7 +1,5 @@
 // ============================================================================
-// Phase 3 — Normalization pipeline (RED: tests before implementation)
-// These tests pin the rank-guard pipeline per design D3/D4. They intentionally
-// fail to compile while the production symbols do not exist (strict TDD RED).
+// Phase 3: normalization-pipeline pins (rank-guard pipeline, design D3/D4)
 // ============================================================================
 use super::config_stages::*;
 use super::env_cli_stages::*;

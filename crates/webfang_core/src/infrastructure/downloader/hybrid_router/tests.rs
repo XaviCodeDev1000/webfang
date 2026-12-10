@@ -34,10 +34,9 @@ impl StubDownloader {
     }
 
     /// #758: a FAT JS shell — thousands of raw HTML bytes (heavy script
-    /// payload) with near-zero visible text and no known mount-point
-    /// marker. The old raw-byte heuristic classified this as static
-    /// content; the visible-text gate must escalate it (the
-    /// quotes.toscrape.com/js/ case).
+    /// payload) with near-zero visible text and no known mount-point marker.
+    /// The old raw-byte heuristic classified this as static content; the
+    /// visible-text gate must escalate it (the quotes.toscrape.com/js/ case).
     fn fat_shell_page() -> Self {
         let fat_script = "var x = 1;".repeat(600);
         Self {
@@ -169,8 +168,7 @@ async fn test_spa_detected_escalates_to_layer2() {
 }
 
 /// #758 regression: a fat JS shell (large raw HTML, near-zero visible
-/// text, no mount-point marker) must escalate to Layer 2 instead of
-/// being accepted as static content.
+/// text, no mount-point marker) must escalate, not pass as static content.
 #[tokio::test]
 async fn test_fat_shell_escalates_to_layer2() {
     let router = HybridRouter::new(
@@ -373,6 +371,7 @@ async fn test_layer2_non_waf_error_escalates_to_layer3() {
         StubDownloader::spa_page().fails_with(DownloadError::Http {
             status: 500,
             message: "obscura subprocess failed".into(),
+            retry_after_ms: None,
         }),
         StubDownloader::static_page().with_interactions(true),
         false,
@@ -392,6 +391,7 @@ async fn test_all_layers_exhausted_returns_final_error() {
         StubDownloader::spa_page().fails_with(DownloadError::Http {
             status: 500,
             message: "obscura subprocess failed".into(),
+            retry_after_ms: None,
         }),
         StubDownloader::spa_page().fails_with(DownloadError::Network(Box::new(
             std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "chromium crashed"),

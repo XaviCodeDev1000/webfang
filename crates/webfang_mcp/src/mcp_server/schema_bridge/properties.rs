@@ -30,7 +30,8 @@ const fn prop(name: &'static str, spec: &'static OptionSpec) -> SpecProperty {
     }
 }
 
-/// `crawl_site`: every parameter overlaps the crawler spec group.
+/// `crawl_site`: every spec-backed parameter overlaps the crawler spec group
+/// (`session_pool`/`checkpoint_dir` stay MCP-only).
 pub const CRAWL_SITE_PROPERTIES: &[SpecProperty] = &[
     prop("url", &crawler::URL),
     prop("max_depth", &crawler::MAX_DEPTH),

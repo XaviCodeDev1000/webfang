@@ -350,6 +350,7 @@ fn test_crawl_http_403_classifies_as_permanent_fatal() {
     let crawl_err = crate::domain::error::CrawlError::Http {
         status: 403,
         url: "https://example.com".to_string(),
+        retry_after_ms: None,
     };
     let scraper_err: ScraperError = crawl_err.into();
     assert_eq!(
@@ -364,6 +365,7 @@ fn test_crawl_http_503_classifies_as_transient_retriable() {
     let crawl_err = crate::domain::error::CrawlError::Http {
         status: 503,
         url: "https://example.com".to_string(),
+        retry_after_ms: None,
     };
     let scraper_err: ScraperError = crawl_err.into();
     assert_eq!(
@@ -457,6 +459,7 @@ fn test_crawl_http_429_classifies_as_transient_backoff() {
     let crawl_err = crate::domain::error::CrawlError::Http {
         status: 429,
         url: "https://example.com".to_string(),
+        retry_after_ms: None,
     };
     let scraper_err: ScraperError = crawl_err.into();
     assert_eq!(
