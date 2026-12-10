@@ -333,3 +333,19 @@ runner-acquisition failures on two attempts (~15m annotated not-acquired), passe
 removed. L33 supersedes the status claims of L31/L32 and the ledger; the remaining open items are
 NOT plan tasks — exposed-debt issues #3308, #3309, #3311–#3315, #3320, #3323, and review advisory
 findings as later work.
+L1 — Merge of `origin/main` (`d08ac74b3`, #3383) into this branch
+(resolve committed as `24abea458`): the semantic conflict was in
+`fetch_inner` — main rewired the retry capture to
+`retry_after_pair`/`signal`/`verdict` + `log_retry`/`log_attempt_outcome`
+(#3380/#3382/#3383) while this branch kept the pre-#3311 inline capture.
+Resolved by taking main's capture and keeping this branch's dial counting:
+`cargo check` clean, clippy clean, `retry_after_ceiling_test` hostile
+case passes on retry (10.323 s; first cold run failed with no captured
+output — see the flaky issue). File-size: merging main put
+`wreq_downloader.rs` at 631 > 630 baseline, so the request-send helpers
+(`effective_ua`/`send_request`) moved to `wreq_downloader/request_build.rs`
+(hub now 587 lines); the grandfathered entry for
+`domain/error/crawl_error.rs` (339 lines on main, pre-existing) was
+consolidated out of the baseline per the gate. Security Audit red was
+the yanked serde 1.0.229 (fixed by #3407 in main); Repo guards red was
+the stale `real_tree_sites.txt` golden, refreshed in the merge commit.
