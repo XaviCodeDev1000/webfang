@@ -71,6 +71,7 @@ pub(super) async fn parse_sitemap(
                 SitemapError::HttpError { status, message } => CrawlError::Http {
                     status,
                     url: message,
+                    retry_after_ms: None,
                 },
                 // The port's XmlError payload is a String carrying the
                 // bare `quick_xml::Error` Display text (the prefix lives on the

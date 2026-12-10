@@ -135,7 +135,8 @@ pub enum SitemapError {
 /// Sitemap URL entry with metadata per sitemaps.org spec
 ///
 /// Includes optional `<lastmod>`, `<priority>`, and `<changefreq>` fields.
-/// Following **api-common-traits**: implements Debug, Clone, PartialEq, Eq, Hash.
+/// Following **api-common-traits**: implements Debug, Clone and PartialEq
+/// (no Eq/Hash: `priority` is `f32`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SitemapUrl {
     /// The URL location (required)

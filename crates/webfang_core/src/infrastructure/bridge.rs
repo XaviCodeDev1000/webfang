@@ -23,7 +23,7 @@ pub struct ProcessedResource {
     /// Source URL of the downloaded resource.
     pub resource_url: String,
     /// Cleaned content chunks (`lol_html` produces one text chunk; the
-    /// orchestrator may split further / attach ONNX embeddings).
+    /// orchestrator may split further / attach embeddings).
     pub chunks: Vec<ProcessedChunk>,
     /// Processing metadata (size, chunk count, cleaner provenance).
     pub metadata: serde_json::Value,

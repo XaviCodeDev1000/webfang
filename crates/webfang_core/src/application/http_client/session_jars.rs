@@ -225,7 +225,8 @@ impl SessionJarStore {
         state.entries.len()
     }
 
-    /// Number of cookies `session`'s jar holds, or `None` when it has none.
+    /// Number of cookies `session`'s jar holds, or `None` when the store
+    /// holds no jar for it.
     pub fn cookie_count(&self, session: &str) -> Option<usize> {
         self.lock()
             .entries

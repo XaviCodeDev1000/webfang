@@ -1,40 +1,8 @@
-//! The >100 KB entropy rows of the WAF inspector, gated as a group under Miri.
+//! The WAF tests in this child module are skipped under Miri.
 //!
-//! # Why these rows live in a child file
+//! The remaining WAF tests continue to run under Miri.
 //!
-//! `waf_engine.rs` is grandfathered in `scripts/quality-baselines.json` at 2570
-//! lines and the size ratchet is DESCENDING: it may not grow by a single line.
-//! The gates this lane needs are one line each, so they could not be written in
-//! place. This is the same shape `cli/batch_flush.rs` used for
-//! `batch_flush_tests.rs`, and for the same stated reason: the gates the Miri
-//! lane needs would have broken the ratchet.
-//!
-//! Extracting the seven rows SHRINKS the parent by ~135 lines — towards the
-//! 500-line rule rather than away from it — and leaves the other ninety tests
-//! of the module running under the interpreter.
-//!
-//! # Why these seven are gated and the other ninety are not
-//!
-//! Each row below builds the same >100 KB deterministic high-entropy body (the
-//! byte cycle ≈ 8.0 b/B) and runs the whole inspector over it. Measured in the
-//! Miri run 43185176742, the `Miri (infra-slow: transport)` group took 68 min
-//! against a 120-min cap, and the `http` family — which is entirely
-//! `waf_engine` — accounted for ~54 of those minutes while `export` accounted
-//! for ~11. These rows are that cost.
-//!
-//! The cost is not justified by what they can find: `waf_engine.rs` contains no
-//! `unsafe`, and the interpreter's value on safe code is limited to UB in the
-//! dependencies it reaches, which the other ninety rows already exercise with
-//! small bodies. Gating a slow row on interpreter-only cost is the established
-//! convention in this repository (see the proptest and 525-URL-loop gates).
-//!
-//! # What is lost, stated plainly
-//!
-//! The entropy policy of `REQ-WAF-06a` and the threshold-disclosure guard
-//! (`the_evidence_chain_does_not_disclose_the_entropy_thresholds`) no longer run
-//! under Miri. They still run in the ordinary `cargo test` lane, which is where
-//! their value actually is: they pin a false-positive policy and a leaked
-//! constant, not an aliasing invariant.
+//! `waf_engine.rs` is not in the grandfathered map of `scripts/quality-baselines.json`, and the configured file-size hard limit is 500 lines.
 
 use super::*;
 use crate::domain::waf::InspectionContext;

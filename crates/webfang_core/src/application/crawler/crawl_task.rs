@@ -2,9 +2,9 @@
 //!
 //! Extracted from `engine.rs` (strangler fig, issue #439). Holds the free
 //! functions spawned per discovered URL by `Engine::run()`:
-//! `run_crawl_task` (the per-page worker) and `handle_crawl_result`
-//! (task-completion bookkeeping). Both consume `Arc<CrawlTaskCtx>` and carry
-//! no `Engine` state.
+//! `run_crawl_task` (the per-page worker, consuming `Arc<CrawlTaskCtx>`) and
+//! `handle_crawl_result` (task-completion bookkeeping over the shared
+//! counters).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -106,7 +106,8 @@ pub(crate) async fn run_crawl_task(
         },
     };
 
-    // The span reports what this page REALLY paid in pacing: both waits.
+    // The span reports what this page REALLY paid in pacing: every wait
+    // (origin floor, crawl-delay, global bucket).
     run_crawl_task_inner(
         ctx,
         discovered_url,
@@ -283,8 +284,8 @@ fn record_page_outcome(
     }
 }
 
-/// Fetch the page, handling WAF challenges (banning the domain) and logging
-/// fetch failures before propagating the error.
+/// Capture a fetched page body into the run's content sink, if one is
+/// attached.
 fn capture_content(ctx: &CrawlTaskCtx, url_str: &str, response: &str) {
     let Some(ref sink) = ctx.content_sink else {
         return;
@@ -421,6 +422,9 @@ async fn robots_admits(ctx: &CrawlTaskCtx, link: &str, domain: &str) -> bool {
 #[path = "crawl_task_support_tests.rs"]
 mod tests_support;
 
+#[cfg(test)]
+#[path = "crawl_task_gate_tests.rs"]
+mod crawl_task_gate_tests;
 #[cfg(test)]
 #[path = "crawl_task_fixture_tests.rs"]
 mod tests_fixtures;

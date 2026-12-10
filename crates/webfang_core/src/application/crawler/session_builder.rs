@@ -158,7 +158,8 @@ impl CrawlSessionBuilder {
     }
 }
 
-/// Checkpoint interval carried by a mode (`None` = persistence off).
+/// Checkpoint interval carried by a mode; `None` means there is no
+/// checkpoint interval to validate (disabled or resume).
 fn checkpoint_interval_of(mode: &PersistenceMode) -> Option<u64> {
     match mode {
         PersistenceMode::Disabled | PersistenceMode::Resume { .. } => None,

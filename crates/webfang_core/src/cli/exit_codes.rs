@@ -100,16 +100,6 @@ pub(crate) fn report_phase(
         // since `ScraperError::classify` splits by kind, a permanent io
         // error is PermanentFatal (never caught by the 3 sweep), and a run
         // that failed entirely on an unwritable output path must report 74,
-        // not fall through to 65/69.
-        // Exit-code precedence in the all-fail arm: internal-fatal (3)
-        // outranks the permanent-Io override (74), which outranks
-        // extraction-failed (65), which outranks the transient fallback
-        // (69) (#706 + matrix rows 21/22). An internal bug must never
-        // masquerade as a data-format error. The Io override sits here —
-        // AFTER the InternalFatal sweep, BEFORE extraction-failed — because
-        // since `ScraperError::classify` splits by kind, a permanent io
-        // error is PermanentFatal (never caught by the 3 sweep), and a run
-        // that failed entirely on an unwritable output path must report 74,
         // not fall through to 65/69. Each arm delegates to its canonical
         // mapping function in `cli::error` (#839) so every exit-code
         // decision has exactly one implementation.

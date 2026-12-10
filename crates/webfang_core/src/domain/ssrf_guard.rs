@@ -7,10 +7,10 @@
 //!    request URL's host as an IP literal in ALL encodings (dotted decimal,
 //!    hex `0x…`, bare decimal, abbreviated `127.1`, IPv6 incl. mapped forms)
 //!    and rejects forbidden targets with a typed error BEFORE any socket
-//!    opens. This is the ONE shared choke point: the CLI request path
-//!    (`FetchRouter::fetch`, the robots fetcher, the scrape seed gate) and
-//!    the MCP entry validator (`validate_url_no_ssrf`) all call it, so neither
-//!    side can drift. Hostnames return `Ok` — they are covered by the async
+//!    opens. The CLI request path (`FetchRouter::fetch`, the robots fetcher,
+//!    the scrape seed gate) calls [`reject_forbidden_literal_url`]; the MCP
+//!    entry validator (`validate_url_no_ssrf`) applies `parse_ip_literal` and
+//!    `is_forbidden_ip` inline. Hostnames return `Ok` — they are covered by the async
 //!    DNS entry check (MCP) and layer 2 below. This stays as fast-fail typed
 //!    UX.
 //! 2. **Connect-time enforcement** — the validating DNS resolver (defined in
@@ -22,6 +22,9 @@
 //!    resolver, closing the gap where a hostname redirect target could reach an
 //!    address that was never validated at entry (DNS rebinding / TOCTOU
 //!    included).
+//! 3. **Belt-and-suspenders literal guard** — [`redirect_policy`] still stops
+//!    redirects whose target is a *literal* forbidden IP synchronously,
+//!    before any resolution happens.
 //! 4. **Accepted residual (F-R3-7)** — hybrid escalation layers
 //!    L2 (Obscura subprocess) and L3 (headless Chromium/CDP) perform their own
 //!    networking, so the dial-level guard above does not run inside them. An
@@ -29,9 +32,6 @@
 //!    re-opens between the re-check and the subprocess's own dial). The residual
 //!    is LOW and is ACCEPTED BY DESIGN (finding F-R3-7); re-evaluate whenever
 //!    L2/L3 networking changes.
-//! 3. **Belt-and-suspenders literal guard** — [`redirect_policy`] still stops
-//!    redirects whose target is a *literal* forbidden IP synchronously,
-//!    before any resolution happens.
 //!
 //! All layers share [`is_forbidden_ip`] as the single deny list; the
 //! per-client loopback opt-in ([`is_forbidden_ip_with`], #1462) narrows it
@@ -236,8 +236,8 @@ pub fn seed_guard_refusal(url: &url::Url) -> Option<ForbiddenLiteral> {
     })
 }
 
-/// Shared literal-IP entry guard (F-06 + F-32, #1217): the ONE choke point for
-/// CLI and MCP.
+/// Shared literal-IP entry guard for the CLI request path; the MCP entry
+/// validator applies the same parse and deny list inline.
 ///
 /// Returns `Err` when `url`'s host parses (via [`parse_ip_literal`]) to an
 /// address [`is_forbidden_ip`] rejects — before any socket opens. Hostnames
@@ -299,8 +299,8 @@ pub fn redirect_policy() -> Policy {
 /// Pure verdict behind both redirect policies: does a redirect to `host`
 /// stop synchronously under `allow_loopback`? (#1462)
 ///
-/// Unit-testable without building a client; both [`redirect_policy`] (with
-/// `false`) and [`redirect_policy_with_loopback`] delegate here.
+/// Unit-testable without building a client; [`redirect_policy_with_loopback`]
+/// delegates here (and [`redirect_policy_with_policy`] to its with-policy twin).
 #[must_use]
 pub fn redirect_literal_blocked(host: Option<&str>, allow_loopback: bool) -> bool {
     host.is_some_and(|h| is_forbidden_literal_host_with(h, allow_loopback))

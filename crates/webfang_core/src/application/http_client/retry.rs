@@ -84,9 +84,10 @@ pub(super) struct RetryPolicy {
 ///   (F-08, retried like Stack A's `fetch_inner`) and so is any other send
 ///   failure.
 ///
-/// When every attempt is exhausted, `policy.exhausted` is returned — except
-/// when the last failure was a timeout, in which case [`HttpError::Timeout`]
-/// surfaces (the truthful terminal outcome, now only after the full budget). The `429`
+/// When every attempt is exhausted, `policy.exhausted` is returned - except
+/// when the last failure was a transport error, in which case its classified
+/// error surfaces (a `Timeout` keeps its `ConnectTimeout`/`ReadTimeout` cause).
+/// The `429`
 /// caller passes a policy with `Some(retry_after)` and
 /// [`HttpError::RateLimited`]; the `5xx` caller passes `None` (pure exponential
 /// backoff) and [`HttpError::ServerError`].

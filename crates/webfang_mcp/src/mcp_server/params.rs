@@ -2,15 +2,11 @@
 //!
 //! These structs define the input parameters for MCP tool invocations.
 //!
-//! Every struct in this module carries:
-//!
-//! * `#[serde(deny_unknown_fields)]` — rejects unexpected JSON keys at the
-//!   deserialization boundary (defence against schema-drift typos and typosquat
-//!   parameter names that could otherwise pass through to handlers).
-//! * `pub fn validate(&self) -> Result<(), McpError>` — semantic validation
-//!   (URL scheme, path traversal, oversize blobs, numeric bounds). Handlers
-//!   call this at the top of every tool body (`params.validate()?`); the
-//!   wiring landed in slice 2 of issue #512.
+//! Every tool-parameter struct in this module carries
+//! `#[serde(deny_unknown_fields)]` and, except `ValidateUrlParams` (its tool
+//! reports invalid URLs as a JSON payload, not a protocol error) and the
+//! zero-argument `ListWafProvidersParams`/`GetScrapeMetricsParams` (no
+//! fields to validate), a `validate()` method.
 
 use rmcp::ErrorData as McpError;
 use schemars::JsonSchema;
@@ -106,9 +102,8 @@ impl std::str::FromStr for McpUrl {
     }
 }
 
-// The wire representation is a plain string; the schema stays
-// `{"type": "string"}` exactly as the `String` field advertised, so the
-// JSON-schema parity tests are unaffected by the typestate change.
+// The wire representation is a plain string
+// (`{"type":"string","format":"uri"}`).
 impl JsonSchema for McpUrl {
     fn schema_name() -> std::borrow::Cow<'static, str> {
         std::borrow::Cow::Borrowed("McpUrl")
@@ -320,9 +315,10 @@ pub struct ScrapeUrlParams {
 }
 
 impl ScrapeUrlParams {
+    /// `url` is parsed and hardened at the deserialization boundary by `McpUrl`.
+    ///
     /// # Errors
-    /// Returns `McpError::invalid_params` if `url` is not a valid http(s) URL
-    /// or exceeds the maximum length.
+    /// Never returns an error.
     pub fn validate(&self) -> Result<(), McpError> {
         // The URL is already parsed and hardened at the deserialization
         // boundary by `McpUrl` (#1116) — nothing imperative left to check.
@@ -456,7 +452,7 @@ pub struct ScrapeBatchParams {
 impl ScrapeBatchParams {
     /// # Errors
     /// Returns `McpError::invalid_params` if `urls` is empty or longer than
-    /// [`URLS_MAX`], any URL is not http(s), or `concurrency` is outside
+    /// [`URLS_MAX`], or `concurrency` is outside
     /// [`CONCURRENCY_MIN`]..=[`CONCURRENCY_MAX`].
     pub fn validate(&self) -> Result<(), McpError> {
         if self.urls.is_empty() {

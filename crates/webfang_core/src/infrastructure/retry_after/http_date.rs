@@ -9,6 +9,10 @@
 //! header an immediate retry, so the instant is recomputed here as plain `i64`
 //! seconds off `jiff`'s civil calendar, which has no such ceiling.
 //!
+//! Called by `super::parse_retry_after`, the shared classifier both the page
+//! ladder and the embeddings stack read (#3311) — the verdicts below are the
+//! parity contract between them.
+//!
 //! Scope: this runs **only** when `jiff` refused the value. The DATE/TIME
 //! grammar below is `jiff`'s — day name + comma, 1-2 digit day, 3-letter
 //! month, 4-digit year, `HH:MM:SS`, one zone token, no trailing input — but

@@ -47,7 +47,8 @@ struct BacklogState {
     pages: VecDeque<CapturedPage>,
     /// Sum of `url.len() + html.len()` over held pages.
     bytes: usize,
-    /// Sticky: the byte ceiling has tripped, so later admits are refused.
+    /// Sticky: the ceiling tripped at least once, so the one-time warning
+    /// is not repeated.
     saturated: bool,
 }
 

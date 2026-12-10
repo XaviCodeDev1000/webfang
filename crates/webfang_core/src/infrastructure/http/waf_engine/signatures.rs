@@ -398,7 +398,8 @@ pub const SUSPICIOUS_SIZE_THRESHOLD: usize = 100_000;
 /// Maximum body size (bytes) for silent-challenge script-density analysis (REQ-WAF-06b)
 pub const SILENT_CHALLENGE_MAX_BYTES: usize = 1500;
 
-/// Minimum `<script>` tag count to flag a silent challenge (REQ-WAF-06b)
+/// Script-count threshold: more than this many `<script>` tags flags a silent
+/// challenge (REQ-WAF-06b)
 pub const SILENT_CHALLENGE_MIN_SCRIPTS: usize = 5;
 
 /// Maximum number of Fingerprint (T2) evidences accumulated per inspection pass
