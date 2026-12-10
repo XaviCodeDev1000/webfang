@@ -36,7 +36,8 @@ use tracing::{info, instrument};
 /// * `ignore_robots` - Opt-out of robots.txt enforcement for this batch (#697)
 ///
 /// # Returns
-/// * `Vec<ScrapedContent>` - All successfully scraped content
+/// * `ScrapeBatchOutcome` - all successfully scraped content plus per-URL
+///   failure records.
 ///
 /// # Note
 /// Failed URLs are logged but don't stop the entire batch.

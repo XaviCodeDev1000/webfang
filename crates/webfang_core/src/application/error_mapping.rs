@@ -1,9 +1,9 @@
 //! Error mapping — `HttpError` to domain/scraper error conversion.
 //!
-//! This module is the application-layer half of the `HttpError` → `CrawlError`
-//! mapping; the domain half lives in `domain/error/crawl_error.rs`
-//! (`From<HttpError> for CrawlError`). The two sites MUST stay in sync — see
-//! `tests::test_request_failed_dual_site_agreement`.
+//! This module adds the URL context to the domain-owned `HttpError` →
+//! `CrawlError` conversion (`domain/error/crawl_error.rs`,
+//! `From<HttpError> for CrawlError`); the conversion itself has one
+//! implementation (#2784).
 
 use crate::application::http_client::HttpError;
 use crate::error::ScraperError;

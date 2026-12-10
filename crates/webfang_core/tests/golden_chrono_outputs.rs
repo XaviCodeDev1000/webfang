@@ -4,7 +4,7 @@
 //! `odd/tasks/deps-chrono-jiff.md`).
 //!
 //! The migration swaps the date-time library; it must not move a single byte
-//! on disk. Four persisted shapes are decided by that library, and each gets
+//! on disk. Five persisted shapes are decided by that library, and each gets
 //! one fixed, expected string here:
 //!
 //! | Output | Produced by | Shape |

@@ -11,8 +11,8 @@
 //! feeds `mutate` is also the read that carries the envelope's `created_at`
 //! forward, so the writer never has to re-read the file it just parsed.
 //!
-//! The timing itself is NOT asserted: wall-clock numbers are machine state,
-//! not behavior. The tests exercise the arithmetic, the line format and the
+//! No absolute timing number is asserted; only the percentiles' positivity
+//! and ordering. The tests exercise the arithmetic, the line format and the
 //! persistence side effect.
 //!
 //! Run with: cargo nextest run -p webfang_benchmark --test record_store_update_bench_test
@@ -45,7 +45,7 @@ const UPDATES_PER_COMMIT: u32 = 2;
 #[cfg(target_os = "linux")]
 const REPORTED_READS_SCALE: f64 = 1_000.0;
 
-/// A `/proc/self/io` snapshot with all six documented counters, in kernel
+/// A `/proc/self/io` snapshot with the documented counters, in kernel
 /// order, so parsing depends on the field names, never on line position.
 const PROC_IO_SAMPLE: &str = "\
 rchar: 123456

@@ -40,7 +40,7 @@ use crate::domain::providers::{Capability, ProviderConfig, ProviderRegistry, Pro
 /// failure mode for `doctor`.
 ///
 /// The config itself is loaded with the diagnostic policy
-/// [`crate::cli::config::load_config_defaults_or_diag`]: a config the run
+/// [`crate::cli::config::load_diagnostic_defaults_or_exit`]: a config the run
 /// could not load is a hard `ConfigError` naming the file, never a degraded
 /// diagnosis about defaults the operator never wrote.
 pub async fn run(config_path: &Path, args: &SubcommandArgs) -> CliExit {

@@ -77,7 +77,7 @@ impl Engine {
             .collect()
     }
 
-    /// Emit the structured crawl summary (issue #356 Fase 4, error breakdown #374).
+    /// Emit the structured crawl summary (issue #356 Phase 4, error breakdown #374).
     pub(super) fn log_crawl_summary(
         &self,
         total_pages: usize,

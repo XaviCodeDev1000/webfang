@@ -1,14 +1,13 @@
 //! Crawl error types
 //!
 //! Following **err-thiserror-for-libraries**: Uses thiserror for library error types.
-//! Following **api-non-exhaustive**: Can add variants without breaking changes.
 //! Following **clean-architecture**: NO dependencies on reqwest/anyhow (Infra layer)
 //!
 //! # Architecture Note
 //!
-//! This error type does NOT contain `reqwest::Error` or `anyhow::Error`.
+//! This error type does NOT contain `wreq::Error` or `anyhow::Error`.
 //! Those are infrastructure details. The Infrastructure layer converts
-//! `reqwest::Error` → `CrawlError::Network` and `anyhow::Error` → specific variants.
+//! `wreq::Error` → `CrawlError::Network` and `anyhow::Error` → specific variants.
 
 use thiserror::Error;
 
@@ -61,8 +60,8 @@ impl std::fmt::Display for ResourceKind {
 pub enum CrawlError {
     /// Network error during HTTP request
     ///
-    /// Note: Does NOT contain reqwest::Error (that's Infra detail).
-    /// Infrastructure layer converts reqwest::Error → this variant.
+    /// Note: Does NOT contain `wreq::Error` (that's Infra detail).
+    /// Infrastructure layer converts `wreq::Error` → this variant.
     #[error("network error: {message} (status: {status_code:?})")]
     Network {
         /// Human-readable error description.

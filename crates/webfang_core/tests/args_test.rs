@@ -319,7 +319,7 @@ fn test_args_to_crawl_options_full_parity() {
     assert_full_parity_asset_naming(&opts);
 
     // ── AiConfig (defaults when AI flags not set) ─────────────────────
-    // With no AI flag, ai_config must be Default (0.3/32768/false/"");
+    // With no AI flag, ai_config must be Default (0.3 / 98_304 / offline=false / strict_clean_ai=false);
     // with flags it must reflect the flag values (tested separately in
     // test_ai_config_parity_* below).
 }

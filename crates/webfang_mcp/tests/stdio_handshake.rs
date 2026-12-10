@@ -259,7 +259,7 @@ async fn stdio_initialize_is_answered_without_model_resolution() {
 /// `tools/list` reports the full tool registry, including `extract_domain`
 /// and `get_accessibility_snapshot` (#788).
 ///
-/// The size is the EXACT pinned count ([`EXPECTED_TOOL_COUNT`]) — the one
+/// The size is the EXACT pinned count ([`PINNED_TOOL_COUNT`]) — the one
 /// place a human audits the figure (#1817, #S14). The name of this test used
 /// to say "35" while the assertion said 36; the name now says what the
 /// assertion says.
@@ -484,11 +484,13 @@ async fn stdio_server_exits_gracefully_on_broken_stdout_pipe() {
 // Per-frame admission cap on stdin (#1611, F7)
 // ===========================================================================
 
-/// The read side of the transport was unbounded: rmcp's stdio transport reads
-/// with `read_until(b'\n', &mut line_buf)` over an unbounded `Vec<u8>`
-/// (`rmcp-1.8.0/src/transport/async_rw.rs:125-133`, `:52`), so a peer decides
-/// how much memory the server allocates before a byte is parsed. The binary now
-/// hands `serve()` a bounded reader instead of `tokio::io::stdin()`.
+/// The read side buffers a whole line before parsing: rmcp's stdio transport
+/// (`AsyncRwTransport::read_line`) accumulates into `line_buf` up to its
+/// max-line-length cap (default `DEFAULT_MAX_LINE_LENGTH`) before a byte is
+/// parsed, so a peer decides how much memory is allocated (up to that cap)
+/// before parsing. The binary now hands `serve()` its own tighter bounded
+/// reader (`BoundedStdin`, capped at `MAX_STDIN_LINE_BYTES`) instead of
+/// `tokio::io::stdin()`.
 ///
 /// What this pins, end to end through the real binary:
 /// 1. the session is ALIVE first (a full handshake), so the refusal cannot be

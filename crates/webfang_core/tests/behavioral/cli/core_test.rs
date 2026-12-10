@@ -219,10 +219,10 @@ fn removed_tui_flag_is_rejected_with_usage_error() {
 // snapshot includes the `--adaptive-selectors` flag (present only with
 // `--features adaptive-selectors`).
 //
-// The AI flags (--clean-ai, --threshold, --max-chars, --max-tokens,
-// --ai-model, --offline) render in EVERY configuration: the `ai` feature is
+// The AI flags (--clean-ai, --threshold, --max-chars, --offline,
+// --strict-clean-ai) render in EVERY configuration: the `ai` feature is
 // gone, so they no longer discriminate the snapshot between
-// two builds.
+// two builds. (--max-tokens and --ai-model are retired and no longer render.)
 // ---------------------------------------------------------------------------
 
 #[cfg(feature = "adaptive-selectors")]

@@ -308,7 +308,7 @@ fn json_schema_covers_boolean_path_and_text_kinds() {
 /// type-strict MCP validators.
 #[test]
 fn json_schema_emits_native_typed_defaults_for_uint_and_bool() {
-    // MAX_PAGES (crawler) is `Uint(10)` — schema must carry `2`-as-number.
+    // MAX_PAGES (crawler) is `Uint(10)` — schema must carry `10`-as-number.
     let pages = crawler::MAX_PAGES.json_schema();
     assert_eq!(pages["type"], "integer");
     assert_eq!(

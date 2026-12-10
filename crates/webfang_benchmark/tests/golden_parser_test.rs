@@ -3,7 +3,7 @@
 //! AC-3.3 / AC-3.4 — golden-file pinning of the trace parser.
 //!
 //! The goldens under `tests/goldens/` capture the FileTraceLayer JSONL shapes
-//! (normative contract: `scripts/analyze-trace.sh`), with timestamps zeroed.
+//! (normative contract: `analyze_trace`), with timestamps zeroed.
 //! Any shape drift breaks these tests. Regeneration requires PR-body rationale
 //! (ADR-B6). Run: cargo nextest run -p webfang_benchmark --test golden_parser_test
 

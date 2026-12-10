@@ -204,7 +204,7 @@ pub(super) async fn resolve_tier2_remote_embedding(
     >,
     CliExit,
 > {
-    // Absent id → the local pool (#1981). Return before loading providers, so
+    // Absent id -> no Tier 2 provider (#1981). Return before loading providers, so
     // the vault-search default can never be adopted here and no config is read.
     if opts.tier2_embedding_provider.is_none() {
         return Ok(None);
@@ -253,8 +253,9 @@ pub(super) fn compute_consent_hash(provider_id: &str, base_url: &url::Url) -> St
 /// Print embedding metrics summary at the end of a successful run.
 ///
 /// Only called when Tier 2 remote embedding adapter was used (explicit
-/// `--tier2-embedding-provider`). Reads the accumulated metrics and prints
-/// them via `ScrapeSummary` alongside the threshold used.
+/// `--tier2-embedding-provider`). Reads the adapter's accumulated metrics
+/// and prints a single embedding line (requests, prompt/total tokens,
+/// threshold), honoring NO_COLOR / TERM=dumb.
 #[cfg(feature = "adaptive-selectors")]
 pub(super) async fn print_embedding_summary(
     remote: &Arc<dyn webfang_core::domain::embedding_port::EmbeddingPort>,

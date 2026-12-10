@@ -167,7 +167,8 @@ pub mod sealed {
 }
 
 /// Domain port for WAF inspection — sealed.
-/// Only the infrastructure `WafInspector` may implement it.
+/// The infrastructure `WafInspector` is the only production implementation;
+/// domain owns the clean-verdict fallback.
 pub trait WafInspectorPort: Send + Sync + sealed::Sealed {
     /// Inspect a response body with full HTTP context and return a verdict.
     fn inspect(&self, body: &str, ctx: &InspectionContext) -> WafVerdict;

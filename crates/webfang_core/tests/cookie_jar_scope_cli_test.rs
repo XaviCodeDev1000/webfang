@@ -16,8 +16,8 @@
 //! - `/seed` answers `Set-Cookie: probe=1; Path=/` and links to `/page2`, so a
 //!   run that keeps one jar offers `probe=1` at `/page2` and a run that does not
 //!   keep one does not;
-//! - `/page2` answers content only, so nothing it does can explain a cookie on
-//!   its own arrival.
+//! - `/page2` sets the same cookie, so either page can be the first
+//!   operation and the assertion stays order-independent.
 //!
 //! | Test | Spec question |
 //! |------|---------------|
