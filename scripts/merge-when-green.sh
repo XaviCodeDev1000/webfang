@@ -60,6 +60,16 @@
 #      the queue owns the merge method), waits for the queue to merge it, and
 #      only then runs the same remote cleanup. BEHIND is not fatal in queue
 #      mode: the queue builds the entry against the current base.
+#      The DEFAULT path confirms the terminal MERGED state before any cleanup
+#      too (#3402): on a queue-protected base `gh pr merge --<strategy>` only
+#      enqueues (exit 0, PR stays OPEN), so deleting the head branch there
+#      ejects the queue entry and closes the PR unmerged. The script polls the
+#      PR state — bounded by the same merge-wait timeout as --queue — and only
+#      deletes the branch once GitHub reports MERGED. A PR that closes without
+#      merging exits 3 with the branch kept; a merge still not landed at the
+#      deadline exits 4 with the branch kept. An entry the queue EJECTS stays
+#      OPEN, so the default path cannot tell it from a slow queue and waits for
+#      the deadline: re-run with --queue to get the ejection verdict (exit 2).
 #
 # Exit codes:
 #   0  PR merged, OR the PR was already merged (nothing to do — step 0). A
@@ -71,9 +81,12 @@
 #   1  Invalid arguments (including --squash together with --merge) or missing gh.
 #   2  Required check FAILED, was CANCELLED, or SKIPPED.
 #   3  All checks green but merge state is not mergeable (e.g. BEHIND outside
-#      queue mode; in --queue mode the queue handles BEHIND).
-#   4  gh command failure (network, auth, etc.) or a required context that never
-#      reported before the deadline.
+#      queue mode; in --queue mode the queue handles BEHIND). A PR that closes
+#      without merging after the merge request also exits 3, with the remote
+#      head branch KEPT (#3402).
+#   4  gh command failure (network, auth, etc.), a required context that never
+#      reported before the deadline, or a merge that had not landed by the
+#      merge-wait deadline (the remote head branch is KEPT, #3402).
 #   5  Refused: the PR declares a breaking change in a surface the chosen
 #      strategy would DROP, the marker is malformed (`type!(scope):`), or it is
 #      only a `BREAKING CHANGE:` footer. Nothing was merged. Put a canonical
@@ -117,7 +130,10 @@
 #     branch=<name> reason=<reason>`, contract defined in #1161), if any,
 #     precede the RESULT line, so the machine stream may hold two lines. Every
 #     post-merge path still exits 0 (#819); automation must parse these markers,
-#     not prose, to learn the cleanup outcome.
+#     not prose, to learn the cleanup outcome. The head branch is deleted only
+#     AFTER GitHub reports the PR MERGED (#3402); a PR closed without merging
+#     (exit 3) and an unlanded merge at the deadline (exit 4) keep the branch
+#     and print no RESULT line.
 #
 # Post-merge runbook — run from the main checkout (branch `main`) after this
 # script succeeds:
@@ -198,8 +214,12 @@ Flags:
               '--timeout 300' or '--timeout=300'. Overrides the
               MERGE_WHEN_GREEN_TIMEOUT env var. Useful for large PRs with
               slow jobs (e.g. cargo-mutants) that need more than 10 min (#1206).
-  --queue-timeout=<sec>  How long to wait for the merge queue to merge the PR
-              (default 7200). Requires --queue.
+  --queue-timeout=<sec>  How long to wait for the merge to land (default
+              7200). In --queue mode it bounds the queue wait. The default
+              (non-queue) path uses the same bound after `gh pr merge` to
+              wait for MERGED before deleting the head branch (#3402), but
+              only MERGE_WHEN_GREEN_QUEUE_TIMEOUT can set it there: the flag
+              requires --queue.
   -h, --help  Show this help.
 
 Environment:
@@ -207,17 +227,23 @@ Environment:
               flag wins over env, env wins over the 600s default.
   MERGE_WHEN_GREEN_QUEUE_TIMEOUT  Same as --queue-timeout but with lower
               precedence: flag wins over env, env wins over the 7200s default.
+              It also bounds the default path's wait for the merge to land
+              (#3402).
 
 Exit codes:
   0  Merged, or the PR was already merged (nothing to do). A --dry-run that
      reports green exits 0 too.
-  1  Bad args (including --squash together with --merge, or a queue strategy
-     that conflicts with the repository's queue configuration).
+  1  Bad args (including --squash together with --merge, a queue strategy
+     that conflicts with the repository's queue configuration, or a
+     non-positive merge-wait timeout).
   2  A required check failed/cancelled, or the queue ejected the PR without
      merging (a merge-group check failed).
   3  Checks green but PR is BEHIND or BLOCKED — rebase first (outside --queue;
-     the queue handles BEHIND). A PR closed without merging also exits 3.
-  4  gh network/auth failure, or the queue did not merge within the timeout.
+     the queue handles BEHIND). A PR that closes without merging after the
+     merge request also exits 3, with the remote head branch KEPT (#3402).
+  4  gh network/auth failure, or the merge did not land within the merge-wait
+     timeout (the queue did not merge it, or its state could not be
+     confirmed). The remote head branch is KEPT (#3402).
   5  Refused before merging: the PR declares a breaking change on a surface the
      chosen strategy would drop, the marker is malformed (`type!(scope):`), or
      it is only a `BREAKING CHANGE:` footer. Nothing was merged. Put a canonical
@@ -332,6 +358,26 @@ if ! [[ "$timeout_effective" =~ ^[0-9]+$ ]] || [[ "$timeout_effective" -le 0 ]];
   exit 1
 fi
 
+# Resolve the merge-wait deadline (#3402): --queue-timeout (queue mode only)
+# wins over MERGE_WHEN_GREEN_QUEUE_TIMEOUT, which wins over the 7200s default.
+# ONE value serves BOTH merge paths — the --queue wait for the queue and the
+# default path's wait for the merge to land — so a change to the bound can
+# never make them disagree. Resolved (and validated) here, before `gh` is
+# touched: an invalid value must fail as a bad arg, never after a merge
+# request has already been issued.
+merge_wait_timeout=7200
+if [[ -n "${MERGE_WHEN_GREEN_QUEUE_TIMEOUT:-}" ]]; then
+  merge_wait_timeout="${MERGE_WHEN_GREEN_QUEUE_TIMEOUT}"
+fi
+if [[ $queue_timeout_given -eq 1 ]]; then
+  merge_wait_timeout="$queue_timeout_secs"
+fi
+if ! [[ "$merge_wait_timeout" =~ ^[0-9]+$ ]] || [[ "$merge_wait_timeout" -le 0 ]]; then
+  echo "error: merge-wait timeout must be a positive integer number of seconds (got '${merge_wait_timeout}')" >&2
+  usage >&2
+  exit 1
+fi
+
 if ! command -v gh >/dev/null 2>&1; then
   echo "error: gh CLI is not installed or not on PATH" >&2
   exit 1
@@ -433,18 +479,6 @@ if [[ $queue_mode -eq 1 ]]; then
     exit 1
   fi
   merge_strategy="$queue_strategy"
-
-  queue_timeout_effective=7200
-  if [[ -n "${MERGE_WHEN_GREEN_QUEUE_TIMEOUT:-}" ]]; then
-    queue_timeout_effective="${MERGE_WHEN_GREEN_QUEUE_TIMEOUT}"
-  fi
-  if [[ -n "$queue_timeout_secs" || $queue_timeout_given -eq 1 ]]; then
-    queue_timeout_effective="$queue_timeout_secs"
-  fi
-  if ! [[ "$queue_timeout_effective" =~ ^[0-9]+$ ]] || [[ "$queue_timeout_effective" -le 0 ]]; then
-    echo "error: queue timeout must be a positive integer number of seconds (got '${queue_timeout_effective}')" >&2
-    exit 1
-  fi
 fi
 
 # --- 1. Breaking-marker guard (before the wait, not after) -------------------
@@ -859,8 +893,8 @@ if [[ $queue_mode -eq 1 ]]; then
   fi
   echo "    enqueued."
 
-  echo "==> Waiting for the merge queue (timeout: ${queue_timeout_effective}s)..."
-  queue_deadline=$((SECONDS + queue_timeout_effective))
+  echo "==> Waiting for the merge queue (timeout: ${merge_wait_timeout}s)..."
+  queue_deadline=$((SECONDS + merge_wait_timeout))
   seen_in_queue=0
   left_queue=0
   last_entry=""
@@ -909,7 +943,7 @@ if [[ $queue_mode -eq 1 ]]; then
     fi
 
     if [[ $SECONDS -ge $queue_deadline ]]; then
-      echo "error: timed out after ${queue_timeout_effective}s waiting for the merge queue." >&2
+      echo "error: timed out after ${merge_wait_timeout}s waiting for the merge queue." >&2
       exit 4
     fi
     sleep 15
@@ -922,6 +956,41 @@ else
     echo "error: gh pr merge failed (rc=${rc})" >&2
     exit 4
   fi
+  # Confirm the TERMINAL state before any cleanup (#3402). On a base branch
+  # protected by a merge queue, `gh pr merge --<strategy>` does not merge: it
+  # enqueues (exit 0, PR stays OPEN, the queue owns the method). Deleting the
+  # head branch at that point ejects the queue entry and closes the PR
+  # WITHOUT merging — observed on #3398's first attempt and on #3407, where
+  # this script printed "merged." and deleted the branch while the entry was
+  # still pending. So the default path waits for MERGED (cleanup may
+  # proceed), CLOSED (exit 3, branch kept) or the deadline below (exit 4,
+  # branch kept). On a non-queue base the first poll already reads MERGED, so
+  # behaviour there is unchanged.
+  merge_deadline=$((SECONDS + merge_wait_timeout))
+  while :; do
+    read_pr_merge_state || true
+    if [[ "$pr_state" == "MERGED" ]]; then
+      break
+    fi
+    if [[ "$pr_state" == "CLOSED" ]]; then
+      echo "error: PR #${pr_number} closed without merging after 'gh pr merge'." >&2
+      echo "       The remote head branch was NOT deleted; inspect and re-run if appropriate." >&2
+      exit 3
+    fi
+    if [[ $SECONDS -ge $merge_deadline ]]; then
+      echo "error: PR #${pr_number} is still ${pr_state:-UNKNOWN} after ${merge_wait_timeout}s." >&2
+      echo "       On a merge-queue base 'gh pr merge' only enqueues; the merge has not landed." >&2
+      echo "       The remote head branch was NOT deleted. Verify with:" >&2
+      echo "       gh pr view ${pr_number} --json state,mergedAt" >&2
+      exit 4
+    fi
+    if [[ -z "$pr_state" ]]; then
+      echo "    could not read the PR state after the merge request; retrying..." >&2
+    else
+      echo "    PR still ${pr_state} after the merge request (queued?); waiting..."
+    fi
+    sleep 5
+  done
   echo "    merged."
 fi
 

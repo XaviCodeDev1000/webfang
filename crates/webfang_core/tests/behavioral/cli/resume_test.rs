@@ -104,9 +104,8 @@ async fn resume_skips_already_processed_urls() {
     );
 
     // Second run, same state dir: every URL is already processed, so nothing
-    // is re-fetched and the output is untouched. (The run exits non-zero
-    // because an empty scrape list is a hard error — assert on counts, not
-    // exit success.)
+    // is re-fetched and the output is untouched. (Exits 0 through the
+    // nothing-pending short-circuit, #705.)
     let _run2 = t
         .state_dir_cmd(state_dir.path())
         .arg("--use-sitemap")

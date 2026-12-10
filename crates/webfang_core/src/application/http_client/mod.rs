@@ -8,7 +8,8 @@
 //! - Configurable request and connection timeouts
 //! - Rate limiting (requests per minute)
 //! - URL validation
-//! - TLS fingerprint rotation (Chrome 131, 145, Firefox, etc.)
+//! - TLS fingerprint impersonation via a configured `wreq_util::Profile` (default
+//!   `Chrome145`, selected by `--h2-profile`)
 //!
 //! # Architecture
 //!

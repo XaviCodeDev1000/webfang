@@ -2,8 +2,9 @@
 
 //! #2106 — `show` and `doctor` must name what the run REALLY uses.
 //!
-//! The `[[model_profiles]]` layer describes the LOCAL ONNX models that
-//! are retired; no run consumes it. Before this fix, `show`
+//! The `[[model_profiles]]` layer describes retired local models and is no
+//! longer the run identity, though it governs the cleaner budget. Before this
+//! fix, `show`
 //! printed `granite-97m` as "the profile of the run" and `doctor` repeated
 //! the same id, so an operator asking "what will this run use?" got a
 //! retired model back.

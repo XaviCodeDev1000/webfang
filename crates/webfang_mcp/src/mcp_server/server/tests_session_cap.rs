@@ -81,9 +81,9 @@ fn pruning_releases_only_the_aged_out_admissions() {
 /// carries no USABLE `mcp-session-id` to a POST on the endpoint, and
 /// nothing else.
 ///
-/// "Usable" is rmcp's word, not a nicety — it means `to_str()` succeeds
-/// (`tower.rs:1059-1060`), which is the condition under which rmcp skips
-/// `create_session()`. Note what this does NOT claim: that the charged set
+/// "Usable" is rmcp's word, not a nicety — it means `to_str()` succeeds,
+/// which is the condition under which rmcp skips `create_session`.
+/// Note what this does NOT claim: that the charged set
 /// equals the set of requests that allocate. rmcp's own earlier gates
 /// (DNS-rebinding check, 406, 415) answer before `create_session` is
 /// called, so the predicate deliberately OVER-charges them. Each row below
@@ -258,11 +258,10 @@ async fn the_shed_carries_retry_after_for_the_configured_window() {
     );
 }
 
-/// The user-facing sentence is Spanish, like every other message a human
-/// reads out of this server (`panic_messages_are_spanish` pins the same
-/// convention for the contained-panic bodies), and it makes no promise the
-/// cap cannot keep: it must not claim a wait in SECONDS, because the wait
-/// is one window — 300s by default.
+/// The user-facing sentence is Spanish, unlike the transport-neutral
+/// English containment message (`PANIC_CONTAINED_MESSAGE`), and it makes
+/// no promise the cap cannot keep: it must not claim a wait in SECONDS,
+/// because the wait is one window.
 #[test]
 fn session_cap_user_message_is_spanish_and_promises_no_wait() {
     let has_spanish_char = SESSION_CAP_USER_MESSAGE

@@ -132,7 +132,8 @@ fn test_cli_exit_forbidden_exit_code() {
     assert_eq!(code, ExitCode::from(EXIT_FORBIDDEN));
 }
 
-// T-1.4: All variants map to their named constants (exhaustive)
+// T-1.4: All non-Interrupted variants map to their named constants
+// (Interrupted is pinned in error_matrix_tests)
 #[test]
 fn test_all_variants_map_to_named_constants() {
     let cases: Vec<(CliExit, u8)> = vec![

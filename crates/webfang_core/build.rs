@@ -6,7 +6,7 @@ fn main() {
     // produced was read by nobody. The `cfg(loom)` emission below is this
     // build script's OTHER mission and is untouched by that removal.
 
-    // Loom model tests (`loom-model` feature): emit `cfg(loom)` for THIS crate's
+    // Loom model tests (`loom-model` feature): emit `cfg(loom)` for THIS crate
     // ONLY when the `loom-model` feature is enabled. Build-script cfgs are
     // crate-scoped, so the rest of the dependency graph (tokio, wiremock,
     // concurrent-queue — all of which have `cfg(loom)` code paths that require

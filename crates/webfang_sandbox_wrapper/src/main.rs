@@ -8,9 +8,10 @@
 //! the real browser (no sandbox, no profile creation) because launchers use
 //! it as a capability probe.
 //!
-//! Every unavailable sandbox prerequisite (non-Linux, missing cgroup
-//! delegation, missing `arapuca`) degrades to a direct browser exec: a
-//! missing sandbox must never fail a run. All APIs used here are safe.
+//! Every unavailable sandbox prerequisite (missing cgroup delegation,
+//! missing `arapuca`) degrades to a direct browser exec; non-Linux exits
+//! with a diagnostic. A missing sandbox must never fail a run. All APIs
+//! used here are safe.
 
 use std::process::ExitCode;
 

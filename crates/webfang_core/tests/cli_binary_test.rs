@@ -114,8 +114,8 @@ fn test_invalid_url_shows_error() {
 /// snapshot includes the `--adaptive-selectors` flag (present only with
 /// `--features adaptive-selectors`).
 ///
-/// The AI flags (`--clean-ai`, `--threshold`, `--max-chars`, `--max-tokens`,
-/// `--ai-model`, `--offline`) render in EVERY configuration: the `ai` Cargo
+/// The AI flags (`--clean-ai`, `--threshold`, `--max-chars`, `--offline`,
+/// `--strict-clean-ai`) render in EVERY configuration: the `ai` Cargo
 /// feature is gone, so they no longer discriminate the
 /// snapshot between two builds.
 #[cfg(feature = "adaptive-selectors")]
@@ -728,8 +728,8 @@ async fn test_single_page_custom_timeout_is_used_by_scrape_client() {
     // — `timeout_secs` is a `u64`, so 0 and 1 both time out at 0s and 1s and
     // both yield exit 69. Only the message separates them, so pin it here on
     // the un-redacted stderr. Stable across platforms by construction:
-    // `request timed out after {0}s` is webfang's own `DownloadError::Timeout`
-    // variant (`domain/downloader_port.rs:99`), not a std or OS string.
+    // `request timed out after {0}s` is webfang's own variant
+    // (`DownloadError::Timeout` in `domain/downloader_port.rs`), not a std or OS string.
     assert!(
         stderr.contains("request timed out after 1s"),
         "the --timeout-secs 1 value must reach the scrape client; stderr was: {stderr}"

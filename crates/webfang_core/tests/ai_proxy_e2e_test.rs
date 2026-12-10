@@ -190,7 +190,7 @@ async fn ambient_proxy_env_is_ignored_for_ai_egress() {
 }
 
 /// The proxy's loopback permit is its own opt-in: without it the declaration is
-/// rejected at startup (exit 78, Spanish diagnostic) and the proxy observes
+/// rejected at startup (exit 78) and the proxy observes
 /// zero requests — the socket never exists.
 #[tokio::test]
 async fn configured_proxy_without_loopback_opt_in_is_rejected_before_dial() {

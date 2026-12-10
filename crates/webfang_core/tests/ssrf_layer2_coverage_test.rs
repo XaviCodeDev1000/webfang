@@ -4,10 +4,10 @@
 //!
 //! ## What this file is
 //!
-//! Five fetch paths were reachable without the literal-IP entry guard. Four
-//! are covered here, and each row is an OBSERVATION of the refusal rather than
-//! a claim about the code: a test that cannot tell a refusal from a timeout is
-//! not evidence that anything was blocked.
+//! Five fetch paths were reachable without the literal-IP entry guard, and each
+//! is covered here as an OBSERVATION of the refusal rather than a claim about
+//! the code: a test that cannot tell a refusal from a timeout is not evidence
+//! that anything was blocked.
 //!
 //! | Finding | Path | What is asserted |
 //! |---|---|---|
@@ -21,7 +21,7 @@
 //!
 //! A blocked target and an unreachable target both end the request, so a naive
 //! test passes if the guard is absent and the network is simply down. Every row
-//! here therefore asserts on the guard's SPANISH MESSAGE — the `SSRF detected`
+//! here therefore asserts on the guard's MESSAGE — the `SSRF detected`
 //! prefix the MCP probe suite already treats as the contract — so removing the
 //! guard changes the result from `refused` to `something else` rather than from
 //! `ok` to `error`.
@@ -40,7 +40,7 @@ use webfang_core::domain::url_validator::UrlValidatorTrait;
 use webfang_core::domain::{CorrelationId, CrawlerConfig, ValidationResult};
 use webfang_core::infrastructure::crawler::http_client::StaticHttpFetcher;
 
-/// The Spanish prefix every `ForbiddenLiteral` renders. Asserted literally so a
+/// The prefix every `ForbiddenLiteral` renders. Asserted literally so a
 /// refusal is distinguishable from "the network was down".
 const SSRF_PREFIX: &str = "SSRF detected";
 

@@ -2,7 +2,7 @@
 
 //! Resume mode tests — StateStore persistence and filtering contracts.
 //!
-//! Tests `StateStore` (create, save, load) and `ExportState`
+//! Tests `StateStore` (create, load) and `ExportState`
 //! (mark_processed, is_processed) via their public APIs.
 //! `apply_resume_mode` is tested inline in `scrape_flow.rs` since the
 //! function is crate-private.
@@ -52,7 +52,7 @@ fn state_store_new_has_correct_domain() {
     assert!(path.to_string_lossy().contains("example.com.json"));
 }
 
-/// StateStore saves and loads state correctly.
+/// StateStore loads a v1 state document correctly.
 #[test]
 fn state_store_save_and_load_roundtrip() {
     let tmp = TempDir::new().unwrap();

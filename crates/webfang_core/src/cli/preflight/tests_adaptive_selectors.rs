@@ -54,8 +54,8 @@ fn adaptive_selectors_args() -> Args {
 
 /// The regression S1 is about, in the lane CI actually runs.
 ///
-/// The gate used to be reachable ONLY from `webfang_cli/src/main.rs` step
-/// 6e2, so this `Args`-shaped seam did not exist at all. Now the same
+/// The gate used to be reachable ONLY from the `webfang_cli` entrypoint,
+/// so this `Args`-shaped seam did not exist at all. Now the same
 /// request, read off `Args` exactly the way `normalize` reads it, is
 /// rejected with exit 78 and the feature-naming message.
 ///

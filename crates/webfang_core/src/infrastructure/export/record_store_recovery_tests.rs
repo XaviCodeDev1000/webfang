@@ -32,7 +32,7 @@ pub(super) fn full_record(url: &str) -> RawRecord {
     }
 }
 
-// --- E5: load_or_init fresh-start policy with named-path warning ------
+// --- E5: load_or_init refusal policy with named-path logging ------
 
 #[test]
 fn corrupt_file_is_a_typed_error_via_load_or_init() {
@@ -76,8 +76,8 @@ fn unsupported_version_is_a_typed_error_via_load_or_init() {
 }
 
 /// M3 (#1617): the refusal to read a NEWER version is the downgrade
-/// direction, and `load_or_init` turns it into a fresh store whose next
-/// `save` renames over the live file. The v1->v2 upgrade has been
+/// direction, and a caller that ignores the error and lets the next save
+/// rename over the live file would destroy it. The v1->v2 upgrade has been
 /// backup-first since SC5; this direction had no backup at all. Without
 /// this, the older binary destroys the newer binary's records on the very
 /// run that reported them unreadable.

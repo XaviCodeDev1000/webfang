@@ -31,11 +31,11 @@ use clap::builder::{ArgAction, PossibleValuesParser, ValueParser};
 /// Whether assembled args carry their spec heading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Headings {
-    /// Runtime shape: headings omitted (legacy; only the parity suite still
-    /// pins it to keep the `Headings::Applied` path honest by contrast).
+    /// Legacy shape: headings omitted; only the parity suite pins it to
+    /// keep the `Headings::Applied` path honest by contrast.
     Omitted,
-    /// Parity-suite shape: `help_heading` applied from the spec so
-    /// `get_help_heading()` can be asserted against `spec.heading`.
+    /// Runtime shape: `help_heading` applied from the spec; the parity
+    /// suite asserts `get_help_heading()` against `spec.heading`.
     Applied,
 }
 
