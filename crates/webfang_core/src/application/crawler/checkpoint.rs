@@ -356,7 +356,11 @@ fn verify_and_parse_checkpoint(data: &[u8], path: &Path) -> Option<CrawlCheckpoi
         // a discard decision, so it never reached the `.bak` policy #1587 put
         // on the version gate. The caller starts fresh and the next save
         // renames over this file; back up the exact rejected bytes first.
-        crate::application::resume::preserve_abandoned_bytes(path, data, "checkpoint_crc_mismatch");
+        crate::application::backup_policy::preserve_abandoned_bytes(
+            path,
+            data,
+            "checkpoint_crc_mismatch",
+        );
         warn!(
             "checkpoint CRC32 mismatch: stored={:#x}, computed={:#x}",
             stored_checksum, computed_checksum
@@ -396,7 +400,7 @@ fn accept_version(state: CrawlCheckpoint, path: &Path) -> Option<CrawlCheckpoint
         path = %path.display(),
         "checkpoint discarded: superseded schema version, starting fresh; pre-migration file preserved as .bak"
     );
-    crate::application::resume::preserve_pre_migration_backup(path);
+    crate::application::backup_policy::preserve_pre_migration_backup(path);
     None
 }
 
@@ -422,7 +426,7 @@ fn deserialize_checkpoint(
             Some(state)
         },
         Err(e) => {
-            crate::application::resume::preserve_abandoned_bytes(
+            crate::application::backup_policy::preserve_abandoned_bytes(
                 path,
                 file_bytes,
                 "checkpoint_deserialize_failed",

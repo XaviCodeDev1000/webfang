@@ -3,7 +3,7 @@
 //! A reader that refuses persisted bytes (a corrupt envelope, a stale-version
 //! discard, a torn tail) drops them and the caller starts fresh. The last moment
 //! those bytes are provably the ones on disk is that decision point, so
-//! `resume::preserve_abandoned_bytes` copies them to a `.bak` sibling first.
+//! `backup_policy::preserve_abandoned_bytes` copies them to the next free `.bak` slot first.
 //!
 //! That backup is best-effort and its failure used to be a `warn!` on a stream
 //! nobody reads — after which the next `save` renamed a fresh artifact over the
@@ -19,11 +19,11 @@
 //! - `preserve_abandoned_or_refuse` (this module) turns the failure into an
 //!   error for the torn-tail recovery, which truncates or wipes a JSONL export.
 //!
-//! Two classes are NOT covered, both tracked in #3308: a `.bak` that already
-//! holds DIFFERENT bytes from an earlier run (the readable-backup path keeps
-//! "first bytes win", so it cannot tell whether those are the bytes about to be
-//! destroyed), and `preserve_pre_migration_backup`, whose failed copy is still
-//! only a warning.
+//! One class is NOT covered, tracked in #3308/#3334: `preserve_pre_migration_backup`,
+//! whose failed copy is still only a warning and does not feed this ledger.
+//! (A `.bak` holding DIFFERENT bytes was the second uncovered class; the
+//! per-abandonment slots of #3333 closed it: those bytes now take their own
+//! slot, and the marker arms only when no slot holds or could write them.)
 //!
 //! The record lives in this process, not on disk, on purpose: writing a marker
 //! file needs the same directory the backup just failed to write to, so it would
@@ -41,6 +41,10 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 pub(crate) struct UnbackedAbandonedBytes {
     path: PathBuf,
     stage: &'static str,
+    /// Backup slots probed before arming (#3333): empty when a write failed
+    /// outright, the full slot list when every slot held other bytes. Kept so
+    /// the refusal can name where an operator must look.
+    slots: Vec<PathBuf>,
 }
 
 impl UnbackedAbandonedBytes {
@@ -51,9 +55,27 @@ impl UnbackedAbandonedBytes {
     /// read the same path twice with the cause pushed to the end of the line.
     pub(crate) fn cause(&self) -> String {
         format!(
-            "its abandoned bytes were never backed up (stage {}), so the write is refused",
-            self.stage
+            "its abandoned bytes were never backed up (stage {}){}, so the write is refused",
+            self.stage,
+            self.slot_detail()
         )
+    }
+
+    /// The probed-slots suffix: names every slot that was tried and the remedy,
+    /// so an operator hitting the exhausted case is told what to clear (#3333)
+    /// instead of discovering three occupied `.bak` files by hand.
+    fn slot_detail(&self) -> String {
+        if self.slots.is_empty() {
+            String::new()
+        } else {
+            let probed = self
+                .slots
+                .iter()
+                .map(|slot| slot.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(" (backup slots probed: {probed} — free or remove one and retry)")
+        }
     }
 }
 
@@ -61,9 +83,10 @@ impl std::fmt::Display for UnbackedAbandonedBytes {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "refusing to overwrite {}: its abandoned bytes were never backed up (stage {})",
+            "refusing to overwrite {}: its abandoned bytes were never backed up (stage {}){}",
             self.path.display(),
-            self.stage
+            self.stage,
+            self.slot_detail()
         )
     }
 }
@@ -88,6 +111,9 @@ impl std::error::Error for UnbackedAbandonedBytes {}
 struct LedgerEntry {
     spelled_path: PathBuf,
     stage: &'static str,
+    /// Slots probed when the marker armed for exhaustion (#3333); empty for a
+    /// plain failed write, which never got far enough to probe slots.
+    slots: Vec<PathBuf>,
 }
 
 static UNBACKED_ABANDONED: Mutex<BTreeMap<PathBuf, LedgerEntry>> = Mutex::new(BTreeMap::new());
@@ -109,11 +135,23 @@ fn ledger_key(path: &Path) -> PathBuf {
 
 /// Remember that `path`'s abandoned bytes could not be backed up (#3292).
 pub(crate) fn record_unbacked(path: &Path, stage: &'static str) {
+    record_unbacked_with_slots(path, stage, Vec::new());
+}
+
+/// Remember that `path`'s abandoned bytes could not be backed up because
+/// EVERY backup slot already held other bytes (#3333). The probed slots ride
+/// along so the refusal names them and the remedy.
+pub(crate) fn record_unbacked_exhausted(path: &Path, stage: &'static str, slots: Vec<PathBuf>) {
+    record_unbacked_with_slots(path, stage, slots);
+}
+
+fn record_unbacked_with_slots(path: &Path, stage: &'static str, slots: Vec<PathBuf>) {
     ledger().insert(
         ledger_key(path),
         LedgerEntry {
             spelled_path: path.to_path_buf(),
             stage,
+            slots,
         },
     );
 }
@@ -130,10 +168,11 @@ pub(crate) fn unbacked_abandoned_bytes(path: &Path) -> Option<UnbackedAbandonedB
     ledger().get(&key).map(|entry| UnbackedAbandonedBytes {
         path: entry.spelled_path.clone(),
         stage: entry.stage,
+        slots: entry.slots.clone(),
     })
 }
 
-/// [`preserve_abandoned_bytes`](crate::application::resume::preserve_abandoned_bytes)
+/// [`preserve_abandoned_bytes`](crate::application::backup_policy::preserve_abandoned_bytes)
 /// for a caller whose NEXT step destroys the bytes: a backup failure becomes an
 /// error instead of a log line (#3292).
 ///
@@ -146,7 +185,7 @@ pub(crate) fn preserve_abandoned_or_refuse(
     bytes: &[u8],
     stage: &'static str,
 ) -> std::io::Result<()> {
-    crate::application::resume::preserve_abandoned_bytes(path, bytes, stage);
+    crate::application::backup_policy::preserve_abandoned_bytes(path, bytes, stage);
     unbacked_abandoned_bytes(path).map_or(Ok(()), |refusal| {
         Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
@@ -156,11 +195,23 @@ pub(crate) fn preserve_abandoned_or_refuse(
 }
 
 /// The `.bak` write itself: the single place the test seam can fail on purpose.
+///
+/// Claims the slot atomically with `create_new` (#3333): an existing slot is
+/// NEVER truncated, so a slot that appears between the caller's check and
+/// this write — another process's abandonment — cannot be destroyed here.
+/// `AlreadyExists` is the caller's signal to try the next slot; a symlink
+/// planted at `backup` also fails instead of being followed. (On Windows,
+/// `create_new`'s no-replace guarantee is best-effort; POSIX is exact.)
 pub(crate) fn write_backup(artifact: &Path, backup: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
     if backup_write_injected(artifact) {
         return Err(std::io::Error::other("injected backup failure"));
     }
-    std::fs::write(backup, bytes)
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(backup)?;
+    file.write_all(bytes)
 }
 
 /// Artifacts whose backup write the test seam must fail (#3292, S3).

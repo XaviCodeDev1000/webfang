@@ -13,7 +13,7 @@
 use crate::application::abandoned_bytes::{
     preserve_abandoned_or_refuse, unbacked_abandoned_bytes, FailingBackup,
 };
-use crate::application::resume::{backup_sibling, preserve_abandoned_bytes};
+use crate::application::backup_policy::{backup_sibling, backup_slots, preserve_abandoned_bytes};
 use std::fs;
 use tempfile::TempDir;
 
@@ -97,7 +97,7 @@ fn a_directory_wearing_the_backup_name_falls_through_to_the_next_slot() {
 
     preserve_abandoned_bytes(&artifact, b"abandoned bytes", "seam_test");
 
-    let slot1 = std::path::PathBuf::from(format!("{}-1", backup_sibling(&artifact).display()));
+    let slot1 = backup_slots(&artifact)[1].clone();
     assert_eq!(
         fs::read(&slot1).expect("read the second slot"),
         b"abandoned bytes",
@@ -111,8 +111,10 @@ fn a_directory_wearing_the_backup_name_falls_through_to_the_next_slot() {
 
 /// The mirror case, and the reason arming on ANY `.bak` is wrong (the rejected
 /// Option A): an artifact that already carries a readable backup keeps the
-/// documented corruption policy — first bytes win, the rewrite is legitimate.
-/// Arming here would turn every second tear on the same export into a refusal.
+/// documented corruption policy — first bytes win their slot, the rewrite is
+/// legitimate, and the later bytes take the NEXT slot (#3333) instead of being
+/// dropped. Arming here would turn every second tear on the same export into
+/// a refusal.
 #[test]
 fn a_preexisting_backup_still_allows_the_destructive_step() {
     let (_dir, artifact) = abandoned_artifact();
@@ -125,6 +127,12 @@ fn a_preexisting_backup_still_allows_the_destructive_step() {
         fs::read(&backup).expect("read the backup"),
         b"first abandoned bytes",
         "the first abandoned bytes still win over later ones"
+    );
+    let slot1 = backup_slots(&artifact)[1].clone();
+    assert_eq!(
+        fs::read(&slot1).expect("read the second slot"),
+        b"later abandoned bytes",
+        "the later abandonment is kept in its own slot, not dropped (#3333)"
     );
     assert!(
         unbacked_abandoned_bytes(&artifact).is_none(),
@@ -150,7 +158,7 @@ fn a_backup_of_other_bytes_gets_a_fresh_slot_and_clears_the_refusal() {
         b"bytes an even earlier abandonment left",
         "the earlier abandonment keeps its slot"
     );
-    let slot1 = std::path::PathBuf::from(format!("{}-1", backup.display()));
+    let slot1 = backup_slots(&artifact)[1].clone();
     assert_eq!(
         fs::read(&slot1).expect("read the second slot"),
         b"abandoned bytes",
@@ -203,23 +211,26 @@ fn a_later_successful_backup_clears_the_refusal() {
 #[test]
 fn a_second_abandonment_with_every_slot_holding_other_bytes_arms_the_refusal() {
     let (_dir, artifact) = abandoned_artifact();
-    for (suffix, bytes) in [
-        ("", b"first abandoned bytes".as_slice()),
-        ("-1", b"second abandoned bytes".as_slice()),
-        ("-2", b"third abandoned bytes".as_slice()),
-    ] {
-        fs::write(
-            format!("{}{suffix}", backup_sibling(&artifact).display()),
-            bytes,
-        )
-        .expect("seed the slot");
+    for (slot, bytes) in backup_slots(&artifact).iter().zip([
+        b"first abandoned bytes".as_slice(),
+        b"second abandoned bytes".as_slice(),
+        b"third abandoned bytes".as_slice(),
+    ]) {
+        fs::write(slot, bytes).expect("seed the slot");
     }
 
     preserve_abandoned_bytes(&artifact, b"fourth distinct bytes", "seam_test");
 
+    let message = unbacked_abandoned_bytes(&artifact)
+        .expect("no slot holds these bytes, so the refusal must arm (#3333)")
+        .to_string();
     assert!(
-        unbacked_abandoned_bytes(&artifact).is_some(),
-        "no slot holds these bytes, so the refusal must arm (#3333)"
+        message.contains(".bak-2"),
+        "the refusal names the probed slots: {message}"
+    );
+    assert!(
+        message.contains("free or remove one"),
+        "the refusal names the remedy: {message}"
     );
     assert!(
         preserve_abandoned_or_refuse(&artifact, b"fourth distinct bytes", "seam_test").is_err(),
@@ -242,7 +253,7 @@ fn a_second_abandonment_with_different_bytes_takes_the_next_slot() {
         b"first abandoned bytes",
         "the first abandoned bytes still win their slot"
     );
-    let slot1 = std::path::PathBuf::from(format!("{}-1", backup_sibling(&artifact).display()));
+    let slot1 = backup_slots(&artifact)[1].clone();
     assert_eq!(
         fs::read(&slot1).expect("read the second slot"),
         b"second abandoned bytes",
@@ -260,11 +271,8 @@ fn a_second_abandonment_with_different_bytes_takes_the_next_slot() {
 fn abandoning_bytes_a_slot_already_holds_never_arms() {
     let (_dir, artifact) = abandoned_artifact();
     fs::write(backup_sibling(&artifact), b"other bytes entirely").expect("seed foreign backup");
-    fs::write(
-        format!("{}-1", backup_sibling(&artifact).display()),
-        b"abandoned bytes",
-    )
-    .expect("seed the matching slot");
+    let matching_slot = backup_slots(&artifact)[1].clone();
+    fs::write(&matching_slot, b"abandoned bytes").expect("seed the matching slot");
 
     preserve_abandoned_bytes(&artifact, b"abandoned bytes", "seam_test");
 
@@ -284,19 +292,56 @@ fn backup_slots_preserve_non_utf8_path_bytes() {
 
     let slots_of = |name: &[u8]| {
         let path = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(name));
-        crate::application::resume::backup_slots(&path)
+        crate::application::backup_policy::backup_slots(&path)
     };
-    let a = slots_of(b"/tmp/a\xff.json");
-    let b = slots_of(b"/tmp/a\xfe.json");
+    let a = slots_of(b"/tmp/a.\xff");
+    let b = slots_of(b"/tmp/a.\xfe");
 
+    assert_ne!(
+        a[0].as_os_str().as_bytes(),
+        b[0].as_os_str().as_bytes(),
+        "distinct non-UTF-8 extensions must not share the first slot"
+    );
+    assert!(
+        a[0].as_os_str().as_bytes().ends_with(b"\xff.bak"),
+        "the first slot keeps the artifact's own extension bytes: {:?}",
+        a[0]
+    );
     assert_ne!(
         a[1].as_os_str().as_bytes(),
         b[1].as_os_str().as_bytes(),
         "distinct non-UTF-8 artifacts must not share a slot"
     );
     assert!(
-        a[1].as_os_str().as_bytes().ends_with(b".json.bak-1"),
+        a[1].as_os_str().as_bytes().ends_with(b"\xff.bak-1"),
         "the slot keeps the artifact's own bytes: {:?}",
         a[1]
+    );
+}
+
+/// #3333: the last slot is written, not just counted — a third distinct
+/// abandonment occupies `.bak-2` and arms no refusal. (If the slot range
+/// shrank to two, this is the test that would notice.)
+#[test]
+fn a_third_distinct_abandonment_occupies_the_last_slot() {
+    let (_dir, artifact) = abandoned_artifact();
+    let slots = backup_slots(&artifact);
+    for (slot, bytes) in slots[..2].iter().zip([
+        b"first abandoned bytes".as_slice(),
+        b"second abandoned bytes".as_slice(),
+    ]) {
+        fs::write(slot, bytes).expect("seed the slot");
+    }
+
+    preserve_abandoned_bytes(&artifact, b"third abandoned bytes", "seam_test");
+
+    assert_eq!(
+        fs::read(&slots[2]).expect("read the last slot"),
+        b"third abandoned bytes",
+        "the third abandonment kept the last slot"
+    );
+    assert!(
+        unbacked_abandoned_bytes(&artifact).is_none(),
+        "backed up in the last slot: no refusal"
     );
 }

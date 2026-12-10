@@ -28,8 +28,6 @@
 //! declared policy contradicts its keys is the one case no read can repair,
 //! because nothing on disk then says which rule produced them.
 
-use std::path::Path;
-
 use url::Url;
 
 use crate::domain::page_state::Committed;
@@ -113,139 +111,9 @@ pub(crate) fn load_preserving(store: &dyn RecordStorePort) -> DomainRecords {
     })
 }
 
-/// The `.bak` sibling path for `path`, preserving the artifact's extension.
-///
-/// `state.json` -> `state.json.bak`, `export.jsonl` -> `export.jsonl.bak`,
-/// no-extension -> `<name>.bak`. Extending the EXISTING extension rather than
-/// replacing it keeps every artifact recognizable by eye, which is the whole
-/// point of leaving a copy behind.
-#[must_use]
-pub(crate) fn backup_sibling(path: &std::path::Path) -> std::path::PathBuf {
-    match path.extension().and_then(std::ffi::OsStr::to_str) {
-        Some(ext) => path.with_extension(format!("{ext}.bak")),
-        None => path.with_extension("bak"),
-    }
-}
-
-/// Sibling backups one artifact may carry (#3333): `.bak`, `.bak-1`,
-/// `.bak-2`. Bounded so a long-lived export cannot grow backups without
-/// limit; numbering is deterministic, so it is stable across processes.
-const MAX_BACKUP_SLOTS: usize = 3;
-
-/// The candidate backup paths for `path`, in preference order (#3333):
-/// the historic `.bak` first (existing exports keep their first slot),
-/// then numbered siblings.
-pub(crate) fn backup_slots(path: &std::path::Path) -> Vec<std::path::PathBuf> {
-    let first = backup_sibling(path);
-    // Bytes, not text (#3333): `display()` would substitute U+FFFD for a
-    // non-UTF-8 artifact path, so two distinct artifacts could share a slot.
-    std::iter::once(first.clone())
-        .chain((1..MAX_BACKUP_SLOTS).map(|slot| {
-            let mut raw = first.clone().into_os_string();
-            raw.push(format!("-{slot}"));
-            raw.into()
-        }))
-        .collect()
-}
-
-/// Preserve abandoned state bytes as a `.bak` sibling BEFORE a destructive
-/// rewrite can destroy them (M3, #1617).
-///
-/// This is the *second* entry point of the backup policy and the one that
-/// closes the asymmetry the upgrade audit found: #1587 taught two version
-/// discard paths to back up, but every OTHER path that drops bytes a previous
-/// run wrote — an integrity failure, an unreadable envelope, a torn tail — did
-/// not. Each of those is the same shape as the version discard: the reader
-/// refuses the file, the caller starts fresh, and the next save renames a new
-/// file over the old one. Backing up at that decision point is the only place
-/// where the original bytes are still provably the ones on disk.
-///
-/// `bytes` are passed explicitly rather than re-read from disk: the caller
-/// holds the exact rejected bytes, and re-reading would race a concurrent
-/// writer into copying the REPLACEMENT instead of what was just rejected.
-///
-/// Best-effort for the caller, never fatal: a failed backup is logged AND marks
-/// the artifact as unbacked, so every later write refuses instead of destroying
-/// the only copy (#3292).
-///
-/// Backups are per-abandonment slots (#3333): `.bak`, `.bak-1`, `.bak-2`
-/// ([`MAX_BACKUP_SLOTS`], bounded so a long-lived export cannot grow backups
-/// without limit). A slot already holding THESE bytes is the protection; a
-/// slot holding other bytes — or unable to hold bytes at all — is skipped
-/// for the next free one. The marker arms only when no slot holds or could
-/// write these bytes.
-pub(crate) fn preserve_abandoned_bytes(path: &Path, bytes: &[u8], stage: &'static str) {
-    for backup in backup_slots(path) {
-        if backup.exists() {
-            // A slot protects THESE bytes only when it provably holds them
-            // (#3333): byte equality is the only proof. A slot with other
-            // bytes is an earlier abandonment's copy (kept — first bytes
-            // win their slot); an unreadable slot (a directory wearing the
-            // backup name) holds nothing. Either way the next slot is
-            // tried; equality spends any marker armed for other bytes,
-            // because those bytes are superseded on disk and THESE are now
-            // provably backed up.
-            if std::fs::read(&backup).is_ok_and(|existing| existing == bytes) {
-                crate::application::abandoned_bytes::clear_unbacked(path);
-                return;
-            }
-            continue;
-        }
-        match crate::application::abandoned_bytes::write_backup(path, &backup, bytes) {
-            Ok(()) => {
-                crate::application::abandoned_bytes::clear_unbacked(path);
-                return;
-            },
-            Err(e) => {
-                tracing::warn!(
-                    path = %path.display(),
-                    backup = %backup.display(),
-                    stage,
-                    error = %e,
-                    "abandoned state backup failed; the bytes on disk are the only copy and the next write is refused"
-                );
-                crate::application::abandoned_bytes::record_unbacked(path, stage);
-                return;
-            },
-        }
-    }
-    // Every slot holds other bytes (or cannot hold bytes): these bytes are
-    // the only copy anywhere (#3333). Arm the marker; the next overwrite
-    // refuses until an operator clears a slot.
-    tracing::warn!(
-        path = %path.display(),
-        stage,
-        "every backup slot holds other bytes; the bytes on disk are the only copy and the next write is refused"
-    );
-    crate::application::abandoned_bytes::record_unbacked(path, stage);
-}
-
-/// Preserve a pre-migration state file as a `.bak` sibling (#1587).
-///
-/// Stale-version discards return a fresh state while the old file is still on
-/// disk, so the next save would silently overwrite work the new schema refused
-/// to read. Copying first keeps the original bytes available for inspection.
-/// Shared by the export `StateStore` and the crawl checkpoint stores so the
-/// policy lives in exactly one place (duplication ratchet, #516).
-///
-/// Best-effort: a backup failure is logged, never fatal — losing the backup
-/// must not fail a run that already decided to start fresh. An existing backup
-/// is kept as-is so the FIRST (pre-migration) bytes win over later
-/// fresh-version writes.
-pub(crate) fn preserve_pre_migration_backup(path: &std::path::Path) {
-    let backup = backup_sibling(path);
-    if backup.exists() {
-        return;
-    }
-    if let Err(e) = std::fs::copy(path, &backup) {
-        tracing::warn!(
-            path = %path.display(),
-            backup = %backup.display(),
-            error = %e,
-            "pre-migration state backup failed; continuing with fresh state"
-        );
-    }
-}
+// The per-abandonment backup policy (slots, preserve, pre-migration copy)
+// lives in `application::backup_policy` since #3333: this module is the
+// resume gate only, and it reached the file-size hard limit carrying both.
 
 /// The single resume gate: drop URLs whose record is proven `COMMITTED`.
 ///
@@ -362,60 +230,6 @@ mod tests {
     }
 
     // --- M3 (#1617): one backup policy, every destructive rewrite --------
-
-    /// The `.bak` sibling EXTENDS the artifact's own extension. `state.json`
-    /// -> `state.json.bak` is the shape #1587 established and every existing
-    /// assertion depends on it; a `.jsonl` output must not collapse to
-    /// `.json.bak` and lose its artifact identity on the way.
-    #[test]
-    fn backup_sibling_extends_the_existing_extension() {
-        let cases = [
-            ("state.json", "state.json.bak"),
-            ("export.jsonl", "export.jsonl.bak"),
-            (
-                "crawl_checkpoint_ab12.json",
-                "crawl_checkpoint_ab12.json.bak",
-            ),
-            ("noext", "noext.bak"),
-        ];
-        for (input, expected) in cases {
-            let got = backup_sibling(std::path::Path::new(input));
-            assert_eq!(
-                got.file_name().and_then(std::ffi::OsStr::to_str),
-                Some(expected),
-                "backup sibling of {input}"
-            );
-        }
-    }
-
-    /// `preserve_abandoned_bytes` writes the caller's rejected bytes verbatim
-    /// — never a re-read of the live file — and never clobbers a backup that
-    /// already holds the FIRST abandoned bytes.
-    #[test]
-    fn preserve_abandoned_bytes_writes_rejected_bytes_once() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let path = dir.path().join("abandoned.json");
-        std::fs::write(&path, b"replacement bytes a concurrent writer produced").unwrap();
-
-        // The caller passes the bytes it rejected, which differ from what is
-        // on disk right now; the backup must carry the CALLER's bytes.
-        preserve_abandoned_bytes(&path, b"rejected bytes", "corrupt");
-
-        let backup = backup_sibling(&path);
-        assert_eq!(
-            std::fs::read_to_string(&backup).unwrap(),
-            "rejected bytes",
-            "backup must carry the exact rejected bytes, not a re-read"
-        );
-
-        // A second abandonment must not overwrite the first backup.
-        preserve_abandoned_bytes(&path, b"later rejected bytes", "unsupported_version");
-        assert_eq!(
-            std::fs::read_to_string(&backup).unwrap(),
-            "rejected bytes",
-            "the first abandoned bytes must win over later ones"
-        );
-    }
 
     // --- triangulation: randomized status mix through the gate -----------
     // SC2: skip-set == exactly the Committed-typed subset, regardless of mix.

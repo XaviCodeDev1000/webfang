@@ -191,7 +191,7 @@ impl StateStore {
                     path = %path.display(),
                     "discarding stale StateStore version, returning fresh state; pre-migration file preserved as .bak"
                 );
-                crate::application::resume::preserve_pre_migration_backup(&path);
+                crate::application::backup_policy::preserve_pre_migration_backup(&path);
                 ExportState::new(&self.domain)
             },
             Ok(state) => {

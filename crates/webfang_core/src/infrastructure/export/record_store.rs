@@ -311,7 +311,7 @@ impl RecordStore {
         let envelope: serde_json::Value = match serde_json::from_slice(&bytes) {
             Ok(envelope) => envelope,
             Err(_) => {
-                crate::application::resume::preserve_abandoned_bytes(
+                crate::application::backup_policy::preserve_abandoned_bytes(
                     path,
                     &bytes,
                     "record_store_corrupt_envelope",
@@ -330,7 +330,7 @@ impl RecordStore {
                 let file: StoreFile = match serde_json::from_value(envelope) {
                     Ok(file) => file,
                     Err(_) => {
-                        crate::application::resume::preserve_abandoned_bytes(
+                        crate::application::backup_policy::preserve_abandoned_bytes(
                             path,
                             &bytes,
                             "record_store_corrupt_records",
@@ -373,7 +373,7 @@ impl RecordStore {
                 // this error and lets the next update() rename over the file
                 // would destroy the newer schema's bytes, so the load backs
                 // them up first; the v1->v2 upgrade above is backup-first too.
-                crate::application::resume::preserve_abandoned_bytes(
+                crate::application::backup_policy::preserve_abandoned_bytes(
                     path,
                     &bytes,
                     "record_store_unsupported_version",
