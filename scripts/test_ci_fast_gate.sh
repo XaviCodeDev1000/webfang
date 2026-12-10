@@ -390,6 +390,7 @@ make_fixture() {
     test_prune_release_branches.sh \
     test_warn_lock_only_release.sh \
     test_mcp_surface_wiring.sh test_merge_when_green_breaking.sh \
+    test_merge_when_green_queued_default.sh \
     test_ci_merge_when_green.sh test_apply_tag_ruleset.sh test_ci_metrics.sh \
     test_ci_mutant_shards.sh test_file_size.sh test_file_size_preflight.sh \
     test_file_size_done.sh test_split_tests.sh \

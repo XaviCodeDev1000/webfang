@@ -274,8 +274,8 @@ impl NetworkPolicy {
 ///
 /// Applied to config entries AND to the runtime hostname so both sides meet in
 /// the same form; a policy built by hand (bypassing serde validation) matches
-/// exactly like a parsed one. A name that is only dots normalizes to the
-/// empty string, which can never equal a validated entry.
+/// exactly like a parsed one. A single trailing dot is stripped; a name of
+/// several dots is not empty.
 fn normalize_host(host: &str) -> String {
     let host = host.trim().to_ascii_lowercase();
     host.strip_suffix('.').unwrap_or(&host).to_owned()

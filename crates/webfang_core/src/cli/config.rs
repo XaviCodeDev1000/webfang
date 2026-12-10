@@ -10,6 +10,7 @@ use crate::cli::error::CliError;
 use crate::cli::error::CliExit;
 
 /// TOML defaults. Root keys stay permissive for `connect`'s round-trip; provider entries are strict (#3074).
+/// Deserialized with `#[serde(default)]`: absent keys fall back to each field's default.
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 #[serde(default)]
 pub struct ConfigDefaults {
@@ -69,11 +70,10 @@ pub struct ConfigDefaults {
 
 /// Why a configuration file could not be used (#1659).
 ///
-/// Every variant carries the offending path. That is not decoration: the
-/// defect this type exists to close is a run that used defaults for a file the
-/// operator believed was applied, so a message that omits the path is the same
-/// bug in a different costume. Messages are user-facing and therefore in
-/// English, as are the `tracing` events that accompany them.
+/// Every variant carries the offending path (InvalidTenantId carries the rejected reason instead). That is
+/// not decoration: the defect this type exists to close is a run that used defaults for a file the operator
+/// believed was applied, so a message that omits the path is the same bug in a different costume. Messages
+/// are user-facing and therefore in English, as are the `tracing` events that accompany them.
 // Explicit `#[path]`: a bare `mod X;` here resolves against `cli/config/`, not `cli/`.
 #[path = "config_error.rs"]
 mod config_error;

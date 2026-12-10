@@ -679,7 +679,7 @@ fn validation_gate_parity_same_error_via_env_and_toml() {
     assert_eq!(EXIT_CONFIG, 78);
 
     // The flag channel rejects the same issue earlier, at the parse boundary:
-    // clap's value_parser refuses 0 with a Spanish message naming --max-pages.
+    // clap's value_parser refuses 0 with a message naming --max-pages.
     let argv = vec!["webfang", "--url", BASE_URL, "--max-pages", "0"];
     let parse_err = Args::try_parse_from(argv).expect_err("--max-pages 0 rejected");
     let rendered = parse_err.to_string();

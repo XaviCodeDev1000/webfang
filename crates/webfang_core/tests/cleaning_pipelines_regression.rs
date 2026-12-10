@@ -13,9 +13,6 @@
 //! | bridge.rs (AggressiveProcessor) | clean_html (lol_html) → normalize_whitespace (ASCII state machine) → strip_html_tags (block removal) | Block-level script/style/noscript/svg/math removal via lol_html |
 //! | html_cleaner.rs (MCP) | lol_html element handlers → normalize_whitespace (ASCII state machine) | Tag+CSS-selector removal, attribute stripping, semantic HTML preserved |
 //! | chunker.rs (AI) | strip_html_tags (naive + '\\n' on '>') → split by '\\n\\n' | Sentence-boundary creation for AI tokenization |
-//!
-//! Pipeline 4 (AI Chunker) is in `chunker_regression.rs` — wired
-//! into `webfang_ai` to avoid circular dependency.
 
 use webfang_core::infrastructure::converter::html_cleaner::clean_html;
 

@@ -84,7 +84,7 @@ pub fn require_http_url(field: &str, value: &str) -> Result<url::Url, McpError> 
     }
 }
 
-/// Validate that `value` is at most `max_len` characters long.
+/// Validate that `value` is at most `max_len` bytes long.
 ///
 /// # Errors
 /// Returns `McpError::invalid_params` with [`REASON_TOO_LONG`] if
@@ -100,7 +100,7 @@ pub fn require_max_len(field: &str, value: &str, max_len: usize) -> Result<(), M
     Ok(())
 }
 
-/// Validate that `value` is non-empty and ≤ [`MAX_PATH_LEN`] characters.
+/// Validate that `value` is non-empty and ≤ [`MAX_PATH_LEN`] bytes.
 ///
 /// Use for fields like `filename` and `vault_name` that are joined into paths
 /// but are not paths themselves (no traversal check needed).

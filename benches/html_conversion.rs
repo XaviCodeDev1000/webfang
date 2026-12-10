@@ -141,7 +141,6 @@ fn bench_html_conversion(c: &mut Criterion) {
     });
     group.finish();
 
-    // Large HTML document benchmark
     let large_html = large_html_document();
     let large_size = large_html.len();
 

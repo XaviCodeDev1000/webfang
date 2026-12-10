@@ -209,7 +209,7 @@ fn strip_www_prefix(host: &str) -> String {
 ///
 /// # Returns
 ///
-/// `true` if `url`'s host equals the seed host or is a subdomain of it.
+/// `true` if the two hosts are equal or one is a subdomain of the other, after lowercasing both hosts and stripping a leading `www.` from the seed host.
 ///
 /// # Examples
 ///

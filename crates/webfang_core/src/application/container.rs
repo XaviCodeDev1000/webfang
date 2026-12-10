@@ -11,8 +11,9 @@
 //! - Port-trait objects for infrastructure (HTTP, export, persistence)
 //! - Application services (rate limiter, deduplicator, credentials)
 //!
-//! Port traits are defined in `domain::ports` — the domain layer owns the
-//! abstractions. The Container creates real infrastructure implementations
+//! Port traits are defined in the domain layer (`domain::ports` and the
+//! per-area domain modules). The Container creates real infrastructure
+//! implementations
 //! and stores them as `Arc<dyn Port>`.
 //!
 //! # Single wiring graph (#1149)
@@ -712,7 +713,8 @@ impl Container {
     /// Inject an LLM completion port for structured extraction (#789).
     ///
     /// Takes `Arc<dyn LlmPort>` — the concrete `OpenAiLlmClient` is built in
-    /// the CLI/MCP layer and injected here. Absence stays the default no-op.
+    /// the CLI/MCP layer and injected here. Absence stays the default (unset);
+    /// the extraction service reports it as a Config error.
     ///
     /// `None` policy (ai-providers contract): the Container is permissive — it
     /// does NOT fail at construction without a provider. But every service

@@ -52,7 +52,7 @@ fn honest_error(message: impl Into<String>) -> CallToolResult {
 /// the daemon contradict itself.
 ///
 /// The requirement is the ONE the CLI states for `--clean-ai`
-/// (`webfang_cli/src/main.rs::build_ai_cleaner`): a configured remote
+/// (`webfang_cli/src/main/ai.rs::build_ai_cleaner`): a configured remote
 /// embedding provider, resolved with `--embedding-provider` or the
 /// `WEBFANG_EMBEDDING_PROVIDER` env var.
 fn ai_unavailable(feature: &str) -> String {

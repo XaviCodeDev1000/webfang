@@ -271,7 +271,7 @@ pub(crate) async fn fetch_raw_axtree(
     .await
 }
 
-/// Wrap chromiumoxide `AxNode` references as trait objects so the domain
+/// Wrap chromiumoxide `AxNode` values as trait objects so the domain
 /// `compact` function can consume them. Sub-slice 3.A.2-followup.A.
 #[cfg(feature = "chromium")]
 pub(crate) fn wrap_as_views(

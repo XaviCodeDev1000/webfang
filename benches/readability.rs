@@ -294,7 +294,7 @@ fn bench_dom_pruning(c: &mut Criterion) {
     let html = realistic_html();
     let size = html.len();
 
-    // Benchmark with display:none elements
+    // Benchmark the pruning pass over the realistic fixture
     let mut prune_group = c.benchmark_group("dom_pruning");
     prune_group.throughput(Throughput::Bytes(size as u64));
     prune_group.bench_function("prune_dom_realistic", |b| {

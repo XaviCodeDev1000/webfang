@@ -65,7 +65,7 @@ pub struct CompactNode {
     pub role: String,
 }
 
-/// Compact accessibility snapshot — interactive nodes plus a token estimate.
+/// Compact accessibility snapshot — emitted nodes plus a token estimate.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompactSnapshot {
     /// Emitted nodes, each with a snapshot-scoped `@eN` ref.

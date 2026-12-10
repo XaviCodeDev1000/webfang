@@ -13,11 +13,6 @@
 //! mock-server/temp-dir harness, and the output-redaction helpers live in
 //! exactly one place.
 //!
-//! The snapshot-assertion wrappers (`assert_snapshot_redacted` /
-//! `assert_snapshot_plain`) are intentionally NOT defined here: insta derives a
-//! snapshot's on-disk location from the module path where `assert_snapshot!`
-//! expands, so those wrappers must stay at each test crate's root module to
-//! preserve existing snapshot folders.
 //!
 //! Include this file from a test crate via:
 //!
@@ -1562,7 +1557,7 @@ mod spawn_latency_budget {
 
     /// The stdin twin feeds the child's pipe and then closes it, so an empty
     /// `--batch` stdin behaves exactly like a null stdin: exit 64 with the
-    /// Spanish empty-batch message, and the writer thread never hangs the
+    /// empty-batch message, and the writer thread never hangs the
     /// attempt. The batch behavioral tests pin that REAL bytes arrive (they
     /// pipe URLs and assert success — a null stdin would exit 64 instead).
     #[test]
