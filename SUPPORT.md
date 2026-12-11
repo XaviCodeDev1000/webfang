@@ -6,8 +6,9 @@ Source of truth: `.github/support.json`. This file is a generated view.
 
 | Line | State | Latest | Branch | Accepts |
 |---|---|---|---|---|
-| 12.0 | STABLE | 12.0.1 | — | bugfix, security |
-| 11.0 | MAINTENANCE | 11.0.1 | — | security |
+| 12.1 | STABLE | 12.1.0 | — | bugfix, security |
+| 12.0 | MAINTENANCE | 12.0.1 | — | security |
+| 11.0 | EOL | 11.0.1 | — | — |
 | 10.0 | EOL | 10.0.0 | — | — |
 | 9.2 | EOL | 9.2.4 | — | — |
 | 9.1 | EOL | 9.1.0 | — | — |
