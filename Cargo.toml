@@ -11,7 +11,7 @@ members = [
 exclude = ["fuzz", "tools/intra-crate-lint", "vendor/arapuca"]
 
 [workspace.package]
-version = "12.0.0"
+version = "12.0.1"
 edition = "2021"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
@@ -22,7 +22,7 @@ repository = "https://github.com/XaviCodeDev1000/webfang"
 # Internal crates — version is REQUIRED for `cargo package` (used by the
 # release-plz git_only change detection). release-plz keeps these in sync
 # with the workspace version on every bump.
-webfang_core = { path = "crates/webfang_core", version = "12.0.0", default-features = false }
+webfang_core = { path = "crates/webfang_core", version = "12.0.1", default-features = false }
 webfang_test_utils = { path = "crates/webfang_test_utils" }
 
 # Async runtime
