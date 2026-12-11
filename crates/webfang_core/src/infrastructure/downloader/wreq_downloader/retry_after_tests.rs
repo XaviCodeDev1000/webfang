@@ -412,7 +412,7 @@ async fn only_a_retry_after_the_server_sent_is_reported_as_clamped() {
         );
 
         let (buffer, guard) = LogBuffer::capture();
-        downloader.log_retry(&url, 0, 429, 0, Some(&verdict));
+        downloader.log_retry(&url, 0, 429, 0, Some(&verdict), false);
         drop(guard);
         let out = buffer.text();
         assert!(
@@ -438,7 +438,7 @@ async fn only_a_retry_after_the_server_sent_is_reported_as_clamped() {
     );
 
     let (buffer, guard) = LogBuffer::capture();
-    downloader.log_retry(&url, 0, 429, reading.honored_ms, Some(&verdict));
+    downloader.log_retry(&url, 0, 429, reading.honored_ms, Some(&verdict), false);
     drop(guard);
     let out = buffer.text();
     assert!(

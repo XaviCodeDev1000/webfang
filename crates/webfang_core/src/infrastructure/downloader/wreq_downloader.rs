@@ -357,12 +357,15 @@ impl WreqDownloader {
         let mut last_error: Option<DownloadError> = None;
         let (mut last_attempt, mut signal, mut verdict) = (0, None, None);
         let _ = &verdict;
+        let mut ua_rotated = false;
+        let mut cancelled_in_backoff = false;
         // ONE jar per operation (#3161): minted before the first attempt so the
         // retry ladder and the redirect hops below all share it.
         let operation_jar = self.operation_jar(url);
 
         for attempt in 0..=self.max_retries {
             last_attempt = attempt;
+            ua_rotated = false;
             let response = match self
                 .send_request_on_dns_budget(url, operation_jar.as_ref())
                 .await
@@ -383,6 +386,7 @@ impl WreqDownloader {
                     // UnexpectedEof) stay retriable (#649 mid-body transient
                     // fix).
                     if matches!(dl_err.classify(), ErrorClass::PermanentFatal) {
+                        self.log_attempt_outcome(url, attempt, None, "permanent_error", false);
                         return Err(dl_err);
                     }
                     // #2823: a resolution failure that reaches here has already
@@ -391,6 +395,7 @@ impl WreqDownloader {
                     // site-rejection ladder — that is the whole point of the
                     // separate budget.
                     if crate::domain::error::mapping::is_resolution_failure(&dl_err) {
+                        self.log_attempt_outcome(url, attempt, None, "resolution_error", false);
                         return Err(dl_err);
                     }
                     // The "retrying" event only fires when a retry will
@@ -400,21 +405,16 @@ impl WreqDownloader {
                     // the event claims a retry that never runs.
                     let will_retry = attempt < self.max_retries;
                     if will_retry {
+                        let delay_ms = self.backoff_delay_ms(attempt);
                         if matches!(
-                            self.sleep_before_retry(attempt, self.backoff_delay_ms(attempt))
-                                .await,
+                            self.sleep_before_retry(attempt, delay_ms).await,
                             BackoffWait::Cancelled
                         ) {
                             last_error = Some(dl_err);
+                            cancelled_in_backoff = true;
                             break;
                         }
-                        warn!(
-                            url = %url,
-                            attempt = attempt,
-                            max_retries = self.max_retries,
-                            error = %dl_err,
-                            "transport failure fetching URL — retrying"
-                        );
+                        self.log_transport_retry(url, attempt, delay_ms, &dl_err);
                     }
                     last_error = Some(dl_err);
                     continue;
@@ -425,7 +425,13 @@ impl WreqDownloader {
             last_error = None;
 
             if response.status().is_success() {
-                self.log_attempt_outcome(url, attempt, response.status().as_u16(), "success");
+                self.log_attempt_outcome(
+                    url,
+                    attempt,
+                    Some(response.status().as_u16()),
+                    "success",
+                    false,
+                );
                 return self.build_page(response, url).await;
             }
 
@@ -476,6 +482,7 @@ impl WreqDownloader {
                         evidences = verdict.evidences.len(),
                         "WAF/CAPTCHA challenge detected on a non-2xx response"
                     );
+                    self.log_attempt_outcome(url, attempt, Some(last_status), "waf_blocked", false);
                     return Err(DownloadError::WafChallenge(chain));
                 }
             }
@@ -494,12 +501,19 @@ impl WreqDownloader {
                 let agents = UserAgentCache::fallback_agents();
                 let rotated_ua = agents.get(1).map(String::as_str);
                 warn!(url = %url, status = last_status, "403 Forbidden — retrying with rotated User-Agent");
+                ua_rotated = true;
                 match self
                     .send_request(url, rotated_ua, operation_jar.as_ref())
                     .await
                 {
                     Ok(res) if res.status().is_success() => {
-                        self.log_attempt_outcome(url, attempt, res.status().as_u16(), "success");
+                        self.log_attempt_outcome(
+                            url,
+                            attempt,
+                            Some(res.status().as_u16()),
+                            "success",
+                            ua_rotated,
+                        );
                         return self.build_page(res, url).await;
                     },
                     Ok(res) => {
@@ -518,7 +532,10 @@ impl WreqDownloader {
                         last_status = res.status().as_u16();
                         (signal, verdict) = self.retry_after_pair(last_status, url, &res, attempt);
                     },
-                    Err(e) => return Err(e),
+                    Err(e) => {
+                        self.log_attempt_outcome(url, attempt, None, "transport_error", ua_rotated);
+                        return Err(e);
+                    },
                 }
             }
 
@@ -549,15 +566,23 @@ impl WreqDownloader {
                         self.sleep_before_retry(attempt, delay_ms).await,
                         BackoffWait::Cancelled
                     ) {
+                        cancelled_in_backoff = true;
                         break;
                     }
-                    self.log_retry(url, attempt, last_status, delay_ms, verdict.as_ref());
+                    self.log_retry(
+                        url,
+                        attempt,
+                        last_status,
+                        delay_ms,
+                        verdict.as_ref(),
+                        ua_rotated,
+                    );
                 }
                 continue;
             }
 
             // Terminal error (4xx and anything else non-retriable).
-            self.log_attempt_outcome(url, attempt, last_status, "terminal");
+            self.log_attempt_outcome(url, attempt, Some(last_status), "terminal", ua_rotated);
             return Err(DownloadError::Http {
                 status: last_status,
                 message: format!("HTTP {last_status}"),
@@ -568,7 +593,9 @@ impl WreqDownloader {
         // Retries exhausted — surface the LAST observed status, not a hardcoded
         // one (#649 Bug 5): a run that started at 429 and ended at 500 must
         // report 500.
-        self.log_attempt_outcome(url, last_attempt, last_status, "retries_exhausted");
+        let (outcome, status) =
+            Self::exhausted_outcome(cancelled_in_backoff, last_error.is_some(), last_status);
+        self.log_attempt_outcome(url, last_attempt, status, outcome, ua_rotated);
         Err(self.exhausted_error(last_error, last_status, signal))
     }
 }

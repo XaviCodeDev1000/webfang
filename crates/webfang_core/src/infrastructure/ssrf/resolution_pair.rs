@@ -108,9 +108,11 @@ mod pair {
     }
 
     /// `(attempt, status, outcome)` per captured outcome event.
+    type CapturedOutcome = (Option<u64>, Option<u64>, Option<String>);
+
     #[derive(Default)]
     struct OutcomeCapture {
-        events: std::sync::Mutex<Vec<(Option<u64>, Option<u64>, Option<String>)>>,
+        events: std::sync::Mutex<Vec<CapturedOutcome>>,
     }
 
     struct OutcomeLayer(Arc<OutcomeCapture>);
