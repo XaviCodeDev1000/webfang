@@ -263,6 +263,36 @@ mod tests {
         assert!(res.is_err(), "control chars must be a protocol error");
     }
 
+    #[tokio::test]
+    async fn open_in_obsidian_rejects_control_chars_in_vault_name() {
+        let (handler, _tmp) = test_handler().await;
+        // `require_safe_name` does not inspect control characters, so a vault
+        // name carrying one passes the params boundary and reaches the
+        // tool-level `validate_obsidian_input` branch: `Ok` carrying
+        // `neutralized_error` (`isError:true`), not a protocol error. This is
+        // the branch `build_obsidian_uri_rejects_control_chars` (unit) and
+        // `test_open_in_obsidian_control_chars_validation_error` (integration)
+        // cannot reach, because their control characters sit in `file_path`
+        // and die at the boundary first.
+        let res = handler
+            .open_in_obsidian(Parameters(BuildObsidianUriParams {
+                vault_name: "My\nVault".to_string(),
+                file_path: "Notes/note.md".to_string(),
+            }))
+            .await
+            .expect("tool-level rejection returns Ok");
+        assert_eq!(
+            res.is_error,
+            Some(true),
+            "control chars must be a tool error"
+        );
+        let text = result_text(&res);
+        assert!(
+            text.contains("caracteres de control"),
+            "rejection reason must survive neutralization: {text}"
+        );
+    }
+
     /// #1613 EC-07: `DispatchStatus::HandlerFailed` means the requested action
     /// did NOT happen (the OS handler exited non-zero — Obsidian is probably
     /// not installed). It must be a TOOL ERROR.
