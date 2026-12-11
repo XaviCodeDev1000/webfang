@@ -270,3 +270,9 @@ binary target). Local verification: `cargo check`, clippy
 `-D warnings`, `cargo fmt --check`, the seam test, the transient unit
 tests, and the real_tree golden test all pass; PR CI still needs a
 fresh read after push.
+
+L15 — CI Repo guards unblock (2026-12-11): regenerated
+`docs/test-inventory.json` with `python3 scripts/ci_test_inventory.py`;
+exactly one entry changed (`transient_resume_cap_test.rs`:
+`snapshot_usage` true → false). Drift gate
+(`bash scripts/check_test_inventory.sh`) passes.
