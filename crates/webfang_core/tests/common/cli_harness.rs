@@ -1293,6 +1293,64 @@ pub(crate) async fn mock_sitemap(server: &wiremock::MockServer, url: &str, xml_b
         .await;
 }
 
+/// Minimal article page body carrying enough substantive text to pass the
+/// minimum-content guard comfortably.
+pub(crate) fn article_page_body(label: &str) -> String {
+    format!(
+        "<html><body><article><h1>{label}</h1><p>The body of {label} carries enough \
+         substantive text to pass the minimum-content guard comfortably.</p></article></body></html>"
+    )
+}
+
+/// Mount a sitemap named `<name>.xml` listing exactly `locs` on `server`;
+/// returns its absolute URL.
+pub(crate) async fn mount_named_sitemap(server: &MockServer, name: &str, locs: &[&str]) -> String {
+    let sitemap_url = format!("{}/{name}.xml", server.uri());
+    let entries: String = locs
+        .iter()
+        .map(|loc| format!("    <url><loc>{loc}</loc></url>"))
+        .collect();
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+{entries}
+</urlset>"#
+    );
+    mock_sitemap(server, &sitemap_url, &xml).await;
+    sitemap_url
+}
+
+/// Build a resumed sitemap run against a fresh `state_dir`: the shared
+/// `--use-sitemap` / `--sitemap-url` / `--no-checkpoint` / `--delay-ms 0` /
+/// `--quiet` tail on top of [`BehavioralTest::state_dir_cmd`]. Callers append
+/// their case-specific flags (a trace file, a dedup policy, ...).
+pub(crate) fn state_dir_sitemap_cmd(
+    t: &BehavioralTest,
+    state_dir: &Path,
+    sitemap: &str,
+) -> Command {
+    let mut cmd = t.state_dir_cmd(state_dir);
+    cmd.arg("--use-sitemap")
+        .arg("--sitemap-url")
+        .arg(sitemap)
+        .arg("--no-checkpoint")
+        .arg("--delay-ms")
+        .arg("0")
+        .arg("--quiet");
+    cmd
+}
+
+/// Spawn `cmd` and require the binary to succeed, naming `what` and the
+/// captured stderr when it does not.
+pub(crate) fn assert_command_succeeds(mut cmd: Command, what: &str) {
+    let output = cmd.output().expect("spawn the webfang binary");
+    assert!(
+        output.status.success(),
+        "{what} must succeed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 /// Register a wiremock mock that responds to GET on `/robots.txt` with the
 /// given body and `200 OK`.
 pub(crate) async fn mock_robots(server: &wiremock::MockServer, robots_body: &str) {

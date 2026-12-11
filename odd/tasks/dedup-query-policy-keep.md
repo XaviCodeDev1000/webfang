@@ -111,3 +111,20 @@ opened. Exact acknowledgement burned the authority
 `review-69f12a49fec63a71`, consumed revision `d69aff74...`).
 Review is informational only; delivery stays under ordinary
 repository policy. PR remains open unmerged for the batch merge.
+
+L9 — Merge-queue duplication dedupe (2026-12-11): the trial merge measured
+8222 duplicated lines vs baseline 8212 (main alone 8184, this PR +38 from
+exact test-arrange clones against `resume_identity_binary_test.rs`). The
+shared arrange — named-sitemap mount, state-dir sitemap command builder,
+run-and-require-success helper, and the article page body — now lives once
+in `tests/common/cli_harness.rs` (`mount_named_sitemap`,
+`state_dir_sitemap_cmd`, `assert_command_succeeds`, `article_page_body`);
+both binary tests delegate to it with per-case flags only (trace file /
+`--dedup-query-policy keep`). No assertion, binary invocation, or snapshot
+changed. Branch-tree duplication after the dedupe: 8100 (baseline 8212;
+−84 vs main's 8184). Both test targets pass identically (24/24 and 27/27);
+`cargo check -p webfang_core --tests` and clippy `--all-targets
+--all-features -D warnings` green; test-inventory drift check up to date.
+The real-tree golden refresh could not run in this worktree (broken
+pre-existing `tools/intra-crate-lint/target` symlink; golden set untouched,
+and `tests/` is outside the lint tree).

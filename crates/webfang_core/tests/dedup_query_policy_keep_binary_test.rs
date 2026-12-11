@@ -8,34 +8,14 @@ mod common;
 
 use std::path::Path;
 
-use common::cli_harness::{mock_sitemap, BehavioralTest};
+use common::cli_harness::{
+    article_page_body, assert_command_succeeds, mount_named_sitemap, state_dir_sitemap_cmd,
+    BehavioralTest,
+};
 use tempfile::TempDir;
 use webfang_core::domain::url_validation::DedupQueryPolicy;
 use wiremock::matchers::{method, path as wm_path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
-
-fn page_body(label: &str) -> String {
-    format!(
-        "<html><body><article><h1>{label}</h1><p>The body of {label} carries enough \
-         substantive text to pass the minimum-content guard comfortably.</p></article></body></html>"
-    )
-}
-
-async fn mount_sitemap(server: &MockServer, name: &str, locs: &[&str]) -> String {
-    let sitemap_url = format!("{}/{name}.xml", server.uri());
-    let entries: String = locs
-        .iter()
-        .map(|loc| format!("    <url><loc>{loc}</loc></url>"))
-        .collect();
-    let xml = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-{entries}
-</urlset>"#
-    );
-    mock_sitemap(server, &sitemap_url, &xml).await;
-    sitemap_url
-}
 
 async fn query_hits(server: &MockServer, variant: &str) -> usize {
     server
@@ -58,26 +38,10 @@ fn keep_query_variants_cmd(
     state_dir: &Path,
     sitemap: &str,
 ) -> assert_cmd::Command {
-    let mut cmd = t.state_dir_cmd(state_dir);
-    cmd.arg("--use-sitemap")
-        .arg("--sitemap-url")
-        .arg(sitemap)
-        .arg("--no-checkpoint")
-        .arg("--delay-ms")
-        .arg("0")
-        .arg("--quiet")
-        .arg("--dedup-query-policy")
+    let mut cmd = state_dir_sitemap_cmd(t, state_dir, sitemap);
+    cmd.arg("--dedup-query-policy")
         .arg(DedupQueryPolicy::Keep.as_str());
     cmd
-}
-
-fn run(mut cmd: assert_cmd::Command, what: &str) {
-    let output = cmd.output().expect("spawn the webfang binary");
-    assert!(
-        output.status.success(),
-        "{what} must succeed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
 
 #[tokio::test]
@@ -89,16 +53,16 @@ async fn keep_distinguishes_query_variants_across_resume_from_request_logs() {
 
     Mock::given(method("GET"))
         .and(wm_path("/list"))
-        .respond_with(ResponseTemplate::new(200).set_body_string(page_body("List")))
+        .respond_with(ResponseTemplate::new(200).set_body_string(article_page_body("List")))
         .mount(&t.server)
         .await;
 
-    let first_sitemap = mount_sitemap(&t.server, "first", &[page1.as_str()]).await;
+    let first_sitemap = mount_named_sitemap(&t.server, "first", &[page1.as_str()]).await;
     let expanded_sitemap =
-        mount_sitemap(&t.server, "expanded", &[page1.as_str(), page2.as_str()]).await;
+        mount_named_sitemap(&t.server, "expanded", &[page1.as_str(), page2.as_str()]).await;
     let state_dir = TempDir::new().expect("state dir");
 
-    run(
+    assert_command_succeeds(
         keep_query_variants_cmd(&t, state_dir.path(), &first_sitemap),
         "the first keep run",
     );
@@ -116,7 +80,7 @@ async fn keep_distinguishes_query_variants_across_resume_from_request_logs() {
     let page1_after_first = query_hits(&t.server, "1").await;
     let page2_after_first = query_hits(&t.server, "2").await;
 
-    run(
+    assert_command_succeeds(
         keep_query_variants_cmd(&t, state_dir.path(), &expanded_sitemap),
         "the resumed keep run",
     );
