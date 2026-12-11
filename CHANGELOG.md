@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [12.0.1] - 2026-12-11
+
+
+### 📖 Documentation
+
+- Move drop cost enumeration to ADR-0024 ([#3393](https://github.com/XaviCodeDev1000/webfang/pull/3393)) ([#3400](https://github.com/XaviCodeDev1000/webfang/pull/3400))
+
+### 🔧 CI/CD
+
+- Declare gated test targets and wire the empty-target guard ([#3335](https://github.com/XaviCodeDev1000/webfang/pull/3335)) ([#3388](https://github.com/XaviCodeDev1000/webfang/pull/3388))
+
+### 🔧 Fixed
+
+- Count every redirect dial in the trace ([#3315](https://github.com/XaviCodeDev1000/webfang/pull/3315)) ([#3381](https://github.com/XaviCodeDev1000/webfang/pull/3381))
+- Refuse overwrites after a failed pre-migration backup ([#3334](https://github.com/XaviCodeDev1000/webfang/pull/3334)) ([#3386](https://github.com/XaviCodeDev1000/webfang/pull/3386))
+
+### 🧪 Testing
+
+- Add Drop→Keep identity row ([#3390](https://github.com/XaviCodeDev1000/webfang/pull/3390)) ([#3395](https://github.com/XaviCodeDev1000/webfang/pull/3395))
 ## [12.0.0] - 2026-12-10
 
 

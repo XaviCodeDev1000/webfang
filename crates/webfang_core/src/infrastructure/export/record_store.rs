@@ -184,16 +184,18 @@ impl RecordStore {
     /// them up (#3292).
     pub fn save(&self, records: &DomainRecords) -> Result<(), RecordStoreError> {
         let state_path = self.state_path();
-        // #3292: the read that abandoned these bytes could not back them up, so
-        // this snapshot would rename over the only copy. Refuse instead. The
-        // check stays AHEAD of `lock_state_file`: a refusal must not create the
-        // directory or take the lock, it must not touch the file at all.
-        if let Some(refusal) =
-            crate::application::abandoned_bytes::unbacked_abandoned_bytes(&state_path)
+        // #3292/#3334: neither an unbacked abandonment nor a failed
+        // pre-migration backup may be overwritten — this snapshot would
+        // rename over the only copy. The check stays AHEAD of
+        // `lock_state_file`: a refusal must not create the directory or
+        // take the lock, it must not touch the file at all. This save is
+        // also the StateStore path's write door (it exposes no save).
+        if let Some(cause) =
+            crate::application::abandoned_bytes::overwrite_refusal_cause(&state_path)
         {
             return Err(RecordStoreError::Io {
                 path: state_path,
-                source: std::io::Error::other(refusal.cause()),
+                source: std::io::Error::other(cause),
             });
         }
         let _lock = lock_state_file(&state_path)?;
@@ -311,7 +313,7 @@ impl RecordStore {
         let envelope: serde_json::Value = match serde_json::from_slice(&bytes) {
             Ok(envelope) => envelope,
             Err(_) => {
-                crate::application::resume::preserve_abandoned_bytes(
+                crate::application::backup_policy::preserve_abandoned_bytes(
                     path,
                     &bytes,
                     "record_store_corrupt_envelope",
@@ -330,7 +332,7 @@ impl RecordStore {
                 let file: StoreFile = match serde_json::from_value(envelope) {
                     Ok(file) => file,
                     Err(_) => {
-                        crate::application::resume::preserve_abandoned_bytes(
+                        crate::application::backup_policy::preserve_abandoned_bytes(
                             path,
                             &bytes,
                             "record_store_corrupt_records",
@@ -373,7 +375,7 @@ impl RecordStore {
                 // this error and lets the next update() rename over the file
                 // would destroy the newer schema's bytes, so the load backs
                 // them up first; the v1->v2 upgrade above is backup-first too.
-                crate::application::resume::preserve_abandoned_bytes(
+                crate::application::backup_policy::preserve_abandoned_bytes(
                     path,
                     &bytes,
                     "record_store_unsupported_version",

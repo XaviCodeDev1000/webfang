@@ -2146,6 +2146,23 @@ jobs:
           CC: x86_64-w64-mingw32-gcc
           CXX: x86_64-w64-mingw32-g++
         run: cargo clippy --target x86_64-pc-windows-gnu -p webfang_core --tests --locked -- -D warnings -W clippy::cognitive_complexity -W clippy::too_many_lines
+      # Pilot (#3426 follow-up): the same cross-lint over webfang_benchmark's
+      # tests. The benchmark crate carries Linux-only constants
+      # (UPDATES_PER_COMMIT / REPORTED_READS_SCALE, used only inside the
+      # cfg(target_os = "linux") test) that the Windows lane compiled without
+      # their uses until PR #3426 gated them; -D warnings makes that class
+      # fail here instead of surfacing only on the advisory Windows lane.
+      # Baseline before this step: the webfang_core-only lint above ran
+      # ~3m16s on main (run 48432748164). The first run of this step pays a
+      # cold cross-compile of the benchmark graph — measure it separately
+      # from the warm cost, and record both in the PR.
+      - name: Type-check benchmark tests under cfg(windows) [pilot]
+        env:
+          CC_x86_64_pc_windows_gnu: x86_64-w64-mingw32-gcc
+          CXX_x86_64_pc_windows_gnu: x86_64-w64-mingw32-g++
+          CC: x86_64-w64-mingw32-gcc
+          CXX: x86_64-w64-mingw32-g++
+        run: cargo clippy --target x86_64-pc-windows-gnu -p webfang_benchmark --tests --locked -- -D warnings -W clippy::cognitive_complexity -W clippy::too_many_lines
 
   # ============================================================================
   # TEST RELEASE PROVENANCE (L1) — Behavioral acceptance matrix for
@@ -2647,6 +2664,19 @@ jobs:
       # matrix. Compile the test targets for the combo that exposed the gap (#737).
       - name: Feature-gated test targets compile (adaptive-selectors)
         run: cargo check -p webfang_core --no-default-features --features adaptive-selectors --tests
+      # Phantom dead_code behind a feature: helpers whose only callers sit under
+      # `#[cfg(feature = "chromium")]` read as dead in the default-features build
+      # (the Windows lane's config) — `honest_error` in axtree.rs and
+      # `crawl_then_export_text` in scraping_coverage_test.rs read exactly like
+      # that until their definitions carried the matching cfg (PR #3426). This
+      # step reproduces that config with warnings as errors; `--all-features`
+      # lanes mask it by construction. Informative only: a green here with
+      # nobody reading the log is not evidence it stayed clean (see the
+      # EXIT CONDITION on this job).
+      # No `if: always()`: `cargo hack` failing first is itself a signal worth
+      # keeping distinct — a masked new step would hide WHICH combo broke.
+      - name: cfg-only dead_code without chromium (mcp tests, default features)
+        run: cargo clippy -p webfang_mcp --tests -- -D warnings
       # Per-combo runtime probes: build + behavioral crawl + resume round-trip +
       # exit-contract gates (65) for default, no-default, chromium, mcp and full
       # feature sets. Advisory only (not in `gate` needs). The script

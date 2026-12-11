@@ -191,7 +191,13 @@ impl StateStore {
                     path = %path.display(),
                     "discarding stale StateStore version, returning fresh state; pre-migration file preserved as .bak"
                 );
-                crate::application::resume::preserve_pre_migration_backup(&path);
+                // #3334: a failed backup here arms the backup-failed
+                // marker; RecordStore::save (the write door for this file —
+                // StateStore exposes no save of its own) refuses under it.
+                // (#3333: the copy walks the per-abandonment backup slots
+                // in `backup_policy` and arms that marker only when no
+                // slot holds or could write these bytes.)
+                crate::application::backup_policy::preserve_pre_migration_backup(&path);
                 ExportState::new(&self.domain)
             },
             Ok(state) => {

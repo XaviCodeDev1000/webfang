@@ -47,9 +47,15 @@ pub(crate) fn delete_checkpoint_file(path: &Path) -> CheckpointRemoval {
     }
     match std::fs::remove_file(path) {
         Ok(()) => {
+            // The artifact is gone: a backup-failed marker for it is spent
+            // (#3334) — the next lineage's first save must not inherit a
+            // refusal for bytes that no longer exist.
+            crate::application::abandoned_bytes::clear_backup_failed(path);
             debug!(path = %path.display(), "checkpoint removed after successful crawl");
         },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            crate::application::abandoned_bytes::clear_backup_failed(path);
+        },
         Err(e) => {
             warn!(
                 path = %path.display(),

@@ -291,6 +291,12 @@ impl CheckpointStore for BincodeCheckpoint {
         if let Some(refusal) = crate::application::abandoned_bytes::unbacked_abandoned_bytes(path) {
             return Err(refusal.to_string());
         }
+        // #3334: the pre-migration backup of this file failed, so the bytes
+        // on disk are the only copy either. (Close-time deletion is a
+        // different verdict: it spares only the unbacked kind — see close.rs.)
+        if let Some(refusal) = crate::application::abandoned_bytes::backup_failed_bytes(path) {
+            return Err(refusal.to_string());
+        }
         let payload = serde_json::to_string(state)
             .map_err(|e| format!("checkpoint serialization failed: {e}"))?
             .into_bytes();
@@ -356,7 +362,11 @@ fn verify_and_parse_checkpoint(data: &[u8], path: &Path) -> Option<CrawlCheckpoi
         // a discard decision, so it never reached the `.bak` policy #1587 put
         // on the version gate. The caller starts fresh and the next save
         // renames over this file; back up the exact rejected bytes first.
-        crate::application::resume::preserve_abandoned_bytes(path, data, "checkpoint_crc_mismatch");
+        crate::application::backup_policy::preserve_abandoned_bytes(
+            path,
+            data,
+            "checkpoint_crc_mismatch",
+        );
         warn!(
             "checkpoint CRC32 mismatch: stored={:#x}, computed={:#x}",
             stored_checksum, computed_checksum
@@ -396,7 +406,7 @@ fn accept_version(state: CrawlCheckpoint, path: &Path) -> Option<CrawlCheckpoint
         path = %path.display(),
         "checkpoint discarded: superseded schema version, starting fresh; pre-migration file preserved as .bak"
     );
-    crate::application::resume::preserve_pre_migration_backup(path);
+    crate::application::backup_policy::preserve_pre_migration_backup(path);
     None
 }
 
@@ -422,7 +432,7 @@ fn deserialize_checkpoint(
             Some(state)
         },
         Err(e) => {
-            crate::application::resume::preserve_abandoned_bytes(
+            crate::application::backup_policy::preserve_abandoned_bytes(
                 path,
                 file_bytes,
                 "checkpoint_deserialize_failed",
@@ -481,3 +491,7 @@ fn tmp_path_for(path: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "checkpoint/backup_refusal_tests.rs"]
+mod backup_refusal_tests;

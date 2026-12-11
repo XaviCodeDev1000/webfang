@@ -134,3 +134,14 @@ no correction opened. Exact acknowledgement burned the authority
 (`gentle-ai.review-acknowledged/v1`, `authority: burned`, consumed
 revision `51a6a371...`). Review is informational only; delivery stays
 under ordinary repository policy.
+
+L9 — Merge-queue trial-merge drift fix (2026-12-11): branch merged
+`origin/main` (`eac6e7516`, #3387) with `--no-commit --no-ff` after a
+local-only backup branch `backup/3399-premerge-2026-12-11` at
+`2e9c7fbdf`; the merge was clean (no conflicts). Regenerated
+`docs/test-inventory.json` with `python3 scripts/ci_test_inventory.py`
+(230 files) — versus the auto-merged inventory exactly one entry
+changed: `empty_checkpoint_resume_binary_test.rs` `snapshot_usage`
+`true` → `false` (1 line); no entries added/removed versus the
+auto-merged tree. `bash scripts/check_test_inventory.sh` passes.
+Tree left uncommitted for the parent to commit/push.

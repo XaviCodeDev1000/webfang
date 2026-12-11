@@ -189,7 +189,6 @@ pub use ip_helpers::{
     is_forbidden_literal_host_with_policy, is_forbidden_resolved_address,
     is_ipv6_nat64_non_canonical, is_ipv6_teredo, parse_ip_literal,
 };
-
 /// Is the [`DISABLE_ENTRY_GUARD_ENV`] hatch armed right now?
 ///
 /// THE single reader of that variable: only the exact value `"1"` arms it —
@@ -263,39 +262,6 @@ pub fn reject_forbidden_literal_url(url: &url::Url) -> Result<(), ForbiddenLiter
     }
 }
 
-/// Redirect policy for all scrape clients: the default 10-hop limit with an
-/// added SSRF guard that stops redirects targeting a literal forbidden IP.
-///
-/// This is now **belt-and-suspenders**, not the primary hostname defense:
-/// redirect targets given as hostnames are enforced by the connect-time
-/// validating DNS resolver (see [`SsrfGuard`]) at connect time (every hop of a
-/// followed redirect resolves through the same client stack), so this sync
-/// guard only short-circuits *literal* IP targets before any resolution
-/// happens. Non-forbidden attempts are delegated to [`Policy::default`] (which
-/// is `Policy::limited(10)`), so the hop cap and loop protection of the
-/// previous `Policy::limited(10)` are preserved.
-///
-/// Unit-test harnesses that exercise redirect chains against wiremock (which
-/// binds 127.0.0.1) can set `WEBFANG_DISABLE_SSRF_REDIRECT_GUARD=1` before
-/// building clients; non-test builds never read it, so the stop is always
-/// armed in a shipped binary (S9).
-#[must_use]
-pub fn redirect_policy() -> Policy {
-    let base = Policy::default();
-    let guard_enabled = !redirect_guard_disabled_by_env();
-    Policy::custom(move |attempt| {
-        if guard_enabled && attempt.uri.host().is_some_and(is_forbidden_literal_host) {
-            tracing::warn!(
-                target_uri = %RedactedUrl::from_str_lossy(&attempt.uri.to_string()),
-                "Redirect to forbidden literal IP blocked (SSRF guard)"
-            );
-            attempt.stop()
-        } else {
-            base.redirect(attempt)
-        }
-    })
-}
-
 /// Pure verdict behind both redirect policies: does a redirect to `host`
 /// stop synchronously under `allow_loopback`? (#1462)
 ///
@@ -319,23 +285,43 @@ pub fn redirect_literal_blocked_with_policy(
     host.is_some_and(|h| is_forbidden_literal_host_with_policy(h, allow_loopback, policy))
 }
 
-/// Redirect policy with a per-client loopback permit (#1462).
+/// Redirects followed per request before wreq refuses the next hop (#3315):
+/// `Policy::limited(10)` — the value `Policy::default()` carried — named
+/// once so the ladder's dial arithmetic (`domain::site`) reads it instead
+/// of restating it. Changing this changes the limit everywhere.
+pub const MAX_REDIRECT_HOPS: usize = 10;
+
+/// The one guarded-policy shape: hop event, caller's literal verdict, base.
 ///
-/// Same 10-hop base as [`redirect_policy`], but the synchronous literal-IP
-/// stop honors `allow_loopback` instead of the process-env hatch: a
-/// self-hosted endpoint that 302-redirects within loopback (or is addressed
-/// by a loopback literal) stays reachable for the permitted client only.
-/// Unlike [`redirect_policy`], this variant reads NO environment — the flag
-/// is explicit at the call site.
-#[must_use]
-pub fn redirect_policy_with_loopback(allow_loopback: bool) -> Policy {
-    let base = Policy::default();
+/// `stop_on_host` decides on the redirect target's host alone.
+/// `blocked_message` is the caller's WARN text; `loopback` its permit, kept
+/// in the WARN so a refused loopback hop stays explainable (`None`: no permit).
+fn guarded_redirect_policy<F>(
+    stop_on_host: F,
+    blocked_message: &'static str,
+    loopback: Option<bool>,
+) -> Policy
+where
+    F: Fn(Option<&str>) -> bool + Send + Sync + 'static,
+{
+    let base = Policy::limited(MAX_REDIRECT_HOPS);
     Policy::custom(move |attempt| {
-        if redirect_literal_blocked(attempt.uri.host(), allow_loopback) {
+        // #3315: every redirect response is a dial the trace can count.
+        // `previous[0]` is the initial URI, so `len()` is the 1-based index
+        // of the redirect being decided (wreq's own limit check reads the
+        // same length the same way).
+        tracing::info!(
+            redirect_hop = attempt.previous.len(),
+            status = attempt.status.as_u16(),
+            target_uri = %RedactedUrl::from_str_lossy(&attempt.uri.to_string()),
+            "redirect hop"
+        );
+        if stop_on_host(attempt.uri.host()) {
             tracing::warn!(
                 target_uri = %RedactedUrl::from_str_lossy(&attempt.uri.to_string()),
-                allow_loopback,
-                "Redirect to forbidden literal IP blocked (SSRF guard)"
+                allow_loopback = ?loopback,
+                "{}",
+                blocked_message
             );
             attempt.stop()
         } else {
@@ -344,37 +330,54 @@ pub fn redirect_policy_with_loopback(allow_loopback: bool) -> Policy {
     })
 }
 
-/// Redirect policy with a per-provider loopback permit AND network allowlist
-/// (B2 slice 2, #1947).
+/// Redirect policy for all scrape clients: the 10-hop limit with an added
+/// SSRF guard that stops redirects targeting a literal forbidden IP.
 ///
-/// Same 10-hop base as [`redirect_policy`], but the synchronous literal-IP
-/// stop honors this provider's `allow_loopback` + [`NetworkPolicy`]: a
-/// redirect hop to an allowlisted LAN literal is still followed, while an
+/// Belt-and-suspenders, not the primary hostname defense: hostname targets
+/// are enforced by the connect-time validating DNS resolver (see
+/// [`SsrfGuard`]) on every hop; this sync guard only short-circuits
+/// *literal* IP targets before resolution. Non-forbidden attempts delegate
+/// to `Policy::limited(MAX_REDIRECT_HOPS)`, preserving the previous
+/// `Policy::limited(10)` cap. Unit-test harnesses against wiremock
+/// (127.0.0.1) can set `WEBFANG_DISABLE_SSRF_REDIRECT_GUARD=1` before
+/// building clients; non-test builds never read it, so the stop is always
+/// armed in a shipped binary (S9).
+#[must_use]
+pub fn redirect_policy() -> Policy {
+    let guard_enabled = !redirect_guard_disabled_by_env();
+    guarded_redirect_policy(
+        move |host| guard_enabled && host.is_some_and(is_forbidden_literal_host),
+        "Redirect to forbidden literal IP blocked (SSRF guard)",
+        None,
+    )
+}
+
+/// Redirect policy with a per-client loopback permit (#1462): the sync
+/// literal-IP stop honors `allow_loopback` instead of the process-env
+/// hatch, so a self-hosted endpoint redirecting within loopback stays
+/// reachable for the permitted client only. Reads NO environment.
+#[must_use]
+pub fn redirect_policy_with_loopback(allow_loopback: bool) -> Policy {
+    guarded_redirect_policy(
+        move |host| redirect_literal_blocked(host, allow_loopback),
+        "Redirect to forbidden literal IP blocked (SSRF guard)",
+        Some(allow_loopback),
+    )
+}
+
+/// Redirect policy with a per-provider loopback permit AND network
+/// allowlist (#1947): the sync stop honors `allow_loopback` +
+/// [`NetworkPolicy`] — an allowlisted LAN literal hop is still followed, an
 /// undeclared one (and every never-allowable range, FIN-017) is stopped
-/// before any socket opens.
-///
-/// Hostname hops are the resolver's business — each hop's connection
-/// resolves through the validating resolver, which applies the AND decision
-/// per hop, so a redirect cannot smuggle an undeclared hostname into the LAN.
-///
-/// Reads NO environment, exactly like [`redirect_policy_with_loopback`]; the
-/// policy is explicit at the call site. The policy is cloned once into the
-/// callback (it is per-client state owned by the client, not process state).
+/// before any socket opens. Hostname hops remain the resolver's business.
+/// Reads NO environment, exactly like [`redirect_policy_with_loopback`].
 #[must_use]
 pub fn redirect_policy_with_policy(allow_loopback: bool, policy: NetworkPolicy) -> Policy {
-    let base = Policy::default();
-    Policy::custom(move |attempt| {
-        if redirect_literal_blocked_with_policy(attempt.uri.host(), allow_loopback, &policy) {
-            tracing::warn!(
-                target_uri = %RedactedUrl::from_str_lossy(&attempt.uri.to_string()),
-                allow_loopback,
-                "Redirect to forbidden literal IP blocked (SSRF guard, provider network policy)"
-            );
-            attempt.stop()
-        } else {
-            base.redirect(attempt)
-        }
-    })
+    guarded_redirect_policy(
+        move |host| redirect_literal_blocked_with_policy(host, allow_loopback, &policy),
+        "Redirect to forbidden literal IP blocked (SSRF guard, provider network policy)",
+        Some(allow_loopback),
+    )
 }
 
 /// Default concrete guard — the type lives in `domain`, its [`SsrfGuard`]
