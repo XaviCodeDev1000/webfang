@@ -170,3 +170,57 @@ pub(super) async fn fetch_mock_get(body: &str) -> FetchedPage {
     assert_eq!(page.html, body);
     page
 }
+
+/// 1 s request timeout so a 1.5 s delayed mock always trips it (the
+/// `wiremock_retry_tests` timeout fixture shape), with caller knobs.
+pub(super) fn test_downloader_with_timeout(
+    max_retries: u32,
+    backoff_base_ms: u64,
+    backoff_max_ms: u64,
+) -> WreqDownloader {
+    WreqDownloader::new(
+        1,
+        1,
+        Profile::Chrome145,
+        None,
+        Vec::new(),
+        None,
+        None,
+        max_retries,
+        backoff_base_ms,
+        backoff_max_ms,
+        crate::domain::downloader_factory::DEFAULT_MAX_PAGE_BYTES,
+    )
+    .expect("test downloader builds")
+}
+
+/// The waits a downloader actually slept, in order (`wait_ms` records into
+/// `observed_waits_ms` under `#[cfg(test)]`, before its `select!`).
+pub(super) fn observed_waits(downloader: &WreqDownloader) -> Vec<u64> {
+    downloader
+        .observed_waits_ms
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .clone()
+}
+
+/// Requests the mock server has received so far.
+pub(super) async fn received_count(server: &MockServer) -> usize {
+    server
+        .received_requests()
+        .await
+        .expect("received requests")
+        .len()
+}
+
+/// Poll until the mock has seen a hit, with a bounded give-up so a broken
+/// fetch fails the test instead of hanging it.
+pub(super) async fn until_first_hit(server: &MockServer) {
+    for _ in 0..500 {
+        if received_count(server).await >= 1 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("the fetch never dialled the mock");
+}

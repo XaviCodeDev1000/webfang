@@ -580,6 +580,10 @@ mod retry_after_loop_tests;
 #[cfg(test)]
 mod retry_after_tests;
 #[cfg(test)]
+mod retry_characterization_tail_tests;
+#[cfg(test)]
+mod retry_characterization_tests;
+#[cfg(test)]
 mod retry_outcome_tests;
 #[cfg(test)]
 mod retry_tests;
