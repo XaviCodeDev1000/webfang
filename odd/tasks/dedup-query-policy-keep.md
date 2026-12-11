@@ -142,3 +142,11 @@ no assertion, snapshot, argument, or helper changed. Verified:
 refresh still cannot build `intra-crate-lint` in this worktree
 (pre-existing `tools/intra-crate-lint/target` not a directory; golden
 set untouched, `tests/` outside the lint tree).
+
+L11 — Test-inventory regeneration (2026-12-11): `origin/main` unchanged at
+`eac6e7516` after fetch (no merge needed); regenerated
+`docs/test-inventory.json` with `python3 scripts/ci_test_inventory.py`
+(230 files). Diff shape: one entry changed —
+`crates/webfang_core/tests/dedup_query_policy_keep_binary_test.rs`
+`snapshot_usage` `true` → `false` (test_count and tier unchanged).
+`bash scripts/check_test_inventory.sh` passes ("al día con el árbol").

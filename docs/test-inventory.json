@@ -844,7 +844,7 @@
       "area": "core",
       "test_count": 1,
       "ignored_count": 0,
-      "snapshot_usage": true,
+      "snapshot_usage": false,
       "tier": "integration_mock"
     },
     {
