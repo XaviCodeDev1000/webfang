@@ -839,6 +839,15 @@
       "tier": "integration_mock"
     },
     {
+      "path": "crates/webfang_core/tests/dedup_query_policy_keep_binary_test.rs",
+      "crate": "webfang_core",
+      "area": "core",
+      "test_count": 1,
+      "ignored_count": 0,
+      "snapshot_usage": false,
+      "tier": "integration_mock"
+    },
+    {
       "path": "crates/webfang_core/tests/discovery_capture_1229.rs",
       "crate": "webfang_core",
       "area": "core",

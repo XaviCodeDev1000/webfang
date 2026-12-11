@@ -31,7 +31,10 @@ mod common;
 use std::io::BufRead as _;
 use std::path::Path;
 
-use common::cli_harness::{mock_sitemap, BehavioralTest};
+use common::cli_harness::{
+    article_page_body, assert_command_succeeds, mount_named_sitemap, state_dir_sitemap_cmd,
+    BehavioralTest,
+};
 use tempfile::TempDir;
 use webfang_core::domain::page_state::PageStatus;
 use webfang_core::domain::url_validation::{dedup_key, DedupQueryPolicy};
@@ -69,38 +72,14 @@ impl Site {
     }
 }
 
-fn page_body(label: &str) -> String {
-    format!(
-        "<html><body><article><h1>{label}</h1><p>The body of {label} carries enough \
-         substantive text to pass the minimum-content guard comfortably.</p></article></body></html>"
-    )
-}
-
 /// Mount one page and return its absolute URL.
 async fn mount_page(server: &MockServer, route: &str, label: &str) -> String {
     Mock::given(method("GET"))
         .and(wm_path(route))
-        .respond_with(ResponseTemplate::new(200).set_body_string(page_body(label)))
+        .respond_with(ResponseTemplate::new(200).set_body_string(article_page_body(label)))
         .mount(server)
         .await;
     format!("{}{route}", server.uri())
-}
-
-/// Mount a sitemap named `<name>.xml` listing exactly `locs`; returns its URL.
-async fn mount_sitemap(server: &MockServer, name: &str, locs: &[&str]) -> String {
-    let sitemap_url = format!("{}/{name}.xml", server.uri());
-    let entries: String = locs
-        .iter()
-        .map(|loc| format!("    <url><loc>{loc}</loc></url>"))
-        .collect();
-    let xml = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-{entries}
-</urlset>"#
-    );
-    mock_sitemap(server, &sitemap_url, &xml).await;
-    sitemap_url
 }
 
 async fn mount_site(server: &MockServer) -> Site {
@@ -108,10 +87,11 @@ async fn mount_site(server: &MockServer) -> Site {
     let fresh = mount_page(server, "/fresh", "Fresh").await;
     let second = mount_page(server, "/second", "Second").await;
     let list_page = format!("{list}?page=1");
-    let first = mount_sitemap(server, "first", &[&list_page, &fresh]).await;
-    let later = mount_sitemap(server, "later", &[&list_page, &fresh, &second]).await;
+    let first = mount_named_sitemap(server, "first", &[&list_page, &fresh]).await;
+    let later = mount_named_sitemap(server, "later", &[&list_page, &fresh, &second]).await;
     let other_page = format!("{list}?page=2");
-    let collapsed = mount_sitemap(server, "collapsed", &[&list_page, &other_page, &fresh]).await;
+    let collapsed =
+        mount_named_sitemap(server, "collapsed", &[&list_page, &other_page, &fresh]).await;
     Site {
         list,
         fresh,
@@ -243,27 +223,11 @@ fn resume_cmd(
     sitemap: &str,
     trace: Option<&Path>,
 ) -> assert_cmd::Command {
-    let mut cmd = t.state_dir_cmd(state_dir);
-    cmd.arg("--use-sitemap")
-        .arg("--sitemap-url")
-        .arg(sitemap)
-        .arg("--no-checkpoint")
-        .arg("--delay-ms")
-        .arg("0")
-        .arg("--quiet");
+    let mut cmd = state_dir_sitemap_cmd(t, state_dir, sitemap);
     if let Some(trace) = trace {
         cmd.arg("--trace-file").arg(trace);
     }
     cmd
-}
-
-fn run(mut cmd: assert_cmd::Command, what: &str) {
-    let output = cmd.output().expect("spawn the webfang binary");
-    assert!(
-        output.status.success(),
-        "{what} must succeed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
 
 /// Every identity-alignment report in the trace JSONL. The report is emitted
@@ -346,7 +310,7 @@ async fn the_default_identity_resumes_the_checkpoint_it_wrote() {
     let default = DedupQueryPolicy::default();
     let list_page = site.list_page();
 
-    run(
+    assert_command_succeeds(
         resume_cmd(&t, state_dir.path(), &site.first, None),
         "the first run",
     );
@@ -361,7 +325,7 @@ async fn the_default_identity_resumes_the_checkpoint_it_wrote() {
         hits(&t.server, "/fresh").await,
     );
 
-    run(
+    assert_command_succeeds(
         resume_cmd(&t, state_dir.path(), &site.later, Some(&trace)),
         "the resumed run",
     );
@@ -411,7 +375,7 @@ async fn a_foreign_identity_key_is_resolved_instead_of_re_driven() {
     let default = DedupQueryPolicy::default();
     let keep = DedupQueryPolicy::Keep;
 
-    run(
+    assert_command_succeeds(
         resume_cmd(&t, state_dir.path(), &site.later, None),
         "the first run",
     );
@@ -434,7 +398,7 @@ async fn a_foreign_identity_key_is_resolved_instead_of_re_driven() {
     );
     let stale = moved_keys(&pages, keep, default);
 
-    run(
+    assert_command_succeeds(
         resume_cmd(&t, state_dir.path(), &site.later, Some(&trace)),
         "the resolving resume run",
     );
@@ -495,7 +459,7 @@ async fn a_policy_mismatch_cannot_silently_re_drive_pages() {
     let keep = DedupQueryPolicy::Keep;
     let list_key = dedup_key(&site.list_page(), default);
 
-    run(
+    assert_command_succeeds(
         resume_cmd(&t, state_dir.path(), &site.collapsed, None),
         "the first run",
     );
@@ -521,7 +485,7 @@ async fn a_policy_mismatch_cannot_silently_re_drive_pages() {
         .save(&older)
         .expect("seed the query-keeping checkpoint");
 
-    run(
+    assert_command_succeeds(
         resume_cmd(&t, state_dir.path(), &site.collapsed, Some(&trace)),
         "the collapsing resume run",
     );
@@ -589,7 +553,7 @@ async fn a_checkpoint_that_misdeclares_its_policy_is_the_one_case_not_resolved()
     let trace = trace_dir.path().join("misdeclared.jsonl");
     let default = DedupQueryPolicy::default();
 
-    run(
+    assert_command_succeeds(
         resume_cmd(&t, state_dir.path(), &site.later, None),
         "the first run",
     );
@@ -607,7 +571,7 @@ async fn a_checkpoint_that_misdeclares_its_policy_is_the_one_case_not_resolved()
         default,
     );
 
-    run(
+    assert_command_succeeds(
         resume_cmd(&t, state_dir.path(), &site.later, Some(&trace)),
         "the misdeclared resume run",
     );
@@ -643,7 +607,7 @@ async fn a_drop_checkpoint_resolved_under_keep_is_not_re_driven() {
     let default = DedupQueryPolicy::default();
     let keep = DedupQueryPolicy::Keep;
 
-    run(
+    assert_command_succeeds(
         resume_cmd(&t, state_dir.path(), &site.later, None),
         "the first run",
     );
@@ -672,7 +636,7 @@ async fn a_drop_checkpoint_resolved_under_keep_is_not_re_driven() {
 
     let mut cmd = resume_cmd(&t, state_dir.path(), &site.later, Some(&trace));
     cmd.arg("--dedup-query-policy").arg(keep.as_str());
-    run(cmd, "the keep resume run");
+    assert_command_succeeds(cmd, "the keep resume run");
 
     assert_eq!(
         (
