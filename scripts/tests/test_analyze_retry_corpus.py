@@ -1,0 +1,285 @@
+"""Stdlib unittest suite for `scripts/analyze_retry_corpus.py` (#3313 step 2).
+
+Run from the repository root:
+
+    python3 -m unittest discover -s scripts/tests -p 'test_analyze_retry_corpus.py'
+
+Covers only the script's own contract (exit codes, determinism, evidence
+gates, unjoinable-record accounting) — the statistical rules themselves
+are pre-registered on issue #3313 and exercised externally by the
+synthetic-corpus controls and coverage simulation.
+"""
+
+import contextlib
+import importlib.util
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parents[1] / "analyze_retry_corpus.py"
+_spec = importlib.util.spec_from_file_location("analyze_retry_corpus", SCRIPT)
+mod = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(mod)
+
+MSG_RETRY = "retrying after HTTP status"
+MSG_TRANSPORT = "transport failure fetching URL — retrying"
+MSG_OUTCOME = "attempt outcome"
+
+
+def _line(span_id, message, fields):
+    return {
+        "timestamp": "2026-12-12T00:00:00.000000Z",
+        "level": "INFO",
+        "target": "webfang_core::infrastructure::downloader::wreq_downloader::retry",
+        "span": "fetch_inner",
+        "span_id": f"{span_id:016x}",
+        "trace_id": "0123456789abcdef",
+        "message": message,
+        "fields": fields,
+    }
+
+
+def _retry(span_id, host, attempt=0, clamped=True):
+    fields = {
+        "url": f"https://{host}/p",
+        "host": host,
+        "attempt": attempt,
+        "max_retries": 3,
+        "status": 429,
+        "delay_ms": 10000,
+        "clamped": clamped,
+    }
+    if clamped:
+        fields.update(
+            {"retry_after_case": "delta_seconds", "requested_ms": 3600000, "honored_ms": 10000}
+        )
+    return _line(span_id, MSG_RETRY, fields)
+
+
+def _outcome(span_id, host, attempt=1, outcome="success", status=200):
+    fields = {"url": f"https://{host}/p", "host": host, "attempt": attempt, "outcome": outcome}
+    if status is not None:
+        fields["status"] = status
+    return _line(span_id, MSG_OUTCOME, fields)
+
+
+def _mixed_corpus():
+    lines = []
+    # 6 resolved clamped retries: 4 succeed on the next attempt, 2 retry again.
+    for i in range(6):
+        host = f"h{i % 2}.example.test"
+        lines.append(_retry(i + 1, host))
+        if i < 4:
+            lines.append(_outcome(i + 1, host))
+        else:
+            lines.append(_retry(i + 1, host, attempt=1, clamped=False))
+            lines.append(_outcome(i + 1, host, attempt=2, outcome="retries_exhausted", status=429))
+    # 2 transport retries that recover.
+    for j in range(2):
+        sid = 100 + j
+        host = "h0.example.test"
+        lines.append(
+            _line(
+                sid,
+                MSG_TRANSPORT,
+                {"url": f"https://{host}/p", "host": host, "attempt": 0,
+                 "max_retries": 3, "error": "tcp connect error", "delay_ms": 1000},
+            )
+        )
+        lines.append(_outcome(sid, host, attempt=1))
+    return lines
+
+
+class AnalyzeRetryCorpusTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.dir = Path(self._tmp.name)
+
+    def _write(self, name, lines):
+        path = self.dir / name
+        path.write_text("".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8")
+        return str(path)
+
+    def _run(self, path, *extra):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = mod.main([path, "--bootstraps", "200", *extra])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_empty_input_exits_2(self):
+        path = self._write("empty.jsonl", [])
+        code, _out, err = self._run(path)
+        self.assertEqual(code, 2)
+        self.assertIn("no classified ladder records", err)
+
+    def test_deterministic_output(self):
+        path = self._write("mixed.jsonl", _mixed_corpus())
+        code1, out1, _ = self._run(path)
+        code2, out2, _ = self._run(path)
+        self.assertEqual(code1, 0)
+        self.assertEqual(code2, 0)
+        self.assertEqual(out1, out2, "same input + fixed seed must be byte-identical")
+        json.loads(out1)  # parses
+
+    def test_insufficient_evidence_flagged(self):
+        path = self._write("small.jsonl", _mixed_corpus())
+        code, out, _ = self._run(path)
+        self.assertEqual(code, 0)
+        result = json.loads(out)
+        self.assertTrue(result["decisions"]["insufficient_evidence"])
+        self.assertEqual(result["decisions"]["verdict"], "inconclusive")
+        self.assertFalse(result["decisions"]["abandon_clamp"])
+        self.assertFalse(result["decisions"]["build_nothing"])
+
+    def test_unjoinable_clamped_retries_counted_and_excluded(self):
+        lines = []
+        # 2 resolved clamped retries, both succeed on the next attempt.
+        for i in range(2):
+            lines.append(_retry(i + 1, "h0.example.test"))
+            lines.append(_outcome(i + 1, "h0.example.test"))
+        # 3 clamped retries whose span ends right after the retry record.
+        for j in range(3):
+            lines.append(_retry(50 + j, "h1.example.test"))
+        path = self._write("unjoinable.jsonl", lines)
+        code, out, _ = self._run(path)
+        self.assertEqual(code, 0)
+        result = json.loads(out)
+        metrics = result["metrics_429"]
+        self.assertEqual(metrics["clamped_resolved"], 2)
+        self.assertEqual(metrics["clamped_unresolved"], 3)
+        self.assertEqual(metrics["clamped_success"]["point"], 1.0)
+        self.assertEqual(result["inputs"]["unjoinable_retry_records"], 3)
+
+
+    def _retry429(self, lines, sid, host, attempt, header):
+        fields = {
+            "url": f"https://{host}/p",
+            "host": host,
+            "attempt": attempt,
+            "max_retries": 3,
+            "status": 429,
+            "delay_ms": 1000,
+            "clamped": False,
+        }
+        if header:
+            fields.update(
+                {"retry_after_case": "delta_seconds", "requested_ms": 5000, "honored_ms": 5000}
+            )
+        else:
+            fields["retry_after_case"] = "absent"
+        lines.append(_line(sid, MSG_RETRY, fields))
+
+    def test_pr1c_positive_control_real_attempt_effect_triggers(self):
+        import random
+
+        rng = random.Random(11)
+        hosts = [f"h{i:02d}.example.test" for i in range(30)]
+        probs = [0.30, 0.30, 0.75]
+        lines = []
+        for sid in range(1, 241):
+            host = hosts[rng.randrange(30)]
+            for attempt in range(3):
+                self._retry429(lines, sid, host, attempt, rng.random() < probs[attempt])
+            lines.append(_outcome(sid, host, attempt=3))
+        path = self._write("control_positive.jsonl", lines)
+        code, out, _ = self._run(path)
+        self.assertEqual(code, 0)
+        result = json.loads(out)
+        metrics = result["metrics_429"]
+        self.assertGreater(metrics["attempt_range_pp"], 10)
+        self.assertLess(metrics["homogeneity_p"], 0.01)
+        self.assertTrue(result["decisions"]["pr1c_triggered"])
+        self.assertEqual(result["decisions"]["pr1c_state"], "triggered")
+
+    def test_pr1c_host_mix_spread_does_not_trigger(self):
+        import random
+
+        rng = random.Random(12)
+        hosts_a = [f"a{i:02d}.example.test" for i in range(15)]
+        hosts_b = [f"b{i:02d}.example.test" for i in range(15)]
+        lines = []
+        sid = 0
+        for host in hosts_a * 16:  # 240 spans, attempts 0-1 only, header p=0.9
+            sid += 1
+            for attempt in range(2):
+                self._retry429(lines, sid, host, attempt, rng.random() < 0.9)
+            lines.append(_outcome(sid, host, attempt=2))
+        for host in hosts_b * 16:  # 240 spans, attempts 0-2, header p=0.1
+            sid += 1
+            for attempt in range(3):
+                self._retry429(lines, sid, host, attempt, rng.random() < 0.1)
+            lines.append(_outcome(sid, host, attempt=3))
+        path = self._write("control_mix.jsonl", lines)
+        code, out, _ = self._run(path)
+        self.assertEqual(code, 0)
+        result = json.loads(out)
+        metrics = result["metrics_429"]
+        self.assertGreater(metrics["attempt_range_pp"], 10, "aggregate spread exists (host mix)")
+        self.assertLessEqual(
+            metrics["attempt_range_restricted_hosts_pp"], 10, "vanishes within hosts at all attempts"
+        )
+        self.assertFalse(result["decisions"]["pr1c_triggered"])
+
+
+    def test_pr1c_small_restricted_is_not_evaluable(self):
+        # 5 common hosts present at every attempt (250 retries/attempt
+        # within the restricted set) but below the 20-host floor: the
+        # diagnostic must be not_evaluable, never not_triggered.
+        lines = []
+        sid = 0
+        for hi in range(5):
+            host = f"c{hi}.example.test"
+            for _ in range(50):
+                sid += 1
+                for attempt in range(3):
+                    self._retry429(lines, sid, host, attempt, attempt == 2)
+                lines.append(_outcome(sid, host, attempt=3))
+        path = self._write("small_restricted.jsonl", lines)
+        code, out, _ = self._run(path)
+        self.assertEqual(code, 0)
+        result = json.loads(out)
+        self.assertEqual(result["decisions"]["pr1c_state"], "not_evaluable")
+        self.assertFalse(result["decisions"]["pr1c_triggered"])
+        self.assertLess(result["metrics_429"]["restricted"]["hosts"], 20)
+
+    def test_pr1c_host_mix_five_common_hosts_is_not_evaluable(self):
+        # Aggregate spread >10pp driven only by host mix; the 5 common
+        # hosts are flat across attempts. Below the floor the state must
+        # be not_evaluable — explicitly NOT "not_triggered", which would
+        # absolve the last-attempt bias.
+        lines = []
+        sid = 0
+        for hi in range(20):
+            host = f"x{hi:02d}.example.test"
+            for _ in range(12):
+                sid += 1
+                for attempt in range(2):
+                    self._retry429(lines, sid, host, attempt, True)
+                lines.append(_outcome(sid, host, attempt=2))
+        for hi in range(20):
+            host = f"y{hi:02d}.example.test"
+            for _ in range(12):
+                sid += 1
+                self._retry429(lines, sid, host, 0, False)
+                lines.append(_outcome(sid, host, attempt=1))
+        for hi in range(5):
+            host = f"c{hi}.example.test"
+            for _ in range(40):
+                sid += 1
+                for attempt in range(3):
+                    self._retry429(lines, sid, host, attempt, attempt == 1)
+                lines.append(_outcome(sid, host, attempt=3))
+        path = self._write("mix_small.jsonl", lines)
+        code, out, _ = self._run(path)
+        self.assertEqual(code, 0)
+        result = json.loads(out)
+        self.assertGreater(result["metrics_429"]["attempt_range_pp"], 10)
+        self.assertEqual(result["decisions"]["pr1c_state"], "not_evaluable")
+        self.assertFalse(result["decisions"]["pr1c_triggered"])
+
+
+if __name__ == "__main__":
+    unittest.main()
