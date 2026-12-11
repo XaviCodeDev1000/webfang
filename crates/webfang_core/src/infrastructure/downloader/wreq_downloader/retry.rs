@@ -19,7 +19,8 @@ use crate::infrastructure::retry_after::{parse_retry_after, ParsedRetryAfter};
 mod reading;
 
 pub(super) use self::reading::{
-    clamped_retry_after_ms, requested_ms_of, RetryAfterCase, RetryAfterReading, RetryAfterVerdict,
+    clamped_retry_after_ms, requested_ms_of, retry_after_log_fields, RetryAfterCase,
+    RetryAfterReading, RetryAfterVerdict,
 };
 
 /// Outcome of the pre-retry wait.
@@ -239,6 +240,7 @@ impl WreqDownloader {
         verdict: Option<&RetryAfterVerdict>,
         ua_rotated: bool,
     ) {
+        let fields = retry_after_log_fields(verdict);
         warn!(
             url = %url,
             host = url.host_str().unwrap_or_default(),
@@ -246,20 +248,10 @@ impl WreqDownloader {
             max_retries = self.max_retries,
             status = status,
             delay_ms = delay_ms,
-            retry_after_case = verdict.map(|verdict| verdict.case.as_str()),
-            requested_ms = verdict
-                .and_then(|verdict| verdict.reading)
-                .and_then(|reading| reading.requested_ms),
-            honored_ms = verdict
-                .and_then(|verdict| verdict.reading)
-                .map(|reading| reading.honored_ms),
-            clamped = verdict.is_some_and(|verdict| {
-                verdict.reading.is_some_and(|reading| {
-                    reading
-                        .requested_ms
-                        .is_some_and(|requested| requested > reading.honored_ms)
-                })
-            }),
+            retry_after_case = fields.case,
+            requested_ms = fields.requested_ms,
+            honored_ms = fields.honored_ms,
+            clamped = fields.clamped,
             ua_rotated = ua_rotated.then_some(true),
             "retrying after HTTP status"
         );

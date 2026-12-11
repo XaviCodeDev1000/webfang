@@ -129,3 +129,37 @@ pub(crate) fn clamped_retry_after_ms(
     }
     honored_ms
 }
+
+/// The fields one retry record derives from a verdict (#3313): which form
+/// decided, what the server asked, what the ladder honoured, and whether
+/// the ceiling cut the ask. Every field is optional on purpose — presence
+/// is the signal, so an absent or unparsable header says so by omission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RetryAfterLogFields {
+    /// The stable case token of the verdict, when one was read.
+    pub case: Option<&'static str>,
+    /// What the server asked for, before any ceiling cut.
+    pub requested_ms: Option<u64>,
+    /// What the ladder honoured, after the cut.
+    pub honored_ms: Option<u64>,
+    /// Whether the ask was cut (`requested_ms > honored_ms`).
+    pub clamped: Option<bool>,
+}
+
+/// Derive the retry-record fields from one verdict. A pure restatement of
+/// the expressions the record used to inline: a verdict counts as clamped
+/// only when a reading asks for more than it honours.
+#[must_use]
+pub(crate) fn retry_after_log_fields(verdict: Option<&RetryAfterVerdict>) -> RetryAfterLogFields {
+    let reading = verdict.and_then(|verdict| verdict.reading);
+    RetryAfterLogFields {
+        case: verdict.map(|verdict| verdict.case.as_str()),
+        requested_ms: reading.and_then(|reading| reading.requested_ms),
+        honored_ms: reading.map(|reading| reading.honored_ms),
+        clamped: Some(reading.is_some_and(|reading| {
+            reading
+                .requested_ms
+                .is_some_and(|requested| requested > reading.honored_ms)
+        })),
+    }
+}
