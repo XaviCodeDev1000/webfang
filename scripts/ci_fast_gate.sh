@@ -1066,6 +1066,11 @@ lane_fmt_and_guards() {
     bash scripts/check_ignored_guard.sh
   run_guard "ignored-test guard semantics harness (#1328)" scripts/test_ignored_guard.sh \
     bash scripts/test_ignored_guard.sh
+  # Empty test targets (#3335): a declared test target that compiles to
+  # zero tests in the default build is a false green no textual inventory
+  # can see (its count is cfg-unaware). Pure text over the tree.
+  run_guard "empty test targets guard (#3335)" scripts/check_empty_test_targets.sh \
+    bash scripts/check_empty_test_targets.sh
   run_guard "concurrency lint gate (#1616 CC-L1/CC-L2)" scripts/check_concurrency_lints.sh \
     bash scripts/check_concurrency_lints.sh
   run_guard "concurrency lint semantics harness (#1616)" scripts/test_concurrency_lints.sh \
