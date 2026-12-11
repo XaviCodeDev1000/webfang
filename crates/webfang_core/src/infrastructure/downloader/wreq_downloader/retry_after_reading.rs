@@ -130,36 +130,91 @@ pub(crate) fn clamped_retry_after_ms(
     honored_ms
 }
 
-/// The fields one retry record derives from a verdict (#3313): which form
-/// decided, what the server asked, what the ladder honoured, and whether
-/// the ceiling cut the ask. Every field is optional on purpose — presence
-/// is the signal, so an absent or unparsable header says so by omission.
+/// The fields one retry record derives from its verdicts (#3313 PR-1b):
+/// which form decided, what the server asked, what the ladder honoured,
+/// whether the ceiling cut the ask, whether the header fed the delay at
+/// all, and the ceiling that cut it.
+///
+/// JSONL schema for consumers: on a 503, `honored_ms` and `clamped` are
+/// ABSENT — not `0` or `false` — because the ladder never applied the
+/// header there; `delay_uses_retry_after` is `false` on every 503. On a
+/// non-503 5xx an absent `retry_after_case` means the header was not read
+/// at all, while on a 503 the case `absent` means it was read and was not
+/// present. Every field is optional on purpose otherwise: presence is the
+/// signal, so an absent or unparsable header says so by omission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RetryAfterLogFields {
-    /// The stable case token of the verdict, when one was read.
+    /// The stable case token of the logging verdict, when one was read.
     pub case: Option<&'static str>,
     /// What the server asked for, before any ceiling cut.
     pub requested_ms: Option<u64>,
-    /// What the ladder honoured, after the cut.
+    /// What the ladder honoured, after the cut. Absent on 503.
     pub honored_ms: Option<u64>,
-    /// Whether the ask was cut (`requested_ms > honored_ms`).
+    /// Whether the ask was cut (`requested_ms > honored_ms`). Absent on 503.
     pub clamped: Option<bool>,
+    /// Whether the delay verdict carried a reading — the header fed the
+    /// delay calculation. Always emitted, never omitted.
+    pub delay_uses_retry_after: bool,
+    /// The ceiling a requested wait is cut to on this ladder: the same
+    /// value the delay clamp uses.
+    pub ceiling_ms: u64,
 }
 
-/// Derive the retry-record fields from one verdict. A pure restatement of
-/// the expressions the record used to inline: a verdict counts as clamped
-/// only when a reading asks for more than it honours.
-#[must_use]
-pub(crate) fn retry_after_log_fields(verdict: Option<&RetryAfterVerdict>) -> RetryAfterLogFields {
-    let reading = verdict.and_then(|verdict| verdict.reading);
-    RetryAfterLogFields {
-        case: verdict.map(|verdict| verdict.case.as_str()),
-        requested_ms: reading.and_then(|reading| reading.requested_ms),
-        honored_ms: reading.map(|reading| reading.honored_ms),
-        clamped: Some(reading.is_some_and(|reading| {
-            reading
-                .requested_ms
-                .is_some_and(|requested| requested > reading.honored_ms)
-        })),
+/// Everything one retry record needs beyond the URL and attempt (#3313
+/// PR-1b): the status and delay `fetch_inner` already decided, the verdict
+/// that fed the delay, the verdict read for the record, and whether this
+/// attempt spent the UA rotation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RetryLogRecord<'a> {
+    /// The response status being retried (the rotated status after a 403
+    /// rotation, when that is what the ladder continues with).
+    pub status: u16,
+    /// The wait the ladder slept before this record — the decision, not
+    /// a recomputation.
+    pub delay_ms: u64,
+    /// The verdict `retry_after_for` produced: `Some` only on 429. This is
+    /// the only verdict the delay calculation may read.
+    pub verdict_delay: Option<&'a RetryAfterVerdict>,
+    /// The verdict read for the record: on 429 the same verdict as
+    /// `verdict_delay`; on 503 the header read for the gate signal,
+    /// retained for logging only; `None` on every other status.
+    pub verdict_logging: Option<&'a RetryAfterVerdict>,
+    /// Whether this attempt's request was the rotated-UA one.
+    pub ua_rotated: bool,
+}
+
+impl RetryLogRecord<'_> {
+    /// Derive the retry-record fields. The omission of
+    /// `honored_ms`/`clamped` is structural: they are omitted exactly
+    /// when a logging verdict exists but no delay verdict does — today
+    /// precisely the 503 shapes — so no status comparison decides it.
+    /// `delay_uses_retry_after` is derived from the delay verdict alone.
+    #[must_use]
+    pub(crate) fn fields(&self, ceiling_ms: u64) -> RetryAfterLogFields {
+        let reading = self.verdict_logging.and_then(|verdict| verdict.reading);
+        let omit_honored_and_clamped =
+            self.verdict_logging.is_some() && self.verdict_delay.is_none();
+        RetryAfterLogFields {
+            case: self.verdict_logging.map(|verdict| verdict.case.as_str()),
+            requested_ms: reading.and_then(|reading| reading.requested_ms),
+            honored_ms: if omit_honored_and_clamped {
+                None
+            } else {
+                reading.map(|reading| reading.honored_ms)
+            },
+            clamped: if omit_honored_and_clamped {
+                None
+            } else {
+                Some(reading.is_some_and(|reading| {
+                    reading
+                        .requested_ms
+                        .is_some_and(|requested| requested > reading.honored_ms)
+                }))
+            },
+            delay_uses_retry_after: self
+                .verdict_delay
+                .is_some_and(|verdict| verdict.reading.is_some()),
+            ceiling_ms,
+        }
     }
 }

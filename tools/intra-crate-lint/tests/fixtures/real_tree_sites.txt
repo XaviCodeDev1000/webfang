@@ -2280,7 +2280,7 @@ infrastructure/downloader/wreq_downloader.rs	85	inline	crate::domain::JarScope
 infrastructure/downloader/wreq_downloader.rs	157	inline	crate::domain::budget::detector::system_parallelism
 infrastructure/downloader/wreq_downloader.rs	232	inline	crate::domain::ssrf_guard::ssrf_guard
 infrastructure/downloader/wreq_downloader.rs	262	inline	crate::domain::JarScope::Shared
-infrastructure/downloader/wreq_downloader.rs	397	inline	crate::domain::error::mapping::is_resolution_failure
+infrastructure/downloader/wreq_downloader.rs	398	inline	crate::domain::error::mapping::is_resolution_failure
 infrastructure/downloader/wreq_downloader/dns_budget.rs	19	use	crate::domain::downloader_port::DownloadError
 infrastructure/downloader/wreq_downloader/dns_budget.rs	53	inline	crate::domain::error::mapping::is_resolution_failure
 infrastructure/downloader/wreq_downloader/request_build.rs	39	inline	crate::domain::error::mapping::download_failure

@@ -19,7 +19,7 @@ use wreq::Client;
 use wreq_util::Profile;
 
 use self::cookies::{extract_cookies, lowercase_headers};
-use self::retry::BackoffWait;
+use self::retry::{BackoffWait, RetryLogRecord};
 use super::cause::FetchPhase;
 use super::{Cookie, DownloadError, Downloader, FetchedPage};
 use crate::domain::waf::{is_t2_blocking_status, waf_inspector, InspectionContext};
@@ -355,8 +355,9 @@ impl WreqDownloader {
 
         let mut last_status: u16 = 0;
         let mut last_error: Option<DownloadError> = None;
-        let (mut last_attempt, mut signal, mut verdict) = (0, None, None);
-        let _ = &verdict;
+        let (mut last_attempt, mut signal, mut verdict, mut logging_verdict) =
+            (0, None, None, None);
+        let _ = (&verdict, &logging_verdict);
         let mut ua_rotated = false;
         let mut cancelled_in_backoff = false;
         // ONE jar per operation (#3161): minted before the first attempt so the
@@ -452,7 +453,8 @@ impl WreqDownloader {
             // Retry-After is captured BEFORE anything reads the body: `read_body_snippet`
             // consumes the response, and the 429 branch below still needs the server's
             // requested delay or #1231's backoff silently degrades.
-            (signal, verdict) = self.retry_after_pair(last_status, url, &response, attempt);
+            (signal, verdict, logging_verdict) =
+                self.retry_after_pair(last_status, url, &response, attempt);
 
             if !self.ignore_waf {
                 let headers = lowercase_headers(response.headers());
@@ -530,7 +532,8 @@ impl WreqDownloader {
                         // guard above stays the single "no rotation spent
                         // yet" gate — no parallel flag.
                         last_status = res.status().as_u16();
-                        (signal, verdict) = self.retry_after_pair(last_status, url, &res, attempt);
+                        (signal, verdict, logging_verdict) =
+                            self.retry_after_pair(last_status, url, &res, attempt);
                     },
                     Err(e) => {
                         self.log_attempt_outcome(url, attempt, None, "transport_error", ua_rotated);
@@ -572,10 +575,13 @@ impl WreqDownloader {
                     self.log_retry(
                         url,
                         attempt,
-                        last_status,
-                        delay_ms,
-                        verdict.as_ref(),
-                        ua_rotated,
+                        &RetryLogRecord {
+                            status: last_status,
+                            delay_ms,
+                            verdict_delay: verdict.as_ref(),
+                            verdict_logging: logging_verdict.as_ref(),
+                            ua_rotated,
+                        },
                     );
                 }
                 continue;
