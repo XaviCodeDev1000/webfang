@@ -19,6 +19,9 @@ pub(super) use super::*;
 #[path = "dial_count_tests.rs"]
 pub(super) mod dial_count_tests;
 #[cfg(test)]
+#[path = "retry_after_503_tests.rs"]
+pub(super) mod retry_after_503_tests;
+#[cfg(test)]
 #[path = "retry_after_loop_tests.rs"]
 pub(super) mod retry_after_loop_tests;
 #[cfg(test)]
