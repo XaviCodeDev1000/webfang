@@ -69,17 +69,10 @@ impl McpHandler {
 
         let _permit = acquire_semaphore!(self, obsidian);
 
-        if let Err(e) = webfang_core::infrastructure::obsidian::uri::validate_obsidian_input(
-            &params.vault_name,
-            &params.file_path,
-        ) {
-            return Ok(provenance::neutralized_error(&e));
-        }
-
-        let uri = webfang_core::infrastructure::obsidian::uri::build_obsidian_uri(
-            &params.vault_name,
-            &params.file_path,
-        );
+        let uri = match validated_obsidian_uri(&params) {
+            Ok(uri) => uri,
+            Err(e) => return Ok(provenance::neutralized_error(&e)),
+        };
         Ok(provenance::local_text(&uri))
     }
 
@@ -96,20 +89,31 @@ impl McpHandler {
 
         let _permit = acquire_semaphore!(self, obsidian);
 
-        if let Err(e) = webfang_core::infrastructure::obsidian::uri::validate_obsidian_input(
-            &params.vault_name,
-            &params.file_path,
-        ) {
-            return Ok(provenance::neutralized_error(&e));
-        }
-
-        let uri = webfang_core::infrastructure::obsidian::uri::build_obsidian_uri(
-            &params.vault_name,
-            &params.file_path,
-        );
+        let uri = match validated_obsidian_uri(&params) {
+            Ok(uri) => uri,
+            Err(e) => return Ok(provenance::neutralized_error(&e)),
+        };
         let outcome = webfang_core::infrastructure::obsidian::uri::open_in_obsidian(&uri);
         Ok(dispatch_outcome_to_result(&uri, outcome))
     }
+}
+
+/// Validate the Obsidian URI inputs and build the `obsidian://` URI.
+///
+/// Callers acquire the `obsidian` semaphore permit before calling, so the
+/// permit stays held across the handler's final step (returning the link or
+/// dispatching it) instead of being released when this helper returns.
+fn validated_obsidian_uri(params: &BuildObsidianUriParams) -> Result<String, String> {
+    webfang_core::infrastructure::obsidian::uri::validate_obsidian_input(
+        &params.vault_name,
+        &params.file_path,
+    )?;
+    Ok(
+        webfang_core::infrastructure::obsidian::uri::build_obsidian_uri(
+            &params.vault_name,
+            &params.file_path,
+        ),
+    )
 }
 
 /// Map a URI-dispatch outcome to the `open_in_obsidian` tool result
