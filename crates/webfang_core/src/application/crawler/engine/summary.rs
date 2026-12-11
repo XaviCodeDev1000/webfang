@@ -58,7 +58,7 @@ impl Engine {
         if let Some(stats) = self
             .checkpoint_state
             .as_ref()
-            .and_then(super::checkpoint::resume_stats)
+            .and_then(|cp| super::checkpoint::resume_stats(cp, self.config.max_transient_attempts))
         {
             summary = summary.with_resume(stats);
         }

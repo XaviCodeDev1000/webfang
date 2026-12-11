@@ -24,6 +24,7 @@ fn checkpoint_from(
         // No terminal verdicts in this fixture: a resume re-drives every
         // visited URL, which is the safe direction (#3079).
         settled: HashSet::new(),
+        transient_attempts: std::collections::HashMap::new(),
         queued: Vec::new(),
         pages_crawled,
         banned_domains,

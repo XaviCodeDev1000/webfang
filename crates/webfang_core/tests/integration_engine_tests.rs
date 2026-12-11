@@ -74,6 +74,7 @@ fn seed_resume_checkpoint(
         // No terminal verdicts: the seed is re-driven by the resume under
         // test, which is the truthful reading of `visited` (#3079).
         settled: std::collections::HashSet::new(),
+        transient_attempts: std::collections::HashMap::new(),
         queued,
         pages_crawled: 1,
         banned_domains: Vec::new(),

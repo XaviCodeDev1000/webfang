@@ -334,7 +334,18 @@ impl Engine {
         if let Ok((url, Err(error))) = &result {
             if is_terminal_settled(error) {
                 self.scheduler.record_settled(url);
+            } else if !matches!(error, crate::domain::CrawlError::Cancelled) {
+                // #3314: a transient failure is counted where the ladder
+                // concluded it — the count a later resume reads to stop
+                // re-driving this URL. Cancellation is a control signal,
+                // not a failure, and never spends the bound.
+                self.scheduler.record_transient_attempt(url);
             }
+        } else if let Ok((url, Ok(_))) = &result {
+            // #3314 review: a URL that eventually succeeds spends its
+            // transient count — leaving it would keep the checkpoint
+            // undeleted after a fully completed crawl.
+            self.scheduler.clear_transient_attempt(url);
         }
         handle_crawl_result(
             result.map(|(_, outcome)| outcome),

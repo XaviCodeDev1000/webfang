@@ -104,6 +104,96 @@ async fn settled_urls_are_restored_as_visited_and_never_queued() {
     );
 }
 
+/// #3314 review: a transient count whose URL was never dispatched (absent from
+/// `visited`) can never resolve — no run will re-drive it, so no success,
+/// settle or cap will ever clear it. Restored verbatim it would pin
+/// `has_transient_attempts` true forever and `completed_fully` could never
+/// hold, so the checkpoint would survive a completed crawl. The restore must
+/// prune it, and must keep the counts that can still resolve.
+#[tokio::test]
+#[cfg_attr(
+    miri,
+    ignore = "btls-sys FFI (wreq Client via session_engine) not supported by Miri: TLS_method"
+)]
+async fn orphan_transient_counts_are_pruned_at_restore() {
+    let seed = Url::parse("http://127.0.0.1:9/").expect("valid seed URL");
+    let config = CrawlerConfig::builder(seed).build();
+    let mut engine = session_engine(config);
+
+    let orphan = "http://127.0.0.1:9/never-dispatched";
+    let driven = "http://127.0.0.1:9/driven-but-failed";
+    let mut checkpoint = CrawlCheckpoint::new();
+    checkpoint.visited.insert(driven.to_string());
+    checkpoint.transient_attempts.insert(orphan.to_string(), 1);
+    checkpoint.transient_attempts.insert(driven.to_string(), 2);
+    engine.checkpoint_state = Some(checkpoint);
+
+    // The prune is operator-visible state, not just scheduler state: the
+    // resume-decision event must carry the count this restore dropped, or
+    // an operator cannot tell a pruned lineage from a clean one (R3-002).
+    let captured = crate::infrastructure::observability::test_log_capture::LogBuffer::run(|| {
+        engine.restore_checkpoint_state();
+    });
+    let decision = captured.text();
+    assert!(
+        decision.contains("pruned=1"),
+        "the resume decision must report the one pruned orphan count: {decision:?}"
+    );
+
+    let restored = engine.scheduler.snapshot_transient_attempts();
+    assert!(
+        !restored.contains_key(orphan),
+        "a count for a URL that was never dispatched can never resolve and \
+         must be pruned at restore: {restored:?}"
+    );
+    assert_eq!(
+        restored.get(driven),
+        Some(&2),
+        "the count of a dispatched URL must survive the restore verbatim: {restored:?}"
+    );
+}
+
+/// #3314 review: the configured bound is the enforced bound. With
+/// `max_transient_attempts(1)`, a single recorded transient failure must cap
+/// the URL at restore — a restore that read a hardcoded literal instead of
+/// the config would leave it re-drivable and this test would fail.
+#[tokio::test]
+#[cfg_attr(
+    miri,
+    ignore = "btls-sys FFI (wreq Client via session_engine) not supported by Miri: TLS_method"
+)]
+async fn configured_transient_bound_caps_at_one() {
+    let seed = Url::parse("http://127.0.0.1:9/").expect("valid seed URL");
+    let config = CrawlerConfig::builder(seed)
+        .max_transient_attempts(1)
+        .build();
+    let mut engine = session_engine(config);
+
+    let flaky = "http://127.0.0.1:9/flaky-once";
+    let mut checkpoint = CrawlCheckpoint::new();
+    checkpoint.visited.insert(flaky.to_string());
+    checkpoint.transient_attempts.insert(flaky.to_string(), 1);
+    engine.checkpoint_state = Some(checkpoint);
+
+    engine.restore_checkpoint_state();
+
+    assert!(
+        engine.scheduler.snapshot_settled().contains(flaky),
+        "one failure at a bound of one must settle the URL at restore"
+    );
+    assert!(
+        engine.scheduler.snapshot_visited().contains(flaky),
+        "a capped URL joins the done set, so discovery cannot replay it"
+    );
+    assert!(
+        !engine
+            .scheduler
+            .snapshot_transient_attempts()
+            .contains_key(flaky),
+        "the spent count is cleared so completed_fully can hold"
+    );
+}
+
 /// Mount a seed page linking to one live page and one 404. The bodies clear
 /// the minimum-content guard so the live page is exported.
 async fn mount_site_with_missing_page(server: &MockServer) {

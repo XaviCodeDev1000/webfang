@@ -1595,6 +1595,15 @@
       "tier": "integration_mock"
     },
     {
+      "path": "crates/webfang_core/tests/transient_resume_cap_test.rs",
+      "crate": "webfang_core",
+      "area": "core",
+      "test_count": 1,
+      "ignored_count": 0,
+      "snapshot_usage": false,
+      "tier": "integration_mock"
+    },
+    {
       "path": "crates/webfang_core/tests/unbacked_overwrite_refusal_test.rs",
       "crate": "webfang_core",
       "area": "core",

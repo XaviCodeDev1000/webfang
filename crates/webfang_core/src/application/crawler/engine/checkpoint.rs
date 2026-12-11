@@ -4,7 +4,7 @@
 //! engine's private fields, and the module stays private — no re-export is
 //! needed because nothing here is part of the crate's public surface.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 use std::sync::RwLock;
@@ -23,28 +23,47 @@ use crate::domain::result::ResumeStats;
 /// The resume decision a LOADED checkpoint implies, as the counts the user
 /// reads (#3097 / T4).
 ///
-/// One rule, stated once: only `visited ∩ settled` may be skipped, every other
-/// dispatched URL is re-driven, and the restored frontier drops the settled
-/// URLs. [`Engine::restore_checkpoint_state`] applies that same rule to the
+/// One rule, stated once: only `visited ∩ settled` and attempt-capped URLs
+/// (#3314) may be skipped, every other dispatched URL is re-driven, and the
+/// restored frontier drops the settled and capped URLs.
+/// [`Engine::restore_checkpoint_state`] applies that same rule to the
 /// scheduler; this function expresses it as numbers so the resume notice and
 /// the "resume decision" event cannot describe different decisions.
 ///
 /// `None` when the checkpoint carries no dispatched URL: a fresh run (or a run
 /// that created an empty checkpoint) resumed from nothing, and reporting zeroes
 /// would claim a resume that never happened.
-pub(crate) fn resume_stats(cp: &CrawlCheckpoint) -> Option<ResumeStats> {
+pub(crate) fn resume_stats(
+    cp: &CrawlCheckpoint,
+    max_transient_attempts: u32,
+) -> Option<ResumeStats> {
     if cp.visited.is_empty() {
         return None;
     }
-    let skipped = cp.visited.intersection(&cp.settled).count();
+    let capped: HashSet<&String> = cp
+        .transient_attempts
+        .iter()
+        .filter(|(_, count)| **count >= max_transient_attempts)
+        .map(|(url, _)| url)
+        .collect();
+    let skipped = cp
+        .visited
+        .iter()
+        .filter(|url| cp.settled.contains(*url) || capped.contains(url))
+        .count();
     Some(ResumeStats {
         skipped,
         settled: cp.settled.len(),
+        capped: cp
+            .visited
+            .iter()
+            .filter(|url| capped.contains(*url) && !cp.settled.contains(*url))
+            .count(),
         re_driving: cp.visited.len() - skipped,
         queued: cp
             .queued
             .iter()
-            .filter(|url| !cp.settled.contains(*url))
+            .filter(|url| !cp.settled.contains(*url) && !capped.contains(url))
             .count(),
     })
 }
@@ -165,6 +184,7 @@ impl Engine {
             // The terminal verdicts of this run: a resume must not retry them,
             // while every other visited URL has to be driven again (#3079).
             settled: settled_set,
+            transient_attempts: self.scheduler.snapshot_transient_attempts(),
             // Bounded by the run's own budget (#1234 / F-39). The frontier is an
             // execution artefact, not a site map: a crawl never visits more than
             // max_pages, so anything past that is dead weight by definition, and an
@@ -201,20 +221,46 @@ impl Engine {
     /// restored as visited (skipped); every other visited URL is re-driven,
     /// because its page has to be produced again. The restored frontier is
     /// filtered the same way, and the verdicts go back into the scheduler so
-    /// later saves of this run never lose them.
+    /// later saves of this run never lose them. Transient counts (#3314)
+    /// restore only for dispatched, unsettled URLs: a count outside
+    /// `visited` can never resolve and would pin the checkpoint forever.
     pub(crate) fn restore_checkpoint_state(&mut self) {
         let Some(cp) = &self.checkpoint_state else {
             return;
         };
 
-        // `visited ∩ settled`: the only URLs a resume may skip.
+        // `visited ∩ settled` plus attempt-capped URLs (#3314): the only
+        // URLs a resume may skip.
         let settled = cp.settled.clone();
-        let done: HashSet<String> = cp.visited.intersection(&settled).cloned().collect();
+        let capped: HashSet<String> = cp
+            .transient_attempts
+            .iter()
+            .filter(|(_, count)| **count >= self.config.max_transient_attempts)
+            .map(|(url, _)| url.clone())
+            .collect();
+        let done: HashSet<String> = cp
+            .visited
+            .intersection(&settled)
+            .chain(cp.visited.intersection(&capped))
+            .cloned()
+            .collect();
+        // #3314 review: a transient count whose URL was never dispatched
+        // (absent from `visited`) or already settled can never resolve — no
+        // run will re-drive it, so no success, settle or cap will clear it.
+        // Restored verbatim it would pin `has_transient_attempts` true
+        // forever and the checkpoint would survive a completed crawl.
+        let resolvable_counts: HashMap<&String, u32> = cp
+            .transient_attempts
+            .iter()
+            .filter(|(url, _)| cp.visited.contains(*url) && !settled.contains(*url))
+            .map(|(url, count)| (url, *count))
+            .collect();
+        let pruned_count = cp.transient_attempts.len() - resolvable_counts.len();
         let re_driving_count = cp.visited.len().saturating_sub(done.len());
         let queued: Vec<String> = cp
             .queued
             .iter()
-            .filter(|url| !settled.contains(*url))
+            .filter(|url| !settled.contains(*url) && !capped.contains(*url))
             .cloned()
             .collect();
         // The log is unconditional: a checkpoint that was LOADED is by
@@ -226,16 +272,34 @@ impl Engine {
         Self::restore_visited(&mut self.scheduler, &done);
         Self::restore_queued(&mut self.scheduler, &queued);
         let settled_count = settled.len();
-        self.scheduler.restore_settled(settled);
+        let capped_count = capped.len();
+        let mut scheduler_settled = settled;
+        scheduler_settled.extend(capped.iter().cloned());
+        self.scheduler.restore_settled(scheduler_settled);
+        self.scheduler.restore_transient_attempts(
+            resolvable_counts
+                .into_iter()
+                .map(|(url, count)| (url.clone(), count))
+                .collect(),
+        );
+        // Attempt-capped URLs settle at restore (above): their counts are
+        // spent, so clear them — otherwise they pin `completed_fully`
+        // false and the checkpoint survives a completed crawl (#3314
+        // review).
+        for url in &capped {
+            self.scheduler.clear_transient_attempt(url);
+        }
         Self::restore_banned(&self.banned_domains, &cp.banned_domains);
         Self::restore_pages_crawled(&self.pages_crawled, cp.pages_crawled);
 
         info!(
             visited = done.len(),
             settled = settled_count,
+            capped = capped_count,
+            pruned = pruned_count,
             re_driving = re_driving_count,
             queued = queued.len(),
-            "resume decision: skip only terminal URLs, re-drive the rest"
+            "resume decision: skip terminal and attempt-capped URLs, re-drive the rest"
         );
     }
 

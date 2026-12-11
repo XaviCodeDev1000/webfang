@@ -211,8 +211,8 @@ pub(super) fn resume_notice_lines(notice: &ResumeNotice<'_>) -> Vec<String> {
     ];
     if let Some(cp) = notice.checkpoint {
         lines.push(format!(
-            "webfang: checkpoint: {} settled, {} re-driving, {} queued",
-            cp.settled, cp.re_driving, cp.queued
+            "webfang: checkpoint: {} settled, {} capped, {} re-driving, {} queued",
+            cp.settled, cp.capped, cp.re_driving, cp.queued
         ));
     }
     lines.push(
@@ -298,18 +298,44 @@ mod tests {
             checkpoint: Some(ResumeStats {
                 skipped: 3,
                 settled: 2,
+                capped: 0,
                 re_driving: 4,
                 queued: 1,
             }),
         });
         assert_eq!(
             lines[2],
-            "webfang: checkpoint: 2 settled, 4 re-driving, 1 queued"
+            "webfang: checkpoint: 2 settled, 0 capped, 4 re-driving, 1 queued"
         );
         assert_eq!(
             lines.len(),
             4,
             "one line per fact, no duplicates: {lines:?}"
+        );
+    }
+
+    /// #3314: an attempt-capped URL is skipped but is NOT terminal, so it must
+    /// be named in the line — otherwise a run reads "1 settled, 0 re-driving"
+    /// while a fourth page was silently dropped from the resume.
+    #[test]
+    fn capped_urls_appear_in_the_checkpoint_line() {
+        let state = Path::new("state/site.test.json");
+        let lines = resume_notice_lines(&ResumeNotice {
+            state_path: Some(state),
+            discovered: 4,
+            already_committed: 0,
+            pending: 1,
+            checkpoint: Some(ResumeStats {
+                skipped: 3,
+                settled: 1,
+                capped: 2,
+                re_driving: 1,
+                queued: 0,
+            }),
+        });
+        assert_eq!(
+            lines[2],
+            "webfang: checkpoint: 1 settled, 2 capped, 1 re-driving, 0 queued"
         );
     }
 
