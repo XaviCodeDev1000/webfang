@@ -1,3 +1,4 @@
+use super::wiremock_fetch_tests::RawHeaderEquals;
 use super::*;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -223,4 +224,162 @@ pub(super) async fn until_first_hit(server: &MockServer) {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     panic!("the fetch never dialled the mock");
+}
+
+/// Mount a single unconditional `GET` answer.
+pub(super) async fn mount_get(server: &MockServer, template: ResponseTemplate) {
+    Mock::given(method("GET"))
+        .respond_with(template)
+        .mount(server)
+        .await;
+}
+
+/// Mount a two-step script by hit count: the first hit answers with
+/// `first()`, every later hit with `rest()`.
+pub(super) async fn mount_first_then(
+    server: &MockServer,
+    first: fn() -> ResponseTemplate,
+    rest: fn() -> ResponseTemplate,
+) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let hits = Arc::new(AtomicUsize::new(0));
+    Mock::given(method("GET"))
+        .respond_with(move |_req: &wiremock::Request| {
+            if hits.fetch_add(1, Ordering::SeqCst) == 0 {
+                first()
+            } else {
+                rest()
+            }
+        })
+        .mount(server)
+        .await;
+}
+
+/// A delayed 200 that always trips a 1 s client timeout.
+pub(super) fn slow_template() -> ResponseTemplate {
+    ResponseTemplate::new(200)
+        .set_body_string("late")
+        .set_delay(std::time::Duration::from_millis(1500))
+}
+
+/// `GET /slow` always delayed: every attempt times out.
+pub(super) async fn mount_always_slow(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path("/slow"))
+        .respond_with(slow_template())
+        .mount(server)
+        .await;
+}
+
+/// First `/slow` hit delayed past the timeout, later hits instant 200.
+pub(super) async fn mount_slow_then_fast(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path("/slow"))
+        .respond_with(slow_template())
+        .up_to_n_times(1)
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/slow"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("fast"))
+        .mount(server)
+        .await;
+}
+
+/// One default-UA 403 (consumed once), then exactly one rotated-UA request
+/// answering with `rotated`.
+pub(super) async fn mount_rotation(
+    server: &MockServer,
+    pool_agent: String,
+    rotated: ResponseTemplate,
+) {
+    Mock::given(method("GET"))
+        .and(path("/"))
+        .respond_with(ResponseTemplate::new(403))
+        .up_to_n_times(1)
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/"))
+        .and(RawHeaderEquals {
+            name: "user-agent",
+            value: pool_agent,
+        })
+        .respond_with(rotated)
+        .expect(1)
+        .mount(server)
+        .await;
+}
+
+/// Spawn a fetch, wait until its first dial lands on the mock, then cancel
+/// the run token and join it. The caller asserts on the returned result,
+/// the recorded waits and the captured events.
+pub(super) async fn fetch_until_cancelled(
+    dl: std::sync::Arc<WreqDownloader>,
+    url: Url,
+    server: &MockServer,
+    cancel: tokio_util::sync::CancellationToken,
+) -> Result<FetchedPage, DownloadError> {
+    let task = tokio::spawn({
+        let dl = std::sync::Arc::clone(&dl);
+        async move { dl.fetch(&url).await }
+    });
+    until_first_hit(server).await;
+    cancel.cancel();
+    task.await.expect("fetch task joins")
+}
+
+/// A challenge answer in the shape real edges use (the gauntlet fixture):
+/// control headers plus marker prose — the inspector's phase 2 reads the
+/// body, so a header-only mock does not block.
+pub(super) const CHALLENGE_HTML: &str = r#"<html><head><title>Just a moment...</title></head><body><form id="challenge-form">Checking your browser before accessing this site.</form><script src="/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1"></script></body></html>"#;
+
+/// Mount one WAF-challenge answer (403 + control headers + marker prose).
+pub(super) async fn mount_waf_challenge(server: &MockServer) {
+    Mock::given(method("GET"))
+        .respond_with(
+            ResponseTemplate::new(403)
+                .insert_header("cf-mitigated", "challenge")
+                .insert_header("server", "cloudflare")
+                .insert_header("content-type", "text/html; charset=utf-8")
+                .set_body_string(CHALLENGE_HTML),
+        )
+        .mount(server)
+        .await;
+}
+
+// Install the real WAF inspector on first test access (#996). Idempotent;
+// nextest runs each test in its own process, so the binary's startup
+// registration does not happen here.
+pub(super) fn ensure_waf_inspector() {
+    use crate::domain::waf::set_waf_inspector;
+    use crate::infrastructure::http::waf_engine::WafInspector;
+    use std::sync::OnceLock;
+    static INIT: OnceLock<()> = OnceLock::new();
+    INIT.get_or_init(|| {
+        set_waf_inspector(
+            std::sync::Arc::new(WafInspector) as Arc<dyn crate::domain::waf::WafInspectorPort>
+        );
+    });
+}
+
+/// A fresh mock server, a timeout-knobbed downloader and its URL in one
+/// arrange line (the matrix rows' shared prologue).
+pub(super) async fn fixture_with_timeout(
+    max_retries: u32,
+    backoff_base_ms: u64,
+    backoff_max_ms: u64,
+) -> (MockServer, WreqDownloader, Url) {
+    let server = MockServer::start().await;
+    let dl = test_downloader_with_timeout(max_retries, backoff_base_ms, backoff_max_ms);
+    let url: Url = server.uri().parse().unwrap();
+    (server, dl, url)
+}
+
+/// Same prologue with the default test downloader.
+pub(super) async fn fixture_default() -> (MockServer, WreqDownloader, Url) {
+    let server = MockServer::start().await;
+    let dl = test_downloader();
+    let url: Url = server.uri().parse().unwrap();
+    (server, dl, url)
 }

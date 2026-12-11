@@ -72,69 +72,6 @@ mod pair {
         }
     }
 
-    /// Typed capture of `attempt outcome` events only (#3313 PR-1a row 5b):
-    /// the resolution branch must surface as exactly one outcome. Lives
-    /// here because the hermetic resolver seam (`ValidatingResolver`) is
-    /// private to this module tree — the matrix suite in `wreq_downloader`
-    /// cannot arrange this case without widening visibility.
-    #[derive(Default)]
-    struct OutcomeFields {
-        message: Option<String>,
-        attempt: Option<u64>,
-        status: Option<u64>,
-        outcome: Option<String>,
-    }
-
-    impl tracing::field::Visit for OutcomeFields {
-        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-            if field.name() == "message" {
-                self.message = Some(format!("{value:?}").trim_matches('"').to_string());
-            }
-        }
-
-        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
-            if field.name() == "outcome" {
-                self.outcome = Some(value.to_string());
-            }
-        }
-
-        fn record_u64(&mut self, field: &tracing::field::Field, value: u64) {
-            match field.name() {
-                "attempt" => self.attempt = Some(value),
-                "status" => self.status = Some(value),
-                _ => {},
-            }
-        }
-    }
-
-    /// `(attempt, status, outcome)` per captured outcome event.
-    type CapturedOutcome = (Option<u64>, Option<u64>, Option<String>);
-
-    #[derive(Default)]
-    struct OutcomeCapture {
-        events: std::sync::Mutex<Vec<CapturedOutcome>>,
-    }
-
-    struct OutcomeLayer(Arc<OutcomeCapture>);
-
-    impl<S: tracing::Subscriber> tracing_subscriber::layer::Layer<S> for OutcomeLayer {
-        fn on_event(
-            &self,
-            event: &tracing::Event<'_>,
-            _context: tracing_subscriber::layer::Context<'_, S>,
-        ) {
-            let mut fields = OutcomeFields::default();
-            event.record(&mut fields);
-            if fields.message.as_deref() == Some("attempt outcome") {
-                self.0
-                    .events
-                    .lock()
-                    .unwrap_or_else(|poison| poison.into_inner())
-                    .push((fields.attempt, fields.status, fields.outcome));
-            }
-        }
-    }
-
     /// The cause a real failure would carry, computed through the REAL mapping
     /// (the same one the batch uses), not through a re-implementation of it.
     fn cause_of(
@@ -235,16 +172,16 @@ mod pair {
         // #3313 PR-1a row 5b: the resolution branch emits exactly one
         // `resolution_error` outcome (attempt 0, no status — no response
         // was ever received). The DNS budget's own warns are not outcomes.
-        use tracing_subscriber::layer::SubscriberExt;
-        let capture = Arc::new(OutcomeCapture::default());
-        let _guard = tracing::subscriber::set_default(
-            tracing_subscriber::registry().with(OutcomeLayer(Arc::clone(&capture))),
-        );
+        // Captured via the shared `LogBuffer` instead of a second typed
+        // layer: the hermetic resolver seam is private to this module
+        // tree, so the matrix suite cannot arrange this case.
+        use crate::infrastructure::observability::test_log_capture::LogBuffer;
+        let (buffer, guard) = LogBuffer::capture();
         let err = downloader
             .fetch(&url)
             .await
             .expect_err("a name that never comes back must fail the fetch");
-        drop(_guard);
+        drop(guard);
 
         assert!(
             is_resolution_failure(&err),
@@ -255,15 +192,22 @@ mod pair {
             1 + DNS_RETRY_BUDGET as usize,
             "a resolution failure spends its own budget, never the site-rejection ladder"
         );
-        let events = capture
-            .events
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .clone();
-        assert_eq!(
-            events,
-            vec![(Some(0), None, Some("resolution_error".to_string()))],
-            "row 5b: one resolution_error outcome, attempt 0, status absent"
+        let text = buffer.text();
+        let outcomes: Vec<&str> = text
+            .lines()
+            .filter(|line| line.contains("attempt outcome"))
+            .collect();
+        assert_eq!(outcomes.len(), 1, "row 5b: exactly one outcome: {text}");
+        assert!(
+            outcomes[0].contains("outcome=\"resolution_error\""),
+            "got: {}",
+            outcomes[0]
+        );
+        assert!(outcomes[0].contains("attempt=0"), "got: {}", outcomes[0]);
+        assert!(
+            !outcomes[0].contains("status="),
+            "no response was received, so status must be absent: {}",
+            outcomes[0]
         );
     }
 
