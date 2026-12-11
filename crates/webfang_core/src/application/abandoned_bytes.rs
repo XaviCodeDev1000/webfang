@@ -370,3 +370,82 @@ fn backup_write_injected(artifact: &Path) -> bool {
 fn backup_write_injected(_artifact: &Path) -> bool {
     false
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::application::backup_policy::{backup_sibling, backup_slots};
+
+    /// `write_backup` claims a slot with `create_new`: a second writer for the
+    /// same slot gets `AlreadyExists` instead of truncating the first one's
+    /// bytes (#3333). Deterministic on purpose: no threads, no race window.
+    #[test]
+    fn write_backup_claims_a_slot_exactly_once() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let artifact = dir.path().join("state.json");
+        let backup = backup_sibling(&artifact);
+
+        write_backup(&artifact, &backup, b"first bytes")
+            .expect("the first claim of an absent slot succeeds");
+        let err = write_backup(&artifact, &backup, b"second bytes")
+            .expect_err("a claimed slot must never be truncated");
+        assert_eq!(
+            err.kind(),
+            std::io::ErrorKind::AlreadyExists,
+            "create_new must refuse an existing slot"
+        );
+        assert_eq!(
+            std::fs::read(&backup).unwrap(),
+            b"first bytes",
+            "the first claim's bytes must survive the second attempt"
+        );
+    }
+
+    /// The escalated #3387 review question: the operator-facing refusal keeps
+    /// the historic `(stage X)` marker, and names the probed slots only when
+    /// the exhaustion path armed them.
+    #[test]
+    fn refusal_keeps_the_stage_marker_and_names_slots_only_when_probed() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let artifact = dir.path().join("state.json");
+
+        record_unbacked(&artifact, "corrupt");
+        let plain = unbacked_abandoned_bytes(&artifact)
+            .expect("the plain refusal is armed")
+            .to_string();
+        clear_unbacked(&artifact);
+        assert!(
+            plain.contains("(stage corrupt)"),
+            "the historic stage marker must survive: {plain}"
+        );
+        assert!(
+            !plain.contains("backup slots probed"),
+            "a plain failed write names no slots: {plain}"
+        );
+
+        let slots = backup_slots(&artifact);
+        record_unbacked_exhausted(&artifact, "corrupt", slots.clone());
+        let exhausted = unbacked_abandoned_bytes(&artifact)
+            .expect("the exhaustion refusal is armed")
+            .to_string();
+        clear_unbacked(&artifact);
+        assert!(
+            exhausted.contains("(stage corrupt)"),
+            "the stage marker survives exhaustion: {exhausted}"
+        );
+        assert!(
+            exhausted.contains("backup slots probed:"),
+            "exhaustion names the probed slots: {exhausted}"
+        );
+        assert!(
+            exhausted.contains("free or remove one and retry"),
+            "exhaustion names the remedy: {exhausted}"
+        );
+        for slot in &slots {
+            assert!(
+                exhausted.contains(&slot.display().to_string()),
+                "every probed slot is named: {exhausted}"
+            );
+        }
+    }
+}

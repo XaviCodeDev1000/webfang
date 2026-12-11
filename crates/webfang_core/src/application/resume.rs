@@ -229,8 +229,6 @@ mod tests {
         assert_eq!(id.to_string(), id.as_str());
     }
 
-    // --- M3 (#1617): one backup policy, every destructive rewrite --------
-
     // --- triangulation: randomized status mix through the gate -----------
     // SC2: skip-set == exactly the Committed-typed subset, regardless of mix.
 
