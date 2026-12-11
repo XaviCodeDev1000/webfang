@@ -74,7 +74,7 @@ fn a_successful_premigration_backup_never_arms_the_refusal() {
     let original = std::fs::read(&path).unwrap();
 
     assert!(BincodeCheckpoint::new().load(&path).is_none());
-    let backup = crate::application::resume::backup_sibling(&path);
+    let backup = crate::application::backup_policy::backup_sibling(&path);
     assert_eq!(
         std::fs::read(&backup).unwrap(),
         original,
@@ -85,10 +85,11 @@ fn a_successful_premigration_backup_never_arms_the_refusal() {
         .expect("a backed-up artifact overwrites freely");
 }
 
-/// A pre-existing `.bak` must not spend the refusal: `write_backup` is a
-/// plain `fs::write`, so the file a failed write leaves behind can be
-/// truncated remains rather than a copy of these bytes. Its mere existence
-/// proves nothing about holding them (#3334, mirroring the #3292 rule).
+/// Pre-existing backup slots must not spend the refusal: a failed write can
+/// leave truncated remains rather than a copy of these bytes, and their mere
+/// existence proves nothing about holding them, so when every slot holds
+/// other bytes the refusal stays armed (#3334 under the #3333 slot policy,
+/// mirroring the #3292 rule).
 #[test]
 fn an_existing_bak_does_not_spend_the_backup_failed_refusal() {
     let tmp = TempDir::new().unwrap();
@@ -109,9 +110,12 @@ fn an_existing_bak_does_not_spend_the_backup_failed_refusal() {
     drop(guard);
 
     // The injected failure landed nothing; a real one can leave a truncated
-    // `.bak` behind. A second load sees it exists — that is not a backup.
-    let backup = crate::application::resume::backup_sibling(&path);
-    std::fs::write(&backup, b"truncated").unwrap();
+    // `.bak` behind. Under the #3333 slot policy the refusal is spent only
+    // when a slot provably holds these bytes, so seed EVERY slot with
+    // truncated remains: a second load still cannot back these bytes up.
+    for slot in crate::application::backup_policy::backup_slots(&path) {
+        std::fs::write(&slot, b"truncated").unwrap();
+    }
     assert!(BincodeCheckpoint::new().load(&path).is_none());
 
     BincodeCheckpoint::new()
@@ -119,8 +123,9 @@ fn an_existing_bak_does_not_spend_the_backup_failed_refusal() {
         .expect_err("an existing .bak must not disarm the backup-failed refusal");
 }
 
-/// A `.bak` that exists but is not a readable file never held the bytes:
-/// the refusal arms instead of being spent (#3334, mirroring #3292).
+/// Backup slots that exist but are not readable files never held the bytes:
+/// when no slot can hold them, the refusal arms instead of being spent
+/// (#3334 under the #3333 slot policy, mirroring #3292).
 #[test]
 fn an_unreadable_bak_arms_the_backup_failed_refusal() {
     let tmp = TempDir::new().unwrap();
@@ -133,8 +138,11 @@ fn an_unreadable_bak_arms_the_backup_failed_refusal() {
         .save(&stale, &path)
         .expect("seed the stale checkpoint");
 
-    let backup = crate::application::resume::backup_sibling(&path);
-    std::fs::create_dir(&backup).unwrap();
+    // Every slot is a directory wearing the backup name: no slot can hold
+    // the bytes, so the refusal arms (#3334 under the #3333 slot policy).
+    for slot in crate::application::backup_policy::backup_slots(&path) {
+        std::fs::create_dir(&slot).unwrap();
+    }
     assert!(BincodeCheckpoint::new().load(&path).is_none());
 
     let err = BincodeCheckpoint::new()

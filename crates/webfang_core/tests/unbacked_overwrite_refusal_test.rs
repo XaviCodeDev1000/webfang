@@ -42,9 +42,19 @@ const ABANDONED_STORE: &[u8] = b"{{{{not json";
 const ABANDONED_CHECKPOINT: &[u8] = b"not a checkpoint at all";
 
 /// The `.bak` sibling `preserve_abandoned_bytes` writes before a destructive
-/// rewrite (`resume::backup_sibling`, which extends the artifact's extension).
+/// rewrite (`backup_policy::backup_sibling`, which extends the artifact's extension).
 fn backup_of(path: &Path) -> PathBuf {
-    PathBuf::from(format!("{}.bak", path.display()))
+    let mut raw = path.as_os_str().to_os_string();
+    raw.push(".bak");
+    raw.into()
+}
+
+/// The second backup slot (`<artifact>.bak-1`): where a later abandonment's
+/// bytes land when the first slot already holds an earlier abandonment's.
+fn second_backup_of(path: &Path) -> PathBuf {
+    let mut raw = backup_of(path).into_os_string();
+    raw.push("-1");
+    raw.into()
 }
 
 /// A torn JSONL export: one durable record plus an unterminated tail.
@@ -216,11 +226,12 @@ async fn torn_tail_recovery_refuses_to_truncate_unbacked_abandoned_bytes() {
 /// The mirror of the refused truncation above, and the PRODUCTION behaviour
 /// that "arm the marker whenever a `.bak` exists" would have broken: a second
 /// tear on an export that already carries the first run's backup must still
-/// open. A readable backup protects the bytes, so no refusal is armed, the tail
-/// is truncated, and the earlier backup is not clobbered.
+/// open. Under the slot policy (#3333) the new tail takes the NEXT slot, so
+/// no refusal is armed, the tail is truncated, and neither abandonment is
+/// clobbered.
 #[tokio::test]
 async fn a_torn_tail_reopens_when_a_backup_already_exists() {
-    let (_dir, path, prefix, _abandoned) = seed_torn_jsonl();
+    let (_dir, path, prefix, abandoned) = seed_torn_jsonl();
     let backup = backup_of(&path);
     fs::write(&backup, "the first run's abandoned tail").expect("seed the earlier backup");
 
@@ -234,7 +245,12 @@ async fn a_torn_tail_reopens_when_a_backup_already_exists() {
     assert_eq!(
         fs::read_to_string(&backup).expect("read the backup"),
         "the first run's abandoned tail",
-        "the earlier backup still wins over the bytes abandoned now"
+        "the earlier backup still wins its slot over the bytes abandoned now"
+    );
+    assert_eq!(
+        fs::read_to_string(second_backup_of(&path)).expect("read the second slot"),
+        abandoned,
+        "the tail abandoned now is kept in the next slot, not dropped (#3333)"
     );
     session.close().await.expect("clean exit");
 }

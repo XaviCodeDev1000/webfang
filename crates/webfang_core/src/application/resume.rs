@@ -111,12 +111,9 @@ pub(crate) fn load_preserving(store: &dyn RecordStorePort) -> DomainRecords {
     })
 }
 
-mod backup;
-
-pub(crate) use backup::{preserve_abandoned_bytes, preserve_pre_migration_backup};
-
-#[cfg(test)]
-pub(crate) use backup::backup_sibling;
+// The per-abandonment backup policy (slots, preserve, pre-migration copy)
+// lives in `application::backup_policy` since #3333: this module is the
+// resume gate only, and it reached the file-size hard limit carrying both.
 
 /// The single resume gate: drop URLs whose record is proven `COMMITTED`.
 ///
@@ -233,60 +230,6 @@ mod tests {
     }
 
     // --- M3 (#1617): one backup policy, every destructive rewrite --------
-
-    /// The `.bak` sibling EXTENDS the artifact's own extension. `state.json`
-    /// -> `state.json.bak` is the shape #1587 established and every existing
-    /// assertion depends on it; a `.jsonl` output must not collapse to
-    /// `.json.bak` and lose its artifact identity on the way.
-    #[test]
-    fn backup_sibling_extends_the_existing_extension() {
-        let cases = [
-            ("state.json", "state.json.bak"),
-            ("export.jsonl", "export.jsonl.bak"),
-            (
-                "crawl_checkpoint_ab12.json",
-                "crawl_checkpoint_ab12.json.bak",
-            ),
-            ("noext", "noext.bak"),
-        ];
-        for (input, expected) in cases {
-            let got = backup_sibling(std::path::Path::new(input));
-            assert_eq!(
-                got.file_name().and_then(std::ffi::OsStr::to_str),
-                Some(expected),
-                "backup sibling of {input}"
-            );
-        }
-    }
-
-    /// `preserve_abandoned_bytes` writes the caller's rejected bytes verbatim
-    /// — never a re-read of the live file — and never clobbers a backup that
-    /// already holds the FIRST abandoned bytes.
-    #[test]
-    fn preserve_abandoned_bytes_writes_rejected_bytes_once() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let path = dir.path().join("abandoned.json");
-        std::fs::write(&path, b"replacement bytes a concurrent writer produced").unwrap();
-
-        // The caller passes the bytes it rejected, which differ from what is
-        // on disk right now; the backup must carry the CALLER's bytes.
-        preserve_abandoned_bytes(&path, b"rejected bytes", "corrupt");
-
-        let backup = backup_sibling(&path);
-        assert_eq!(
-            std::fs::read_to_string(&backup).unwrap(),
-            "rejected bytes",
-            "backup must carry the exact rejected bytes, not a re-read"
-        );
-
-        // A second abandonment must not overwrite the first backup.
-        preserve_abandoned_bytes(&path, b"later rejected bytes", "unsupported_version");
-        assert_eq!(
-            std::fs::read_to_string(&backup).unwrap(),
-            "rejected bytes",
-            "the first abandoned bytes must win over later ones"
-        );
-    }
 
     // --- triangulation: randomized status mix through the gate -----------
     // SC2: skip-set == exactly the Committed-typed subset, regardless of mix.
