@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [12.0.2] - 2026-12-11
+
+
+### 🔧 Fixed
+
+- Per-abandonment backup slots; a foreign .bak no longer disarms ([#3333](https://github.com/XaviCodeDev1000/webfang/pull/3333)) ([#3387](https://github.com/XaviCodeDev1000/webfang/pull/3387))
+
+### 🧪 Testing
+
+- Add empty-checkpoint resume binary test ([#3392](https://github.com/XaviCodeDev1000/webfang/pull/3392)) ([#3399](https://github.com/XaviCodeDev1000/webfang/pull/3399))
+- Add binary e2e for keep query policy ([#3391](https://github.com/XaviCodeDev1000/webfang/pull/3391)) ([#3396](https://github.com/XaviCodeDev1000/webfang/pull/3396))
 ## [12.0.1] - 2026-12-11
 
 
