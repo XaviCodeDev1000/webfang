@@ -457,7 +457,7 @@ async fn each_anomaly_names_its_case_in_the_retry_record() {
         );
 
         let (buffer, guard) = LogBuffer::capture();
-        downloader.log_retry(&url, 0, 429, expected.unwrap_or(0), Some(&verdict));
+        downloader.log_retry(&url, 0, 429, expected.unwrap_or(0), Some(&verdict), false);
         drop(guard);
         let out = buffer.text();
 

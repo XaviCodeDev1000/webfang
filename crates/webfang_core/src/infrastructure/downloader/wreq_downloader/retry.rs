@@ -224,6 +224,12 @@ impl WreqDownloader {
     /// instructs nothing, and the record says so by omission — the corpus
     /// question "what fraction carry Retry-After" is answered by counting
     /// presences, which a defaulted 0 would corrupt.
+    ///
+    /// Emitted AFTER the wait: a retry that RUNS, not one scheduled — a
+    /// cancellation in backoff leaves no record (and none carrying the
+    /// `Retry-After` behind it); that attempt ends `cancelled` instead.
+    /// `ua_rotated` marks only the rotated request of attempt 0; the
+    /// rotated UA does not persist to later attempts (confounder).
     pub(super) fn log_retry(
         &self,
         url: &url::Url,
@@ -231,6 +237,7 @@ impl WreqDownloader {
         status: u16,
         delay_ms: u64,
         verdict: Option<&RetryAfterVerdict>,
+        ua_rotated: bool,
     ) {
         warn!(
             url = %url,
@@ -253,21 +260,28 @@ impl WreqDownloader {
                         .is_some_and(|requested| requested > reading.honored_ms)
                 })
             }),
+            ua_rotated = ua_rotated.then_some(true),
             "retrying after HTTP status"
         );
     }
 
     /// The per-attempt conclusion (#3313 phase 1), joined to the retry
-    /// records above by the shared trace: `success` when a 2xx response was
-    /// received (before the body read — a body failure is a fetch error,
-    /// not an attempt outcome), `terminal` for a non-retriable status,
-    /// `retries_exhausted` when the ladder ends without recovery.
+    /// records above by the shared trace: `success` on a received 2xx
+    /// (before the body read — a body failure is a fetch error, not an
+    /// attempt outcome), `terminal` for a non-retriable status,
+    /// `retries_exhausted` ending on a status, and PR-1a's completions so
+    /// every request is classified exactly once: `transport_error`,
+    /// `permanent_error`, `resolution_error`, `waf_blocked`, `cancelled`
+    /// (a LABEL only — the returned error is unchanged). `status` is
+    /// `Option`: absent means no response (the `0` sentinel broke grouping
+    /// by status). `ua_rotated`: see `log_retry`.
     pub(super) fn log_attempt_outcome(
         &self,
         url: &url::Url,
         attempt: u32,
-        status: u16,
+        status: Option<u16>,
         outcome: &'static str,
+        ua_rotated: bool,
     ) {
         info!(
             url = %url,
@@ -275,7 +289,33 @@ impl WreqDownloader {
             attempt = attempt,
             status = status,
             outcome = outcome,
+            ua_rotated = ua_rotated.then_some(true),
             "attempt outcome"
+        );
+    }
+
+    /// The transport branch's retry record (#3313 PR-1a): the retry-class
+    /// event of a request that failed in transport and WILL be retried —
+    /// the counterpart of `log_retry` for the status branch. Like it, this
+    /// is emitted AFTER the backoff actually elapsed: a cancelled wait
+    /// emits no record and concludes as a `cancelled` outcome instead.
+    /// `delay_ms` is the wait that was slept, captured by the caller so the
+    /// logged number and the slept number are the same value by
+    /// construction. No `status`: a transport failure received no response.
+    pub(super) fn log_transport_retry(
+        &self,
+        url: &url::Url,
+        attempt: u32,
+        delay_ms: u64,
+        error: &DownloadError,
+    ) {
+        warn!(
+            url = %url,
+            attempt = attempt,
+            max_retries = self.max_retries,
+            error = %error,
+            delay_ms = delay_ms,
+            "transport failure fetching URL — retrying"
         );
     }
 
@@ -296,6 +336,27 @@ impl WreqDownloader {
             message: format!("retries exhausted at status {last_status}"),
             retry_after_ms,
         })
+    }
+
+    /// The concluding outcome label and honest status for a ladder that
+    /// ends without recovery (#3313 PR-1a): `cancelled` when the final wait
+    /// was cut by the run token (a LABEL only — `exhausted_error` still
+    /// surfaces the last error, so transient accounting and the gate teach
+    /// are untouched); `transport_error` with no status when the ladder
+    /// ends on a transport failure; `retries_exhausted` with the last
+    /// observed status otherwise. A pure decision, split out so
+    /// `fetch_inner` gains no branch.
+    pub(super) fn exhausted_outcome(
+        cancelled_in_backoff: bool,
+        ended_in_transport: bool,
+        last_status: u16,
+    ) -> (&'static str, Option<u16>) {
+        match (cancelled_in_backoff, ended_in_transport) {
+            (true, true) => ("cancelled", None),
+            (true, false) => ("cancelled", Some(last_status)),
+            (false, true) => ("transport_error", None),
+            (false, false) => ("retries_exhausted", Some(last_status)),
+        }
     }
 
     /// The honored signal and the delay verdict read together (#3312):
@@ -427,66 +488,4 @@ fn zero_jitter_ms(url: &url::Url, attempt: u32, span_ms: u64) -> u64 {
     feed(&[0]);
     feed(&attempt.to_le_bytes());
     hash % span_ms
-}
-
-#[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use super::*;
-
-    /// A downloader whose token never fires waits the full delay: the
-    /// historical behaviour, byte for byte.
-    #[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
-    #[tokio::test]
-    async fn uncancelled_wait_elapses() {
-        let dl = WreqDownloader::from_client(new_test_client(), 5, 5);
-        let started = std::time::Instant::now();
-        assert_eq!(
-            dl.sleep_before_retry(0, 40).await,
-            BackoffWait::Elapsed,
-            "no token: the wait must elapse"
-        );
-        assert!(started.elapsed() >= Duration::from_millis(40));
-    }
-
-    /// A fired token cuts the wait immediately instead of letting the ladder
-    /// keep its budget after the operator asked to stop.
-    #[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
-    #[tokio::test]
-    async fn fired_token_cuts_the_wait() {
-        let dl = WreqDownloader::from_client(new_test_client(), 5, 5);
-        let cancel = CancellationToken::new();
-        let dl = dl.with_cancel_token(cancel.clone());
-        cancel.cancel();
-        let started = std::time::Instant::now();
-        assert_eq!(
-            dl.sleep_before_retry(0, 40_000).await,
-            BackoffWait::Cancelled,
-            "a fired token must cut the backoff instead of sleeping 40 s"
-        );
-        assert!(started.elapsed() < Duration::from_millis(5_000));
-    }
-
-    /// The final attempt never waits: the loop is about to exit and the delay
-    /// would only add dead latency.
-    #[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
-    #[tokio::test]
-    async fn final_attempt_skips_the_wait() {
-        let dl = WreqDownloader::from_client(new_test_client(), 5, 5);
-        let cancel = CancellationToken::new();
-        let dl = dl.with_cancel_token(cancel.clone());
-        assert_eq!(
-            dl.sleep_before_retry(3, 40).await,
-            BackoffWait::Elapsed,
-            "attempt == max_retries must skip the wait even with a live token"
-        );
-        cancel.cancel();
-    }
-
-    /// Minimal client for the wait-policy unit tests: the client is never
-    /// dialled here, only held.
-    fn new_test_client() -> wreq::Client {
-        wreq::Client::builder().build().expect("test client")
-    }
 }

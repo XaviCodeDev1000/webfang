@@ -169,10 +169,19 @@ mod pair {
         let downloader = WreqDownloader::from_client_with_retry(client, 5, 3, 1, 1);
         let url = url::Url::parse("http://webfang-dns-budget.test/").expect("the test URL parses");
 
+        // #3313 PR-1a row 5b: the resolution branch emits exactly one
+        // `resolution_error` outcome (attempt 0, no status — no response
+        // was ever received). The DNS budget's own warns are not outcomes.
+        // Captured via the shared `LogBuffer` instead of a second typed
+        // layer: the hermetic resolver seam is private to this module
+        // tree, so the matrix suite cannot arrange this case.
+        use crate::infrastructure::observability::test_log_capture::LogBuffer;
+        let (buffer, guard) = LogBuffer::capture();
         let err = downloader
             .fetch(&url)
             .await
             .expect_err("a name that never comes back must fail the fetch");
+        drop(guard);
 
         assert!(
             is_resolution_failure(&err),
@@ -182,6 +191,23 @@ mod pair {
             calls.load(Ordering::SeqCst),
             1 + DNS_RETRY_BUDGET as usize,
             "a resolution failure spends its own budget, never the site-rejection ladder"
+        );
+        let text = buffer.text();
+        let outcomes: Vec<&str> = text
+            .lines()
+            .filter(|line| line.contains("attempt outcome"))
+            .collect();
+        assert_eq!(outcomes.len(), 1, "row 5b: exactly one outcome: {text}");
+        assert!(
+            outcomes[0].contains("outcome=\"resolution_error\""),
+            "got: {}",
+            outcomes[0]
+        );
+        assert!(outcomes[0].contains("attempt=0"), "got: {}", outcomes[0]);
+        assert!(
+            !outcomes[0].contains("status="),
+            "no response was received, so status must be absent: {}",
+            outcomes[0]
         );
     }
 
