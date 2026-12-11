@@ -20,6 +20,7 @@ mod reading;
 
 pub(super) use self::reading::{
     clamped_retry_after_ms, requested_ms_of, RetryAfterCase, RetryAfterReading, RetryAfterVerdict,
+    RetryLogRecord,
 };
 
 /// Outcome of the pre-retry wait.
@@ -220,47 +221,36 @@ impl WreqDownloader {
     /// garbage header stays distinguishable from a missing one in production.
     ///
     /// `requested_ms`/`honored_ms` are `Option`s on purpose: an absent or
-    /// unparsable header (or a non-429 retry, where nothing was parsed)
-    /// instructs nothing, and the record says so by omission — the corpus
-    /// question "what fraction carry Retry-After" is answered by counting
-    /// presences, which a defaulted 0 would corrupt.
+    /// unparsable header instructs nothing, and the record says so by
+    /// omission — the corpus question "what fraction carry Retry-After"
+    /// is answered by counting presences, which a defaulted 0 would
+    /// corrupt. On 503 the header is read for the record and the gate
+    /// signal only, never for the wait: the appended
+    /// `delay_uses_retry_after`/`ceiling_ms` say so, and
+    /// `RetryAfterLogFields` documents the exact JSONL schema (absent
+    /// vs. "not read") consumers must follow.
     ///
     /// Emitted AFTER the wait: a retry that RUNS, not one scheduled — a
     /// cancellation in backoff leaves no record (and none carrying the
     /// `Retry-After` behind it); that attempt ends `cancelled` instead.
     /// `ua_rotated` marks only the rotated request of attempt 0; the
     /// rotated UA does not persist to later attempts (confounder).
-    pub(super) fn log_retry(
-        &self,
-        url: &url::Url,
-        attempt: u32,
-        status: u16,
-        delay_ms: u64,
-        verdict: Option<&RetryAfterVerdict>,
-        ua_rotated: bool,
-    ) {
+    pub(super) fn log_retry(&self, url: &url::Url, attempt: u32, record: &RetryLogRecord<'_>) {
+        let fields = record.fields(self.retry_after_ceiling_ms());
         warn!(
             url = %url,
             host = url.host_str().unwrap_or_default(),
             attempt = attempt,
             max_retries = self.max_retries,
-            status = status,
-            delay_ms = delay_ms,
-            retry_after_case = verdict.map(|verdict| verdict.case.as_str()),
-            requested_ms = verdict
-                .and_then(|verdict| verdict.reading)
-                .and_then(|reading| reading.requested_ms),
-            honored_ms = verdict
-                .and_then(|verdict| verdict.reading)
-                .map(|reading| reading.honored_ms),
-            clamped = verdict.is_some_and(|verdict| {
-                verdict.reading.is_some_and(|reading| {
-                    reading
-                        .requested_ms
-                        .is_some_and(|requested| requested > reading.honored_ms)
-                })
-            }),
-            ua_rotated = ua_rotated.then_some(true),
+            status = record.status,
+            delay_ms = record.delay_ms,
+            retry_after_case = fields.case,
+            requested_ms = fields.requested_ms,
+            honored_ms = fields.honored_ms,
+            clamped = fields.clamped,
+            ua_rotated = record.ua_rotated.then_some(true),
+            delay_uses_retry_after = fields.delay_uses_retry_after,
+            ceiling_ms = fields.ceiling_ms,
             "retrying after HTTP status"
         );
     }
@@ -359,24 +349,37 @@ impl WreqDownloader {
         }
     }
 
-    /// The honored signal and the delay verdict read together (#3312):
-    /// the signal is read on 429 and 503 (the statuses the per-host gate
-    /// feeds on); reading it on 503 changes no wait, because the delay
-    /// decision still passes the honored value only on 429.
+    /// The honored signal, the delay verdict and the logging verdict read
+    /// together (#3312, #3313 PR-1b): the signal is read on 429 and 503
+    /// (the statuses the per-host gate feeds on); reading it on 503
+    /// changes no wait, because the delay decision still passes the
+    /// honored value only on 429. The third value retains the 503 verdict
+    /// for the retry record alone — the delay verdict keeps coming from
+    /// `retry_after_for` untouched, so the logging verdict cannot reach
+    /// the wait calculation.
     pub(super) fn retry_after_pair(
         &self,
         status: u16,
         url: &url::Url,
         response: &wreq::Response,
         attempt: u32,
-    ) -> (Option<u64>, Option<RetryAfterVerdict>) {
+    ) -> (
+        Option<u64>,
+        Option<RetryAfterVerdict>,
+        Option<RetryAfterVerdict>,
+    ) {
         let verdict = self.retry_after_for(status, url, response, attempt);
+        let logging_verdict = if status == 503 {
+            Some(self.retry_after_ms(url, response, attempt))
+        } else {
+            verdict
+        };
         let signal = match verdict.as_ref().and_then(|v| v.honored_ms()) {
             Some(honored) => Some(honored),
-            None if status == 503 => self.retry_after_ms(url, response, attempt).honored_ms(),
+            None if status == 503 => logging_verdict.as_ref().and_then(|v| v.honored_ms()),
             None => None,
         };
-        (signal, verdict)
+        (signal, verdict, logging_verdict)
     }
 
     /// The wait this ladder schedules before the next attempt, in milliseconds

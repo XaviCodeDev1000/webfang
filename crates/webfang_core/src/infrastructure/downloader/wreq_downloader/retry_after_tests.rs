@@ -20,6 +20,7 @@
 
 use std::time::Duration;
 
+use super::retry::RetryLogRecord;
 use super::test_support::{retry_after_verdict, test_downloader_with_backoff};
 use super::WreqDownloader;
 use crate::domain::site::{RetryBudget, RETRY_AFTER_CEILING_MS};
@@ -412,7 +413,17 @@ async fn only_a_retry_after_the_server_sent_is_reported_as_clamped() {
         );
 
         let (buffer, guard) = LogBuffer::capture();
-        downloader.log_retry(&url, 0, 429, 0, Some(&verdict), false);
+        downloader.log_retry(
+            &url,
+            0,
+            &RetryLogRecord {
+                status: 429,
+                delay_ms: 0,
+                verdict_delay: Some(&verdict),
+                verdict_logging: Some(&verdict),
+                ua_rotated: false,
+            },
+        );
         drop(guard);
         let out = buffer.text();
         assert!(
@@ -438,7 +449,17 @@ async fn only_a_retry_after_the_server_sent_is_reported_as_clamped() {
     );
 
     let (buffer, guard) = LogBuffer::capture();
-    downloader.log_retry(&url, 0, 429, reading.honored_ms, Some(&verdict), false);
+    downloader.log_retry(
+        &url,
+        0,
+        &RetryLogRecord {
+            status: 429,
+            delay_ms: reading.honored_ms,
+            verdict_delay: Some(&verdict),
+            verdict_logging: Some(&verdict),
+            ua_rotated: false,
+        },
+    );
     drop(guard);
     let out = buffer.text();
     assert!(

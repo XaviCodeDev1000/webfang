@@ -5,7 +5,7 @@
 //! declaration, never by widening the baseline. Hosts also the #3293 model
 //! (`model_honored_ms`) the parent's forms/random tests check against.
 
-use super::super::retry::{RetryAfterCase, RetryAfterReading};
+use super::super::retry::{RetryAfterCase, RetryAfterReading, RetryLogRecord};
 use super::*;
 
 /// HTTP-date far in the future (2042-01-01 is a Wednesday). A constant, not
@@ -457,7 +457,17 @@ async fn each_anomaly_names_its_case_in_the_retry_record() {
         );
 
         let (buffer, guard) = LogBuffer::capture();
-        downloader.log_retry(&url, 0, 429, expected.unwrap_or(0), Some(&verdict), false);
+        downloader.log_retry(
+            &url,
+            0,
+            &RetryLogRecord {
+                status: 429,
+                delay_ms: expected.unwrap_or(0),
+                verdict_delay: Some(&verdict),
+                verdict_logging: Some(&verdict),
+                ua_rotated: false,
+            },
+        );
         drop(guard);
         let out = buffer.text();
 
