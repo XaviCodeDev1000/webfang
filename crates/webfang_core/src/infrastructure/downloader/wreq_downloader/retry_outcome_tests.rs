@@ -67,6 +67,13 @@ async fn fetch_capturing_mounted(
     fetch_capturing(&downloader, &url).await
 }
 
+/// The first WARN line of a capture — the retry record every test here reads.
+fn warn_line_of(out: &str) -> &str {
+    out.lines()
+        .find(|line| line.contains(" WARN "))
+        .expect("the retry emits its record")
+}
+
 /// #3313 S1: a clamped retry carries the ask, the honored wait, the cut,
 /// the attempt and the host — and the successful attempt that follows
 /// carries its outcome.
@@ -153,10 +160,7 @@ async fn a_garbage_retry_after_records_no_ask_and_the_exhausted_outcome() {
         !out.contains("requested_ms="),
         "the field itself is omitted — presence counts presences: {out}"
     );
-    let warn_line = out
-        .lines()
-        .find(|line| line.contains(" WARN "))
-        .expect("the retry emits its record");
+    let warn_line = warn_line_of(&out);
     assert!(
         warn_line.contains("retry_after_case=\"unparsable\""),
         "the WARN must distinguish a garbage header from an absent one: {warn_line}"
@@ -184,10 +188,7 @@ async fn a_503_retry_records_the_case_and_that_the_header_was_not_used() {
 
         assert!(page.is_ok(), "503 with {header:?} must recover on retry");
         assert_eq!(hits.load(Ordering::SeqCst), 2, "one 503, one recovery");
-        let warn_line = out
-            .lines()
-            .find(|line| line.contains(" WARN "))
-            .expect("the retry emits its record");
+        let warn_line = warn_line_of(&out);
         for expected in [
             format!("retry_after_case=\"{case}\""),
             "delay_uses_retry_after=false".to_string(),
@@ -225,10 +226,7 @@ async fn a_500_retry_records_no_case_and_no_header_use() {
     let (server, _hits) = mount_first_then_ok(500, Some("3600")).await;
     let (result, out) = fetch_capturing_mounted(&server).await;
     result.expect("the retry recovers");
-    let warn_line = out
-        .lines()
-        .find(|line| line.contains(" WARN "))
-        .expect("the retry emits its record");
+    let warn_line = warn_line_of(&out);
     for expected in [
         "status=500",
         "clamped=false",
@@ -248,4 +246,34 @@ async fn a_500_retry_records_no_case_and_no_header_use() {
         !warn_line.contains("requested_ms="),
         "the 500 header was never read, so no ask may be reported: {warn_line}"
     );
+}
+
+/// #3313 PR-1b: `delay_uses_retry_after` derives from the delay verdict's
+/// reading alone — true when a 429 carried a header the ladder fed to the
+/// delay computation, false when it carried none. `ceiling_ms` rides
+/// along at the same effective ceiling in both shapes.
+#[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
+#[tokio::test]
+async fn a_429_retry_records_delay_uses_by_header_presence() {
+    for (header, delay_uses) in [(Some("3600"), true), (None, false)] {
+        let (server, _hits) = mount_first_then_ok(429, header).await;
+        let (result, out) = fetch_capturing_mounted(&server).await;
+        result.expect("the retry recovers");
+        let warn_line = warn_line_of(&out);
+        for expected in [
+            format!("delay_uses_retry_after={delay_uses}"),
+            "ceiling_ms=10".to_string(),
+        ] {
+            assert!(
+                warn_line.contains(&expected),
+                "{header:?}: missing {expected:?} in: {warn_line}"
+            );
+        }
+        if header.is_none() {
+            assert!(
+                warn_line.contains("retry_after_case=\"absent\""),
+                "a headerless 429 still names its case: {warn_line}"
+            );
+        }
+    }
 }
