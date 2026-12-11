@@ -601,24 +601,8 @@ impl WreqDownloader {
 }
 
 #[cfg(test)]
-mod dial_count_tests;
-#[cfg(test)]
-mod retry_after_loop_tests;
-#[cfg(test)]
-mod retry_after_tests;
-#[cfg(test)]
-mod retry_outcome_matrix_tail_tests;
-#[cfg(test)]
-mod retry_outcome_matrix_tests;
-#[cfg(test)]
-mod retry_outcome_tests;
-#[cfg(test)]
-mod retry_tests;
+mod test_modules;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod wiremock_fetch_tests;
-#[cfg(test)]
-mod wiremock_retry_tests;

@@ -2281,8 +2281,6 @@ infrastructure/downloader/wreq_downloader.rs	157	inline	crate::domain::budget::d
 infrastructure/downloader/wreq_downloader.rs	232	inline	crate::domain::ssrf_guard::ssrf_guard
 infrastructure/downloader/wreq_downloader.rs	262	inline	crate::domain::JarScope::Shared
 infrastructure/downloader/wreq_downloader.rs	397	inline	crate::domain::error::mapping::is_resolution_failure
-infrastructure/downloader/wreq_downloader/dial_count_tests.rs	10	use	crate::infrastructure::observability::test_log_capture::LogBuffer
-infrastructure/downloader/wreq_downloader/dial_count_tests.rs	42	inline	crate::domain::ssrf_guard::ssrf_guard
 infrastructure/downloader/wreq_downloader/dns_budget.rs	19	use	crate::domain::downloader_port::DownloadError
 infrastructure/downloader/wreq_downloader/dns_budget.rs	53	inline	crate::domain::error::mapping::is_resolution_failure
 infrastructure/downloader/wreq_downloader/request_build.rs	39	inline	crate::domain::error::mapping::download_failure
@@ -2290,13 +2288,7 @@ infrastructure/downloader/wreq_downloader/retry.rs	14	use	crate::domain::downloa
 infrastructure/downloader/wreq_downloader/retry.rs	15	use	crate::domain::site::RetryBudget
 infrastructure/downloader/wreq_downloader/retry.rs	16	use	crate::infrastructure::retry_after::ParsedRetryAfter
 infrastructure/downloader/wreq_downloader/retry.rs	16	use	crate::infrastructure::retry_after::parse_retry_after
-infrastructure/downloader/wreq_downloader/retry_after_loop_tests.rs	20	use	crate::domain::site::RetryBudget
-infrastructure/downloader/wreq_downloader/retry_after_loop_tests.rs	21	use	crate::infrastructure::downloader::Downloader
 infrastructure/downloader/wreq_downloader/retry_after_reading.rs	9	use	crate::infrastructure::retry_after::ParsedRetryAfter
-infrastructure/downloader/wreq_downloader/retry_after_tests.rs	25	use	crate::domain::site::RETRY_AFTER_CEILING_MS
-infrastructure/downloader/wreq_downloader/retry_after_tests.rs	25	use	crate::domain::site::RetryBudget
-infrastructure/downloader/wreq_downloader/retry_after_tests.rs	26	use	crate::infrastructure::observability::test_log_capture::LogBuffer
-infrastructure/downloader/wreq_downloader/retry_outcome_tests.rs	17	use	crate::infrastructure::observability::test_log_capture::LogBuffer
 infrastructure/downloader/wreq_downloader/scope.rs	31	inline	crate::domain::JarScope
 infrastructure/downloader/wreq_downloader/scope.rs	43	inline	crate::domain::JarScope::Operation
 infrastructure/downloader/wreq_downloader/scope.rs	44	inline	crate::application::http_client::operation_jar
@@ -2310,7 +2302,6 @@ infrastructure/downloader/wreq_downloader/test_support.rs	193	inline	crate::doma
 infrastructure/downloader/wreq_downloader/test_support.rs	355	use	crate::domain::waf::set_waf_inspector
 infrastructure/downloader/wreq_downloader/test_support.rs	356	use	crate::infrastructure::http::waf_engine::WafInspector
 infrastructure/downloader/wreq_downloader/test_support.rs	361	inline	crate::domain::waf::WafInspectorPort
-infrastructure/downloader/wreq_downloader/tests.rs	52	inline	crate::domain::ssrf_guard::DISABLE_VALIDATING_RESOLVER_ENV
 infrastructure/downloader/wreq_downloader/wiremock_fetch_tests.rs	77	inline	crate::infrastructure::ssrf::DISABLE_REDIRECT_GUARD_ENV
 infrastructure/downloader/wreq_downloader/wiremock_fetch_tests.rs	115	inline	crate::infrastructure::ssrf::DISABLE_REDIRECT_GUARD_ENV
 infrastructure/downloader/wreq_downloader/wiremock_fetch_tests.rs	230	inline	crate::domain::downloader_factory::DEFAULT_MAX_PAGE_BYTES
@@ -2319,8 +2310,6 @@ infrastructure/downloader/wreq_downloader/wiremock_fetch_tests.rs	308	inline	cra
 infrastructure/downloader/wreq_downloader/wiremock_fetch_tests.rs	339	inline	crate::domain::downloader_factory::DEFAULT_MAX_PAGE_BYTES
 infrastructure/downloader/wreq_downloader/wiremock_fetch_tests.rs	359	inline	crate::domain::downloader_factory::DEFAULT_MAX_PAGE_BYTES
 infrastructure/downloader/wreq_downloader/wiremock_fetch_tests.rs	397	inline	crate::domain::downloader_factory::DEFAULT_MAX_PAGE_BYTES
-infrastructure/downloader/wreq_downloader/wiremock_retry_tests.rs	266	inline	crate::domain::downloader_factory::DEFAULT_MAX_PAGE_BYTES
-infrastructure/downloader/wreq_downloader/wiremock_retry_tests.rs	305	inline	crate::domain::downloader_factory::DEFAULT_MAX_PAGE_BYTES
 infrastructure/downloader/wreq_downloader/wreq_body.rs	28	use	crate::domain::body_cap::decode_by_content_type
 infrastructure/downloader/wreq_downloader/wreq_body.rs	29	use	crate::domain::error::cause::FetchPhase
 infrastructure/downloader/wreq_downloader/wreq_body.rs	30	use	crate::domain::error::mapping::with_cause
