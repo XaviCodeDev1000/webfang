@@ -192,6 +192,7 @@ class AnalyzeRetryCorpusTests(unittest.TestCase):
         self.assertGreater(metrics["attempt_range_pp"], 10)
         self.assertLess(metrics["homogeneity_p"], 0.01)
         self.assertTrue(result["decisions"]["pr1c_triggered"])
+        self.assertEqual(result["decisions"]["pr1c_state"], "triggered")
 
     def test_pr1c_host_mix_spread_does_not_trigger(self):
         import random
@@ -220,6 +221,63 @@ class AnalyzeRetryCorpusTests(unittest.TestCase):
         self.assertLessEqual(
             metrics["attempt_range_restricted_hosts_pp"], 10, "vanishes within hosts at all attempts"
         )
+        self.assertFalse(result["decisions"]["pr1c_triggered"])
+
+
+    def test_pr1c_small_restricted_is_not_evaluable(self):
+        # 5 common hosts present at every attempt (250 retries/attempt
+        # within the restricted set) but below the 20-host floor: the
+        # diagnostic must be not_evaluable, never not_triggered.
+        lines = []
+        sid = 0
+        for hi in range(5):
+            host = f"c{hi}.example.test"
+            for _ in range(50):
+                sid += 1
+                for attempt in range(3):
+                    self._retry429(lines, sid, host, attempt, attempt == 2)
+                lines.append(_outcome(sid, host, attempt=3))
+        path = self._write("small_restricted.jsonl", lines)
+        code, out, _ = self._run(path)
+        self.assertEqual(code, 0)
+        result = json.loads(out)
+        self.assertEqual(result["decisions"]["pr1c_state"], "not_evaluable")
+        self.assertFalse(result["decisions"]["pr1c_triggered"])
+        self.assertLess(result["metrics_429"]["restricted"]["hosts"], 20)
+
+    def test_pr1c_host_mix_five_common_hosts_is_not_evaluable(self):
+        # Aggregate spread >10pp driven only by host mix; the 5 common
+        # hosts are flat across attempts. Below the floor the state must
+        # be not_evaluable — explicitly NOT "not_triggered", which would
+        # absolve the last-attempt bias.
+        lines = []
+        sid = 0
+        for hi in range(20):
+            host = f"x{hi:02d}.example.test"
+            for _ in range(12):
+                sid += 1
+                for attempt in range(2):
+                    self._retry429(lines, sid, host, attempt, True)
+                lines.append(_outcome(sid, host, attempt=2))
+        for hi in range(20):
+            host = f"y{hi:02d}.example.test"
+            for _ in range(12):
+                sid += 1
+                self._retry429(lines, sid, host, 0, False)
+                lines.append(_outcome(sid, host, attempt=1))
+        for hi in range(5):
+            host = f"c{hi}.example.test"
+            for _ in range(40):
+                sid += 1
+                for attempt in range(3):
+                    self._retry429(lines, sid, host, attempt, attempt == 1)
+                lines.append(_outcome(sid, host, attempt=3))
+        path = self._write("mix_small.jsonl", lines)
+        code, out, _ = self._run(path)
+        self.assertEqual(code, 0)
+        result = json.loads(out)
+        self.assertGreater(result["metrics_429"]["attempt_range_pp"], 10)
+        self.assertEqual(result["decisions"]["pr1c_state"], "not_evaluable")
         self.assertFalse(result["decisions"]["pr1c_triggered"])
 
 

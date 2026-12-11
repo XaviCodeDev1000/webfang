@@ -51,10 +51,19 @@ Decision rules (fixed by the amendment): every threshold is applied to
 the bootstrap interval, not the point estimate. Clamp-and-retry is
 abandoned only if the upper bound of clamped-retry success is < 50%;
 "build nothing" only if the upper bound of the over-ceiling share is
-< 5%. PR-1c triggers iff attempts 0/1/2 each have >=200 logged 429
-retries, the max-min header-fraction spread exceeds 10pp, the centred
-bootstrap homogeneity p < 0.01, and the spread restricted to hosts
-present at all three attempts also exceeds 10pp. Minimum-evidence gates:
+< 5%. PR-1c triggers iff ALL of: (a) attempts 0/1/2 each have >=200
+logged 429 retries; (b) the max-min header-fraction spread exceeds
+10pp; (c) the host-cluster bootstrap homogeneity p < 0.01 (null-centred,
+see Bootstrap above); (d) the same spread AND p computed on the
+restricted set — hosts present at attempts 0, 1 and 2 — also exceed
+10pp / fall below 0.01. The restricted diagnostic is only evaluable
+with >=20 restricted hosts and >=200 restricted retries per attempt;
+below that floor the diagnostic state is `not_evaluable` (never
+"not_triggered"): the header fraction is not extrapolated to the
+final attempt, and any policy decision depending on it stays
+inconclusive with current behaviour kept. Thresholds (10pp, p<0.01)
+are fixed and are not tuned on simulation results. Minimum-evidence
+gates:
 >=400 429 retry records, >=100 resolved clamped retries, >=20 hosts with
 clamped retries — below them the verdict is inconclusive regardless.
 503 is descriptive only; no threshold applies to it.
@@ -342,16 +351,56 @@ def main(argv=None):
             return None, len(rows)
         return max(fr) - min(fr), len(rows)
 
+    # Restricted-set diagnostic state (fixed pre-registration amendment):
+    # hosts present at all three attempts (429 series). Below the floor
+    # (>=20 hosts and >=200 retries per attempt) the diagnostic is
+    # "not_evaluable" — never reported as "not_triggered".
+    restricted_per_host = {
+        h: row
+        for h, row in per_host.items()
+        if all(row[SLOT_429_ATTEMPT + 2 * a] > 0 for a in range(3))
+    }
+    restricted_total = [0] * NSLOTS
+    for row in restricted_per_host.values():
+        for s in range(NSLOTS):
+            restricted_total[s] += row[s]
+    _ro, _rs, restricted_attempts_pt, _ra = fractions(restricted_total)
+    restricted_n = [restricted_total[SLOT_429_ATTEMPT + 2 * a] for a in range(3)]
+    restricted_evaluable = len(restricted_per_host) >= 20 and all(
+        n >= MIN_PER_ATTEMPT_TRIGGER for n in restricted_n
+    )
+    if restricted_evaluable and all(f is not None for f in restricted_attempts_pt):
+        pooled_r_num = sum(restricted_total[SLOT_429_ATTEMPT + 2 * a + 1] for a in range(3))
+        pooled_r_den = sum(restricted_total[SLOT_429_ATTEMPT + 2 * a] for a in range(3))
+        pooled_r = pooled_r_num / pooled_r_den if pooled_r_den else None
+        _oc_r, _sc_r, centered_r = bootstrap(
+            restricted_per_host, args.seed, args.bootstraps, pooled_r, restricted_attempts_pt
+        )
+        range_r_obs = max(restricted_attempts_pt) - min(restricted_attempts_pt)
+        homogeneity_p_restricted = (
+            (1 + sum(1 for r in centered_r if r >= range_r_obs)) / (len(centered_r) + 1)
+            if centered_r
+            else None
+        )
+    else:
+        homogeneity_p_restricted = None
+
     range_restricted, n_restricted_hosts = restricted_range(SLOT_429_ATTEMPT)
     per_attempt_n = [total[SLOT_429_ATTEMPT + 2 * a] for a in range(3)]
     pr1c_triggered = bool(
-        range_obs is not None
+        restricted_evaluable
+        and range_obs is not None
         and all(n >= MIN_PER_ATTEMPT_TRIGGER for n in per_attempt_n)
         and range_obs * 100 > PR1C_RANGE_PP
         and homogeneity_p is not None
         and homogeneity_p < PR1C_P_MAX
         and range_restricted is not None
         and range_restricted * 100 > PR1C_RANGE_PP
+        and homogeneity_p_restricted is not None
+        and homogeneity_p_restricted < PR1C_P_MAX
+    )
+    pr1c_state = (
+        "triggered" if pr1c_triggered else ("not_evaluable" if not restricted_evaluable else "not_triggered")
     )
 
     insufficient = []
@@ -426,6 +475,12 @@ def main(argv=None):
             "attempt_range_restricted_hosts_pp": (
                 range_restricted * 100 if range_restricted is not None else None
             ),
+            "restricted": {
+                "hosts": len(restricted_per_host),
+                "per_attempt_n": restricted_n,
+                "evaluable": restricted_evaluable,
+                "homogeneity_p": homogeneity_p_restricted,
+            },
             "restricted_hosts": n_restricted_hosts,
             "homogeneity_p": homogeneity_p,
         },
@@ -448,6 +503,7 @@ def main(argv=None):
             "abandon_clamp": bool(abandon),
             "build_nothing": bool(build_nothing),
             "pr1c_triggered": pr1c_triggered,
+            "pr1c_state": pr1c_state,
             "verdict": verdict,
             "insufficient_evidence": insufficient,
         },
