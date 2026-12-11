@@ -276,3 +276,9 @@ L15 — CI Repo guards unblock (2026-12-11): regenerated
 exactly one entry changed (`transient_resume_cap_test.rs`:
 `snapshot_usage` true → false). Drift gate
 (`bash scripts/check_test_inventory.sh`) passes.
+
+L16 — Merge of `origin/main` (`eac6e7516`, #3387) into this branch:
+conflict in `checkpoint.rs` (read-path extraction vs main's inline
+functions, now calling `backup_policy::`) resolved keeping the
+`read_path` module with call sites updated to `backup_policy::`;
+golden and test inventory regenerated; duplication 8187 ≤ 8212.

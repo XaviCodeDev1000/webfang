@@ -5,6 +5,7 @@
 
 pub mod abandoned_bytes;
 pub mod asset_download;
+pub mod backup_policy;
 pub mod batch;
 pub mod container;
 pub mod crawl_options;

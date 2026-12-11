@@ -89,7 +89,7 @@ fn unsupported_version_preserves_a_bak_before_the_downgrade_rewrite() {
 
     let _ = store.load_or_init();
 
-    let backup = crate::application::resume::backup_sibling(&store.state_path());
+    let backup = crate::application::backup_policy::backup_sibling(&store.state_path());
     assert!(
         backup.exists(),
         "the downgrade rewrite must leave a .bak sibling"
@@ -112,7 +112,7 @@ fn corrupt_envelope_preserves_a_bak_before_the_rewrite() {
     let _ = store.load_or_init();
 
     let path = store.state_path();
-    let backup = crate::application::resume::backup_sibling(&path);
+    let backup = crate::application::backup_policy::backup_sibling(&path);
     assert!(backup.exists(), "corrupt envelope must leave a .bak");
     assert_eq!(fs::read(&backup).unwrap(), garbage);
 }

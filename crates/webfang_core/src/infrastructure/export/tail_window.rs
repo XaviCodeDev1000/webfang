@@ -237,7 +237,7 @@ mod tests {
             "a fully valid file must not be touched by recovery"
         );
         assert!(
-            !crate::application::resume::backup_sibling(&path).exists(),
+            !crate::application::backup_policy::backup_sibling(&path).exists(),
             "a clean file must not produce a .bak — only a destructive rewrite backs up"
         );
         assert_eq!(
@@ -265,7 +265,7 @@ mod tests {
 
         let _session = JsonlSession::open(&path).expect("open recovers torn tail");
 
-        let backup = crate::application::resume::backup_sibling(&path);
+        let backup = crate::application::backup_policy::backup_sibling(&path);
         assert_eq!(
             backup.file_name().and_then(|n| n.to_str()),
             Some("out.jsonl.bak"),
@@ -307,7 +307,7 @@ mod tests {
             "the long tail is cut back to the last newline"
         );
         assert_eq!(
-            fs::read_to_string(crate::application::resume::backup_sibling(&path))
+            fs::read_to_string(crate::application::backup_policy::backup_sibling(&path))
                 .expect("read backup"),
             abandoned,
             "the abandoned bytes are preserved whole, however long the tail is"
@@ -334,7 +334,7 @@ mod tests {
             "a file with no newline boundary has no durable line"
         );
         assert_eq!(
-            fs::read_to_string(crate::application::resume::backup_sibling(&path))
+            fs::read_to_string(crate::application::backup_policy::backup_sibling(&path))
                 .expect("read backup"),
             content,
             "the abandoned bytes are the whole file here"
@@ -370,7 +370,7 @@ mod tests {
             "a refused recovery must not truncate the file"
         );
         assert!(
-            !crate::application::resume::backup_sibling(&path).exists(),
+            !crate::application::backup_policy::backup_sibling(&path).exists(),
             "a refused recovery must not write a backup of bytes it did not abandon"
         );
     }

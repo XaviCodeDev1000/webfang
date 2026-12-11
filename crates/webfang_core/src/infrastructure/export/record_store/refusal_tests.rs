@@ -13,7 +13,7 @@
 use crate::application::abandoned_bytes::{
     preserve_abandoned_or_refuse, unbacked_abandoned_bytes, FailingBackup,
 };
-use crate::application::resume::{backup_sibling, preserve_abandoned_bytes};
+use crate::application::backup_policy::{backup_sibling, backup_slots, preserve_abandoned_bytes};
 use std::fs;
 use tempfile::TempDir;
 
@@ -87,25 +87,34 @@ fn the_fail_closed_conversion_carries_the_path() {
 
 /// A `.bak` that cannot hold the abandoned bytes is NOT a backup (#3292): a
 /// directory wearing the backup name passes `Path::exists()` and never stores
-/// a byte, so the early return it used to cause disarmed the guard on exactly
-/// the artifacts whose bytes are the only copy.
+/// a byte. Under the slot policy (#3333) it is skipped, not fatal: the
+/// bytes land in the next slot and no refusal arms (the directory held
+/// nothing, and losing the first slot loses no bytes).
 #[test]
-fn a_directory_wearing_the_backup_name_arms_the_refusal() {
+fn a_directory_wearing_the_backup_name_falls_through_to_the_next_slot() {
     let (_dir, artifact) = abandoned_artifact();
     fs::create_dir(backup_sibling(&artifact)).expect("a directory where the backup would be");
 
     preserve_abandoned_bytes(&artifact, b"abandoned bytes", "seam_test");
 
+    let slot1 = backup_slots(&artifact)[1].clone();
+    assert_eq!(
+        fs::read(&slot1).expect("read the second slot"),
+        b"abandoned bytes",
+        "the bytes landed in the next free slot"
+    );
     assert!(
-        unbacked_abandoned_bytes(&artifact).is_some(),
-        "a backup that cannot hold the bytes must arm the refusal"
+        unbacked_abandoned_bytes(&artifact).is_none(),
+        "backed up in slot 1: a directory in slot 0 arms no refusal"
     );
 }
 
 /// The mirror case, and the reason arming on ANY `.bak` is wrong (the rejected
 /// Option A): an artifact that already carries a readable backup keeps the
-/// documented corruption policy — first bytes win, the rewrite is legitimate.
-/// Arming here would turn every second tear on the same export into a refusal.
+/// documented corruption policy — first bytes win their slot, the rewrite is
+/// legitimate, and the later bytes take the NEXT slot (#3333) instead of being
+/// dropped. Arming here would turn every second tear on the same export into
+/// a refusal.
 #[test]
 fn a_preexisting_backup_still_allows_the_destructive_step() {
     let (_dir, artifact) = abandoned_artifact();
@@ -119,27 +128,45 @@ fn a_preexisting_backup_still_allows_the_destructive_step() {
         b"first abandoned bytes",
         "the first abandoned bytes still win over later ones"
     );
+    let slot1 = backup_slots(&artifact)[1].clone();
+    assert_eq!(
+        fs::read(&slot1).expect("read the second slot"),
+        b"later abandoned bytes",
+        "the later abandonment is kept in its own slot, not dropped (#3333)"
+    );
     assert!(
         unbacked_abandoned_bytes(&artifact).is_none(),
         "no refusal was ever armed here, and a readable backup does not invent one"
     );
 }
 
-/// A readable `.bak` proves nothing about THESE bytes: it may hold an earlier
-/// abandonment's. Clearing the marker in that branch would silently disarm a
-/// refusal armed for DIFFERENT bytes and re-permit the destructive rewrite, so
-/// the ledger must come out of it exactly as it went in (#3292).
+/// A readable `.bak` holding OTHER bytes proves nothing about THESE bytes
+/// (#3333 slots): they take the next free slot instead, and only THAT write
+/// — these bytes provably on disk somewhere — disarms the refusal.
+/// (Pre-#3333 this branch returned early and left the marker untouched;
+/// under slots the fresh write supersedes the ambiguity.)
 #[test]
-fn a_readable_backup_does_not_disarm_a_refusal_armed_for_other_bytes() {
+fn a_backup_of_other_bytes_gets_a_fresh_slot_and_clears_the_refusal() {
     let (_dir, artifact) = abandoned_with_a_failed_backup();
     let backup = backup_sibling(&artifact);
     fs::write(&backup, b"bytes an even earlier abandonment left").expect("seed an older backup");
 
     preserve_abandoned_bytes(&artifact, b"abandoned bytes", "seam_test");
 
+    assert_eq!(
+        fs::read(&backup).expect("read the first slot"),
+        b"bytes an even earlier abandonment left",
+        "the earlier abandonment keeps its slot"
+    );
+    let slot1 = backup_slots(&artifact)[1].clone();
+    assert_eq!(
+        fs::read(&slot1).expect("read the second slot"),
+        b"abandoned bytes",
+        "these bytes landed in their own slot"
+    );
     assert!(
-        unbacked_abandoned_bytes(&artifact).is_some(),
-        "a readable backup holding OTHER bytes must not disarm the refusal for these ones"
+        unbacked_abandoned_bytes(&artifact).is_none(),
+        "backed up in slot 1: the refusal for these bytes is spent"
     );
 }
 
@@ -176,5 +203,145 @@ fn a_later_successful_backup_clears_the_refusal() {
     assert!(
         unbacked_abandoned_bytes(&artifact).is_none(),
         "a successful backup must clear the refusal"
+    );
+}
+
+/// #3333: every slot holds OTHER bytes — these abandoned bytes have no
+/// backup anywhere, so the marker arms and the destructive step refuses.
+#[test]
+fn a_second_abandonment_with_every_slot_holding_other_bytes_arms_the_refusal() {
+    let (_dir, artifact) = abandoned_artifact();
+    for (slot, bytes) in backup_slots(&artifact).iter().zip([
+        b"first abandoned bytes".as_slice(),
+        b"second abandoned bytes".as_slice(),
+        b"third abandoned bytes".as_slice(),
+    ]) {
+        fs::write(slot, bytes).expect("seed the slot");
+    }
+
+    preserve_abandoned_bytes(&artifact, b"fourth distinct bytes", "seam_test");
+
+    let message = unbacked_abandoned_bytes(&artifact)
+        .expect("no slot holds these bytes, so the refusal must arm (#3333)")
+        .to_string();
+    assert!(
+        message.contains(".bak-2"),
+        "the refusal names the probed slots: {message}"
+    );
+    assert!(
+        message.contains("free or remove one"),
+        "the refusal names the remedy: {message}"
+    );
+    assert!(
+        preserve_abandoned_or_refuse(&artifact, b"fourth distinct bytes", "seam_test").is_err(),
+        "the destructive step refuses while these bytes are unbacked"
+    );
+}
+
+/// #3333: a second abandonment with different bytes takes the next free
+/// slot instead of being silently dropped — both abandonments survive,
+/// and no refusal is armed once the bytes are backed up.
+#[test]
+fn a_second_abandonment_with_different_bytes_takes_the_next_slot() {
+    let (_dir, artifact) = abandoned_artifact();
+    fs::write(backup_sibling(&artifact), b"first abandoned bytes").expect("seed first backup");
+
+    preserve_abandoned_bytes(&artifact, b"second abandoned bytes", "seam_test");
+
+    assert_eq!(
+        fs::read(backup_sibling(&artifact)).expect("read the first backup"),
+        b"first abandoned bytes",
+        "the first abandoned bytes still win their slot"
+    );
+    let slot1 = backup_slots(&artifact)[1].clone();
+    assert_eq!(
+        fs::read(&slot1).expect("read the second slot"),
+        b"second abandoned bytes",
+        "the second abandonment kept its own slot"
+    );
+    assert!(
+        unbacked_abandoned_bytes(&artifact).is_none(),
+        "backed up in slot 1: no refusal"
+    );
+}
+
+/// #3333 (S2): re-abandoning bytes a slot already holds never arms a
+/// refusal — including when another slot holds different bytes first.
+#[test]
+fn abandoning_bytes_a_slot_already_holds_never_arms() {
+    let (_dir, artifact) = abandoned_artifact();
+    fs::write(backup_sibling(&artifact), b"other bytes entirely").expect("seed foreign backup");
+    let matching_slot = backup_slots(&artifact)[1].clone();
+    fs::write(&matching_slot, b"abandoned bytes").expect("seed the matching slot");
+
+    preserve_abandoned_bytes(&artifact, b"abandoned bytes", "seam_test");
+
+    assert!(
+        unbacked_abandoned_bytes(&artifact).is_none(),
+        "these exact bytes are already backed up in slot 1: no refusal"
+    );
+}
+
+/// #3333: slot naming must not round-trip through `display()`. A non-UTF-8
+/// artifact path keeps its bytes, so two distinct artifacts can never
+/// collapse onto one slot.
+#[cfg(unix)]
+#[test]
+fn backup_slots_preserve_non_utf8_path_bytes() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let slots_of = |name: &[u8]| {
+        let path = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(name));
+        crate::application::backup_policy::backup_slots(&path)
+    };
+    let a = slots_of(b"/tmp/a.\xff");
+    let b = slots_of(b"/tmp/a.\xfe");
+
+    assert_ne!(
+        a[0].as_os_str().as_bytes(),
+        b[0].as_os_str().as_bytes(),
+        "distinct non-UTF-8 extensions must not share the first slot"
+    );
+    assert!(
+        a[0].as_os_str().as_bytes().ends_with(b"\xff.bak"),
+        "the first slot keeps the artifact's own extension bytes: {:?}",
+        a[0]
+    );
+    assert_ne!(
+        a[1].as_os_str().as_bytes(),
+        b[1].as_os_str().as_bytes(),
+        "distinct non-UTF-8 artifacts must not share a slot"
+    );
+    assert!(
+        a[1].as_os_str().as_bytes().ends_with(b"\xff.bak-1"),
+        "the slot keeps the artifact's own bytes: {:?}",
+        a[1]
+    );
+}
+
+/// #3333: the last slot is written, not just counted — a third distinct
+/// abandonment occupies `.bak-2` and arms no refusal. (If the slot range
+/// shrank to two, this is the test that would notice.)
+#[test]
+fn a_third_distinct_abandonment_occupies_the_last_slot() {
+    let (_dir, artifact) = abandoned_artifact();
+    let slots = backup_slots(&artifact);
+    for (slot, bytes) in slots[..2].iter().zip([
+        b"first abandoned bytes".as_slice(),
+        b"second abandoned bytes".as_slice(),
+    ]) {
+        fs::write(slot, bytes).expect("seed the slot");
+    }
+
+    preserve_abandoned_bytes(&artifact, b"third abandoned bytes", "seam_test");
+
+    assert_eq!(
+        fs::read(&slots[2]).expect("read the last slot"),
+        b"third abandoned bytes",
+        "the third abandonment kept the last slot"
+    );
+    assert!(
+        unbacked_abandoned_bytes(&artifact).is_none(),
+        "backed up in the last slot: no refusal"
     );
 }

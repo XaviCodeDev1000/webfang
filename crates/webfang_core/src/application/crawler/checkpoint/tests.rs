@@ -186,7 +186,7 @@ fn crc32_mismatch_preserves_bak_before_the_rewrite() {
 
     assert!(store.load(&path).is_none(), "corrupt checkpoint is refused");
 
-    let backup = crate::application::resume::backup_sibling(&path);
+    let backup = crate::application::backup_policy::backup_sibling(&path);
     assert!(backup.exists(), "CRC32 failure must leave a .bak sibling");
     assert_eq!(
         fs::read(&backup).unwrap(),
@@ -325,7 +325,7 @@ fn test_stale_version_preserves_bak() {
     let store = BincodeCheckpoint::new();
     assert!(store.load(&path).is_none());
 
-    let backup = crate::application::resume::backup_sibling(&path);
+    let backup = crate::application::backup_policy::backup_sibling(&path);
     assert!(
         backup.exists(),
         "pre-migration checkpoint must be preserved as .bak"
