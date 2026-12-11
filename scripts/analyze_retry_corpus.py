@@ -26,6 +26,11 @@ Definitions (fixed by the pre-registration):
   an outcome of `success` counts as success; another retry record counts
   as not-success (that attempt did not succeed); no following event is
   unresolved and excluded from the denominator.
+- Unjoinable records: a clamped retry with no following classified event
+  in its span (truncated trace) is counted in `clamped_unresolved` and
+  excluded from every denominator; retry records that end a span are
+  counted in `unjoinable_retry_records`. Reporting only — no metric or
+  decision uses them beyond that exclusion (already the behaviour).
 - Success = 2xx outcome; 429 and 503 are analysed separately; `attempt`
   is 0-based on this ladder. The PR-1c diagnostic below is evaluated on
   the 429 series (the series whose header semantics are defined before
@@ -36,9 +41,11 @@ all records of a drawn host enter with multiplicity), B=10000 replicates,
 95% percentile intervals (nearest-rank), seed 20261211 via
 `random.Random` (Mersenne Twister; `random()` sequences are reproducible
 across CPython versions). The homogeneity p-value for the PR-1c trigger
-uses null-centred replicates: each replicate's per-attempt fractions are
-recentred on the pooled fraction, and p is the share of centred ranges
->= the observed range (with +1 smoothing).
+uses null-centred replicates: each replicate's per-attempt fraction is
+recentred to the pooled fraction, f'_a = f_rep(a) - f_obs(a) + pooled_obs,
+so the replicate ranges are pure noise under homogeneity (the observed
+per-attempt spread is removed, not baked in), and p is the share of
+centred ranges >= the observed range (with +1 smoothing).
 
 Decision rules (fixed by the amendment): every threshold is applied to
 the bootstrap interval, not the point estimate. Clamp-and-retry is
@@ -150,6 +157,8 @@ def host_counters(spans):
     header_503 = 0
     requested_503 = []
     clamped_hosts = set()
+    clamped_unresolved = 0
+    dangling_retry_records = 0
 
     for events in spans:
         for i, ev in enumerate(events):
@@ -183,9 +192,22 @@ def host_counters(spans):
                         counters[SLOT_CLAMPED_RESOLVED] += 1
                         if nxt["kind"] == "outcome" and nxt["outcome"] == "success":
                             counters[SLOT_CLAMPED_SUCCESS] += 1
+                    else:
+                        clamped_unresolved += 1
             # transport_retry records carry no response/header semantics for
             # these metrics; they matter only as join successors (above).
-    return per_host, records_429, records_503, header_503, requested_503, clamped_hosts
+        if events and events[-1]["kind"] in ("status_retry", "transport_retry"):
+            dangling_retry_records += 1
+    return (
+        per_host,
+        records_429,
+        records_503,
+        header_503,
+        requested_503,
+        clamped_hosts,
+        clamped_unresolved,
+        dangling_retry_records,
+    )
 
 
 def fractions(counters):
@@ -208,8 +230,18 @@ def percentile(sorted_values, q):
     return sorted_values[idx]
 
 
-def bootstrap(per_host, seed, bootstraps):
-    """Host-cluster bootstrap. Returns (CIs by metric, homogeneity p)."""
+def bootstrap(per_host, seed, bootstraps, pooled_obs, attempts_obs):
+    """Host-cluster bootstrap.
+
+    Returns (over-ceiling samples, clamped-success samples, null-centred
+    attempt-range samples). Centring: f'_a = f_rep(a) - f_obs(a) +
+    pooled_obs, so under homogeneity every centred fraction has the same
+    expectation (the pooled fraction) and the replicate ranges measure
+    pure sampling noise — including host clustering, which the resampling
+    preserves. Centring only by the pooled shift (the previous version)
+    left the observed per-attempt spread in every replicate, making the
+    p-value ≈ 0.5 regardless of effect size.
+    """
     picked = list(per_host.values())
     n_hosts = len(picked)
     rng = random.Random(seed)
@@ -229,11 +261,9 @@ def bootstrap(per_host, seed, bootstraps):
         if success is not None:
             success_samples.append(success)
         present = [f for f in attempts if f is not None]
-        if len(present) == 3:
-            # Null-centred range: recentring every attempt fraction by the
-            # same pooled shift (pooled_obs - pooled_rep) cancels in
-            # max-min, so the raw replicate range IS the centred range.
-            ranges.append(max(present) - min(present))
+        if len(present) == 3 and pooled_obs is not None:
+            centered = [f - attempts_obs[a] + pooled_obs for a, f in enumerate(attempts)]
+            ranges.append(max(centered) - min(centered))
     return overceil_samples, success_samples, ranges
 
 
@@ -253,7 +283,16 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     spans = load_records(args.traces)
-    per_host, n429, n503, header503, requested503, clamped_hosts = host_counters(spans)
+    (
+        per_host,
+        n429,
+        n503,
+        header503,
+        requested503,
+        clamped_hosts,
+        clamped_unresolved,
+        dangling_retry_records,
+    ) = host_counters(spans)
     if not per_host:
         print(json.dumps({"error": "no classified ladder records in input"}), file=sys.stderr)
         return 2
@@ -264,8 +303,11 @@ def main(argv=None):
             total[s] += row[s]
     overceil_pt, success_pt, attempts_pt, attempts_all_pt = fractions(total)
 
+    pooled_obs_num = sum(total[SLOT_429_ATTEMPT + 2 * a + 1] for a in range(3))
+    pooled_obs_den = sum(total[SLOT_429_ATTEMPT + 2 * a] for a in range(3))
+    pooled_obs = (pooled_obs_num / pooled_obs_den) if pooled_obs_den else None
     overceil_samples, success_samples, centered_ranges = bootstrap(
-        per_host, args.seed, args.bootstraps
+        per_host, args.seed, args.bootstraps, pooled_obs, attempts_pt
     )
     overceil_ci = ci95(overceil_samples)
     success_ci = ci95(success_samples)
@@ -360,6 +402,7 @@ def main(argv=None):
         "inputs": {
             "files": args.traces,
             "spans": len(spans),
+            "unjoinable_retry_records": dangling_retry_records,
             "hosts": len(per_host),
         },
         "metrics_429": {
@@ -369,6 +412,7 @@ def main(argv=None):
             ),
             "overceiling_share": {"point": overceil_pt, "ci95": overceil_ci},
             "clamped_resolved": total[SLOT_CLAMPED_RESOLVED],
+            "clamped_unresolved": clamped_unresolved,
             "clamped_success": {"point": success_pt, "ci95": success_ci},
             "attempts": {
                 str(a): {
