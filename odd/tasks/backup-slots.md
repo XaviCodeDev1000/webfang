@@ -109,3 +109,11 @@ merge (PR stays open per batch order); the earlier medium/`under_budget`
 record at L4 predates the escalation. Branch `origin/main` merge pushed
 with it: the two red checks on the old head were the yanked `serde
 1.0.229` pins on `denied`/`Security Audit`, already fixed on main (#3407).
+
+L6 — Merge of `origin/main` (`2fa455980`, absorbing #3386/#3334) resolved
+semantically: the `BackupFailedBytes` ledger survives alongside slot claiming —
+`backup_policy::preserve_pre_migration_backup` now walks the slots through
+`write_backup` and arms/clears that marker only when a slot provably holds or
+cannot write these bytes; main's `resume/backup.rs` duplicate is superseded by
+`backup_policy`, its refusal tests keep their names under slot semantics
+(every slot occupied), and the real-tree golden was regenerated in this commit.

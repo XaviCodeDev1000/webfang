@@ -10,8 +10,8 @@
 //! arms and every later destructive write refuses (#3292).
 //!
 //! `preserve_pre_migration_backup` shares the slots for stale-version
-//! discards (#1587) but stays best-effort warning-only; feeding the ledger
-//! there is #3334.
+//! discards (#1587) and feeds the backup-failed ledger (#3334) under the
+//! same rule: only a slot provably holding these bytes spends the refusal.
 //!
 //! Split out of `resume.rs` (#3333 follow-up): the resume gate reached the
 //! file-size hard limit carrying both policies.
@@ -19,7 +19,8 @@
 use std::path::Path;
 
 use crate::application::abandoned_bytes::{
-    clear_unbacked, record_unbacked, record_unbacked_exhausted, write_backup,
+    clear_backup_failed, clear_unbacked, record_backup_failed, record_unbacked,
+    record_unbacked_exhausted, write_backup,
 };
 
 /// The `.bak` sibling path for `path`, preserving the artifact's extension.
@@ -162,53 +163,85 @@ pub(crate) fn preserve_abandoned_bytes(path: &Path, bytes: &[u8], stage: &'stati
 /// Shared by the export `StateStore` and the crawl checkpoint stores so the
 /// policy lives in exactly one place (duplication ratchet, #516).
 ///
-/// Best-effort: a backup failure is logged, never fatal — losing the backup
-/// must not fail a run that already decided to start fresh.
+/// Best-effort about the RUN, never about the bytes (#3334): a backup failure
+/// is logged and the run continues with fresh state, but it also arms the
+/// backup-failed marker every later overwrite of this artifact consults —
+/// the copy failed, so the bytes on disk are the only copy and the next write
+/// is refused by name.
 ///
 /// The copy walks the same per-artifact slots as `preserve_abandoned_bytes`
-/// (#3333) and claims one atomically: a slot already holding an earlier
-/// abandonment's bytes is kept, and the pre-migration bytes take the next
-/// free one instead of being silently skipped. Every slot occupied (or a
-/// copy error) stays a warning — arming the ledger here is #3334's decision,
-/// deliberately not this one's.
+/// (#3333) and claims one atomically through `write_backup`: a slot already
+/// holding other bytes — or unable to hold bytes at all — is skipped for the
+/// next free one instead of being silently kept as-is. Byte equality is the
+/// only proof a slot holds THESE bytes, so only a successful write (or a
+/// slot already holding exactly them) spends the backup-failed marker; when
+/// no slot holds or could write them, the marker arms (#3334/#3333).
 pub(crate) fn preserve_pre_migration_backup(path: &std::path::Path) {
-    for backup in backup_slots(path) {
+    // Through the same seam as abandoned-byte backups: the test fuse can
+    // fail this copy on purpose (#3334), and a real failure arms the marker
+    // the checkpoint/record-store saves consult before overwriting.
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            tracing::warn!(
+                path = %path.display(),
+                error = %e,
+                stage = "pre-migration backup",
+                "pre-migration state file unreadable; its backup was not taken and the next overwrite is refused"
+            );
+            record_backup_failed(path, "pre-migration backup");
+            return;
+        },
+    };
+    let slots = backup_slots(path);
+    for backup in &slots {
         if backup.exists() {
+            // A slot protects THESE bytes only when it provably holds them
+            // (#3333): byte equality is the only proof. A slot with other
+            // bytes (including the truncated remains of a failed write) or
+            // that cannot hold bytes at all is skipped for the next slot;
+            // neither spending nor arming the marker here, because a later
+            // slot may still take these bytes.
+            let holds_these_bytes = std::fs::metadata(backup)
+                .is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64)
+                && std::fs::read(backup).is_ok_and(|existing| existing == bytes);
+            if holds_these_bytes {
+                clear_backup_failed(path);
+                return;
+            }
             continue;
         }
-        match copy_new(path, &backup) {
-            Ok(()) => return,
+        match write_backup(path, backup, &bytes) {
+            Ok(()) => {
+                clear_backup_failed(path);
+                return;
+            },
+            // The slot was claimed between the exists() check and the write
+            // (a concurrent process): `create_new` refused to truncate it.
+            // That is not a failure — the next slot is tried (#3333).
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => {
                 tracing::warn!(
                     path = %path.display(),
                     backup = %backup.display(),
                     error = %e,
-                    "pre-migration state backup failed; continuing with fresh state"
+                    stage = "pre-migration backup",
+                    "pre-migration state backup failed; the bytes on disk are the only copy and the next overwrite is refused"
                 );
+                record_backup_failed(path, "pre-migration backup");
                 return;
             },
         }
     }
+    // Every slot holds other bytes (or cannot hold bytes): these bytes are
+    // the only copy anywhere (#3334 under the #3333 slot policy).
     tracing::warn!(
         path = %path.display(),
-        "every backup slot already holds other bytes; pre-migration backup skipped,          continuing with fresh state"
+        stage = "pre-migration backup",
+        slots = ?slots,
+        "every backup slot holds other bytes; pre-migration backup refused, the bytes on disk are the only copy and the next overwrite is refused"
     );
-}
-
-/// Copy `from` to `to` claiming `to` atomically: `create_new` refuses rather
-/// than truncating whatever appeared at `to` since the caller's exists()
-/// check, and refuses a symlink planted at `to` outright.
-fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
-    use std::io::Write as _;
-    let mut source = std::fs::File::open(from)?;
-    let mut dest = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(to)?;
-    std::io::copy(&mut source, &mut dest)?;
-    dest.flush()?;
-    Ok(())
+    record_backup_failed(path, "pre-migration backup");
 }
 
 #[cfg(test)]
