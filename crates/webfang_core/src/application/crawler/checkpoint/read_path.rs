@@ -43,7 +43,11 @@ pub(super) fn verify_and_parse_checkpoint(data: &[u8], path: &Path) -> Option<Cr
         // a discard decision, so it never reached the `.bak` policy #1587 put
         // on the version gate. The caller starts fresh and the next save
         // renames over this file; back up the exact rejected bytes first.
-        crate::application::backup_policy::preserve_abandoned_bytes(path, data, "checkpoint_crc_mismatch");
+        crate::application::backup_policy::preserve_abandoned_bytes(
+            path,
+            data,
+            "checkpoint_crc_mismatch",
+        );
         warn!(
             "checkpoint CRC32 mismatch: stored={:#x}, computed={:#x}",
             stored_checksum, computed_checksum

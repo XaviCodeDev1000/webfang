@@ -282,3 +282,5 @@ conflict in `checkpoint.rs` (read-path extraction vs main's inline
 functions, now calling `backup_policy::`) resolved keeping the
 `read_path` module with call sites updated to `backup_policy::`;
 golden and test inventory regenerated; duplication 8187 ≤ 8212.
+
+L17 — CI formatting fix (2026-12-11): `cargo fmt --all` wrapped the `backup_policy::preserve_abandoned_bytes` call in `checkpoint/read_path.rs` multi-line (the `resume::` → `backup_policy::` rename pushed it past width); no other file changed. Verified: `cargo fmt --all -- --check` passes, `cargo check -p webfang_core --tests` passes, duplication 8187 ≤ 8212.
