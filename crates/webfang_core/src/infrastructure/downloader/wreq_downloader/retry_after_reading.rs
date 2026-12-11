@@ -153,7 +153,8 @@ pub(crate) struct RetryAfterLogFields {
     /// Whether the ask was cut (`requested_ms > honored_ms`). Absent on 503.
     pub clamped: Option<bool>,
     /// Whether the delay verdict carried a reading — the header fed the
-    /// delay calculation. Always emitted, never omitted.
+    /// delay calculation: passed to the delay computation; does not imply
+    /// it won the max. Always emitted, never omitted.
     pub delay_uses_retry_after: bool,
     /// The ceiling a requested wait is cut to on this ladder: the same
     /// value the delay clamp uses.
