@@ -1066,6 +1066,11 @@ lane_fmt_and_guards() {
     bash scripts/check_ignored_guard.sh
   run_guard "ignored-test guard semantics harness (#1328)" scripts/test_ignored_guard.sh \
     bash scripts/test_ignored_guard.sh
+  # Empty test targets (#3335): a declared test target that compiles to
+  # zero tests in the default build is a false green no textual inventory
+  # can see (its count is cfg-unaware). Pure text over the tree.
+  run_guard "empty test targets guard (#3335)" scripts/check_empty_test_targets.sh \
+    bash scripts/check_empty_test_targets.sh
   run_guard "concurrency lint gate (#1616 CC-L1/CC-L2)" scripts/check_concurrency_lints.sh \
     bash scripts/check_concurrency_lints.sh
   run_guard "concurrency lint semantics harness (#1616)" scripts/test_concurrency_lints.sh \
@@ -1133,6 +1138,31 @@ lane_fmt_and_guards() {
   # warn-skip only when the script itself is absent).
   run_guard "orphan snapshot guard" scripts/check_orphan_snapshots.sh \
     bash scripts/check_orphan_snapshots.sh
+  # Guard parity (#3323): guards CI runs in mirrored jobs that the local gate
+  # did not invoke — wired here so scripts/check_guard_parity.py (via
+  # test_ci_gate_structure.sh S9) stays green. Each measured cheap locally;
+  # the measured-expensive or never-local remainder carries named exceptions
+  # in the checker instead.
+  run_guard "migration evidence guard" scripts/check_migration_evidence.sh \
+    bash scripts/check_migration_evidence.sh
+  run_guard "migration evidence semantics harness" scripts/test_migration_evidence.sh \
+    bash scripts/test_migration_evidence.sh
+  run_guard "toolchain drift guard (#2475)" scripts/check_toolchain_drift.sh \
+    bash scripts/check_toolchain_drift.sh
+  run_guard "toolchain drift semantics harness" scripts/test_toolchain_drift.sh \
+    bash scripts/test_toolchain_drift.sh
+  run_guard "external-link workflow semantics harness" scripts/test_external_link_workflow.sh \
+    bash scripts/test_external_link_workflow.sh
+  run_guard "eol semantics harness" scripts/test_eol_line.sh \
+    bash scripts/test_eol_line.sh
+  run_guard "empty test target guard semantics harness" scripts/test_empty_test_targets.sh \
+    bash scripts/test_empty_test_targets.sh
+  run_guard "no-ai-attribution semantics harness" scripts/test_no_ai_attribution.sh \
+    bash scripts/test_no_ai_attribution.sh
+  run_guard "miri lane invariants semantics harness" scripts/test_miri_lane_invariants.sh \
+    bash scripts/test_miri_lane_invariants.sh
+  run_guard "branch topology semantics harness" scripts/test_topology.sh \
+    bash scripts/test_topology.sh
   # Docs version pins (#2017): the same guard the docs lane runs, and it has to
   # run here too — the drift starts on the Cargo.toml side, so a code PR that
   # bumps [workspace.package] version breaks a recipe with no markdown touched

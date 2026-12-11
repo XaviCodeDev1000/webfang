@@ -300,6 +300,12 @@ impl CheckpointStore for BincodeCheckpoint {
         if let Some(refusal) = crate::application::abandoned_bytes::unbacked_abandoned_bytes(path) {
             return Err(refusal.to_string());
         }
+        // #3334: the pre-migration backup of this file failed, so the bytes
+        // on disk are the only copy either. (Close-time deletion is a
+        // different verdict: it spares only the unbacked kind — see close.rs.)
+        if let Some(refusal) = crate::application::abandoned_bytes::backup_failed_bytes(path) {
+            return Err(refusal.to_string());
+        }
         let payload = serde_json::to_string(state)
             .map_err(|e| format!("checkpoint serialization failed: {e}"))?
             .into_bytes();
@@ -319,126 +325,8 @@ impl CheckpointStore for BincodeCheckpoint {
 
     #[instrument(skip(self), fields(path = %path.display()))]
     fn load(&self, path: &Path) -> Option<CrawlCheckpoint> {
-        let data = read_checkpoint_bytes(path)?;
-        verify_and_parse_checkpoint(&data, path)
-    }
-}
-
-/// Read the raw checkpoint file, returning `None` when it is missing or too
-/// small to contain the 4-byte CRC32 header.
-fn read_checkpoint_bytes(path: &Path) -> Option<Vec<u8>> {
-    let data = match std::fs::read(path) {
-        Ok(d) => d,
-        Err(e) => {
-            debug!("checkpoint file not readable: {e}");
-            return None;
-        },
-    };
-
-    if data.len() < 4 {
-        warn!("checkpoint file too small ({} bytes)", data.len());
-        return None;
-    }
-
-    Some(data)
-}
-
-/// Verify the CRC32 header, deserialize the payload, and apply the schema version
-/// gate. Falls back to the legacy pure-JSON schema when the checksum does not
-/// match.
-///
-/// A payload whose `version` is not [`CURRENT_CHECKPOINT_VERSION`] is DISCARDED
-/// with a `warn!` log (visible at the default level, #1587) — the Gate 0
-/// discard+log contract `ExportState` already follows. Never resumed
-/// half-understood, never a crash. Before #1234 the
-/// `version` field was written and never read, so that contract was aspirational.
-fn verify_and_parse_checkpoint(data: &[u8], path: &Path) -> Option<CrawlCheckpoint> {
-    let stored_checksum = u32::from_ne_bytes([data[0], data[1], data[2], data[3]]);
-    let payload = &data[4..];
-    let computed_checksum = crc32fast::hash(payload);
-
-    if stored_checksum != computed_checksum {
-        if let Some(state) = migrate_legacy_checkpoint(data, path) {
-            return Some(state);
-        }
-        // M3 (#1617): a checksum mismatch is an abandoned-bytes decision, not
-        // a discard decision, so it never reached the `.bak` policy #1587 put
-        // on the version gate. The caller starts fresh and the next save
-        // renames over this file; back up the exact rejected bytes first.
-        crate::application::resume::preserve_abandoned_bytes(path, data, "checkpoint_crc_mismatch");
-        warn!(
-            "checkpoint CRC32 mismatch: stored={:#x}, computed={:#x}",
-            stored_checksum, computed_checksum
-        );
-        return None;
-    }
-
-    deserialize_checkpoint(payload, data, path).and_then(|state| accept_version(state, path))
-}
-
-/// Try to read a legacy pure-JSON checkpoint (no CRC32 header), returning
-/// `None` when `data` is not a valid legacy checkpoint.
-fn migrate_legacy_checkpoint(data: &[u8], path: &Path) -> Option<CrawlCheckpoint> {
-    let old = serde_json::from_slice::<OldCheckpointSchema>(data).ok()?;
-    info!(
-        "migrated old-format checkpoint: {} (visited={}, pages={})",
-        path.display(),
-        old.visited.len(),
-        old.pages_crawled
-    );
-    accept_version(old.into(), path)
-}
-
-/// Gate 0 discard+log: accept only the current checkpoint schema version.
-///
-/// A stale version means the on-disk shape predates a schema change, so its
-/// fields cannot be interpreted. The run starts fresh; the pre-migration file
-/// is preserved as a `.bak` sibling for inspection before the next save overwrites it (#1587).
-fn accept_version(state: CrawlCheckpoint, path: &Path) -> Option<CrawlCheckpoint> {
-    if state.version == CURRENT_CHECKPOINT_VERSION {
-        return Some(state);
-    }
-    warn!(
-        found = state.version,
-        current = CURRENT_CHECKPOINT_VERSION,
-        visited = state.visited.len(),
-        path = %path.display(),
-        "checkpoint discarded: superseded schema version, starting fresh; pre-migration file preserved as .bak"
-    );
-    crate::application::resume::preserve_pre_migration_backup(path);
-    None
-}
-
-/// Deserialize a CRC32-verified payload, logging a warning on failure.
-///
-/// `file_bytes` is the whole on-disk file (CRC header included), not the
-/// payload: the `.bak` sibling #1617 (M3) has to preserve the exact bytes a
-/// later `save()` will rename over.
-fn deserialize_checkpoint(
-    payload: &[u8],
-    file_bytes: &[u8],
-    path: &Path,
-) -> Option<CrawlCheckpoint> {
-    match serde_json::from_slice::<CrawlCheckpoint>(payload) {
-        Ok(state) => {
-            info!(
-                "checkpoint loaded: {} (visited={}, queued={}, pages={})",
-                path.display(),
-                state.visited.len(),
-                state.queued.len(),
-                state.pages_crawled
-            );
-            Some(state)
-        },
-        Err(e) => {
-            crate::application::resume::preserve_abandoned_bytes(
-                path,
-                file_bytes,
-                "checkpoint_deserialize_failed",
-            );
-            warn!("checkpoint deserialization failed: {e}");
-            None
-        },
+        let data = read_path::read_checkpoint_bytes(path)?;
+        read_path::verify_and_parse_checkpoint(&data, path)
     }
 }
 
@@ -455,6 +343,7 @@ impl BincodeCheckpoint {
 // ---------------------------------------------------------------------------
 
 mod close;
+mod read_path;
 
 pub(crate) use close::{
     delete_checkpoint_file, log_checkpoint_save, persist_checkpoint_state, CheckpointRemoval,
@@ -490,3 +379,7 @@ fn tmp_path_for(path: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "checkpoint/backup_refusal_tests.rs"]
+mod backup_refusal_tests;

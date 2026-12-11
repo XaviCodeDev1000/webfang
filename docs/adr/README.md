@@ -76,6 +76,7 @@ only thing that may change without this file changing.
 | AI egress: proxy is explicit per provider, the OS environment is never read | `.no_proxy()` in `infrastructure/ssrf.rs` and `domain/ssrf_guard.rs`; `--embedding-provider` |
 | Boundedness lives in the capture sink | `AGENTS.md` § *Async rules*; issue `#1616` |
 | No fsync per record — measured and accepted as a constraint | `VectorExporter::writer`; issue `#3000` |
+| Dedup query default stays `drop` (ADR-0024) | `DedupQueryPolicy` in `domain/url_validation/dedup_policy.rs`; cost enumeration in [`0024`](0024-dedup-query-default-stays-drop.md) |
 | Worktree identity, per-tree `.envrc`, no branch switching | `AGENTS.md` § *Worktree policy*; `scripts/githooks/identity-gate.sh` |
 
 ## Granite embedding profile dimensions

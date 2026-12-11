@@ -17,6 +17,9 @@ set -uo pipefail
 #        message names the file and the feature
 #   3. gated + `required-features` declared                → PASS
 #   4. no gate at all                                     → PASS
+#   5. negative gate + feature NOT in the default          → PASS (#3335)
+#   6. negative gate + feature IS in the default           → FAIL (#3335)
+#   7. `all(positive-in-default, negative-off-default)`    → PASS (#3335)
 #
 # Plus the vacuity case: a tree with no test target at all must FAIL, not
 # pass. A guard that inspects nothing is a green light wired to nothing.
@@ -39,7 +42,7 @@ FAILURES=0
 
 # make_fixture <root> <default features csv> <feature> <declare: yes|no> <gate: yes|no>
 make_fixture() {
-  local root="$1" default="$2" feature="$3" declare="$4" gate="$5"
+  local root="$1" default="$2" feature="$3" declare="$4" gate="$5" gate_line="${6:-}"
   mkdir -p "$root/crates/pkg/tests"
   cat >"$root/Cargo.toml" <<'EOF'
 [workspace]
@@ -64,8 +67,13 @@ EOF
     fi
   } >"$root/crates/pkg/Cargo.toml"
   if [ "$gate" = "yes" ]; then
-    printf '#![cfg(feature = "%s")]\n\n#[test]\nfn t() {}\n' "$feature" \
-      >"$root/crates/pkg/tests/gated_test.rs"
+    if [ -n "$gate_line" ]; then
+      printf '%s\n\n#[test]\nfn t() {}\n' "$gate_line" \
+        >"$root/crates/pkg/tests/gated_test.rs"
+    else
+      printf '#![cfg(feature = "%s")]\n\n#[test]\nfn t() {}\n' "$feature" \
+        >"$root/crates/pkg/tests/gated_test.rs"
+    fi
   else
     printf '#[test]\nfn t() {}\n' >"$root/crates/pkg/tests/gated_test.rs"
   fi
@@ -128,11 +136,30 @@ expect "case 4: a target without a gate passes" 0 "no declared test target compi
 # NEGATION: a tree with NO test target at all must FAIL. A guard that
 # inspects nothing and reports green is a green light wired to nothing: it
 # would pass on any tree where its enumeration broke.
-# ── case 5 (vacuity): a tree with no test target at all → FAIL ────────────
+# ── case 5: negative gate + feature NOT in the default → PASS ──
+# The inertness shape (#3335): `#![cfg(not(feature = "F"))]` compiles its
+# tests precisely in the default build. Polarity-blindness here was a
+# false FAIL on two real targets.
+make_fixture "$T/case5" "other" "crashy" no yes '#![cfg(not(feature = "crashy"))]'
+run_guard "$T/case5"
+expect "case 5: negative gate with feature off-default passes" 0 "no declared test target compiles to zero tests"
+
+# ── case 6: negative gate + feature IS in the default → FAIL ──
+make_fixture "$T/case6" "crashy" "crashy" no yes '#![cfg(not(feature = "crashy"))]'
+run_guard "$T/case6"
+expect "case 6: negative gate with feature in the default fails naming the file" 1 "gated_test.rs"
+expect "case 6: the message names the feature" 1 "crashy"
+
+# ── case 7: all(positive-in-default, negative-off-default) → PASS ──
+make_fixture "$T/case7" "mcp" "chromium" no yes '#![cfg(all(feature = "mcp", not(feature = "chromium")))]'
+run_guard "$T/case7"
+expect "case 7: mixed gate with both polarities satisfied passes" 0 "no declared test target compiles to zero tests"
+
+# ── case 8 (vacuity): a tree with no test target at all → FAIL ────────────
 make_fixture "$T/case5" "" "mcp" no no
 rm -rf "$T/case5/crates/pkg/tests"
 run_guard "$T/case5"
-expect "case 5: a tree with no test target fails (the guard must not pass by inspecting nothing)" 1 "inspected NO test target"
+expect "case 8: a tree with no test target fails (the guard must not pass by inspecting nothing)" 1 "inspected NO test target"
 
 # NEGATION: EVERY gated file must be named in the failure, not just the
 # first one. A guard that names one file out of twenty-two leaves the rest
@@ -145,7 +172,7 @@ for i in $(seq 1 3); do
     >"$T/case6/crates/pkg/tests/gated_$i.rs"
 done
 run_guard "$T/case6"
-expect "case 6: every gated file is named" 1 "4 target(s) compile to zero tests"
+expect "case 8: every gated file is named" 1 "4 target(s) compile to zero tests"
 
 if [ "$FAILURES" -ne 0 ]; then
   printf 'FAIL: the empty-test-target guard does not tell the shapes apart\n'
