@@ -437,6 +437,7 @@ mod tests {
 
     /// A downloader whose token never fires waits the full delay: the
     /// historical behaviour, byte for byte.
+    #[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
     #[tokio::test]
     async fn uncancelled_wait_elapses() {
         let dl = WreqDownloader::from_client(new_test_client(), 5, 5);
@@ -451,6 +452,7 @@ mod tests {
 
     /// A fired token cuts the wait immediately instead of letting the ladder
     /// keep its budget after the operator asked to stop.
+    #[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
     #[tokio::test]
     async fn fired_token_cuts_the_wait() {
         let dl = WreqDownloader::from_client(new_test_client(), 5, 5);
@@ -468,6 +470,7 @@ mod tests {
 
     /// The final attempt never waits: the loop is about to exit and the delay
     /// would only add dead latency.
+    #[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
     #[tokio::test]
     async fn final_attempt_skips_the_wait() {
         let dl = WreqDownloader::from_client(new_test_client(), 5, 5);
