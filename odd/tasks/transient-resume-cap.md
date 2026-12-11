@@ -284,3 +284,9 @@ functions, now calling `backup_policy::`) resolved keeping the
 golden and test inventory regenerated; duplication 8187 ≤ 8212.
 
 L17 — CI formatting fix (2026-12-11): `cargo fmt --all` wrapped the `backup_policy::preserve_abandoned_bytes` call in `checkpoint/read_path.rs` multi-line (the `resume::` → `backup_policy::` rename pushed it past width); no other file changed. Verified: `cargo fmt --all -- --check` passes, `cargo check -p webfang_core --tests` passes, duplication 8187 ≤ 8212.
+
+L18 — CI Repo guards unblock (2026-12-11): regenerated
+`tools/intra-crate-lint/tests/fixtures/real_tree_sites.txt` with
+`scripts/refresh_real_tree_golden.sh` after the fmt shift moved two
+`checkpoint/read_path.rs` sites (86→90, 112→116); `real_tree` test
+passes 2/2 and `cargo check -p webfang_core --tests` passes.

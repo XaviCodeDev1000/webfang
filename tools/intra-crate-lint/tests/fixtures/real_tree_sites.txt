@@ -299,8 +299,8 @@ application/crawler/checkpoint/close.rs	45	inline	crate::application::abandoned_
 application/crawler/checkpoint/close.rs	53	inline	crate::application::abandoned_bytes::clear_backup_failed
 application/crawler/checkpoint/close.rs	57	inline	crate::application::abandoned_bytes::clear_backup_failed
 application/crawler/checkpoint/read_path.rs	46	inline	crate::application::backup_policy::preserve_abandoned_bytes
-application/crawler/checkpoint/read_path.rs	86	inline	crate::application::backup_policy::preserve_pre_migration_backup
-application/crawler/checkpoint/read_path.rs	112	inline	crate::application::backup_policy::preserve_abandoned_bytes
+application/crawler/checkpoint/read_path.rs	90	inline	crate::application::backup_policy::preserve_pre_migration_backup
+application/crawler/checkpoint/read_path.rs	116	inline	crate::application::backup_policy::preserve_abandoned_bytes
 application/crawler/checkpoint/tests.rs	189	inline	crate::application::backup_policy::backup_sibling
 application/crawler/checkpoint/tests.rs	328	inline	crate::application::backup_policy::backup_sibling
 application/crawler/checkpoint/tests.rs	351	inline	crate::application::abandoned_bytes::FailingBackup::arm
