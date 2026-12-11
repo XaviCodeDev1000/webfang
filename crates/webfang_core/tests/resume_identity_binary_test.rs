@@ -586,3 +586,88 @@ async fn a_checkpoint_that_misdeclares_its_policy_is_the_one_case_not_resolved()
         alignment_events(&trace)
     );
 }
+
+// ---------------------------------------------------------------------------
+// 5. The reverse direction: a Drop checkpoint resumed under Keep (#3390)
+// ---------------------------------------------------------------------------
+
+/// The mirror of row 2, and the direction an operator hits when opting
+/// INTO query-keeping on an existing checkpoint: records the shipped
+/// default (`drop`) wrote are re-keyed from each record's own `url` when
+/// a `keep` run loads them, so the resume gate finds them instead of
+/// fetching them again. Expectations are derived from the policy values
+/// (`moved_keys`), never from literals.
+#[tokio::test]
+async fn a_drop_checkpoint_resolved_under_keep_is_not_re_driven() {
+    let t = BehavioralTest::new().await;
+    let site = mount_site(&t.server).await;
+    let state_dir = TempDir::new().expect("state dir");
+    let trace_dir = TempDir::new().expect("trace dir");
+    let trace = trace_dir.path().join("drop_to_keep.jsonl");
+    let default = DedupQueryPolicy::default();
+    let keep = DedupQueryPolicy::Keep;
+
+    run(
+        resume_cmd(&t, state_dir.path(), &site.later, None),
+        "the first run",
+    );
+    let after_run1 = checkpoint(state_dir.path(), default);
+    let before = (
+        hits(&t.server, "/list").await,
+        hits(&t.server, "/fresh").await,
+    );
+
+    // Re-seed the same records under the identity that wrote them (drop),
+    // declared truthfully: the precondition is an ordinary default-run
+    // checkpoint, exactly what an operator opting into keep already has.
+    let list_page = site.list_page();
+    let pages = [list_page.as_str(), site.fresh.as_str()];
+    let seeded = seed(state_dir.path(), &after_run1, &pages, default, default);
+    assert_eq!(
+        declared_policy(state_dir.path()),
+        default.as_str(),
+        "the seeded checkpoint declares the identity that produced its keys"
+    );
+    let stale = moved_keys(&pages, default, keep);
+    assert!(
+        !stale.is_empty(),
+        "the fixture must hold a key the keep identity computes differently"
+    );
+
+    let mut cmd = resume_cmd(&t, state_dir.path(), &site.later, Some(&trace));
+    cmd.arg("--dedup-query-policy").arg(keep.as_str());
+    run(cmd, "the keep resume run");
+
+    assert_eq!(
+        (
+            hits(&t.server, "/list").await,
+            hits(&t.server, "/fresh").await
+        ),
+        before,
+        "the drop keys name COMMITTED pages: resolving them must NOT re-drive them"
+    );
+    assert_alignment(&trace, default, keep, stale.len(), 0);
+
+    // The run that wrote resolved the aliases on disk: the checkpoint now
+    // declares keep and holds no key of the identity it replaced.
+    assert_eq!(
+        declared_policy(state_dir.path()),
+        keep.as_str(),
+        "the write persists the identity that produced the keys it saved"
+    );
+    let resolved = checkpoint(state_dir.path(), keep);
+    for key in seeded.keys().filter(|key| stale.contains(*key)) {
+        assert!(
+            !resolved.contains_key(key),
+            "the stale alias {key} must not survive the write: {:?}",
+            resolved.keys().collect::<Vec<_>>()
+        );
+    }
+    for url in pages {
+        assert_eq!(
+            record_at(&resolved, url, keep).status,
+            PageStatus::Committed,
+            "the document keeps its committed lifecycle position under the active identity"
+        );
+    }
+}

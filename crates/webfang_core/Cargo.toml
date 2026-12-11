@@ -287,6 +287,25 @@ rustdoc-args = ["--cfg", "docsrs"]
 [[test]]
 name = "crash_matrix_test"
 path = "tests/crash_matrix_test.rs"
+required-features = ["crash-injection"]
+
+# #3335: gated targets declare their feature so a default build does not
+# compile them empty (scripts/check_empty_test_targets.sh guards the
+# declaration, polarity included).
+[[test]]
+name = "checkpoint_resume_crash_test"
+path = "tests/checkpoint_resume_crash_test.rs"
+required-features = ["crash-injection"]
+
+[[test]]
+name = "ledger_spelling_identity_test"
+path = "tests/ledger_spelling_identity_test.rs"
+required-features = ["crash-injection"]
+
+[[test]]
+name = "sqlite_durability_test"
+path = "tests/sqlite_durability_test.rs"
+required-features = ["persistence"]
 
 # ---------------------------------------------------------------------------
 # Gate 3 equivalence matrix (stabilization-config-normalization, tracker
