@@ -1358,6 +1358,18 @@ targeted_cargo() {
   for pkg in "${pkgs[@]}"; do pkg_args+=(-p "$pkg"); done
   run_step "cargo check (-p ${pkgs[*]}, all targets+features)" cargo check "${pkg_args[@]}" --all-targets --all-features
   run_step "clippy strict (-p ${pkgs[*]})" cargo clippy "${pkg_args[@]}" --all-targets --all-features -- -D warnings -W clippy::cognitive_complexity -W clippy::too_many_lines
+  # Default-features lane (#3443): the --all-features steps above mask a class
+  # that only exists in the default build — `dead_code` on helpers whose only
+  # callers sit under `#[cfg(feature = "chromium")]` (the unit the Windows
+  # lane compiles). Cargo semantics (The Cargo Book, feature selection): with
+  # no feature flags, the `default` feature is activated for every selected
+  # package; --all-features extends the union to every feature. So a plain
+  # `-p webfang_mcp` clippy IS the default-features build, and -D warnings
+  # turns the phantom dead_code into a failure here instead of on the runner.
+  # Only when webfang_mcp is among the touched packages.
+  if [[ "$mcp_changed" == "true" ]]; then
+    run_step "clippy default features (webfang_mcp, no chromium)" cargo clippy -p webfang_mcp --tests -- -D warnings
+  fi
   if [[ "$cli_changed" == "true" || "$core_changed" == "true" ]]; then
     # Pre-build mirrors ci.yml test-core: behavioral tests resolve the
     # binary via tests/common/cli_harness.rs webfang_path().
