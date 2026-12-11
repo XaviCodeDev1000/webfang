@@ -128,3 +128,17 @@ changed. Branch-tree duplication after the dedupe: 8100 (baseline 8212;
 The real-tree golden refresh could not run in this worktree (broken
 pre-existing `tools/intra-crate-lint/target` symlink; golden set untouched,
 and `tests/` is outside the lint tree).
+
+L10 — Orphan-site rename (2026-12-11): the two bare `run(` call sites in
+`a_drop_checkpoint_resolved_under_keep_is_not_re_driven`
+(`crates/webfang_core/tests/resume_identity_binary_test.rs`) were renamed
+to `assert_command_succeeds(` with identical arguments, completing the
+helper extraction to `common::cli_harness` (288230e81). No bare `run(`
+sites remain in that file or `dedup_query_policy_keep_binary_test.rs`;
+no assertion, snapshot, argument, or helper changed. Verified:
+`cargo check -p webfang_core --tests`, clippy `--all-targets
+--all-features -D warnings`, and both binary test targets (24/24 and
+28/28) pass; duplication 8186 (baseline 8212). The real-tree golden
+refresh still cannot build `intra-crate-lint` in this worktree
+(pre-existing `tools/intra-crate-lint/target` not a directory; golden
+set untouched, `tests/` outside the lint tree).

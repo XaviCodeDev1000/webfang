@@ -607,7 +607,7 @@ async fn a_drop_checkpoint_resolved_under_keep_is_not_re_driven() {
     let default = DedupQueryPolicy::default();
     let keep = DedupQueryPolicy::Keep;
 
-    run(
+    assert_command_succeeds(
         resume_cmd(&t, state_dir.path(), &site.later, None),
         "the first run",
     );
@@ -636,7 +636,7 @@ async fn a_drop_checkpoint_resolved_under_keep_is_not_re_driven() {
 
     let mut cmd = resume_cmd(&t, state_dir.path(), &site.later, Some(&trace));
     cmd.arg("--dedup-query-policy").arg(keep.as_str());
-    run(cmd, "the keep resume run");
+    assert_command_succeeds(cmd, "the keep resume run");
 
     assert_eq!(
         (
