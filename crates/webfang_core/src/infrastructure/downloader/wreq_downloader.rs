@@ -582,6 +582,8 @@ mod retry_after_tests;
 #[cfg(test)]
 mod retry_outcome_tests;
 #[cfg(test)]
+mod retry_tests;
+#[cfg(test)]
 mod test_support;
 #[cfg(test)]
 mod tests;
