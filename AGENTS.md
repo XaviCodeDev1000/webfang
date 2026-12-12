@@ -282,8 +282,9 @@ JSONL (`docs/src/debugging.md`, `analyze_trace` workspace binary).
 
 ## 🔬 Intelligence Stack
 
-Two intelligence tools (**MCP servers with a matching CLI**, **not skills**) **mandatory** for all source-level work, replacing `grep`/`rg`,
-`find`/`fd`, `cat`/`head`/`tail` and `Read` on source code — pick by mission, never classical tools first.
+Two intelligence tools **mandatory** for all source-level work, replacing `grep`/`rg`, `find`/`fd`,
+`cat`/`head`/`tail` and `Read` on source code — pick by mission, never classical tools first. Route,
+syntax and failure modes live only in the `codedb` and `codegraph` skills.
 
 | Moment | Tool | Why |
 |---|---|---|
@@ -294,12 +295,6 @@ Two intelligence tools (**MCP servers with a matching CLI**, **not skills**) **m
 | "How does X flow through the code?" — deeper | **CodeGraph** `explore` / `impact` | Call paths + blast radius summary. |
 | Post-edit diagnostics | `cargo check` / `cargo clippy` | codedb has no diagnostics tool: the compiler is the gate. |
 | Query a public GitHub repo (no clone) | **DeepWiki** MCP (`read_wiki_structure`, `ask_question`) | Remote MCP registered by the codedb installer; codedb is local-only. |
-
-**Access route.** Reach both tools through their MCP servers. CodeDB must be registered with
-`CODEDB_TOOLS_PROFILE=full` so every tool the binary offers is callable: a surface of only
-`context`, `explain`, `callpath`, `list_dir` and `status` means the profile fell back to `mini`,
-and then every other verb goes through the CLI (`codedb <abs-root> <cmd>`). Both routes return
-the same payloads; the CLI is not a reduced fallback.
 
 ### Non-negotiable gates
 
@@ -453,8 +448,7 @@ acknowledgement, commit / push / PR / release stay under ordinary repository pol
 - **Skill index:** `.atl/skill-registry.md` — generated **per tree**, gitignored (run
   `gentle-ai skill-registry refresh` in a fresh clone); an **index** for delegators: the
   `SKILL.md` is the source of truth — **inject exact paths**, not summaries. Skips
-  `_shared` and `skill-registry` by contract. **CodeDB/CodeGraph are intelligence tools
-  (MCP server + CLI), not skills** (§ Intelligence Stack).
+  `_shared` and `skill-registry` by contract.
 - **Loading the right rules is mandatory:** before any Rust change, load the applicable skill's
   `SKILL.md` (or installed `<id>`) **before** editing (the registry names the path), forwarding
   the exact rule set to any delegated writer. One owner per mission: `rust-best-practices` when
