@@ -15,10 +15,13 @@
 //! the acceptance bar — while its value parsers and the parity tests route
 //! through the spec so bounds and messages have exactly one home.
 
+/// Config-file surface derived from the spec entries (#3130).
+pub mod config_file;
 mod error;
 mod types;
 mod validation;
 
+pub use config_file::{ConfigFileBinding, CONFIG_FILE_BINDINGS};
 pub use error::{BoundError, BoxedBoundMessage, OptionSpecError, OwnedParseMessage};
 pub use types::{DefaultValue, NumericPolicy, OptionSpec, ValueKind};
 pub use validation::schema_object;
@@ -45,3 +48,6 @@ pub mod llm;
 #[cfg(test)]
 #[path = "options_spec_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "options_spec_tests_schema.rs"]
+mod tests_schema;

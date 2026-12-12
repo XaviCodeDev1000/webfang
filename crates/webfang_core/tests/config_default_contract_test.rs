@@ -504,6 +504,7 @@ vault_path = \"vault\"
 ignore_waf = false
 rate_limit_burst = 2
 cookie_jar_scope = \"session\"
+adaptive_selectors = false
 
 [[providers]]
 id = \"fixture-provider\"

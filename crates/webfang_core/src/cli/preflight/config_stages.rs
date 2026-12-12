@@ -80,6 +80,19 @@ fn stage_config_file_crawl(book: &mut FieldBook, config: &ConfigDefaults) -> usi
             n += 1;
         }
     }
+    // #3432: TOML delivery of `--adaptive-selectors`, staged at
+    // ConfigFile rank like every other spec-backed key (the binding is
+    // derived from the ADAPTIVE_SELECTORS spec entry).
+    if let Some(v) = config.adaptive_selectors {
+        if try_write(
+            &mut book.adaptive_selectors,
+            v,
+            ConfigSource::ConfigFile,
+            "adaptive_selectors",
+        ) {
+            n += 1;
+        }
+    }
     if let Some(v) = config.ignore_waf {
         if try_write(
             &mut book.ignore_waf,

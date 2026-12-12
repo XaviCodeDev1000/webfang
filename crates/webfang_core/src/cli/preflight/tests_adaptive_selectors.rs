@@ -88,6 +88,41 @@ fn adaptive_capability_gate_from_args_is_silent_without_the_request() {
     assert!(check_adaptive_selectors_capability_with(false, &Args::default()).is_ok());
 }
 
+/// #3432: the TOML key is a fourth front door for this flag. On a build
+/// without the feature, `adaptive_selectors = true` in the config file must
+/// be rejected by the shared pipeline exactly like the flag is — a key the
+/// file models but no stage reads would be silently dropped instead.
+#[cfg(not(feature = "adaptive-selectors"))]
+#[test]
+fn toml_adaptive_selectors_true_is_rejected_without_the_feature() {
+    let config: crate::cli::config::ConfigDefaults =
+        toml::from_str("adaptive_selectors = true\n").expect("valid TOML");
+    let err = normalize(&Args::default(), &ArgSources::default(), &config)
+        .expect_err("TOML-requested capability must be gated like the flag");
+    match err {
+        CliExit::ConfigError(msg) => assert!(
+            msg.contains("--adaptive-selectors") && msg.contains("`adaptive-selectors`"),
+            "config error must name the flag and the feature, got: {msg}"
+        ),
+        other => panic!("expected ConfigError, got: {other:?}"),
+    }
+}
+
+/// #3432 (positive lane): with the feature compiled in, the TOML request
+/// projects into the downstream options instead of stopping at the gate.
+#[cfg(feature = "adaptive-selectors")]
+#[test]
+fn toml_adaptive_selectors_true_projects_into_crawl_options() {
+    let config: crate::cli::config::ConfigDefaults =
+        toml::from_str("adaptive_selectors = true\n").expect("valid TOML");
+    let normalized = normalize(&Args::default(), &ArgSources::default(), &config)
+        .expect("an adaptive build must accept the TOML request");
+    assert!(
+        normalized.into_crawl_options().adaptive_selectors,
+        "the TOML request must reach CrawlOptions, not stop at normalization"
+    );
+}
+
 /// The two input shapes must not drift into two different decisions — they
 /// share one semantic, and a run reaching `normalize` is subject to exactly
 /// the same verdict a programmatic `CrawlOptions` builder would get.
