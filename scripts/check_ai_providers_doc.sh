@@ -19,16 +19,28 @@
 #
 # Checks (ALL fail-closed):
 #   C1 manifest   block present, parseable and non-empty fields, existing files,
-#                 lines within the file
-#   C2 claim      the cited line (trimmed) contains the expected substring,
+#                 and every anchor resolves to exactly one line (see Anchors)
+#   C2 claim      the anchored line (trimmed) contains the expected substring,
 #                 literal match (not regex)
-#   C3 shape      the members of the declared type == the expected members, in
-#                 BOTH directions (variants for enum, fields for struct)
-#   C4 impl       the doc fence containing the declaration is contained in
-#                 the cited file (containment, not set equality)
+#   C3 shape      the members of the type declared on the anchored line ==
+#                 the expected members, in BOTH directions (variants for enum,
+#                 fields for struct)
+#   C4 impl       the anchored line contains the declaration, and the doc fence
+#                 containing it is contained in the file (containment, not
+#                 set equality)
 #   C5 absent     the symbol does NOT appear in the file (or in all of `crates/`)
-#   C6 coverage   every `file:line` citation in the PROSE of the doc is registered
-#                 in the manifest — a citation without a verifiable claim is drift
+#   C6 prose      no line-addressed citation (`file:line`, `:line`, ranges) may
+#                 appear in the PROSE — cite symbol+file; addressing lives only
+#                 in the manifest anchors
+#
+# Anchors are stable symbol text, never line numbers (#3115): a cited change
+# that inserts lines above a symbol must not force a docs edit. An anchor is
+# a literal substring that must occur on exactly one line of its file; zero
+# or multiple matches fail closed rather than guessing. When a line repeats
+# (a field and a constructor parameter with the same text), the anchor may
+# carry a context: `anchor@@context-line` — the context must itself match
+# exactly one line, and the anchor must match exactly one line inside the
+# brace block that context line opens.
 #   C7 §          every `§N` / `§Na` in the doc AND in the code that cites it resolves to
 #                 a numbered section (`### N.`) or a lettered item (`- **(a)**`)
 #
@@ -302,6 +314,50 @@ norm_file() { # relative path → NF_PATH: the temp file with the normalized lin
   NF_PATH="$out"
 }
 
+# ─── anchor resolution (C1) ──────────────────────────────────────────────────
+# resolve_anchor <relfile> <anchor-spec>: sets ANCHOR_LINE (1-based) and
+# ANCHOR_COUNT (matches found); returns 0 iff exactly one line matches.
+# Spec grammar: `text` or `text@@context` (see header). Matching is a literal
+# substring search; the text travels through the environment so awk -v escape
+# processing cannot mangle backslashes in an anchor.
+ANCHOR_LINE=0
+ANCHOR_COUNT=0
+count_lines() { # string → number of lines (empty string → 0)
+  if [[ -z "$1" ]]; then
+    printf '0'
+  else
+    printf '%s\n' "$1" | grep -c . || true
+  fi
+}
+resolve_anchor() { # relfile spec → 0 iff exactly one matching line
+  local rel="$1" spec="$2" text ctx="" start=1 end hits
+  ANCHOR_LINE=0
+  ANCHOR_COUNT=0
+  case "$spec" in
+    *@@*) text="${spec%%@@*}"; ctx="${spec#*@@}" ;;
+    *) text="$spec" ;;
+  esac
+  if [[ -n "$ctx" ]]; then
+    hits="$(ANCHOR="$ctx" awk 'BEGIN { a = ENVIRON["ANCHOR"] } index($0, a) > 0 { print NR }' "$ROOT/$rel")"
+    ANCHOR_COUNT="$(count_lines "$hits")"
+    [[ "$ANCHOR_COUNT" -eq 1 ]] || return 1
+    start="$hits"
+    end="$(awk -v s="$start" '
+      NR < s { next }
+      NR == s { n = gsub(/\{/, "{"); m = gsub(/\}/, "}"); d = n - m; if (d <= 0) { print NR; done = 1; exit } next }
+      { n = gsub(/\{/, "{"); m = gsub(/\}/, "}"); d += n - m; if (d <= 0) { print NR; done = 1; exit } }
+      END { if (!done) print NR }
+    ' "$ROOT/$rel")"
+  else
+    end="$(awk 'END { print NR }' "$ROOT/$rel")"
+  fi
+  hits="$(ANCHOR="$text" awk -v s="$start" -v e="$end" 'BEGIN { a = ENVIRON["ANCHOR"] } NR >= s && NR <= e && index($0, a) > 0 { print NR }' "$ROOT/$rel")"
+  ANCHOR_COUNT="$(count_lines "$hits")"
+  [[ "$ANCHOR_COUNT" -eq 1 ]] || return 1
+  ANCHOR_LINE="$hits"
+  return 0
+}
+
 # ─── member extraction from a type (C3) ──────────────────────────────────────
 # The awk program carries `$0` and `$1`: they must reach the interpreter literally, so
 # the single quote is mandatory.
@@ -417,15 +473,6 @@ M_F4=()
 M_F5=()
 M_RES=()
 M_AT=()
-COVERED=()
-
-is_covered() { # key "path:line"
-  local key="$1" c
-  for c in "${COVERED[@]+"${COVERED[@]}"}"; do
-    [[ "$c" == "$key" ]] && return 0
-  done
-  return 1
-}
 
 i=$((claims_start + 1))
 while [[ $i -lt $end_idx ]]; do
@@ -459,7 +506,7 @@ while [[ $i -lt $end_idx ]]; do
   fi
 
   file=""
-  lineno=""
+  anchor=""
   f4=""
   f5=""
   empty=0
@@ -472,7 +519,7 @@ while [[ $i -lt $end_idx ]]; do
     fi
     case $f in
       1) file="$v" ;;
-      2) lineno="$v" ;;
+      2) anchor="$v" ;;
       3) f4="$v" ;;
       4) f5="$v" ;;
     esac
@@ -483,17 +530,17 @@ while [[ $i -lt $end_idx ]]; do
   fi
 
   if [[ "$kind" == "absent" ]]; then
-    if [[ "$lineno" != "-" ]]; then
-      report "$DOC_REL" "$i" "C1: the 'absent' entry must carry '-' in the line field (it carries '$lineno')"
+    if [[ "$anchor" != "-" ]]; then
+      report "$DOC_REL" "$i" "C1: the 'absent' entry must carry '-' in the anchor field (it carries '$anchor')"
       continue
     fi
-    M_KIND+=("$kind"); M_FILE+=("$file"); M_LINE+=("$lineno")
+    M_KIND+=("$kind"); M_FILE+=("$file"); M_LINE+=("-")
     M_F4+=("$f4"); M_F5+=("$f5"); M_RES+=(""); M_AT+=("$i")
     continue
   fi
 
-  if [[ ! "$lineno" =~ ^[0-9]+$ ]] || [[ "$lineno" -lt 1 ]]; then
-    report "$DOC_REL" "$i" "C1: the cited line '$lineno' is not a valid line number"
+  if [[ "$anchor" =~ ^[0-9]+$ ]] || [[ "$anchor" == "-" ]]; then
+    report "$DOC_REL" "$i" "C1: the anchor '$anchor' is a bare line number — anchors are stable symbol text, never lines (#3115)"
     continue
   fi
 
@@ -505,15 +552,13 @@ while [[ $i -lt $end_idx ]]; do
     continue
   fi
 
-  total="$(awk 'END{print NR}' "$ROOT/$res")"
-  if [[ "$lineno" -gt "$total" ]]; then
-    report "$res" "$lineno" "C1: the cited line is outside the file ($res has $total lines)"
+  if ! resolve_anchor "$res" "$anchor"; then
+    report "$DOC_REL" "$i" "C1: the anchor '$anchor' does not resolve to exactly one line in $res ($ANCHOR_COUNT matches) — add a @@context to disambiguate, never guess"
     continue
   fi
 
-  M_KIND+=("$kind"); M_FILE+=("$file"); M_LINE+=("$lineno")
+  M_KIND+=("$kind"); M_FILE+=("$file"); M_LINE+=("$ANCHOR_LINE")
   M_F4+=("$f4"); M_F5+=("$f5"); M_RES+=("$res"); M_AT+=("$i")
-  COVERED+=("$res:$lineno")
 done
 
 if [[ ${#M_KIND[@]} -eq 0 ]]; then
@@ -557,7 +602,7 @@ for ((e = 0; e < ${#M_KIND[@]}; e++)); do
       trimmed="${line#"${line%%[![:space:]]*}"}"
       trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
       if [[ "$trimmed" != *"$f4"* ]]; then
-        report "$res" "$lineno" "C2: the line does not contain '$f4' (content: '$trimmed')"
+        report "$res" "$lineno" "C2: the anchored line does not contain '$f4' (content: '$trimmed')"
       fi
       ;;
     shape)
@@ -567,7 +612,7 @@ for ((e = 0; e < ${#M_KIND[@]}; e++)); do
       trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
       decl_n="$(norm "$f4")"
       if [[ "$trimmed" != *"$decl_n"* ]]; then
-        report "$res" "$lineno" "C3: the line does not declare '$f4' (content: '$trimmed')"
+        report "$res" "$lineno" "C3: the anchored line does not declare '$f4' (content: '$trimmed')"
         continue
       fi
       if [[ ! "$f4" =~ (enum|struct)[[:space:]]+([A-Za-z_][A-Za-z0-9_]*) ]]; then
@@ -593,7 +638,7 @@ for ((e = 0; e < ${#M_KIND[@]}; e++)); do
       line="$(sed -n "${lineno}p" "$ROOT/$res")"
       code_n="$(norm "$line")"
       if [[ "$code_n" != *"$decl_n"* ]]; then
-        report "$res" "$lineno" "C4: the line does not contain the declaration '$f4' (content: '$code_n')"
+        report "$res" "$lineno" "C4: the anchored line does not contain the declaration '$f4' (content: '$code_n')"
         continue
       fi
       fence=""
@@ -650,63 +695,27 @@ for ((e = 0; e < ${#M_KIND[@]}; e++)); do
   esac
 done
 
-# ─── C6: coverage of the prose citations ─────────────────────────────────────
-# A `file:line` citation (or the abbreviated `:line`, with the file as context)
-# must be registered in the manifest. The abbreviated ones are only accepted
-# inside backticks (`:102`) so as not to be confused with another notation.
-# The recognizers go in single quotes: the backticks are literal.
+# ─── C6: no line-addressed citations in prose ────────────────────────────────
+# Addressing lives only in the manifest anchors (#3115). Prose cites
+# symbol+file; a `file:line` citation (or the abbreviated backticked `:line`,
+# or a range) is drift — it would reintroduce exactly the brittleness the
+# anchors removed. The recognizers go in single quotes: backticks are literal.
 # shellcheck disable=SC2016
 CIT_RE='`:[0-9]+(-[0-9]+)?`|[A-Za-z0-9_][A-Za-z0-9_./-]*\.(rs|md|json|toml|sh|yaml|yml)(:[0-9]+(-[0-9]+)?)?'
 # shellcheck disable=SC2016
 SHORT_RE='^`:([0-9]+)(-[0-9]+)?`$'
 PATHLINE_RE='^(.+):([0-9]+)(-[0-9]+)?$'
 
-check_citation() { # path line range-end doc-line
-  local p="$1" ln="$2" lnend="$3" dln="$4" res rc
-  rc=0
-  res="$(resolve_path "$p")" || rc=$?
-  if [[ $rc -ne 0 ]]; then
-    report "$DOC_REL" "$dln" "C6: the path '$p' of a doc citation could not be resolved ($(motivo_ruta "$rc"))"
-    return
-  fi
-  if ! is_covered "$res:$ln"; then
-    report "$DOC_REL" "$dln" "C6: the citation '$p:$ln' is not registered in the manifest"
-  fi
-  if [[ -n "$lnend" && "$lnend" != "$ln" ]]; then
-    if ! is_covered "$res:$lnend"; then
-      report "$DOC_REL" "$dln" "C6: the end '$p:$lnend' of the range is not registered in the manifest"
-    fi
-  fi
-}
-
-citations=0
-ctx=""
+line_citations=0
 for ((i = 0; i < ${#DOC_LINES[@]}; i++)); do
   [[ $i -ge $begin_idx && $i -le $end_idx ]] && continue
   line="${DOC_LINES[$i]}"
   [[ "$line" == *:* ]] || continue
   while IFS= read -r tok; do
     [[ -z "$tok" ]] && continue
-    if [[ "$tok" =~ $SHORT_RE ]]; then
-      s_start="${BASH_REMATCH[1]}"
-      s_end="${BASH_REMATCH[2]}"
-      if [[ -z "$ctx" ]]; then
-        report "$DOC_REL" $((i + 1)) "C6: la cita abreviada ':$s_start' no tiene un archivo de contexto"
-        continue
-      fi
-      citations=$((citations + 1))
-      check_citation "$ctx" "$s_start" "$s_end" $((i + 1))
-    else
-      if [[ "$tok" =~ $PATHLINE_RE ]]; then
-        p="${BASH_REMATCH[1]}"
-        ln="${BASH_REMATCH[2]}"
-        lnend="${BASH_REMATCH[3]#-}"
-        ctx="$p"
-        citations=$((citations + 1))
-        check_citation "$p" "$ln" "$lnend" $((i + 1))
-      else
-        ctx="$tok"
-      fi
+    if [[ "$tok" =~ $SHORT_RE ]] || [[ "$tok" =~ $PATHLINE_RE ]]; then
+      line_citations=$((line_citations + 1))
+      report "$DOC_REL" $((i + 1)) "C6: line-addressed citation '$tok' in prose — cite the symbol and file instead; anchors live in the claims manifest"
     fi
   done < <(printf '%s\n' "$line" | grep -oE "$CIT_RE" || true)
 done
@@ -800,6 +809,6 @@ if [[ $FINDINGS -gt 0 ]]; then
   exit 1
 fi
 
-printf 'OK: %s — %d claim, %d shape, %d impl, %d absent; %d cita(s) de prosa cubiertas; %d referencia(s) § resueltas.\n' \
-  "$DOC_REL" "$checked_claim" "$checked_shape" "$checked_impl" "$checked_absent" "$citations" "$secs"
+printf 'OK: %s — %d claim, %d shape, %d impl, %d absent; %d anchors resolved; %d line-addressed prose citation(s); %d § reference(s) resolved.\n' \
+  "$DOC_REL" "$checked_claim" "$checked_shape" "$checked_impl" "$checked_absent" "${#M_KIND[@]}" "$line_citations" "$secs"
 exit 0

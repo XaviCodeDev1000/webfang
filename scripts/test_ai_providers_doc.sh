@@ -83,7 +83,7 @@ pub struct Thing {
 
 - **(a)** Un detalle del contrato.
 
-Implementado en `crates/webfang_core/src/domain/sample.rs:3`.
+Implementado en `Thing` (`crates/webfang_core/src/domain/sample.rs`).
 
 ### 2. `resolve` — resolución
 
@@ -95,15 +95,15 @@ impl Thing {
 }
 ```
 
-Verificado en `crates/webfang_core/src/domain/sample.rs:8` y `kind.rs:1`.
-El campo vive en `sample.rs:4`. Ver §1 y §1a.
+Verificado en `Thing::resolve` (`crates/webfang_core/src/domain/sample.rs`) y `Kind` (`kind.rs`).
+El campo `id` vive en `Thing` (`sample.rs`). Ver §1 y §1a.
 
 <!-- claims:begin -->
 ```claims
-shape  | crates/webfang_core/src/domain/sample.rs | 3 | pub struct Thing { | id
-impl   | crates/webfang_core/src/domain/sample.rs | 8 | pub fn resolve(&self) -> Result<u32, String> {
-claim  | crates/webfang_core/src/domain/sample.rs | 4 | pub id: String,
-shape  | crates/webfang_core/src/domain/kind.rs | 1 | pub enum Kind { | Alpha
+shape  | crates/webfang_core/src/domain/sample.rs | pub struct Thing { | pub struct Thing { | id
+impl   | crates/webfang_core/src/domain/sample.rs | pub fn resolve(&self) -> Result<u32, String> { | pub fn resolve(&self) -> Result<u32, String> {
+claim  | crates/webfang_core/src/domain/sample.rs | pub id: String, | pub id: String,
+shape  | crates/webfang_core/src/domain/kind.rs | pub enum Kind { | pub enum Kind { | Alpha
 absent | * | - | Ghost
 ```
 <!-- claims:end -->
@@ -157,7 +157,7 @@ pub fn alpha(&self) -> u32 {
 }
 ```
 
-Implementado en `crates/webfang_core/src/domain/x.a.rs:1` y `crates/webfang_core/src/domain/x/a.rs:1`.
+Implementado en `alpha` (`crates/webfang_core/src/domain/x.a.rs`) y `alpha` (`crates/webfang_core/src/domain/x/a.rs`).
 
 ### 2. `beta` — resolución
 
@@ -167,13 +167,13 @@ pub fn beta(&self) -> u32 {
 }
 ```
 
-Verificado en `crates/webfang_core/src/domain/x.a.rs:5`.
+Verificado en `beta` (`crates/webfang_core/src/domain/x.a.rs`).
 
 <!-- claims:begin -->
 ```claims
-impl   | crates/webfang_core/src/domain/x.a.rs | 1 | pub fn alpha(&self) -> u32 {
-impl   | crates/webfang_core/src/domain/x/a.rs | 1 | pub fn alpha(&self) -> u32 {
-impl   | crates/webfang_core/src/domain/x.a.rs | 5 | pub fn beta(&self) -> u32 {
+impl   | crates/webfang_core/src/domain/x.a.rs | pub fn alpha(&self) -> u32 { | pub fn alpha(&self) -> u32 {
+impl   | crates/webfang_core/src/domain/x/a.rs | pub fn alpha(&self) -> u32 { | pub fn alpha(&self) -> u32 {
+impl   | crates/webfang_core/src/domain/x.a.rs | pub fn beta(&self) -> u32 { | pub fn beta(&self) -> u32 {
 ```
 <!-- claims:end -->
 MD
@@ -212,7 +212,7 @@ expect_exit 0 "árbol limpio pasa" "$D"
 # ─── 2. claim con subcadena incorrecta falla ────────────────────────────────
 # NEGATION: pre-fix una subcadena que no aparece en el código no era drift.
 D="$(new_fixture claim-substring)"
-sed -i 's/| pub id: String,/| pub id: StringX,/' "$(DOC_OF "$D")"
+sed -i 's#| pub id: String, | pub id: String,#| pub id: String, | pub id: StringX,#' "$(DOC_OF "$D")"
 expect_exit 1 "claim con subcadena incorrecta falla" "$D"
 if grep -q 'sample.rs' "$WORK/out"; then
   pass "el hallazgo de claim nombra el archivo"
@@ -220,11 +220,16 @@ else
   fail "el hallazgo de claim nombra el archivo"
 fi
 
-# ─── 3. claim con línea desfasada falla ─────────────────────────────────────
-# NEGATION: pre-fix una cita desplazada un par de líneas no era drift.
-D="$(new_fixture claim-line)"
-sed -i 's#| crates/webfang_core/src/domain/sample.rs | 4 |#| crates/webfang_core/src/domain/sample.rs | 5 |#' "$(DOC_OF "$D")"
-expect_exit 1 "claim con línea desfasada falla" "$D"
+# ─── 3. a line shift above every cited symbol does NOT break the guard ──────
+# Issue #3115: anchors are symbols, not line numbers. Inserting lines above
+# the cited declarations must leave every claim green — under the old
+# line-addressed manifest this exact shift produced drift findings.
+D="$(new_fixture line-shift)"
+printf '// shifted\n// lines\n// above\n' | cat - "$D/crates/webfang_core/src/domain/sample.rs" > "$WORK/shifted.rs"
+mv "$WORK/shifted.rs" "$D/crates/webfang_core/src/domain/sample.rs"
+printf '// shifted\n// lines\n' | cat - "$D/crates/webfang_core/src/domain/kind.rs" > "$WORK/shifted.rs"
+mv "$WORK/shifted.rs" "$D/crates/webfang_core/src/domain/kind.rs"
+expect_exit 0 "line shift above cited symbols stays green (symbol anchors)" "$D"
 
 # ─── 4. shape con miembro faltante falla ────────────────────────────────────
 # NEGATION: pre-fix el doc podía declarar un campo que el código no tiene.
@@ -265,14 +270,14 @@ pub struct Ghost;
 RS
 expect_exit 1 "absent con símbolo presente falla" "$D"
 
-# ─── 8. cita de prosa sin registrar falla ───────────────────────────────────
-# NEGATION: pre-fix se podía agregar una afirmación normativa nueva sin
-# registrar ningún chequeo — la puerta que este guard cierra.
+# ─── 8. a line-addressed prose citation fails (C6) ──────────────────────────
+# NEGATION: prose must cite symbol+file; a file:line citation is the old
+# addressing returning through the back door.
 D="$(new_fixture uncovered-citation)"
 # El backtick es literal: es la notación de cita abreviada que el guard parsea.
 # shellcheck disable=SC2016
 printf 'Otra cita sin registrar: `kind.rs:2`.\n' >> "$(DOC_OF "$D")"
-expect_exit 1 "cita de prosa sin registrar falla" "$D"
+expect_exit 1 "line-addressed prose citation fails C6" "$D"
 
 # ─── 9. referencia § rota falla ─────────────────────────────────────────────
 D="$(new_fixture broken-section)"
@@ -288,7 +293,7 @@ expect_exit 1 "manifiesto ausente falla cerrado" "$D"
 
 # ─── 11. --advisory sobre árbol con drift: exit 0 + hallazgos impresos ──────
 D="$(new_fixture advisory)"
-sed -i 's/| pub id: String,/| pub id: StringX,/' "$(DOC_OF "$D")"
+sed -i 's#| pub id: String, | pub id: String,#| pub id: String, | pub id: StringX,#' "$(DOC_OF "$D")"
 expect_exit 0 "--advisory sale con 0 sobre un árbol con drift" "$D" --advisory
 if grep -q '::error' "$WORK/out"; then
   pass "--advisory imprime los mismos hallazgos"
@@ -308,47 +313,54 @@ D="$(new_fixture ambiguous-basename)"
 mkdir -p "$D/crates/webfang_core/src/otro"
 printf 'pub enum Dup {\n    A,\n}\n' > "$D/crates/webfang_core/src/domain/dup.rs"
 printf 'pub enum Dup {\n    B,\n}\n' > "$D/crates/webfang_core/src/otro/dup.rs"
-sed -i 's#^absent | \* | - | Ghost#absent | * | - | Ghost\nclaim  | dup.rs | 1 | pub enum Dup {#' "$(DOC_OF "$D")"
+sed -i 's#^absent | \* | - | Ghost#absent | * | - | Ghost\nclaim  | dup.rs | pub enum Dup { | pub enum Dup {#' "$(DOC_OF "$D")"
 expect_exit 1 "basename ambiguo falla en vez de adivinar" "$D"
 
-# ─── 14. línea del manifiesto fuera del archivo falla ───────────────────────
-D="$(new_fixture line-out-of-range)"
-sed -i 's#| crates/webfang_core/src/domain/kind.rs | 1 |#| crates/webfang_core/src/domain/kind.rs | 900 |#' "$(DOC_OF "$D")"
-expect_exit 1 "línea del manifiesto fuera del archivo falla" "$D"
+# ─── 14. an anchor that matches nothing fails ───────────────────────────────
+D="$(new_fixture anchor-missing)"
+sed -i 's#| crates/webfang_core/src/domain/kind.rs | pub enum Kind { |#| crates/webfang_core/src/domain/kind.rs | pub enum KindMissing { |#' "$(DOC_OF "$D")"
+expect_exit 1 "missing anchor fails" "$D"
 
-# ─── 15. el desborde de línea lo reporta C1, no otro check ──────────────────
-# NEGATION: pre-fix el control de RANGO de línea (C1b) no estaba pineado: al
-# neuterarlo el harness quedaba 100% verde, porque otro check (C3) reportaba
-# el mismo drift. C1b podía desaparecer del guard y nadie lo notaría.
-D="$(new_fixture line-out-of-range-owner)"
-sed -i 's#| crates/webfang_core/src/domain/kind.rs | 1 |#| crates/webfang_core/src/domain/kind.rs | 900 |#' "$(DOC_OF "$D")"
-expect_exit 1 "línea fuera del archivo: el guard falla" "$D"
-# El exit code NO alcanza para aislar C1b: con el rango sin comprobar, la
-# entrada sobrevive al parseo del manifiesto y C3 reporta la línea vacía. Lo
-# que aísla el check es QUIÉN lo reporta: sólo C1 dice "fuera del archivo".
-if grep -q 'C1: the cited line is outside the file' "$WORK/out"; then
-  pass "el desborde de línea lo reporta C1 (rango), no C2/C3/C4"
+# ─── 15. a missing anchor is reported by C1, not another check ──────────────
+# NEGATION: if anchor resolution were neutered, the row would survive the
+# manifest parse and C3 would report an empty line instead — the exit code
+# alone cannot isolate C1. Only C1 names the anchor.
+D="$(new_fixture anchor-missing-owner)"
+sed -i 's#| crates/webfang_core/src/domain/kind.rs | pub enum Kind { |#| crates/webfang_core/src/domain/kind.rs | pub enum KindMissing { |#' "$(DOC_OF "$D")"
+expect_exit 1 "missing anchor: the guard fails" "$D"
+# The exit code alone does not isolate C1: without anchor resolution the
+# row survives the manifest parse and C3 reports an empty line. What
+# isolates the check is WHO reports it: only C1 names the anchor.
+if grep -q 'C1: the anchor' "$WORK/out"; then
+  pass "missing anchor is reported by C1 (anchor resolution), not C2/C3/C4"
 else
-  fail "el desborde de línea lo reporta C1 (rango), no C2/C3/C4 — $(head -c 400 "$WORK/out")"
+  fail "missing anchor is reported by C1 (anchor resolution), not C2/C3/C4 — $(head -c 400 "$WORK/out")"
 fi
 
-# ─── 16. la línea citada del impl no contiene la declaración (C4a) ─────────
-# NEGATION: pre-fix la validación "la línea citada contiene la declaración"
+# ─── 15b. an ambiguous anchor fails closed ──────────────────────────────────
+# A second `pub id: String,` in the same file makes the claim anchor match
+# twice; the guard must never guess which one was meant.
+D="$(new_fixture anchor-ambiguous)"
+printf '\npub struct Other {\n    pub id: String,\n}\n' >> "$D/crates/webfang_core/src/domain/sample.rs"
+expect_exit 1 "ambiguous anchor fails closed" "$D"
+if grep -q 'C1: the anchor' "$WORK/out"; then
+  pass "ambiguous anchor is reported by C1 naming the anchor"
+else
+  fail "ambiguous anchor is reported by C1 naming the anchor — $(head -c 400 "$WORK/out")"
+fi
+
+# ─── 16. the anchored line of the impl does not contain the declaration (C4a) ─
+# NEGATION: pre-fix the "anchored line contains the declaration" validation
 # no estaba pineada: al neuterarla el harness quedaba verde, porque el otro
 # check de C4 (el fence contenido en el archivo) reportaba el mismo caso.
 D="$(new_fixture impl-line-misses-decl)"
-# La entrada `impl` apunta a una línea que NO contiene la declaración …
-sed -i 's#| crates/webfang_core/src/domain/sample.rs | 8 |#| crates/webfang_core/src/domain/sample.rs | 3 |#' "$(DOC_OF "$D")"
-# … y la prosa deja de citar esa línea: si siguiera citándola, C6 taparía el
-# aislamiento (el hallazgo vendría de la cobertura, no de C4a).
-# El backtick es literal: es la notación de cita que el guard parsea.
-# shellcheck disable=SC2016
-sed -i 's#`crates/webfang_core/src/domain/sample.rs:8`#`crates/webfang_core/src/domain/sample.rs:3`#' "$(DOC_OF "$D")"
-expect_exit 1 "impl: la línea citada no contiene la declaración → falla" "$D"
-if grep -q 'C4: the line does not contain the declaration' "$WORK/out"; then
-  pass "el desajuste de la línea del impl lo reporta C4, no C2/C3/C6"
+# The `impl` entry anchors to a line that does NOT contain the declaration …
+sed -i 's#| crates/webfang_core/src/domain/sample.rs | pub fn resolve(&self) -> Result<u32, String> { | pub fn resolve#| crates/webfang_core/src/domain/sample.rs | pub struct Thing { | pub fn resolve#' "$(DOC_OF "$D")"
+expect_exit 1 "impl: anchored line does not contain the declaration fails" "$D"
+if grep -q 'C4: the anchored line does not contain the declaration' "$WORK/out"; then
+  pass "impl anchored-line mismatch is reported by C4, not C2/C3/C6"
 else
-  fail "el desajuste de la línea del impl lo reporta C4, no C2/C3/C6 — $(head -c 400 "$WORK/out")"
+  fail "impl anchored-line mismatch is reported by C4, not C2/C3/C6 — $(head -c 400 "$WORK/out")"
 fi
 
 # ─── 17. una cita que sale de la raíz NO se lee (F1) ────────────────────────
@@ -361,7 +373,7 @@ fi
 D="$(new_fixture escape-root)"
 # El archivo está un nivel POR ENCIMA de la raíz del fixture.
 printf 'SECRETO_FUERA_DE_LA_RAIZ\n' > "$WORK/fuera.txt"
-sed -i 's#^absent | \* | - | Ghost$#absent | * | - | Ghost\nclaim  | ../fuera.txt | 1 | NO_ESTA_EN_EL_ARCHIVO#' "$(DOC_OF "$D")"
+sed -i 's#^absent | \* | - | Ghost$#absent | * | - | Ghost\nclaim  | ../fuera.txt | NO_ESTA_EN_EL_ARCHIVO | NO_ESTA_EN_EL_ARCHIVO#' "$(DOC_OF "$D")"
 expect_exit 1 "una cita que sale de la raíz del repo produce drift" "$D"
 if grep -q 'SECRETO_FUERA_DE_LA_RAIZ' "$WORK/out"; then
   fail "el contenido de un archivo fuera de la raíz NO aparece en la salida"
