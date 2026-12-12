@@ -66,6 +66,83 @@ async fn issue_3163_poisoned_banned_domains_still_restore_the_checkpoint_bans() 
     assert_eq!(restored[0].domain, "waf.example.com");
 }
 
+/// #3136 site 4: a poisoned banned-domain lock must not swallow the domains
+/// handed to `with_banned_domains` at build time.
+///
+/// That builder wrote through `if let Ok(..)`, so on poison the domains a
+/// caller explicitly restored were silently absent from the run. Production
+/// now recovers with `PoisonError::into_inner()`; this pins the recovery so
+/// the site is covered by the same poison-injection rule as its siblings.
+#[tokio::test]
+#[cfg_attr(
+    miri,
+    ignore = "btls-sys FFI (wreq Client via session_engine) not supported by Miri: TLS_method"
+)]
+async fn issue_3136_poisoned_banned_domains_still_restore_via_with_banned_domains() {
+    let seed = Url::parse("http://127.0.0.1:9/").expect("valid seed URL");
+    let engine = session_engine(CrawlerConfig::builder(seed).build());
+    poison(&engine.banned_domains);
+
+    let engine = engine.with_banned_domains(vec![BannedDomain {
+        domain: "waf.example.com".to_string(),
+        banned_until: None,
+        reason: "WAF challenge".to_string(),
+    }]);
+
+    let restored = engine
+        .banned_domains
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert_eq!(
+        restored.len(),
+        1,
+        "a poisoned lock must not drop the restored bans: {restored:?}"
+    );
+    assert_eq!(restored[0].domain, "waf.example.com");
+}
+
+/// #3136 site 6: a poisoned banned-domain lock must not erase the bans from
+/// the checkpoint snapshot.
+///
+/// `build_checkpoint_state` read the list through
+/// `.read().map(clone).unwrap_or_default()`: on poison the checkpoint
+/// persisted an EMPTY banned list while the run kept crawling under the
+/// bans, so a resume resurrected every WAF-banned domain. Production now
+/// recovers with `PoisonError::into_inner()`; this pins it.
+#[tokio::test]
+#[cfg_attr(
+    miri,
+    ignore = "btls-sys FFI (wreq Client via session_engine) not supported by Miri: TLS_method"
+)]
+async fn issue_3136_poisoned_banned_domains_still_reach_the_checkpoint() {
+    let seed = Url::parse("http://127.0.0.1:9/").expect("valid seed URL");
+    let engine = session_engine(CrawlerConfig::builder(seed).build());
+
+    // Poison the way production poisons it, but leave a ban IN the list: a
+    // panic while the write guard is held, after the ban landed.
+    let banned_domains = Arc::clone(&engine.banned_domains);
+    let _ = std::thread::spawn(move || {
+        let mut guard = banned_domains.write().expect("test lock is fresh");
+        guard.push(BannedDomain {
+            domain: "waf.example.com".to_string(),
+            banned_until: None,
+            reason: "WAF challenge".to_string(),
+        });
+        panic!("poison the banned-domain list (#3136)");
+    })
+    .join();
+
+    let checkpoint = engine.build_checkpoint_state().await;
+
+    assert_eq!(
+        checkpoint.banned_domains.len(),
+        1,
+        "a poisoned lock must not erase the bans from the checkpoint: {:?}",
+        checkpoint.banned_domains
+    );
+    assert_eq!(checkpoint.banned_domains[0].domain, "waf.example.com");
+}
+
 /// #3163 (finding 3): a mid-batch save failure is observable and non-fatal.
 ///
 /// `persist_checkpoint` discarded the `Result` and `log_checkpoint_save` only

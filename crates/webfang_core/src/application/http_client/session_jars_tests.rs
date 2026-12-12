@@ -295,6 +295,131 @@ fn a_rebuilt_jar_is_published_already_populated_and_never_emptied_in_place() {
     );
 }
 
+/// #3295: an insert through the `Arc` an in-flight request still holds,
+/// landing AFTER `trim`, must not push the tracked jar back over its bound.
+///
+/// The response cookies are stored by `wreq` into the jar the request was
+/// handed, outside this store's mutex, so the insert cannot be serialised
+/// directly. The close is identity: a dropping trim publishes a REBUILT jar,
+/// so a raced insert lands in a superseded jar the store no longer tracks.
+/// The old in-place narrowing kept the same `Arc` tracked, and this exact
+/// insert left it over the cap until the next request's trim.
+#[test]
+fn issue_3295_insert_after_trim_does_not_survive_into_the_tracked_jar() {
+    let store = SessionJarStore::with_limits(SessionJarLimits {
+        max_cookies_per_jar: 2,
+        ..SessionJarLimits::default()
+    });
+    let inflight = store.jar_for("session-a", None, HOST);
+    add(&inflight, &[("a", "1"), ("b", "2"), ("c", "3")]);
+
+    store.trim("session-a");
+    assert_eq!(
+        store.cookie_count("session-a"),
+        Some(2),
+        "the trim itself brings the jar inside its bound"
+    );
+
+    // The in-flight request's response lands only now, through the Arc it
+    // took before the trim.
+    add(&inflight, &[("d", "4"), ("e", "5")]);
+
+    assert_eq!(
+        store.cookie_count("session-a"),
+        Some(2),
+        "an insert into the superseded jar must not resurrect over-cap state \
+         in the jar the store tracks"
+    );
+    let published = store.jar_for("session-a", None, HOST);
+    assert_eq!(
+        offered(&published),
+        vec!["b".to_owned(), "c".to_owned()],
+        "the raced inserts are orphaned with the superseded jar, never offered"
+    );
+}
+
+/// #3295: inserts racing a trim — landing while it runs — must never leave
+/// the tracked jar over its bound when the trim returns.
+///
+/// A worker thread keeps inserting through the pre-trim `Arc` (the shape of
+/// concurrent in-flight responses) while the main thread trims. With
+/// in-place narrowing the tracked jar is the raced jar itself, so inserts
+/// after the snapshot survive the trim over cap; with a published rebuild
+/// they land in the orphan and the tracked jar is the bounded rebuild.
+#[test]
+fn issue_3295_insert_during_trim_respects_the_bound() {
+    let store = Arc::new(SessionJarStore::with_limits(SessionJarLimits {
+        max_cookies_per_jar: 2,
+        ..SessionJarLimits::default()
+    }));
+    let inflight = store.jar_for("session-a", None, HOST);
+    add(&inflight, &[("a", "1"), ("b", "2"), ("c", "3")]);
+
+    // The inserter thread plays an in-flight response stream: a batch lands
+    // before the trim, a second batch lands after it, both through the Arc
+    // taken before either. Channels sequence the batches so the interleaving
+    // is exact — no sleeps, no volume races.
+    let raced = Arc::clone(&inflight);
+    let (batch1_done_tx, batch1_done_rx) = std::sync::mpsc::channel::<()>();
+    let (trim_done_tx, trim_done_rx) = std::sync::mpsc::channel::<()>();
+    let inserter = std::thread::spawn(move || {
+        add(
+            &raced,
+            &[("r0", "x"), ("r1", "x"), ("r2", "x"), ("r3", "x")],
+        );
+        batch1_done_tx.send(()).expect("main thread is listening");
+        trim_done_rx.recv().expect("main thread signals the trim");
+        add(
+            &raced,
+            &[("s0", "x"), ("s1", "x"), ("s2", "x"), ("s3", "x")],
+        );
+    });
+
+    batch1_done_rx.recv().expect("first batch landed");
+    store.trim("session-a");
+    trim_done_tx.send(()).expect("inserter is listening");
+    inserter.join().expect("inserter thread must finish");
+
+    let tracked = store.cookie_count("session-a");
+    assert!(
+        matches!(tracked, Some(count) if count <= 2),
+        "when trim returns the tracked jar is inside its bound, raced \
+         inserts notwithstanding: {tracked:?}"
+    );
+    let published = store.jar_for("session-a", None, HOST);
+    assert_eq!(
+        offered(&published),
+        vec!["r2".to_owned(), "r3".to_owned()],
+        "the trim kept the newest cookies of its snapshot; the batch that \
+         landed after it went to the superseded jar"
+    );
+}
+
+/// #3295 (clear window, preserved): an insert through a released session's
+/// old `Arc` must not survive the scope change — the next jar for the same
+/// session starts empty and never carries the raced cookie.
+#[test]
+fn issue_3295_insert_after_release_does_not_survive_the_scope_change() {
+    let store = SessionJarStore::with_defaults();
+    let inflight = store.jar_for("session-a", None, HOST);
+    add(&inflight, &[("a", "1")]);
+
+    assert!(store.release("session-a"), "the scope change drops the jar");
+    // A response still in flight lands after the release.
+    add(&inflight, &[("raced", "1")]);
+
+    let fresh = store.jar_for("session-a", None, HOST);
+    assert_eq!(
+        store.cookie_count("session-a"),
+        Some(0),
+        "the raced insert went to the released jar, not the new one"
+    );
+    assert!(
+        offered(&fresh).is_empty(),
+        "no cookie from before the scope change is offered again"
+    );
+}
+
 #[test]
 fn trimming_an_unknown_session_is_a_no_op() {
     let store = SessionJarStore::with_defaults();

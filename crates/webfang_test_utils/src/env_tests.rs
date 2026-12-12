@@ -333,3 +333,71 @@ fn entry_guard_on_refuses_a_disarmed_entry_guard() {
         );
     }
 }
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+/// Probe variable owned by these tests alone, so no parallel suite can
+/// observe or stomp it.
+const PROBE: &str = "WEBFANG_ENV_RS_PROGRESS_PROBE";
+
+/// #3435 pin: the ONLY guarantee this lock makes is mutual exclusion
+/// among threads that take it. A thread calling `env_set` while the
+/// lock is held must block until release — and that is all that is
+/// claimed; a thread that never takes the lock is outside the proof.
+#[test]
+fn env_set_blocks_until_the_lock_is_released() {
+    let _lock = env_lock();
+    let finished = Arc::new(AtomicBool::new(false));
+    let worker_flag = Arc::clone(&finished);
+    let worker = std::thread::spawn(move || {
+        env_set(PROBE, "1");
+        worker_flag.store(true, Ordering::SeqCst);
+    });
+
+    // The worker cannot have finished: `env_set` acquires the lock this
+    // test still holds. The sleep only gives it the chance to (wrongly)
+    // complete before the assertion.
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(
+        !finished.load(Ordering::SeqCst),
+        "env_set must block behind a held ENV_LOCK"
+    );
+
+    drop(_lock);
+    worker.join().expect("worker thread must finish");
+    assert!(
+        finished.load(Ordering::SeqCst),
+        "env_set proceeds once the lock is released"
+    );
+    env_remove(PROBE);
+}
+
+/// PRESERVE: the guard restores the pre-existing state on drop, for both
+/// the was-unset and was-set shapes.
+#[test]
+fn env_guard_restores_on_drop() {
+    env_remove(PROBE);
+    {
+        let _guard = EnvGuard::with(&[(PROBE, "present")]);
+        assert_eq!(env::var(PROBE).ok().as_deref(), Some("present"));
+    }
+    assert_eq!(
+        env::var(PROBE).ok(),
+        None,
+        "a variable unset before the guard is unset again after drop"
+    );
+
+    env_set(PROBE, "original");
+    {
+        let _guard = EnvGuard::with(&[(PROBE, "overwritten")]);
+        assert_eq!(env::var(PROBE).ok().as_deref(), Some("overwritten"));
+    }
+    assert_eq!(
+        env::var(PROBE).ok().as_deref(),
+        Some("original"),
+        "a variable set before the guard returns to its original value"
+    );
+    env_remove(PROBE);
+}
