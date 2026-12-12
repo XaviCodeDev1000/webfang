@@ -333,10 +333,20 @@ mod tests {
 
     // ---- detection primitives ----
 
+    /// `detect_cpu_cores` must agree with the canonical seam it wraps
+    /// (`system_parallelism`, backed by `available_parallelism`) — NOT with
+    /// `num_cpus::get()`, a different detector (#3409): `num_cpus` reads the
+    /// host (affinity) count while `available_parallelism` also honors
+    /// cgroup CPU quotas, so under a quota the two legitimately disagree
+    /// (observed 8 vs 16) and the old cross-check failed on a correct
+    /// implementation. Same-detector comparison holds under any constraint;
+    /// `system_parallelism` is `NonZeroUsize`, so the fallback arm stays
+    /// unreachable here and is kept only for shape parity with the fallback
+    /// branch in `detect_cpu_cores`.
     #[test]
-    fn test_detect_cpu_cores_matches_num_cpus() {
+    fn test_detect_cpu_cores_matches_system_parallelism() {
         let detected = detect_cpu_cores();
-        let n = num_cpus::get();
+        let n = crate::domain::budget::detector::system_parallelism().get();
         let expected = if n == 0 { FALLBACK_CPU_CORES } else { n };
         assert_eq!(detected, expected);
     }
