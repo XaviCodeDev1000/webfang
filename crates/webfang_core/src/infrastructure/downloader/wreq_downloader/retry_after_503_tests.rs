@@ -162,3 +162,40 @@ async fn a_503_with_retry_after_3600_still_sleeps_the_exponential() {
     );
     assert_exhausted_503(&err, Some(BACKOFF_MAX_MS), "3600");
 }
+
+/// #3422 — the 503 sibling of the 429 clamp pin
+/// (`tests/retry_after_ceiling_test.rs` pins the 429 `honored_ms` at the
+/// literal 10_000 ceiling): a 503 asking for an hour carries the CLAMPED
+/// honored wait out on its final error as the gate signal, while the
+/// ladder itself still sleeps only its exponential step. The literal is
+/// the contract — reading the ceiling constant would assert
+/// `min(x, C) == C`.
+#[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
+#[tokio::test]
+async fn a_503_retry_after_signal_is_clamped_to_the_scraping_ceiling() {
+    let server = MockServer::start().await;
+    mount_get(
+        &server,
+        ResponseTemplate::new(503).insert_header("retry-after", "3600"),
+    )
+    .await;
+    // Operator cap far above the ceiling, as in the 429 E2E, so the
+    // clamp — not the cap — decides the signal.
+    let downloader = test_downloader_with_backoff(1, 10, 60_000);
+    let url: Url = server.uri().parse().expect("the fixture uri parses");
+    let err = downloader
+        .fetch(&url)
+        .await
+        .expect_err("an always-503 ladder exhausts");
+    assert_eq!(
+        received_count(&server).await,
+        2,
+        "one attempt plus its retry"
+    );
+    assert_eq!(
+        observed_waits(&downloader),
+        [10],
+        "the ladder sleeps the exponential step, never the honored header"
+    );
+    assert_exhausted_503(&err, Some(10_000), "3600-clamped");
+}
