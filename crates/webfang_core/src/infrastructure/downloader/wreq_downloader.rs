@@ -559,13 +559,14 @@ impl WreqDownloader {
                     },
                 );
                 // The wait is cut when the run is shutting down (T7A, #3140):
-                // break the ladder and conclude with the last observed status
-                // (`last_error` is None here, so the post-loop mapping reports
-                // `Http{last_status}`). The warn sits INSIDE the retry gate and
-                // after the wait, so it never claims a retry that will not run:
-                // the final attempt has no next request, and a cancelled wait
-                // has no next attempt either (AGENTS.md: "WARN only when a retry
-                // actually happened").
+                // break the ladder and conclude with `Cancelled` (#3467) — the
+                // post-loop mapping reports the cancellation, never
+                // `Http{last_status}`, so the gate is not taught and no
+                // transient attempt is spent. The warn sits INSIDE the retry
+                // gate and after the wait, so it never claims a retry that
+                // will not run: the final attempt has no next request, and a
+                // cancelled wait has no next attempt either (AGENTS.md: "WARN
+                // only when a retry actually happened").
                 if attempt < self.max_retries {
                     if matches!(
                         self.sleep_before_retry(attempt, delay_ms).await,

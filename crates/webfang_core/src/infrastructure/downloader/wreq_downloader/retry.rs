@@ -29,9 +29,11 @@ pub(crate) enum BackoffWait {
     /// The full delay elapsed — the next attempt runs as usual.
     Elapsed,
     /// The run's cancellation token fired first (T7A, #3140): the caller
-    /// breaks the ladder, the item concludes with the last observed status,
-    /// and no further request is started. Same semantics as a cancelled
-    /// pacing wait: the wait is abandoned, the work is not begun.
+    /// breaks the ladder and no further request is started. Since #3467 the
+    /// item concludes with [`DownloadError::Cancelled`] — never the last
+    /// observed status — so a wait nobody waited out can neither teach the
+    /// per-host gate nor spend a transient attempt. Same semantics as a
+    /// cancelled pacing wait: the wait is abandoned, the work is not begun.
     Cancelled,
 }
 impl WreqDownloader {
@@ -262,7 +264,8 @@ impl WreqDownloader {
     /// `retries_exhausted` ending on a status, and PR-1a's completions so
     /// every request is classified exactly once: `transport_error`,
     /// `permanent_error`, `resolution_error`, `waf_blocked`, `cancelled`
-    /// (a LABEL only — the returned error is unchanged). `status` is
+    /// (since #3467 the returned error is [`DownloadError::Cancelled`] too,
+    /// not a label over the last Http/transport error). `status` is
     /// `Option`: absent means no response (the `0` sentinel broke grouping
     /// by status). `ua_rotated`: see `log_retry`.
     pub(super) fn log_attempt_outcome(
