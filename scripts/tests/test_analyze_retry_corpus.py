@@ -372,6 +372,74 @@ class AnalyzeRetryCorpusTests(unittest.TestCase):
         self.assertEqual(code2, 0)
         self.assertEqual(out1, out2, "argument order must not change the output")
 
+    def test_coverage_and_cost_known_truth(self):
+        # Six spans, hand-counted:
+        #  s1 first-attempt success (one outcome record, no retry)
+        #  s2 clamped retry (10s) then success, 12s span duration
+        #  s3 clamped retry (10s), retry (1s), retries_exhausted
+        #  s4 transport retry (1s) then success
+        #  s5 clamped retry then cancelled (excluded everywhere)
+        #  s6 clamped retry only (truncated: no terminal outcome)
+        host = "h.example.test"
+        second = _retry(3, host, attempt=1, clamped=False)
+        second["fields"]["delay_ms"] = 1000
+        lines = [
+            _outcome(1, host, attempt=0),
+            _retry(2, host),
+            _outcome(2, host),
+            _retry(3, host),
+            second,
+            _outcome(3, host, attempt=2, outcome="retries_exhausted", status=429),
+            _line(4, MSG_TRANSPORT, {"url": f"https://{host}/p", "host": host,
+                                     "attempt": 0, "delay_ms": 1000}),
+            _outcome(4, host),
+            _retry(5, host),
+            _outcome(5, host, outcome="cancelled", status=None),
+            _retry(6, host),
+        ]
+        lines[2]["timestamp"] = "2026-12-12T00:00:12.000000Z"
+        path = self._write("coverage.jsonl", lines)
+        code, out, _ = self._run(path)
+        self.assertEqual(code, 0)
+        cc = json.loads(out)["coverage_and_cost"]
+        self.assertEqual(cc["urls_with_outcome"], 4)
+        self.assertEqual(cc["urls_2xx"], 3)
+        self.assertEqual(cc["coverage"], 0.75)
+        self.assertEqual(cc["cancelled_excluded"], 1)
+        self.assertEqual(cc["total_delay_ms"], 32000)
+        self.assertEqual(cc["delay_ms_missing_records"], 0)
+        self.assertEqual(cc["retry_records_without_eventual_success"], 2)
+        self.assertEqual(cc["counterfactual_mark_rate_limited"],
+                         {"urls_lost": 1, "time_saved_ms": 10000, "coverage": 0.5})
+        self.assertEqual(cc["spans_with_duration"], 5)
+        self.assertEqual(cc["span_duration_ms"]["max"], 12000)
+        self.assertEqual(cc["span_duration_ms"]["p50"], 0)
+
+    def test_coverage_and_cost_on_mixed_corpus(self):
+        # _mixed_corpus: 4 clamped-then-success, 2 clamped-then-exhausted
+        # (2 retries each), 2 transport-then-success. Hand-counted:
+        # urls_with_outcome=8, urls_2xx=6, total delay 82s of retries,
+        # retry records without eventual success=4, counterfactual
+        # lost=4, saved=40s, coverage (6-4)/8=0.25.
+        path = self._write("mixed.jsonl", _mixed_corpus())
+        code, out, _ = self._run(path)
+        self.assertEqual(code, 0)
+        result = json.loads(out)
+        self.assertEqual(
+            set(result),
+            {"parameters", "inputs", "metrics_429", "hosts", "descriptive_503",
+             "decisions", "coverage_and_cost"},
+        )
+        cc = result["coverage_and_cost"]
+        self.assertEqual(cc["urls_with_outcome"], 8)
+        self.assertEqual(cc["urls_2xx"], 6)
+        self.assertEqual(cc["coverage"], 0.75)
+        self.assertEqual(cc["cancelled_excluded"], 0)
+        self.assertEqual(cc["total_delay_ms"], 82000)
+        self.assertEqual(cc["retry_records_without_eventual_success"], 4)
+        self.assertEqual(cc["counterfactual_mark_rate_limited"],
+                         {"urls_lost": 4, "time_saved_ms": 40000, "coverage": 0.25})
+
 
 if __name__ == "__main__":
     unittest.main()
