@@ -41,7 +41,10 @@ mod common;
 use std::path::PathBuf;
 use std::process::Output;
 
-use common::cli_harness::{assert_spawn_within_output_blocking, SPAWN_LATENCY_BUDGET};
+use common::cli_harness::{
+    assert_spawn_within_output_blocking, collect_md_files, webfang_release_path,
+    SPAWN_LATENCY_BUDGET,
+};
 use webfang_core::domain::ssrf_guard::{
     DISABLE_ENTRY_GUARD_ENV, DISABLE_REDIRECT_GUARD_ENV, DISABLE_VALIDATING_RESOLVER_ENV,
     LLM_SSRF_TEST_HATCH_ENV, WEBFANG_MCP_DISABLE_SSRF_ENV,
@@ -60,51 +63,6 @@ const ALL_HATCHES: [&str; 5] = [
     LLM_SSRF_TEST_HATCH_ENV,
 ];
 
-/// Resolve the RELEASE `webfang` binary, building it on demand.
-fn release_webfang_path() -> PathBuf {
-    static PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    PATH.get_or_init(resolve_release_webfang_path).clone()
-}
-
-fn resolve_release_webfang_path() -> PathBuf {
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let workspace_root = manifest_dir
-        .parent()
-        .and_then(|p| p.parent())
-        .expect("resolve workspace root")
-        .to_path_buf();
-    let target_dir = std::env::var("CARGO_TARGET_DIR")
-        .map_or_else(|_| workspace_root.join("target"), PathBuf::from);
-    let mut built = target_dir.join("release").join("webfang");
-    if cfg!(windows) {
-        built.set_extension("exe");
-    }
-    if built.is_file() {
-        return built;
-    }
-    let cargo = option_env!("CARGO").unwrap_or("cargo");
-    let output = std::process::Command::new(cargo)
-        .args([
-            "build",
-            "--release",
-            "-p",
-            "webfang_cli",
-            "--bin",
-            "webfang",
-        ])
-        .current_dir(&workspace_root)
-        .output()
-        .expect("spawn cargo to build the release webfang binary");
-    assert!(
-        output.status.success() && built.is_file(),
-        "cargo build --release -p webfang_cli --bin webfang failed; \
-         expected {} to exist afterwards. stderr:\n{}",
-        built.display(),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    built
-}
-
 /// One budgeted scrape of `url` with exactly `hatches` set in the child's
 /// environment (every other hatch explicitly removed).
 async fn scrape_release(
@@ -114,7 +72,7 @@ async fn scrape_release(
     hatches: Vec<(&'static str, &'static str)>,
 ) -> Output {
     assert_spawn_within_output_blocking(SPAWN_LATENCY_BUDGET, test_name, move |child| {
-        let mut cmd = std::process::Command::new(release_webfang_path());
+        let mut cmd = std::process::Command::new(webfang_release_path());
         for var in ALL_HATCHES {
             cmd.env_remove(var);
         }
@@ -149,23 +107,12 @@ async fn mount_redirector(server: &MockServer) {
         .await;
 }
 
-fn collect_md_files(dir: &std::path::Path) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(current) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&current) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                stack.push(path);
-            } else if path.extension().is_some_and(|e| e == "md") {
-                found.push(path);
-            }
-        }
-    }
-    found
+/// Assert the scrape was blocked pre-success (exit 69) and return stderr
+/// for the caller's typed-cause assertion.
+fn blocked_stderr(output: &Output, what: &str) -> String {
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_eq!(output.status.code(), Some(69), "{what}: {stderr}");
+    stderr
 }
 
 /// #3134 headline: the connect-time resolver hatch is inert in release.
@@ -186,12 +133,7 @@ async fn release_resolver_hatch_cannot_disarm_connect_guard() {
         ],
     )
     .await;
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert_eq!(
-        output.status.code(),
-        Some(69),
-        "release resolver hatch must be inert: {stderr}"
-    );
+    let stderr = blocked_stderr(&output, "release resolver hatch must be inert");
     assert!(
         stderr.contains("name resolution failed"),
         "rejection must be the resolver's typed DNS failure: {stderr}"
@@ -226,12 +168,7 @@ async fn release_redirect_hatch_cannot_disarm_redirect_guard() {
         ],
     )
     .await;
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert_eq!(
-        output.status.code(),
-        Some(69),
-        "blocked redirect must fail the scrape in release: {stderr}"
-    );
+    let stderr = blocked_stderr(&output, "blocked redirect must fail the scrape in release");
     assert!(
         stderr.contains("302"),
         "terminal 302 proves the hop was stopped, not followed: {stderr}"
