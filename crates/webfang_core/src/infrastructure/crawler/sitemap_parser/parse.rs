@@ -71,33 +71,6 @@ impl SitemapParser {
         }
     }
 
-    /// Parse gzip-compressed sitemap
-    #[allow(dead_code)]
-    async fn parse_gzip_sitemap(&self, bytes: &[u8], base_url: &Url) -> Result<Vec<SitemapUrl>> {
-        use tokio::io::{AsyncReadExt, BufReader};
-        let reader = BufReader::new(bytes);
-        let mut decoder = GzipDecoder::new(reader);
-
-        let mut limited =
-            AsyncReadExt::take(&mut decoder, self.config.max_decompressed_size as u64);
-        let mut decompressed = Vec::new();
-        AsyncReadExt::read_to_end(&mut limited, &mut decompressed).await?;
-
-        if decompressed.len() >= self.config.max_decompressed_size {
-            tracing::warn!(
-                bytes = decompressed.len(),
-                limit = self.config.max_decompressed_size,
-                "gzip decompression hit size limit — possible decompression bomb"
-            );
-            return Err(SitemapError::DecompressedTooLarge(
-                self.config.max_decompressed_size,
-            ));
-        }
-
-        let (urls, _is_index) = self.parse_xml_sitemap(&decompressed, base_url).await?;
-        Ok(urls)
-    }
-
     /// Parse XML sitemap (bounded buffered parse over the in-memory body)
     /// with metadata extraction
     ///
