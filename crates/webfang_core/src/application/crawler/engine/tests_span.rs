@@ -4,6 +4,84 @@ use url::Url;
 use wiremock::matchers::path;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+/// Shared arrange for the span-contract tests below: run
+/// `crawl_site_with_options` against a wiremock seed (plus any extra
+/// path→body mocks) under a real FileTraceLayer, then return the parsed
+/// trace records and the crawl's total page count. The layer and runtime
+/// are dropped before the records are read back from disk, so callers
+/// assert on exactly what a trace consumer would read.
+///
+/// The literal-IP entry guard is off for the run (#1615, F11 / G-3 / G-4 /
+/// G-5): it refuses wiremock's 127.0.0.1.
+fn run_traced_crawl(
+    seed_html: &str,
+    extra_mocks: &[(&str, &str)],
+    max_depth: u8,
+) -> (Vec<serde_json::Value>, usize) {
+    let _entry_off = webfang_test_utils::EnvGuard::entry_guard_off();
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let trace_path = dir.path().join("trace.jsonl");
+    let layer = crate::infrastructure::observability::FileTraceLayer::new(trace_path.clone())
+        .expect("trace layer");
+    let dispatch = tracing::Dispatch::new(tracing_subscriber::registry().with(layer));
+    // Multi-threaded, like the sibling entry tests: the crawl spawns
+    // workers. Only records produced on THIS thread are asserted by the
+    // callers — both live where the layer is installed below.
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("runtime");
+
+    let total_pages = tracing::dispatcher::with_default(&dispatch, || {
+        runtime.block_on(async {
+            let server = MockServer::start().await;
+            let port = server.address().port();
+            Mock::given(path("/"))
+                .respond_with(ResponseTemplate::new(200).set_body_string(seed_html))
+                .mount(&server)
+                .await;
+            for (mock_path, body) in extra_mocks {
+                Mock::given(path(*mock_path))
+                    .respond_with(ResponseTemplate::new(200).set_body_string(*body))
+                    .mount(&server)
+                    .await;
+            }
+
+            let seed = Url::parse(&format!("http://127.0.0.1:{port}/")).expect("valid seed URL");
+            let config = CrawlerConfig::builder(seed)
+                .max_depth(max_depth)
+                .max_pages(10)
+                .ignore_robots(true)
+                .build();
+            crawl_site_with_options(
+                config,
+                EngineOptions {
+                    ignore_robots: true,
+                    ..Default::default()
+                },
+                &CorrelationId::new(),
+            )
+            .await
+            .expect("crawl must succeed")
+            .total_pages
+        })
+    });
+    drop(runtime);
+    // Drop the layer before reading: each record is already flushed on write;
+    // dropping releases the file handle.
+    drop(dispatch);
+
+    let records: Vec<serde_json::Value> = std::fs::read_to_string(&trace_path)
+        .expect("trace file")
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str::<serde_json::Value>(l).expect("jsonl line"))
+        .collect();
+    (records, total_pages)
+}
+
 // ——— #1610 crawl run outcome + duration contract (OBS-H7) ———
 
 /// #1610 (OBS-H7): the crawl entry span must say how the run ENDED, and
@@ -21,65 +99,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
     ignore = "btls-sys FFI (wreq Client via session_engine) not supported by Miri: TLS_method"
 )]
 fn crawl_site_with_options_span_records_outcome_and_summary_duration_ms() {
-    // #1615 (F11 / G-3 / G-4 / G-5): this path applies the literal-IP
-    // entry guard, which refuses wiremock's 127.0.0.1.
-    let _entry_off = webfang_test_utils::EnvGuard::entry_guard_off();
-
-    let dir = tempfile::tempdir().expect("temp dir");
-    let trace_path = dir.path().join("trace.jsonl");
-    let layer = crate::infrastructure::observability::FileTraceLayer::new(trace_path.clone())
-        .expect("trace layer");
-    let dispatch = tracing::Dispatch::new(tracing_subscriber::registry().with(layer));
-    // Multi-threaded, like the sibling entry tests: the crawl spawns
-    // workers. Only the entry span and the summary event are asserted —
-    // both are produced on THIS thread, where the layer is installed.
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()
-        .expect("runtime");
-
-    tracing::dispatcher::with_default(&dispatch, || {
-        runtime.block_on(async {
-            let server = MockServer::start().await;
-            let port = server.address().port();
-            Mock::given(path("/"))
-                .respond_with(
-                    ResponseTemplate::new(200).set_body_string("<html><body>seed</body></html>"),
-                )
-                .mount(&server)
-                .await;
-
-            let seed = Url::parse(&format!("http://127.0.0.1:{port}/")).expect("valid seed URL");
-            let config = CrawlerConfig::builder(seed)
-                .max_depth(0)
-                .max_pages(10)
-                .ignore_robots(true)
-                .build();
-            let result = crawl_site_with_options(
-                config,
-                EngineOptions {
-                    ignore_robots: true,
-                    ..Default::default()
-                },
-                &CorrelationId::new(),
-            )
-            .await
-            .expect("crawl must succeed");
-            assert_eq!(result.total_pages, 1, "the seed page is crawled");
-        });
-    });
-    drop(runtime);
-    // Drop the layer before reading: each record is already flushed on write;
-    // dropping releases the file handle.
-    drop(dispatch);
-
-    let records: Vec<serde_json::Value> = std::fs::read_to_string(&trace_path)
-        .expect("trace file")
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| serde_json::from_str::<serde_json::Value>(l).expect("jsonl line"))
-        .collect();
+    let (records, total_pages) = run_traced_crawl("<html><body>seed</body></html>", &[], 0);
+    assert_eq!(total_pages, 1, "the seed page is crawled");
 
     let closes: Vec<_> = records
         .iter()
@@ -132,70 +153,16 @@ fn crawl_site_with_options_span_records_outcome_and_summary_duration_ms() {
     ignore = "btls-sys FFI (wreq Client via session_engine) not supported by Miri: TLS_method"
 )]
 fn crawl_summary_carries_query_collapse_survivor_at_info() {
-    let _entry_off = webfang_test_utils::EnvGuard::entry_guard_off();
+    let (records, total_pages) = run_traced_crawl(
+        "<html><body><a href=\"/list?page=1\">1</a><a href=\"/list?page=2\">2</a></body></html>",
+        &[("/list", "<html><body>list</body></html>")],
+        1,
+    );
+    assert_eq!(
+        total_pages, 2,
+        "seed plus the one surviving /list variant are crawled"
+    );
 
-    let dir = tempfile::tempdir().expect("temp dir");
-    let trace_path = dir.path().join("trace.jsonl");
-    let layer = crate::infrastructure::observability::FileTraceLayer::new(trace_path.clone())
-        .expect("trace layer");
-    let dispatch = tracing::Dispatch::new(tracing_subscriber::registry().with(layer));
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()
-        .expect("runtime");
-
-    tracing::dispatcher::with_default(&dispatch, || {
-        runtime.block_on(async {
-            let server = MockServer::start().await;
-            let port = server.address().port();
-            Mock::given(path("/"))
-                .respond_with(ResponseTemplate::new(200).set_body_string(
-                    "<html><body><a href=\"/list?page=1\">1</a><a href=\"/list?page=2\">2</a></body></html>",
-                ))
-                .mount(&server)
-                .await;
-            Mock::given(path("/list"))
-                .respond_with(
-                    ResponseTemplate::new(200).set_body_string("<html><body>list</body></html>"),
-                )
-                .mount(&server)
-                .await;
-
-            let seed = Url::parse(&format!("http://127.0.0.1:{port}/")).expect("valid seed URL");
-            let config = CrawlerConfig::builder(seed)
-                .max_depth(1)
-                .max_pages(10)
-                .ignore_robots(true)
-                .build();
-            let result = crawl_site_with_options(
-                config,
-                EngineOptions {
-                    ignore_robots: true,
-                    ..Default::default()
-                },
-                &CorrelationId::new(),
-            )
-            .await
-            .expect("crawl must succeed");
-            assert_eq!(
-                result.total_pages, 2,
-                "seed plus the one surviving /list variant are crawled"
-            );
-            // The survivor for the assertion below: the canonical key the
-            // rejected variant collapsed into.
-            assert_eq!(port, server.address().port());
-        });
-    });
-    drop(runtime);
-    drop(dispatch);
-
-    let records: Vec<serde_json::Value> = std::fs::read_to_string(&trace_path)
-        .expect("trace file")
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| serde_json::from_str::<serde_json::Value>(l).expect("jsonl line"))
-        .collect();
     let summaries: Vec<_> = records
         .iter()
         .filter(|r| r["message"] == "crawl completed")

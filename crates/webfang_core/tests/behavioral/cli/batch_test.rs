@@ -213,7 +213,7 @@ fn batch_empty_stdin_exits_64() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             // #2795: the no-URLs error counts what the source yielded (an
             // empty file read 0 lines) instead of a bare "no URLs".
-            if !stderr.contains("No hay URLs para procesar") {
+            if !stderr.contains("There are no URLs to process") {
                 return Err(format!(
                     "stderr must name the empty batch, got: {}",
                     stderr.trim()
@@ -434,7 +434,7 @@ fn batch_empty_file_exits_64() {
         &[],
         temp.path(),
         64,
-        &["No hay URLs para procesar"],
+        &["There are no URLs to process"],
     );
 }
 
