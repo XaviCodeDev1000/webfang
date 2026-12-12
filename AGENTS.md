@@ -282,38 +282,28 @@ JSONL (`docs/src/debugging.md`, `analyze_trace` workspace binary).
 
 ## 🔬 Intelligence Stack
 
-Two intelligence tools **mandatory** for all source-level work, replacing `grep`/`rg`, `find`/`fd`,
-`cat`/`head`/`tail` and `Read` on source code — pick by mission, never classical tools first. Route,
-syntax and failure modes live only in the `codedb` and `codegraph` skills.
+Two intelligence tools take priority over the classical ones on source code, and each ships a skill
+with its route, syntax and failure modes — load `codedb` or `codegraph` before the first query.
 
-| Moment | Tool | Why |
-|---|---|---|
-| "What is this task about?" — first orientation | **CodeDB** `context` | 1 call: keywords + symbol defs + ranked files + snippets. |
-| "Show me the code of X" — explore and understand | **CodeGraph** `explore` | Verbatim source + call paths + blast radius in ONE call. |
-| "Where is X defined?" — lookup | **CodeDB** `word` / `symbol` | Inverted index, O(1). |
-| "Who calls X?" — tactical check | **CodeDB** `callers` | 1 round-trip: fuses the word index with the outline scope. |
-| "How does X flow through the code?" — deeper | **CodeGraph** `explore` / `impact` | Call paths + blast radius summary. |
-| Post-edit diagnostics | `cargo check` / `cargo clippy` | codedb has no diagnostics tool: the compiler is the gate. |
-| Query a public GitHub repo (no clone) | **DeepWiki** MCP (`read_wiki_structure`, `ask_question`) | Remote MCP registered by the codedb installer; codedb is local-only. |
+| Moment | Tool |
+|---|---|
+| Orientation — what is this task about? | **CodeDB** `context` |
+| Where is X defined, who calls it | **CodeDB** `word` / `symbol` / `callers` |
+| Source of X, its call paths, blast radius | **CodeGraph** `explore` |
+| What a change reaches, which tests it touches | **CodeGraph** `impact` / `affected` |
+| Diagnostics after an edit | `cargo check` / `cargo clippy` — codedb has none |
+| A public repo, no clone | **DeepWiki** MCP `ask_wiki_question` — remote; the other two are local |
+| Read or edit YAML/JSON/XML/TOML | **yq** — expression + file, `-i` edits in place |
 
-### Non-negotiable gates
-
-- **Mandatory instead of classical tools:** query `codedb` (`word`, `symbol`, `callers`, `find`,
-  `glob`) or `codegraph explore` for any source definition, usage or flow. `grep`/`rg`,
-  `find`/`fd`, `cat`/`head`/`tail` and `Read` are **prohibited** on source code.
-- Before editing a symbol → `CodeGraph explore` (callers + impact); **never** edit blind. Before
-  renaming → check **all** usages (`codedb callers` / `CodeGraph explore`).
-- Before committing → `cargo check` + `cargo clippy` + `cargo fmt --all -- --check`, re-read the diff.
-- **Legitimate exceptions to `grep`/`rg`:** logs, CI output, `.env`/config text, files outside the
-  index — never source code.
+`grep`/`rg`, `find`/`fd`, `cat`/`head`/`tail` and `Read` are the fallback, not the default: reach for
+them when the tools cannot answer — no index, a file outside it, logs, CI output, raw config text.
+Before editing a symbol, read its callers and blast radius; before renaming, check every usage.
 
 ### Absolute paths in worktrees (CRITICAL)
 
-In a worktree **both** tools need its **absolute path** (`project=` for CodeDB MCP,
-`projectPath=` for CodeGraph MCP) — the bare name silently resolves to main. **CodeDB CLI is
-POSITIONAL-FIRST:** `codedb <abs-root> <cmd>`; only `mcp` reverses. `status`/`reindex` **ignore a
-trailing path** and act on the cwd project (exit 0): verify with `codedb <abs-root> status` —
-`root` must be the worktree, `head` must match `git -C <abs-root> rev-parse --short HEAD`.
+Both tools need the worktree's **absolute path** — a bare name silently resolves to `main`. Verify
+before trusting an answer: `codedb <abs-root> status` must report that `root`, with `head` matching
+`git -C <abs-root> rev-parse --short HEAD`.
 
 ## 🌳 Worktree policy
 
