@@ -382,4 +382,115 @@ mod tests {
         let formats = CompressionHandler::detect_compression(content, url);
         assert!(formats.is_empty());
     }
+
+    // --- Bounded-read characterization (#3482) -------------------------------
+    //
+    // These tests pin the current `take(max)` + `len >= max` contract on the
+    // ORIGINAL code, calling the private wrappers directly (detection is not
+    // part of what is pinned). `take(max)` caps the read at `max` bytes, so
+    // `>=` is the only overflow signal: exactly `max` decompressed bytes is
+    // rejected, and accepted payloads are at most `max - 1` bytes.
+
+    fn patterned_bytes(n: usize) -> Vec<u8> {
+        // Non-uniform pattern: a truncated decode differs in content, not
+        // only in length, so byte equality below catches silent truncation.
+        (0..n).map(|i| ((i * 37 + 11) % 251) as u8).collect()
+    }
+
+    async fn encode_payload(format: CompressionType, data: &[u8]) -> Vec<u8> {
+        use async_compression::tokio::bufread::{
+            BrotliEncoder, DeflateEncoder, GzipEncoder, ZstdEncoder,
+        };
+        use tokio::io::{AsyncReadExt, BufReader};
+
+        let reader = BufReader::new(Cursor::new(data));
+        let mut out = Vec::new();
+        match format {
+            CompressionType::Gzip => GzipEncoder::new(reader)
+                .read_to_end(&mut out)
+                .await
+                .expect("gzip encode in test"),
+            CompressionType::Deflate => DeflateEncoder::new(reader)
+                .read_to_end(&mut out)
+                .await
+                .expect("deflate encode in test"),
+            CompressionType::Brotli => BrotliEncoder::new(reader)
+                .read_to_end(&mut out)
+                .await
+                .expect("brotli encode in test"),
+            CompressionType::Zstd => ZstdEncoder::new(reader)
+                .read_to_end(&mut out)
+                .await
+                .expect("zstd encode in test"),
+            CompressionType::None => unreachable!("None has no encoder"),
+        };
+        out
+    }
+
+    async fn decode_payload(
+        handler: &CompressionHandler,
+        format: CompressionType,
+        content: &[u8],
+    ) -> std::result::Result<Vec<u8>, CompressionError> {
+        match format {
+            CompressionType::Gzip => handler.decompress_gzip(content).await,
+            CompressionType::Deflate => handler.decompress_deflate(content).await,
+            CompressionType::Brotli => handler.decompress_brotli(content).await,
+            CompressionType::Zstd => handler.decompress_zstd(content).await,
+            CompressionType::None => unreachable!("None is not decoded by a wrapper"),
+        }
+    }
+
+    const BOUNDED_READ_FORMATS: [CompressionType; 4] = [
+        CompressionType::Gzip,
+        CompressionType::Deflate,
+        CompressionType::Brotli,
+        CompressionType::Zstd,
+    ];
+
+    #[tokio::test]
+    async fn test_bounded_read_pins_exact_size_boundary() {
+        const MAX: usize = 64;
+        let handler = CompressionHandler::with_max_size(MAX);
+        for format in BOUNDED_READ_FORMATS {
+            for plain_len in [MAX - 1, MAX, MAX + 8] {
+                let plain = patterned_bytes(plain_len);
+                let encoded = encode_payload(format.clone(), &plain).await;
+                let result = decode_payload(&handler, format.clone(), &encoded).await;
+                if plain_len < MAX {
+                    let decoded = result.unwrap_or_else(|e| {
+                        panic!("{format:?} payload of {plain_len} bytes must decode: {e:?}")
+                    });
+                    assert_eq!(
+                        decoded, plain,
+                        "{format:?} payload of {plain_len} bytes must round-trip exactly"
+                    );
+                } else {
+                    assert!(
+                        matches!(&result, Err(CompressionError::SizeLimitExceeded(MAX))),
+                        "{format:?} payload of {plain_len} bytes must be rejected \
+                         with SizeLimitExceeded({MAX}), got {result:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_bounded_read_rejects_truncated_streams() {
+        const MAX: usize = 64;
+        let handler = CompressionHandler::with_max_size(MAX);
+        for format in BOUNDED_READ_FORMATS {
+            let plain = patterned_bytes(32);
+            let mut encoded = encode_payload(format.clone(), &plain).await;
+            // Valid header, cut stream: the decoder must fail, never yield a
+            // partial payload as Ok.
+            encoded.truncate(encoded.len() / 2);
+            let result = decode_payload(&handler, format.clone(), &encoded).await;
+            assert!(
+                matches!(&result, Err(CompressionError::DecompressionFailed(_))),
+                "{format:?} truncated stream must yield DecompressionFailed, got {result:?}"
+            );
+        }
+    }
 }
