@@ -342,7 +342,7 @@ jobs:
           for f in mutants-results/*; do
             [ -f "$f" ] || continue
             SHARDS=$((SHARDS + 1))
-            COUNT=$(grep -c "MISSED" "$f" || true)
+            COUNT=$(grep -cE "MISSED|TIMEOUT" "$f" || true)
             TOTAL=$((TOTAL + COUNT))
             [ "$COUNT" -gt 0 ] && echo "Survivors in $(basename "$f"): $COUNT"
           done
@@ -438,9 +438,9 @@ jobs:
       - name: Check for survivors
         if: always()
         run: |
-          if grep -q "MISSED" "mutants-${{ matrix.shard }}.txt"; then
+          if grep -qE "MISSED|TIMEOUT" "mutants-${{ matrix.shard }}.txt"; then
             echo "::warning::Surviving mutants detected in shard ${{ matrix.shard }}/96"
-            grep "MISSED" "mutants-${{ matrix.shard }}.txt"
+            grep -E "MISSED|TIMEOUT" "mutants-${{ matrix.shard }}.txt"
           fi
 
       - name: Upload results
@@ -482,7 +482,7 @@ jobs:
           for f in mutants-results/*; do
             [ -f "$f" ] || continue
             SHARD=$(basename "$f" .txt)
-            COUNT=$(grep -c "MISSED" "$f" || true)
+            COUNT=$(grep -cE "MISSED|TIMEOUT" "$f" || true)
             TOTAL=$((TOTAL + COUNT))
             echo "| $SHARD | $COUNT |" >> $GITHUB_STEP_SUMMARY
           done

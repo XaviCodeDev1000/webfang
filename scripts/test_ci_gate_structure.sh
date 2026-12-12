@@ -24,6 +24,11 @@ set -euo pipefail
 #      (#2559). The local gate reports its own gaps from that table, so a table
 #      that under-describes gate.needs would make the report lie in the same
 #      silence it exists to break.
+#   6b. Every row is CLASSIFIED (#3109): full (named in note-full), partial
+#      (named in note-partial), or an explicit NEVER-TOUCHED exception with
+#      its reason in note-partial. A row with "-" in both lane columns and
+#      no NEVER-TOUCHED marker fails — a job the report prints as not
+#      covered with no reason is the silence the report exists to break.
 #
 #      The lane vocabulary is DERIVED from the dispatcher, never restated: a
 #      hand-maintained copy of "the lanes" is the same drift class as a
@@ -378,6 +383,38 @@ if [[ -z "$COVERAGE_BAD_LANE" ]]; then
   ok "every lane named in the coverage table is a lane the dispatcher assigns ($(echo "$GATE_LANES" | tr '\n' ' '))"
 else
   bad "lane(s) in the coverage table that the dispatcher never assigns: $(echo "$COVERAGE_BAD_LANE" | tr '\n' ' ')"
+fi
+
+# --- 6b. every row is classified: full, partial (named), or NEVER-TOUCHED -----
+# Presence in the table (check 6) proves a job is DECLARED; it does not prove
+# the declaration says anything. A row with "-" in both lane columns and a
+# bare description in note-partial (the pre-#3109 `artifact-guards` shape:
+# "the five test_artifact_*.sh producers" — a noun phrase, no reason, no
+# manual command) passed every check while telling the reader nothing about
+# why no lane runs it or what to run by hand. The marker contract is the
+# machine-checkable part: a never-touched row's note-partial must START with
+# `NEVER-TOUCHED`. A partial row must name what is missing (note-partial not
+# "-"), a full row what runs (note-full not "-") — "-" is the column's own
+# no-note marker, never a name.
+CLASSIFICATION_GAPS=""
+while IFS=$'\t' read -r c_job c_full c_partial c_note_full c_note_partial; do
+  case "$c_job" in '' | '#'*) continue ;; esac
+  if [[ "$c_full" == "-" && "$c_partial" == "-" ]]; then
+    case "$c_note_partial" in
+      NEVER-TOUCHED*) ;;
+      *) CLASSIFICATION_GAPS="$CLASSIFICATION_GAPS $c_job(no-lane-no-exception)" ;;
+    esac
+  elif [[ "$c_partial" != "-" && ( -z "${c_note_partial:-}" || "$c_note_partial" == "-" ) ]]; then
+    CLASSIFICATION_GAPS="$CLASSIFICATION_GAPS $c_job(partial-unnamed)"
+  fi
+  if [[ "$c_full" != "-" && ( -z "${c_note_full:-}" || "$c_note_full" == "-" ) ]]; then
+    CLASSIFICATION_GAPS="$CLASSIFICATION_GAPS $c_job(full-unnamed)"
+  fi
+done < "$COVERAGE"
+if [[ -z "$CLASSIFICATION_GAPS" ]]; then
+  ok "every gate.needs job is classified full, partial (named), or NEVER-TOUCHED with a reason (#3109)"
+else
+  bad "coverage rows with neither a lane nor a named exception (or an unnamed full/partial claim):$CLASSIFICATION_GAPS"
 fi
 
 # --- 7. Every scripts/*.sh named in a coverage note must be wired in ci.yml ---
@@ -992,9 +1029,23 @@ export GUARD_PARITY_GATE="$SELF/fast-gate.sh"
 expect_fail "guard parity loses a wired guard"
 unset GUARD_PARITY_GATE
 
+# Case 26: a declared job with neither a lane nor a NEVER-TOUCHED exception
+# (#3109). Presence in the table is not a classification: stripping fmt to
+# "-" in both lane columns with "-" notes must red check 6b even though
+# every set-equality check in section 6 still passes.
+unset CI_GATE_STRUCTURE_YML CI_PLAN CI_FAST_GATE CI_GATE_STRUCTURE_WORKFLOWS_DIR
+awk -F'\t' 'BEGIN { OFS = "\t" } $1 == "fmt" { $2 = "-"; $3 = "-"; $4 = "-"; $5 = "-" } { print }' "$COVERAGE" > "$SELF/coverage-unclassified.tsv"
+if cmp -s "$SELF/coverage-unclassified.tsv" "$COVERAGE"; then
+  bad "self-test 'coverage row with no lane and no exception': the mutation did not apply"
+  exit 1
+fi
+export CI_FAST_GATE_COVERAGE="$SELF/coverage-unclassified.tsv"
+expect_fail "coverage row with no lane and no NEVER-TOUCHED exception"
+unset CI_FAST_GATE_COVERAGE
+
 if [ "$fail" -ne 0 ]; then
   echo "FAILED: at least one check or self-test went red; see the FAIL lines above." >&2
   exit 1
 fi
-echo "All ci_gate_structure checks passed ($PASSED assertions, 24 self-tests)."
+echo "All ci_gate_structure checks passed ($PASSED assertions, 25 self-tests)."
 exit 0

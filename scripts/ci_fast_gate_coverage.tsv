@@ -16,6 +16,10 @@
 #                  lane is in partial-lanes OR in neither
 #
 # Lanes: docs, ci, code, full. "-" means no lane.
+# A job with "-" in BOTH lane columns is an explicit never-touched
+# exception and MUST carry a NEVER-TOUCHED reason in note-partial; a
+# partial row must name what is missing in note-partial and a full row
+# what runs in note-full. Enforced by test_ci_gate_structure.sh (#3109).
 # A note is never dropped: an explanation that only reaches the reader for the
 # `partial` case is missing exactly where it matters most — the checks that no
 # lane covers at all.
@@ -23,17 +27,17 @@
 # `full`/`partial` are declarations of what each lane is BUILT to verify, not a
 # measurement of a particular run: a step that skipped because a tool was
 # missing prints its own SKIP line in the run itself.
-change-scope	docs,ci,code,full	-	the path classifier runs in every lane; the rust-version gate folded in from the retired toolchain job (#3154 S1) has no local equivalent — the local rustc is whatever the developer has	-
+change-scope	-	docs,ci,code,full	-	the path classifier runs in every lane; the rust-version gate folded in from the retired toolchain job (#3154 S1) has no local equivalent — the local rustc is whatever the developer has, so this job is partial in every lane and never fully covered (#3109)
 repo-guards	-	docs,ci,code,full	-	a subset of the CI job's steps only; the intra-crate lint tool's own tests and the test-inventory drift check run in the code and full lanes; the AGENTS.md size/structure guard runs in the docs, code and full lanes and its harnesses in ci and full; the file-size ratchet gate (scripts/check_file_size.sh) and the file-size preflight (scripts/file_size_preflight.sh) run in the code and full lanes, and their harnesses (scripts/test_file_size.sh, scripts/test_file_size_preflight.sh) in ci and full; the file-size close-out's informational --list smoke (scripts/file_size_done.sh — not a guard mode, policy 4.6) runs in the code and full lanes, and its harness (scripts/test_file_size_done.sh) in ci and full; the file-size split-tests tool's --help smoke (scripts/split_tests.sh — the tool writes files, so no live-tree guard run exists) runs in ci.yml only, and its harness (scripts/test_split_tests.sh) in ci and full; the local-action ordering guard (no repository-local action before actions/checkout, webfang#3187) runs in the ci, code and full lanes, and its harness in code and full; the ten guards #3323 wired run in the code and full lanes (migration-evidence pair, toolchain-drift pair, external-link-workflow harness, eol harness, empty-test-target harness, no-ai-attribution harness, miri-lane-invariants harness, branch-topology harness); the empty-test-target guard runs in the code and full lanes
 fmt	code,full	-	cargo fmt --all -- --check	-
-clippy	code,full	-	clippy --all-targets --all-features with -D warnings	-
-artifact-guards	-	-	-	the five test_artifact_*.sh producers
+clippy	code,full	-	clippy --all-targets --all-features with -D warnings, plus clippy -p webfang_mcp --tests with default features (no chromium, #3443) in full and in code when webfang_mcp changed or the scope is workspace-wide	-
+artifact-guards	-	-	-	NEVER-TOUCHED exception (#3109): no local lane wires the five artifact-producer harnesses; they run only in the CI artifact-guards job — run by hand before delivering an artifact producer: bash scripts/test_artifact_llm_bundle.sh, bash scripts/test_artifact_notices.sh, bash scripts/test_artifact_cli_reference.sh, bash scripts/test_artifact_analyze_trace.sh, bash scripts/test_artifact_deterministic_zip.sh
 code-quality	-	code,full	-	the duplication ratchet runs; cargo machete does not
-merge-metrics-guards	-	ci,full	-	the four harnesses run only when their own files change
+merge-metrics-guards	full	ci	the four merge/metrics harnesses run unconditionally (CI_HARNESS_MODE=always)	the four harnesses run only when their own files change
 test-core	full	code	workspace nextest	nextest for the crates the classifier selected, not the workspace
 test-full	full	-	workspace nextest with --all-features	-
 test-release-provenance	code,full	-	scripts/test_release_provenance.sh	-
-obscura-hybrid	-	-	-	the real-binary hybrid E2E runs only in CI; no local lane downloads Obscura
-security	-	ci,full	-	the cached zizmor audit runs; cargo deny and cargo audit never do
+obscura-hybrid	-	-	-	NEVER-TOUCHED exception (#3109): the real-binary hybrid E2E runs only in CI; no local lane downloads Obscura
+security	-	ci,code,full	-	the cached zizmor audit runs (cached-only, named skip when the binary is absent); cargo deny and cargo audit never do
 doc-quality	-	code,full	-	cargo doc only; cargo test --doc never runs locally
-coverage	-	-	-	coverage is excluded from the local gate BY DESIGN (no coverage, no release build by default): only CI produces the lcov the floor is measured from, so no lane has a local equivalent and the floor can never be proven locally — the coverage job is the only place it runs
+coverage	-	-	-	NEVER-TOUCHED exception (#3109): coverage is excluded from the local gate BY DESIGN (no coverage, no release build by default): only CI produces the lcov the floor is measured from, so no lane has a local equivalent and the floor can never be proven locally — the coverage job is the only place it runs
