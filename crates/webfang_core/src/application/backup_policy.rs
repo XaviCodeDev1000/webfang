@@ -13,6 +13,17 @@
 //! discards (#1587) and feeds the backup-failed ledger (#3334) under the
 //! same rule: only a slot provably holding these bytes spends the refusal.
 //!
+//! #3444: every arm of either ledger ALSO persists one marker file per
+//! artifact (see [`persistent_overwrite_refusal`]) — the single on-disk representation
+//! of the refusal, encoding both kinds as sections. Checkpoint writers and
+//! `RecordStore::save` (via `overwrite_refusal_cause`) consult it, so the
+//! refusal survives a process restart instead of living only in
+//! `abandoned_bytes` memory. A section is
+//! spent exactly where its in-memory counterpart is cleared. Writing the
+//! marker is best-effort: it shares the artifact's directory, so a backup
+//! that failed because the directory itself is unwritable can fail the
+//! marker too — the in-memory ledger still protects that process.
+//!
 //! Split out of `resume.rs` (#3333 follow-up): the resume gate reached the
 //! file-size hard limit carrying both policies.
 
@@ -21,6 +32,14 @@ use std::path::Path;
 use crate::application::abandoned_bytes::{
     clear_backup_failed, clear_unbacked, record_backup_failed, record_unbacked,
     record_unbacked_exhausted, write_backup,
+};
+
+mod marker;
+
+use marker::{arm_marker, spend_marker, RefusalKind};
+pub(crate) use marker::{
+    arm_unbacked_refusal, persistent_overwrite_refusal, persistent_refusal_cause,
+    persistent_unbacked_stage, spend_persistent_backup_failed,
 };
 
 /// The `.bak` sibling path for `path`, preserving the artifact's extension.
@@ -116,6 +135,7 @@ pub(crate) fn preserve_abandoned_bytes(path: &Path, bytes: &[u8], stage: &'stati
                 && std::fs::read(backup).is_ok_and(|existing| existing == bytes);
             if holds_these_bytes {
                 clear_unbacked(path);
+                spend_marker(path, RefusalKind::Unbacked);
                 return;
             }
             continue;
@@ -123,6 +143,7 @@ pub(crate) fn preserve_abandoned_bytes(path: &Path, bytes: &[u8], stage: &'stati
         match write_backup(path, backup, bytes) {
             Ok(()) => {
                 clear_unbacked(path);
+                spend_marker(path, RefusalKind::Unbacked);
                 return;
             },
             // The slot was claimed between the exists() check and the write
@@ -138,6 +159,7 @@ pub(crate) fn preserve_abandoned_bytes(path: &Path, bytes: &[u8], stage: &'stati
                     "abandoned state backup failed; the bytes on disk are the only copy and the next write is refused"
                 );
                 record_unbacked(path, stage);
+                arm_marker(path, RefusalKind::Unbacked, stage);
                 return;
             },
         }
@@ -153,6 +175,9 @@ pub(crate) fn preserve_abandoned_bytes(path: &Path, bytes: &[u8], stage: &'stati
         "every backup slot holds other bytes; the bytes on disk are the only copy and the next write is refused"
     );
     record_unbacked_exhausted(path, stage, slots);
+    // Persisted marker carries the stage; the probed slots stay in the
+    // in-memory refusal, which names them while this process lives (#3444).
+    arm_marker(path, RefusalKind::Unbacked, stage);
 }
 
 /// Preserve a pre-migration state file as a `.bak` sibling (#1587).
@@ -190,6 +215,7 @@ pub(crate) fn preserve_pre_migration_backup(path: &std::path::Path) {
                 "pre-migration state file unreadable; its backup was not taken and the next overwrite is refused"
             );
             record_backup_failed(path, "pre-migration backup");
+            arm_marker(path, RefusalKind::BackupFailed, "pre-migration backup");
             return;
         },
     };
@@ -207,6 +233,7 @@ pub(crate) fn preserve_pre_migration_backup(path: &std::path::Path) {
                 && std::fs::read(backup).is_ok_and(|existing| existing == bytes);
             if holds_these_bytes {
                 clear_backup_failed(path);
+                spend_marker(path, RefusalKind::BackupFailed);
                 return;
             }
             continue;
@@ -214,6 +241,7 @@ pub(crate) fn preserve_pre_migration_backup(path: &std::path::Path) {
         match write_backup(path, backup, &bytes) {
             Ok(()) => {
                 clear_backup_failed(path);
+                spend_marker(path, RefusalKind::BackupFailed);
                 return;
             },
             // The slot was claimed between the exists() check and the write
@@ -229,6 +257,7 @@ pub(crate) fn preserve_pre_migration_backup(path: &std::path::Path) {
                     "pre-migration state backup failed; the bytes on disk are the only copy and the next overwrite is refused"
                 );
                 record_backup_failed(path, "pre-migration backup");
+                arm_marker(path, RefusalKind::BackupFailed, "pre-migration backup");
                 return;
             },
         }
@@ -242,6 +271,7 @@ pub(crate) fn preserve_pre_migration_backup(path: &std::path::Path) {
         "every backup slot holds other bytes; pre-migration backup refused, the bytes on disk are the only copy and the next overwrite is refused"
     );
     record_backup_failed(path, "pre-migration backup");
+    arm_marker(path, RefusalKind::BackupFailed, "pre-migration backup");
 }
 
 #[cfg(test)]

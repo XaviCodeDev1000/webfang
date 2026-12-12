@@ -7,13 +7,34 @@ use super::*;
 pub(super) fn read_checkpoint_bytes(path: &Path) -> Option<Vec<u8>> {
     let data = match std::fs::read(path) {
         Ok(d) => d,
-        Err(e) => {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             debug!("checkpoint file not readable: {e}");
+            return None;
+        },
+        Err(e) => {
+            // #3308 leftover: the file exists but its bytes could not be read,
+            // so they cannot be backed up either. Arm the refusal (in memory
+            // and on disk, #3444) instead of letting the next save rename
+            // over the only copy.
+            warn!(
+                path = %path.display(),
+                error = %e,
+                stage = "checkpoint_unreadable",
+                "checkpoint file exists but is unreadable; the next overwrite is refused"
+            );
+            crate::application::backup_policy::arm_unbacked_refusal(path, "checkpoint_unreadable");
             return None;
         },
     };
 
     if data.len() < 4 {
+        // #3308 leftover: too small for a CRC32 header is still an
+        // abandonment — preserve the exact bytes before the rewrite.
+        crate::application::backup_policy::preserve_abandoned_bytes(
+            path,
+            &data,
+            "checkpoint_too_small",
+        );
         warn!("checkpoint file too small ({} bytes)", data.len());
         return None;
     }
@@ -22,8 +43,9 @@ pub(super) fn read_checkpoint_bytes(path: &Path) -> Option<Vec<u8>> {
 }
 
 /// Verify the CRC32 header, deserialize the payload, and apply the schema version
-/// gate. Falls back to the legacy pure-JSON schema when the checksum does not
-/// match.
+/// gate. On a checksum mismatch the exact bytes are preserved FIRST and
+/// refused (#3299): the legacy pure-JSON shape is then parsed only to drive
+/// its discard logging, never to accept unverified bytes.
 ///
 /// A payload whose `version` is not [`CURRENT_CHECKPOINT_VERSION`] is DISCARDED
 /// with a `warn!` log (visible at the default level, #1587) — the Gate 0
@@ -36,13 +58,12 @@ pub(super) fn verify_and_parse_checkpoint(data: &[u8], path: &Path) -> Option<Cr
     let computed_checksum = crc32fast::hash(payload);
 
     if stored_checksum != computed_checksum {
-        if let Some(state) = migrate_legacy_checkpoint(data, path) {
-            return Some(state);
-        }
-        // M3 (#1617): a checksum mismatch is an abandoned-bytes decision, not
-        // a discard decision, so it never reached the `.bak` policy #1587 put
-        // on the version gate. The caller starts fresh and the next save
-        // renames over this file; back up the exact rejected bytes first.
+        // #3299 (G3): preservation comes FIRST. The legacy fallback used to
+        // run ahead of it and could return `Some(state)` for bytes whose
+        // checksum failed — accepted before they were ever preserved, then
+        // destroyed by the next save. M3 (#1617): a checksum mismatch is an
+        // abandoned-bytes decision, so back up the exact rejected bytes
+        // before anything else reads this file.
         crate::application::backup_policy::preserve_abandoned_bytes(
             path,
             data,
@@ -52,6 +73,11 @@ pub(super) fn verify_and_parse_checkpoint(data: &[u8], path: &Path) -> Option<Cr
             "checkpoint CRC32 mismatch: stored={:#x}, computed={:#x}",
             stored_checksum, computed_checksum
         );
+        // A genuine legacy pure-JSON checkpoint still goes through the
+        // migration parse — its discard (stale version) and logging keep
+        // their shape — but unverified bytes are never ACCEPTED on this
+        // path, whatever the legacy shape claims its version is (#3299).
+        let _legacy_verdict_discarded = migrate_legacy_checkpoint(data, path);
         return None;
     }
 

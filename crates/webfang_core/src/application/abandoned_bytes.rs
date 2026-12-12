@@ -26,9 +26,12 @@
 //! backup-failed ledger (#3334) under the same rule: only a slot provably
 //! holding the pre-migration bytes spends that refusal.
 //!
-//! The record lives in this process, not on disk, on purpose: writing a marker
-//! file needs the same directory the backup just failed to write to, so it would
-//! fail exactly when it is needed.
+//! The record lives in this process AND on disk (#3444): every arm in
+//! `backup_policy` also persists one `<artifact>.bak-failed` marker
+//! (`backup_policy::marker`), the single on-disk representation of both
+//! refusal kinds. The marker shares the directory, so an unwritable
+//! directory can fail it too — the in-memory ledger still protects that
+//! process, and writers consult disk via [`overwrite_refusal_cause`].
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -256,11 +259,18 @@ pub(crate) fn backup_failed_bytes(path: &Path) -> Option<BackupFailedBytes> {
 /// path makes before replacing bytes. Writers consult THIS, not the two
 /// markers individually: a writer that checks one re-permits the destruction
 /// the other marker exists to refuse.
+///
+/// #3444: when neither in-memory ledger knows the artifact, the persisted
+/// marker is consulted last — a fresh process still refuses, from the one
+/// on-disk representation, instead of overwriting the only copy.
 pub(crate) fn overwrite_refusal_cause(path: &Path) -> Option<String> {
     if let Some(refusal) = unbacked_abandoned_bytes(path) {
         return Some(refusal.cause());
     }
-    backup_failed_bytes(path).map(|refusal| refusal.cause())
+    if let Some(refusal) = backup_failed_bytes(path) {
+        return Some(refusal.cause());
+    }
+    crate::application::backup_policy::persistent_refusal_cause(path)
 }
 
 /// [`preserve_abandoned_bytes`](crate::application::backup_policy::preserve_abandoned_bytes)
@@ -447,5 +457,42 @@ mod tests {
                 "every probed slot is named: {exhausted}"
             );
         }
+    }
+
+    /// #3444: `overwrite_refusal_cause` — the ONE consult RecordStore::save
+    /// makes — must still refuse after the in-memory ledger is forgotten
+    /// (the simulated restart), from the persisted marker alone. The cause
+    /// stays pathless: RecordStoreError already names the path once.
+    #[test]
+    fn overwrite_refusal_cause_reads_the_persisted_marker_after_a_restart() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let artifact = dir.path().join("state.json");
+        std::fs::write(&artifact, b"abandoned bytes").unwrap();
+        {
+            let _fuse = FailingBackup::arm(&artifact);
+            crate::application::backup_policy::preserve_abandoned_bytes(
+                &artifact,
+                b"abandoned bytes",
+                "record_store_corrupt_envelope",
+            );
+        }
+
+        // Simulate the restart: a fresh process has no in-memory ledger.
+        clear_unbacked(&artifact);
+        assert!(
+            unbacked_abandoned_bytes(&artifact).is_none(),
+            "the in-memory ledger is gone after the simulated restart"
+        );
+
+        let cause = overwrite_refusal_cause(&artifact)
+            .expect("the persisted marker must still refuse after the restart (#3444)");
+        assert!(
+            cause.contains("(stage record_store_corrupt_envelope)"),
+            "the historic stage marker survives the restart: {cause}"
+        );
+        assert!(
+            !cause.contains(&artifact.display().to_string()),
+            "the cause stays pathless (the caller's error names the path): {cause}"
+        );
     }
 }

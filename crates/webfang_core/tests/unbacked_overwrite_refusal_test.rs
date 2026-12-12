@@ -254,3 +254,45 @@ async fn a_torn_tail_reopens_when_a_backup_already_exists() {
     );
     session.close().await.expect("clean exit");
 }
+
+/// The persisted refusal marker (`backup_policy::refusal_marker_path`):
+/// `<artifact>.bak-failed`, one TAB-separated section per refusal kind.
+fn marker_of(path: &Path) -> PathBuf {
+    let mut raw = path.as_os_str().to_os_string();
+    raw.push(".bak-failed");
+    raw.into()
+}
+
+/// #3444: a fresh process has no in-memory ledger, so RecordStore::save must
+/// refuse from the persisted marker alone — the restart that used to forget
+/// the refusal and rename over the only copy. The marker is seeded directly
+/// (it is the on-disk state a previous process leaves behind); the arming
+/// funnel that writes it is pinned by the checkpoint restart tests.
+#[test]
+fn record_store_save_refuses_a_persisted_marker_after_a_restart() {
+    let (_dir, store, path) = unbacked_store("restart.test");
+    fs::write(
+        marker_of(&path),
+        "unbacked\trecord_store_corrupt_envelope\n",
+    )
+    .expect("seed the persisted refusal marker a previous process left behind");
+
+    let error = store
+        .save(&DomainRecords::new())
+        .expect_err("the persisted refusal must refuse the save in a fresh process");
+    let message = error.to_string();
+    assert!(
+        message.contains("never backed up"),
+        "the refusal must say why it refused: {message}"
+    );
+    assert_eq!(
+        message.matches(&path.display().to_string()).count(),
+        1,
+        "the path must appear exactly once: {message}"
+    );
+    assert_eq!(
+        fs::read(&path).expect("read the artifact"),
+        ABANDONED_STORE,
+        "a refused save must leave the only copy untouched across the restart"
+    );
+}
