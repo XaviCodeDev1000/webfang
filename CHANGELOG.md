@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [12.2.1] - 2026-12-12
+
+
+### 🏗️ Architecture Improvements
+
+- Share the bounded-read tail between the four compression decoders ([#3485](https://github.com/XaviCodeDev1000/webfang/pull/3485))
+- Read CPU cores straight from the detector seam ([#3512](https://github.com/XaviCodeDev1000/webfang/pull/3512))
+
+### 🔧 Fixed
+
+- Persist backup refusals on disk and preserve rejected checkpoint bytes ([#3495](https://github.com/XaviCodeDev1000/webfang/pull/3495))
+- Cancelled retry backoff no longer teaches the gate or spends transient attempts ([#3496](https://github.com/XaviCodeDev1000/webfang/pull/3496))
+
+### 🔧 Other
+
+- Remove dead parse_gzip_sitemap and correct the deflate reachability doc ([#3492](https://github.com/XaviCodeDev1000/webfang/pull/3492))
 ## [12.2.0] - 2026-12-11
 
 
