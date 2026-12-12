@@ -281,5 +281,76 @@ class AnalyzeRetryCorpusTests(unittest.TestCase):
         self.assertFalse(result["decisions"]["pr1c_triggered"])
 
 
+    def _run_paths(self, paths):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = mod.main([*paths, "--bootstraps", "200"])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_same_span_ids_in_two_files_are_distinct_spans(self):
+        # Both files reuse (trace_id, span_id) = the fixed helper values:
+        # trace/span ids are per-process counters in real traces, so a
+        # multi-file run must qualify the join by source file. Merged,
+        # file A's clamped retry would resolve against file B's retry
+        # (not-success) and the spans would collapse into one.
+        a = self._write(
+            "a.jsonl",
+            [_retry(1, "ha.example.test"), _outcome(1, "ha.example.test")],
+        )
+        b = self._write(
+            "b.jsonl",
+            [
+                _retry(1, "hb.example.test"),
+                _retry(1, "hb.example.test", attempt=1, clamped=False),
+                _outcome(1, "hb.example.test", attempt=2, outcome="retries_exhausted", status=429),
+            ],
+        )
+        code, out, _ = self._run_paths([a, b])
+        self.assertEqual(code, 0)
+        result = json.loads(out)
+        self.assertEqual(result["inputs"]["spans"], 2)
+        self.assertEqual(result["metrics_429"]["clamped_resolved"], 2)
+        self.assertEqual(result["metrics_429"]["clamped_success"]["point"], 0.5)
+        self.assertEqual(result["inputs"]["unjoinable_retry_records"], 0)
+
+    def test_truncated_span_does_not_join_across_files(self):
+        # File A ends mid-span (clamped retry, no following event); file B
+        # reuses the same span id with a complete span. The truncated
+        # residual must land in A's own unjoinable/unresolved accounting,
+        # never resolve against B's first event.
+        a = self._write("truncated.jsonl", [_retry(1, "ha.example.test")])
+        b = self._write(
+            "complete.jsonl",
+            [_retry(1, "hb.example.test"), _outcome(1, "hb.example.test")],
+        )
+        code, out, _ = self._run_paths([a, b])
+        self.assertEqual(code, 0)
+        result = json.loads(out)
+        self.assertEqual(result["inputs"]["spans"], 2)
+        self.assertEqual(result["metrics_429"]["clamped_unresolved"], 1)
+        self.assertEqual(result["inputs"]["unjoinable_retry_records"], 1)
+        self.assertEqual(result["metrics_429"]["clamped_resolved"], 1)
+        self.assertEqual(result["metrics_429"]["clamped_success"]["point"], 1.0)
+
+    def test_output_independent_of_argument_order(self):
+        a = self._write(
+            "a.jsonl",
+            [_retry(1, "ha.example.test"), _outcome(1, "ha.example.test")],
+        )
+        b = self._write(
+            "b.jsonl",
+            [
+                _retry(1, "hb.example.test"),
+                _retry(1, "hb.example.test", attempt=1, clamped=False),
+                _outcome(1, "hb.example.test", attempt=2, outcome="retries_exhausted", status=429),
+            ],
+        )
+        code1, out1, _ = self._run_paths([a, b])
+        code2, out2, _ = self._run_paths([b, a])
+        self.assertEqual(code1, 0)
+        self.assertEqual(code2, 0)
+        self.assertEqual(out1, out2, "argument order must not change the output")
+
+
 if __name__ == "__main__":
     unittest.main()

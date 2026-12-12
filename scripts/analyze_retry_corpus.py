@@ -77,6 +77,7 @@ import json
 import random
 import sys
 from collections import Counter, defaultdict
+from pathlib import Path
 
 SEED = 20261211
 BOOTSTRAPS = 10000
@@ -113,11 +114,16 @@ def load_records(paths):
     """Yield classified events grouped by span, in file order.
 
     Each event is a dict with kind in {status_retry, transport_retry,
-    outcome} plus the typed fields this analysis reads.
+    outcome} plus the typed fields this analysis reads. Spans are
+    qualified by their source file (sorted-path index): `trace_id` and
+    `span_id` are per-process counters in the trace format, so the same
+    pair recurs in every input file of a multi-file run and must never
+    join across files. Sorting the paths first also makes the result
+    independent of argument order.
     """
     spans = {}
     order = []
-    for path in paths:
+    for file_index, path in enumerate(sorted(paths)):
         with open(path, encoding="utf-8") as fh:
             for line in fh:
                 line = line.strip()
@@ -139,7 +145,11 @@ def load_records(paths):
                     kind = "outcome"
                 else:
                     continue
-                span_key = (rec.get("trace_id"), rec.get("span_id") or fields.get("url"))
+                span_key = (
+                    file_index,
+                    rec.get("trace_id"),
+                    rec.get("span_id") or fields.get("url"),
+                )
                 if span_key not in spans:
                     spans[span_key] = []
                     order.append(span_key)
@@ -449,7 +459,7 @@ def main(argv=None):
             "preregistration": "issue #3313 status comment + amendment (2026-12-11)",
         },
         "inputs": {
-            "files": args.traces,
+            "files": [Path(p).name for p in sorted(args.traces)],
             "spans": len(spans),
             "unjoinable_retry_records": dangling_retry_records,
             "hosts": len(per_host),
