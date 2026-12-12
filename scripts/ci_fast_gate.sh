@@ -234,8 +234,10 @@ skip_step() {
   SKIPPED=$((SKIPPED + 1))
   # Recorded, not just counted: the coverage report is the LAST screen, and a
   # step that skipped must not be described there in the present tense as if it
-  # had run (#2559).
-  SKIPPED_STEPS+=("$1")
+  # had run (#2559). The REASON is recorded with the name (#3109): a report that
+  # lists a skipped step without why it skipped cannot be audited from the
+  # last screen, where the coverage declaration is read.
+  SKIPPED_STEPS+=("$1 ($2)")
 }
 
 # --- classify ------------------------------------------------------------------
@@ -874,6 +876,31 @@ EOF
   else
     skip_step "dynamic mutant shards harness" "no ci_mutant_shards files changed"
   fi
+  # Timeout-mutant aggregator (#3423): the harness extracts the REAL
+  # `mutants-pr` Summarize block from mutants.yml and drives it with
+  # TIMEOUT-only / MISSED / clean shard fixtures. A TIMEOUT outcome is not
+  # "caught" (the test was killed at the ceiling, no verdict), so the
+  # aggregator must count it as a survivor; until mutants.yml counts the
+  # TIMEOUT token this harness is RED — that red is the #3423 evidence, and
+  # a green here after the aggregator fix is the proof the timeout is caught.
+  # Offline, no cargo, <1s.
+  if grep -Eq '^(scripts/test_mutant_timeout\.sh|\.github/workflows/mutants\.yml)$' "$UNION_TMP" 2>/dev/null || [[ "$CI_HARNESS_MODE" == "always" ]]; then
+    run_step "mutant timeout aggregator harness (offline)" bash scripts/test_mutant_timeout.sh
+  else
+    skip_step "mutant timeout aggregator harness" "no mutant timeout harness or mutants workflow changed"
+  fi
+  # Cached zizmor audit (#3109): security was declared partial in the ci
+  # lane, but the cached-only zizmor step lived only in
+  # lane_fmt_and_guards (code/full) — a workflow-only change, the exact
+  # change zizmor audits, never reached it and no skip named the absence.
+  # Same always-mode guard as the shell/workflow steps above: in FULL the
+  # fmt+guards bank already ran it, so this lane names the skip instead of
+  # running the audit twice.
+  if [[ "$CI_HARNESS_MODE" == "always" ]]; then
+    skip_step "zizmor audit (cached only, CI lane)" "already covered by the FULL lane's cached zizmor step"
+  else
+    run_zizmor_cached_only
+  fi
 }
 
 # run_pinned_lint_changed_scope: degraded local equivalent of CI's
@@ -1321,6 +1348,19 @@ log_nextest_env() {
   echo "fast-gate: nextest env: ${vals:-none (profile=default, width+retries from .config/nextest.toml)}"
 }
 
+# run_default_features_clippy: the no-`--all-features` step (#3443). With no
+# feature flags, cargo activates the `default` feature set of the selected
+# package; --all-features extends the union to every feature. Helpers whose
+# only callers sit under `#[cfg(feature = "chromium")]` are dead in the
+# default build (webfang_mcp's default set, the Windows lane's unit) and
+# live under --all-features, so only this invocation can see their
+# dead_code; -D warnings turns that phantom into a failure pre-push.
+# Shared by every cargo lane (targeted, workspace-scope, FULL) so the three
+# cannot drift into different feature stories.
+run_default_features_clippy() {
+  run_step "clippy default features (webfang_mcp, no chromium)" cargo clippy -p webfang_mcp --tests -- -D warnings
+}
+
 targeted_cargo() {
   log_nextest_env
   local -a pkgs=()
@@ -1336,6 +1376,11 @@ targeted_cargo() {
     echo "fast-gate: code changed outside known crates -> workspace scope"
     run_step "cargo check (workspace, all targets+features)" cargo check --workspace --all-targets --all-features
     run_step "clippy strict (workspace)" cargo clippy --workspace --all-targets --all-features -- -D warnings -W clippy::cognitive_complexity -W clippy::too_many_lines
+    # Unknown package scope inside the code lane: the default-features
+    # build runs unconditionally here (#3443) — "we do not know which crate
+    # changed" widening must include the cfg-only dead_code class, not only
+    # the all-features union.
+    run_default_features_clippy
     run_step "nextest unit (workspace lib)" cargo nextest run --workspace --lib
     run_rustdoc_gate auto
     return 0
@@ -1366,9 +1411,13 @@ targeted_cargo() {
   # package; --all-features extends the union to every feature. So a plain
   # `-p webfang_mcp` clippy IS the default-features build, and -D warnings
   # turns the phantom dead_code into a failure here instead of on the runner.
-  # Only when webfang_mcp is among the touched packages.
+  # Only when webfang_mcp is among the touched packages; otherwise a NAMED
+  # skip (#3109), never a silent absence — the coverage report must be able
+  # to say this check did not run in this invocation and why.
   if [[ "$mcp_changed" == "true" ]]; then
-    run_step "clippy default features (webfang_mcp, no chromium)" cargo clippy -p webfang_mcp --tests -- -D warnings
+    run_default_features_clippy
+  else
+    skip_step "clippy default features (webfang_mcp, no chromium)" "webfang_mcp not changed in this diff"
   fi
   if [[ "$cli_changed" == "true" || "$core_changed" == "true" ]]; then
     # Pre-build mirrors ci.yml test-core: behavioral tests resolve the
@@ -1415,6 +1464,11 @@ lane_full() {
   lane_ci
   run_step "cargo check (workspace, all targets+features)" cargo check --workspace --all-targets --all-features
   run_step "clippy strict (workspace)" cargo clippy --workspace --all-targets --all-features -- -D warnings -W clippy::cognitive_complexity -W clippy::too_many_lines
+  # #3443: this lane claims "nothing skipped", so the default-features
+  # build runs here unconditionally — pre-fix it existed only in the
+  # targeted code lane behind mcp_changed, and the widest lane never saw
+  # the cfg-only dead_code class it exists to catch.
+  run_default_features_clippy
   run_step "pre-build webfang binary" cargo build -p webfang_cli --bin webfang --all-features
   run_step "nextest (workspace, all features)" cargo nextest run --workspace --all-features
   run_rustdoc_gate always
