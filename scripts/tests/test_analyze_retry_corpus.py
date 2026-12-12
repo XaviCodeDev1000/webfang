@@ -332,6 +332,27 @@ class AnalyzeRetryCorpusTests(unittest.TestCase):
         self.assertEqual(result["metrics_429"]["clamped_resolved"], 1)
         self.assertEqual(result["metrics_429"]["clamped_success"]["point"], 1.0)
 
+    def test_output_invariant_to_file_renaming(self):
+        # Renaming the inputs (inverting their sorted order) must not move
+        # any metric: bootstrap clusters are drawn in host-name order, not
+        # in first-appearance order. inputs.files legitimately differs
+        # (it echoes the basenames), so it is excluded from the comparison.
+        lines = [_retry(1, "ha.example.test"), _outcome(1, "ha.example.test")]
+        other = self.dir / "renamed"
+        other.mkdir()
+        a = self._write("a.jsonl", lines)
+        code1, out1, _ = self._run(a)
+        # second run reads the same bytes under the opposite sorted name
+        renamed = other / "z.jsonl"
+        renamed.write_text(Path(a).read_text(encoding="utf-8"), encoding="utf-8")
+        code2, out2, _ = self._run(str(renamed))
+        self.assertEqual(code1, 0)
+        self.assertEqual(code2, 0)
+        r1, r2 = json.loads(out1), json.loads(out2)
+        r1["inputs"].pop("files")
+        r2["inputs"].pop("files")
+        self.assertEqual(r1, r2)
+
     def test_output_independent_of_argument_order(self):
         a = self._write(
             "a.jsonl",

@@ -261,7 +261,9 @@ def bootstrap(per_host, seed, bootstraps, pooled_obs, attempts_obs):
     left the observed per-attempt spread in every replicate, making the
     p-value ≈ 0.5 regardless of effect size.
     """
-    picked = list(per_host.values())
+    # Canonical cluster order: host-name sorted, so the bootstrap draws
+    # do not depend on input file names or argument order.
+    picked = [per_host[host] for host in sorted(per_host)]
     n_hosts = len(picked)
     rng = random.Random(seed)
     overceil_samples = []
