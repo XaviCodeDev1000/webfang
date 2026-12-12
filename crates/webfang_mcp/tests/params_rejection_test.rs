@@ -132,7 +132,7 @@ fn unsupported_scheme_cases() -> Vec<SchemeRejectionCase> {
 async fn unsupported_url_schemes_are_rejected_before_any_fetch() {
     for case in unsupported_scheme_cases() {
         let resp = invoke(case.tool, case.args).await;
-        assert_url_argument_rejected(case.name, &resp, "no soportado");
+        assert_url_argument_rejected(case.name, &resp, "is not supported");
     }
 }
 

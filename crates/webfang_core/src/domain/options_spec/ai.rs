@@ -172,7 +172,7 @@ pub const OFFLINE: OptionSpec = OptionSpec {
     default: Some(DefaultValue::Bool(false)),
     nullable: false,
     description_override: None,
-    help: "Reject every embeddings provider (remote or loopback) with exit 78: no local model since 3.0.0",
+    help: "Reject every embeddings provider (remote or loopback) with exit 78",
     heading: Some("AI Settings"),
     kind: ValueKind::Bool,
     visible_aliases: &[],

@@ -19,10 +19,10 @@ use crate::domain::credentials::ApiKey;
 #[derive(Debug, thiserror::Error)]
 pub enum AuthError {
     /// El backend de keyring no está disponible en este sistema.
-    #[error("keyring no disponible en este sistema")]
+    #[error("keyring not available on this system")]
     KeyringUnavailable,
     /// No existe credencial para el par servicio/cuenta solicitado.
-    #[error("no se encontró credencial para {service}/{account}")]
+    #[error("no credential found for {service}/{account}")]
     CredentialNotFound {
         /// Servicio solicitado.
         service: String,
@@ -30,25 +30,25 @@ pub enum AuthError {
         account: String,
     },
     /// El backend de keyring existe pero falló al operar.
-    #[error("error del keyring: {0}")]
+    #[error("keyring error: {0}")]
     KeyringFailure(String),
     /// El archivo de credenciales no existe en la ruta configurada.
-    #[error("archivo de credenciales no encontrado: {0}")]
+    #[error("credentials file not found: {0}")]
     FileNotFound(PathBuf),
     /// Error de I/O al leer el archivo de credenciales.
-    #[error("no se pudo leer el archivo de credenciales {0}: {1}")]
+    #[error("could not read the credentials file {0}: {1}")]
     FileRead(PathBuf, String),
     /// No se pudo descifrar el archivo (identity ausente/inválida o formato).
-    #[error("no se pudo descifrar el archivo de credenciales {0}: {1}")]
+    #[error("could not decrypt the credentials file {0}: {1}")]
     Decrypt(PathBuf, String),
     /// El archivo se descifró pero no contiene una credencial utilizable.
-    #[error("formato de credencial inválido en {0}")]
+    #[error("invalid credential format in {0}")]
     FileFormat(PathBuf),
     /// La variable de entorno configurada no existe.
-    #[error("variable de entorno {0} no configurada")]
+    #[error("environment variable {0} is not set")]
     EnvNotSet(String),
     /// La credencial obtenida no es utilizable (vacía, no-Unicode, etc.).
-    #[error("credencial inválida: {0}")]
+    #[error("invalid credential: {0}")]
     Invalid(String),
 }
 
@@ -169,7 +169,7 @@ fn resolve_keyring(service: &str, account: &str) -> Result<ApiKey, AuthError> {
             .map_err(|_| AuthError::KeyringUnavailable)?;
         match entry.get_password() {
             Ok(secret) if secret.is_empty() => Err(AuthError::Invalid(format!(
-                "credencial vacía en keyring {service}/{account}"
+                "empty credential in keyring {service}/{account}"
             ))),
             Ok(secret) => Ok(ApiKey::new(secret)),
             Err(keyring_core::Error::NoEntry) => Err(AuthError::CredentialNotFound {
@@ -226,7 +226,7 @@ fn resolve_identity() -> Result<age::x25519::Identity, AuthError> {
 
     if let Ok(env_identity) = std::env::var(AGE_IDENTITY_ENV) {
         return env_identity.trim().parse().map_err(|e| {
-            AuthError::Invalid(format!("identity de {AGE_IDENTITY_ENV} inválida: {e}"))
+            AuthError::Invalid(format!("invalid identity in {AGE_IDENTITY_ENV}: {e}"))
         });
     }
     let path = default_identity_path();
@@ -242,7 +242,7 @@ fn resolve_identity() -> Result<age::x25519::Identity, AuthError> {
             .mode();
         if mode & 0o077 != 0 {
             return Err(AuthError::Invalid(format!(
-                "permisos inseguros en {}: {:o} (requerido 0600, visible para grupo/otros)",
+                "unsafe permissions on {}: {:o} (0600 required, visible to group/others)",
                 path.display(),
                 mode & 0o777
             )));
@@ -268,7 +268,7 @@ fn resolve_identity() -> Result<age::x25519::Identity, AuthError> {
         .map_err(|e| AuthError::FileRead(path.clone(), e.to_string()))?;
     key.trim()
         .parse()
-        .map_err(|e| AuthError::Invalid(format!("identity inválida en {}: {e}", path.display())))
+        .map_err(|e| AuthError::Invalid(format!("invalid identity in {}: {e}", path.display())))
 }
 
 fn resolve_encrypted_file(path: &std::path::Path) -> Result<ApiKey, AuthError> {
@@ -300,11 +300,11 @@ fn resolve_env(var: &str) -> Result<ApiKey, AuthError> {
     match std::env::var(var) {
         Ok(value) if !value.trim().is_empty() => Ok(ApiKey::new(value.trim())),
         Ok(_) => Err(AuthError::Invalid(format!(
-            "variable {var} configurada pero vacía"
+            "variable {var} is set but empty"
         ))),
         Err(std::env::VarError::NotPresent) => Err(AuthError::EnvNotSet(var.to_string())),
         Err(std::env::VarError::NotUnicode(_)) => Err(AuthError::Invalid(format!(
-            "variable {var} no es Unicode válido"
+            "variable {var} is not valid Unicode"
         ))),
     }
 }
@@ -323,8 +323,8 @@ mod tests {
         };
         let key = source
             .resolve()
-            .expect("debe resolver")
-            .expect("Env debe devolver credencial, no None");
+            .expect("must resolve")
+            .expect("Env must return a credential, not None");
         assert_eq!(key.expose_secret(), "sk-test-123");
         env_remove(var);
     }
@@ -334,7 +334,7 @@ mod tests {
         let source = AuthSource::Env {
             var: "WEBFANG_TEST_AUTHSOURCE_MISSING_VAR_XYZ".to_string(),
         };
-        let err = source.resolve().expect_err("debe fallar");
+        let err = source.resolve().expect_err("must fail");
         assert!(matches!(err, AuthError::EnvNotSet(_)));
         assert!(err
             .to_string()
@@ -348,7 +348,7 @@ mod tests {
         let source = AuthSource::Env {
             var: var.to_string(),
         };
-        let err = source.resolve().expect_err("valor vacío debe fallar");
+        let err = source.resolve().expect_err("an empty value must fail");
         assert!(matches!(err, AuthError::Invalid(_)));
         env_remove(var);
     }
@@ -358,7 +358,7 @@ mod tests {
         let source = AuthSource::EncryptedFile {
             path: "/nonexistent/webfang-test-key.age".into(),
         };
-        let err = source.resolve().expect_err("debe fallar");
+        let err = source.resolve().expect_err("must fail");
         assert!(matches!(err, AuthError::FileNotFound(_)));
     }
 
@@ -412,10 +412,10 @@ mod tests {
         env_set(var, "sk-must-not-be-used");
         let resolved = AuthSource::None
             .resolve()
-            .expect("None nunca es un error: es una ausencia declarada");
+            .expect("None is never an error: it is a declared absence");
         assert!(
             resolved.is_none(),
-            "None debe devolver Ok(None), no una credencial ni un error"
+            "None must return Ok(None), not a credential nor an error"
         );
         assert!(AuthSource::None.is_anonymous());
         assert_eq!(AuthSource::None.label(), "none");
@@ -528,11 +528,11 @@ mod tests {
 
         let err = match resolve_identity() {
             Err(e) => e,
-            Ok(_) => panic!("0644 debe rechazarse"),
+            Ok(_) => panic!("0644 must be rejected"),
         };
         assert!(
-            err.to_string().contains("permisos inseguros"),
-            "el error debe nombrar los permisos, no fallar con otra cosa: {err}"
+            err.to_string().contains("unsafe permissions"),
+            "the error must name the permissions, not fail with something else: {err}"
         );
     }
 
@@ -556,7 +556,7 @@ mod tests {
         );
         let resolved = match resolve_identity() {
             Ok(id) => id,
-            Err(e) => panic!("env override debe resolver, falló: {e}"),
+            Err(e) => panic!("the env override must resolve, got: {e}"),
         };
         assert_eq!(
             resolved.to_string().expose_secret().trim(),

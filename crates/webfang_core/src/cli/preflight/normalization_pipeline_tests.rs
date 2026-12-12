@@ -239,7 +239,7 @@ fn validate_stage_blocks_invalid_max_pages() {
     match err {
         CliExit::ConfigError(msg) => assert!(
             msg.contains("max_pages"),
-            "Spanish validation error, got: {msg}"
+            "English validation error, got: {msg}"
         ),
         other => panic!("expected ConfigError, got {other:?}"),
     }

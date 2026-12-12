@@ -109,12 +109,12 @@ impl ScrapeSummary {
         };
 
         let mut base = format!(
-            "\n¡Scrapeo completado! ✅\n\
-             ✅ scrapeados: {scraped}\n\
-             ❌ fallidos: {failed}\n\
-             ⏭️  omitidos: {skipped}\n\
-             📊 resumen: {discovered} descubiertos, {elements} elementos extraídos, \
-             {assets} assets descargados, {dur} de duración",
+            "\nScrape completed! ✅\n\
+             ✅ scraped: {scraped}\n\
+             ❌ failed: {failed}\n\
+             ⏭️  skipped: {skipped}\n\
+             📊 summary: {discovered} discovered, {elements} elements extracted, \
+             {assets} assets downloaded, {dur} duration",
             scraped = self.urls_scraped,
             failed = self.urls_failed,
             skipped = self.urls_skipped,
@@ -147,11 +147,11 @@ impl ScrapeSummary {
         };
 
         let mut base = format!(
-            "\n[OK] scrapeados: {scraped}\n\
-             [FALLIDO] fallidos: {failed}\n\
-             [OMITIDO] omitidos: {skipped}\n\
-             [RESUMEN] {discovered} descubiertos, {elements} elementos extraídos, \
-             {assets} assets descargados, {dur} de duración",
+            "\n[OK] scraped: {scraped}\n\
+             [FAILED] failed: {failed}\n\
+             [SKIPPED] skipped: {skipped}\n\
+             [SUMMARY] {discovered} discovered, {elements} elements extracted, \
+             {assets} assets downloaded, {dur} duration",
             scraped = self.urls_scraped,
             failed = self.urls_failed,
             skipped = self.urls_skipped,
@@ -202,11 +202,11 @@ mod tests {
     fn test_summary_display_emoji() {
         let s = make_summary();
         let out = s.display(false);
-        assert!(out.contains("¡Scrapeo completado!"));
+        assert!(out.contains("Scrape completed!"));
         assert!(out.contains("✅"));
-        assert!(out.contains("❌ fallidos: 2"));
-        assert!(out.contains("⏭️  omitidos: 1"));
-        assert!(out.contains("📊 resumen"));
+        assert!(out.contains("❌ failed: 2"));
+        assert!(out.contains("⏭️  skipped: 1"));
+        assert!(out.contains("📊 summary"));
         assert!(out.contains("45s"));
     }
 
@@ -218,10 +218,10 @@ mod tests {
         assert!(!out.contains("❌"));
         assert!(!out.contains("⏭️"));
         assert!(!out.contains("📊"));
-        assert!(out.contains("[OK] scrapeados: 7"));
-        assert!(out.contains("[FALLIDO] fallidos: 2"));
-        assert!(out.contains("[OMITIDO] omitidos: 1"));
-        assert!(out.contains("[RESUMEN]"));
+        assert!(out.contains("[OK] scraped: 7"));
+        assert!(out.contains("[FAILED] failed: 2"));
+        assert!(out.contains("[SKIPPED] skipped: 1"));
+        assert!(out.contains("[SUMMARY]"));
         assert!(out.contains("45s"));
     }
 

@@ -83,6 +83,94 @@ fn matrix_doc_agrees_with_the_class_exit_helpers() {
     }
 }
 
+/// #3436: the numeric exit codes are defined ONCE, as the `EXIT_*` constants
+/// in `cli/error.rs`; the matrix document is the contract pinned against
+/// them. The class-defaults test above covers only the default table, so
+/// this test parses every exit number in the Family tables and the
+/// Typed-overrides table: each documented code must be carried by a
+/// constant, and each constant must be named by the document at least once.
+/// A code invented in prose, or a constant dropped from the prose, fails.
+#[test]
+fn matrix_doc_exit_codes_are_exit_constants() {
+    const DOC: &str = include_str!("../../../../docs/error-classification-matrix.md");
+    const KNOWN: [u8; 12] = [
+        EXIT_SUCCESS,
+        EXIT_EMPTY_DISCOVERY,
+        EXIT_SCRAPER_FAILURE,
+        EXIT_USAGE_ERROR,
+        EXIT_DATA_ERROR,
+        EXIT_UNAVAILABLE,
+        EXIT_SSRF_BLOCKED,
+        EXIT_WAF_BLOCKED,
+        EXIT_IO_ERROR,
+        EXIT_PROTOCOL,
+        EXIT_FORBIDDEN,
+        EXIT_CONFIG,
+    ];
+
+    #[derive(PartialEq)]
+    enum Mode {
+        Family,
+        Overrides,
+    }
+
+    let mut documented: Vec<u8> = Vec::new();
+    let mut mode: Option<Mode> = None;
+    for line in DOC.lines() {
+        if let Some(rest) = line.strip_prefix("## ") {
+            mode = rest
+                .starts_with("Typed overrides over class defaults")
+                .then_some(Mode::Overrides);
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("### ") {
+            mode = rest.starts_with("Family").then_some(Mode::Family);
+            continue;
+        }
+        let Some(current) = &mode else { continue };
+        if !line.starts_with('|') {
+            continue;
+        }
+        let cells: Vec<String> = line
+            .trim_matches('|')
+            .split('|')
+            .map(str::trim)
+            .map(str::to_owned)
+            .collect();
+        let exit_cell = match current {
+            Mode::Family if cells.len() >= 5 => &cells[3],
+            Mode::Overrides if cells.len() >= 3 => &cells[1],
+            _ => continue,
+        };
+        if exit_cell.starts_with("---") || exit_cell == "Exit" {
+            continue;
+        }
+        for part in exit_cell.split(|c: char| !c.is_ascii_digit()) {
+            if part.is_empty() {
+                continue;
+            }
+            let code: u8 = part
+                .parse()
+                .unwrap_or_else(|_| panic!("matrix exit code {part:?} does not fit u8: {line}"));
+            assert!(
+                KNOWN.contains(&code),
+                "the matrix names exit code {code} but no EXIT_* constant carries it: {line}"
+            );
+            documented.push(code);
+        }
+    }
+    assert!(
+        !documented.is_empty(),
+        "the matrix families/overrides tables expose no exit codes"
+    );
+    for constant in KNOWN {
+        assert!(
+            documented.contains(&constant),
+            "EXIT_* constant {constant} is never named in the matrix family/override tables"
+        );
+    }
+}
+
 // DoD: each ErrorClass maps to its documented default exit code.
 #[test]
 fn default_exit_code_transient_retriable_is_69() {

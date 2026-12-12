@@ -86,7 +86,7 @@ pub(crate) async fn apply_retention(opts: &CrawlOptions) -> RetentionOutcome {
     );
     if !opts.export.quiet {
         println!(
-            "Retention: {} archivo(s) y {} fila(s) de la vault DB purgados (> {} días).",
+            "Retention: {} file(s) and {} row(s) purged from the vault DB (> {} days).",
             outcome.files_removed, outcome.db_rows_removed, days
         );
     }

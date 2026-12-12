@@ -287,7 +287,7 @@ fn network_policy_allow_cidrs_invalid_is_error() {
     ))
     .expect_err("invalid CIDR must fail loud");
     assert!(
-        err.to_string().contains("no es un CIDR válido"),
+        err.to_string().contains("is not a valid CIDR"),
         "got: {err}"
     );
 }

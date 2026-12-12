@@ -36,7 +36,7 @@ use crate::{CrawlerConfig, CrawlerConfigBuilder};
 /// `sitemap_url.is_some() → enabled` coercion: the preflight book, the
 /// `webfang_cli` projection, and the builder coercion all collapsed here,
 /// so an explicit but invalid URL fails as `CliExit::ConfigError`
-/// (Spanish, typed) before any discovery starts.
+/// (typed) before any discovery starts.
 pub(crate) fn resolve_sitemap_projection(opts: &CrawlOptions) -> Result<SitemapConfig, CliExit> {
     SitemapConfig::resolve(opts.crawl.use_sitemap, opts.crawl.sitemap_url.as_deref())
         .map_err(|e| CliExit::ConfigError(e.to_string()))
@@ -233,7 +233,7 @@ pub(crate) async fn prepare_phase(
             Ok(dl) => Some(std::sync::Arc::new(dl)),
             Err(e) => {
                 return Err(CliExit::IoError(format!(
-                    "No se pudo crear el descargador de assets: {e}"
+                    "Could not create the asset downloader: {e}"
                 )));
             },
         }

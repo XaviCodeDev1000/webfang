@@ -87,7 +87,7 @@ pub enum ProxyConfigError {
     /// fragment), which is meaningless for a forward proxy and usually a
     /// config typo.
     #[error(
-        "la URL del proxy '{}' debe ser un origen (scheme://host[:port]) sin path, query ni fragment",
+        "the proxy URL '{}' must be an origin (scheme://host[:port]) without path, query or fragment",
         redact_error_origin(origin)
     )]
     OriginOnly {
@@ -106,7 +106,7 @@ pub enum ProxyConfigError {
     },
     /// `wreq` refused to build the proxy matcher from an already-validated
     /// origin — unexpected by construction, surfaced fail-closed.
-    #[error("no se pudo construir el matcher del proxy '{origin}': {detail}")]
+    #[error("could not build the proxy matcher for '{origin}': {detail}")]
     ProxyBuild {
         /// The offending proxy URL.
         origin: String,

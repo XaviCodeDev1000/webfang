@@ -158,12 +158,12 @@ pub(super) fn stage_budget_overrides(
 }
 
 /// Wrap a raw burst value into [`BudgetOverrides`], rejecting 0 with the same
-/// Spanish boundary error the clap value parser uses (defense for programmatic
+/// Boundary error the clap value parser uses (defense for programmatic
 /// `Args` construction and TOML values, which bypass the CLI parser).
 fn budget_override(v: u32) -> Result<BudgetOverrides, CliExit> {
     let rate_burst = BurstPermits::new(v).map_err(|_| {
         CliExit::ConfigError(
-            "--rate-limit-burst debe ser >= 1 (0 no permite ningún request en ráfaga)".to_string(),
+            "--rate-limit-burst must be >= 1 (0 allows no burst request)".to_string(),
         )
     })?;
     Ok(BudgetOverrides {
@@ -245,7 +245,7 @@ pub(super) fn validate_stage(book: &FieldBook) -> Result<(), CliExit> {
 ///
 /// # Errors
 ///
-/// Returns `CliExit::ConfigError` with a Spanish message when validation
+/// Returns `CliExit::ConfigError` with an English message when validation
 /// blocks the result.
 #[allow(missing_docs)]
 #[instrument(skip_all, fields(fields_written = tracing::field::Empty))]
@@ -267,14 +267,14 @@ pub fn normalize(
     Ok(NormalizedConfig::from_book(book))
 }
 
-/// The single Spanish message every `--adaptive-selectors` capability
+/// The single message every `--adaptive-selectors` capability
 /// rejection emits (#1813).
 ///
 /// It names both the flag and the feature, because the actionable fix is a
 /// recompile with `--features adaptive-selectors`, not a different argument.
 /// Shared by both call shapes so the two can never drift into telling the
 /// operator two different things about the same missing capability.
-const ADAPTIVE_SELECTORS_UNAVAILABLE: &str = "--adaptive-selectors requiere un binario compilado con la feature `adaptive-selectors`; recompilá con --features adaptive-selectors";
+const ADAPTIVE_SELECTORS_UNAVAILABLE: &str = "--adaptive-selectors requires a binary built with the `adaptive-selectors` feature; rebuild with --features adaptive-selectors";
 
 /// The ONE semantic behind every `--adaptive-selectors` capability check
 /// (#1813): a requested capability the build cannot honour is a

@@ -261,7 +261,7 @@ pub enum CrawlError {
     SitemapDepthExceeded,
 
     /// Semaphore exhausted (backpressure)
-    #[error("semáforo agotado: no hay permisos disponibles")]
+    #[error("semaphore exhausted: no permits available")]
     SemaphoreInanition,
 
     /// Task cancelled by engine shutdown (#509)

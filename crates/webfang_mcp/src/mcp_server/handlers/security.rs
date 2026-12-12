@@ -99,7 +99,7 @@ impl McpHandler {
             for evidence in &verdict.evidences {
                 tracing::info!(
                     provider = %evidence.provider,
-                    tier = %evidence.tier.label_es(),
+                    tier = %evidence.tier.label(),
                     pattern = %evidence.matched_pattern,
                     source = ?evidence.source,
                     "waf evidence matched pattern (kept off the MCP channel)"
@@ -111,7 +111,7 @@ impl McpHandler {
                 verdict
                     .evidences
                     .iter()
-                    .map(|e| format!("{} (tier: {})", e.provider, e.tier.label_es()))
+                    .map(|e| format!("{} (tier: {})", e.provider, e.tier.label()))
                     .collect::<Vec<_>>()
                     .join("; ")
             };

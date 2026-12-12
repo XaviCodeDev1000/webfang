@@ -177,7 +177,7 @@ async fn drain_remaining(tasks: &mut IngestTasks) -> Result<(), ScraperError> {
 fn join_failure(url: &str, join_err: &tokio::task::JoinError) -> ScraperError {
     if join_err.is_cancelled() {
         debug!(url = %url, "elastic ingestion task cancelled before completion");
-        ScraperError::ingestion(format!("tarea de ingesta elástica cancelada para {url}"))
+        ScraperError::ingestion(format!("elastic ingestion task cancelled for {url}"))
     } else {
         // `correlation_id: None` — the run root never reaches this function:
         // its signature is pinned by the orchestrator and batch call sites, so
@@ -194,9 +194,7 @@ fn join_failure(url: &str, join_err: &tokio::task::JoinError) -> ScraperError {
         // The URL rides in the operator-facing text as well: the panic is a
         // `InternalFatal` data-loss defect, and "a task died" is not an
         // actionable report of WHICH page lost its vectors.
-        ScraperError::ingestion(format!(
-            "tarea de ingesta elástica entró en pánico para {url}"
-        ))
+        ScraperError::ingestion(format!("elastic ingestion task panicked for {url}"))
     }
 }
 
@@ -236,7 +234,7 @@ pub(super) async fn build_elastic_ingestion(
         Err(e) => {
             if opts.elastic.enabled || opts.elastic.output_vectors.is_some() {
                 return Err(CliExit::IoError(format!(
-                    "no se pudo crear el contenedor para ingesta elástica: {e}"
+                    "could not create the container for elastic ingestion: {e}"
                 )));
             }
             warn!("failed to create container for elastic ingestion: {e}");
@@ -252,7 +250,7 @@ pub(super) async fn build_elastic_ingestion(
         Ok(c) => c,
         Err(e) => {
             return Err(CliExit::IoError(format!(
-                "no se pudo inicializar la ingesta de vectores: {e}"
+                "could not initialize vector ingestion: {e}"
             )))
         },
     };
@@ -286,11 +284,11 @@ mod tests {
             .await
             .expect_err("a panicked ingestion task must not drain as Ok(())");
 
-        // User-facing text is Spanish; assert the distinction the crawl_task
+        // User-facing text is English; assert the distinction the crawl_task
         // contract draws (a panic is a defect, cancellation is a control
         // signal), not the exact wording.
         assert!(
-            outcome.to_string().contains("pánico"),
+            outcome.to_string().contains("panicked"),
             "a panic must be reported as such, got: {outcome}"
         );
     }
@@ -330,7 +328,7 @@ mod tests {
             .await
             .expect_err("a cancelled ingestion task must not drain as Ok(())");
         assert!(
-            outcome.to_string().contains("cancelada"),
+            outcome.to_string().contains("cancelled"),
             "a cancellation must be reported as cancellation, not as a panic: {outcome}"
         );
         assert!(

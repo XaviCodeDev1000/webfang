@@ -15,7 +15,7 @@ fn export_format_vector_opts(ai: bool) -> CrawlOptions {
 }
 
 /// `--export-format vector` WITHOUT `--clean-ai`: data-format error
-/// (exit 65) with the Spanish message — mirrors the output-vectors gate
+/// (exit 65) with the English message — mirrors the output-vectors gate
 /// (#796).
 ///
 /// The build-capability half of this gate disappeared with the `ai` feature,
@@ -30,7 +30,7 @@ fn export_format_vector_without_clean_ai_errors() {
     match err {
         CliExit::DataFormatError(msg) => assert!(
             msg.contains("No hay vectores para exportar") && msg.contains("--export-format vector"),
-            "data format error must carry the Spanish message, got: {msg}"
+            "data format error must carry the English message, got: {msg}"
         ),
         other => panic!("expected DataFormatError, got: {other:?}"),
     }

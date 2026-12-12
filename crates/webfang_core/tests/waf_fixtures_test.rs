@@ -56,7 +56,7 @@ fn verdict_summary(verdict: &WafVerdict) -> String {
             "  - {} (pattern: {}, tier: {})",
             e.provider,
             e.matched_pattern,
-            e.tier.label_es()
+            e.tier.label()
         ));
     }
     lines.join("\n")

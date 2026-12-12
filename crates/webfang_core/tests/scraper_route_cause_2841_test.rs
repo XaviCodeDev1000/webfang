@@ -81,7 +81,7 @@ fn connect_timeout_error() -> HttpError {
 /// answers `is_connect`): message names the cause, cause carried as source.
 fn tls_handshake_error() -> HttpError {
     HttpError::Connection {
-        message: "falló el handshake TLS: tls alert".to_string(),
+        message: "the TLS handshake failed: tls alert".to_string(),
         source: Some(Box::new(ClassifiedNetworkError::new(
             NetworkCause::TlsHandshake,
             Box::new(std::io::Error::other("tls alert")),

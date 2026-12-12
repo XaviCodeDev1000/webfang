@@ -89,7 +89,7 @@ pub async fn run_export(
         match ai_cleaner {
             Some(cleaner) => run_ai_export(config, cleaner).await,
             None => Err(CliExit::ConfigError(
-                "Se solicitó limpieza semántica AI pero el limpiador no está disponible (no se propagó una falla de inicialización)"
+                "AI semantic cleaning was requested but the cleaner is not available (no initialization failure was propagated)"
                     .into(),
             )),
         }
@@ -98,7 +98,7 @@ pub async fn run_export(
     }
 }
 
-/// Surface the shared Spanish unreadable-state notice on the export resume
+/// Surface the shared unreadable-state notice on the export resume
 /// path (#1587): the export path previously resumed silently over unreadable
 /// state while the scrape path warned. Single call site helper so both export
 /// flows (standard + AI) stay identical without duplicating the bridge check.
@@ -183,7 +183,7 @@ async fn run_ai_export(
         config.results.len()
     );
 
-    // Surface the Spanish unreadable-state notice BEFORE the long AI run so a
+    // Surface the unreadable-state notice BEFORE the long AI run so a
     // degraded resume is visible up front rather than after minutes of
     // cleaning (#1587). Read-only: `load()` never mutates the state file.
     let record_store = config
@@ -242,7 +242,7 @@ async fn run_ai_export(
 ///
 /// Shared by the standard and AI export paths (issue #1814 slice B): the D3
 /// sequence executes on the blocking pool; this wrapper only maps
-/// `ExporterError` and `JoinError` onto `CliExit` with the Spanish
+/// `ExporterError` and `JoinError` onto `CliExit` with the English
 /// user-facing wording. Extracted so both `run_*_export` paths stay inside
 /// the cognitive-complexity ratchet.
 async fn await_blocking_export<T>(
@@ -259,7 +259,7 @@ async fn await_blocking_export<T>(
         Err(join) => {
             warn!(stage, error = %join, format = ?format, "export task failed on the blocking pool");
             Err(CliExit::IoError(format!(
-                "la exportación falló en el pool de bloqueo: {join}"
+                "export failed in the blocking pool: {join}"
             )))
         },
     }
@@ -375,7 +375,7 @@ impl CleaningTally {
     ) -> Result<(), CliExit> {
         match e.classify() {
             ErrorClass::InternalFatal => Err(CliExit::ConfigError(format!(
-                "Falló la infraestructura de IA (error fatal, no reintentable): {e}"
+                "AI infrastructure failed (fatal error, not retryable): {e}"
             ))),
             ErrorClass::DomainRecoverable => {
                 // One cause, one message (T6, issue #3117). The warning names
@@ -438,7 +438,7 @@ impl CleaningTally {
             ToString::to_string,
         );
         Some(CliExit::ConfigError(format!(
-            "Falló la limpieza semántica AI en todas las páginas (error de modelo/configuración): {detail}"
+            "AI semantic cleaning failed on every page (model/configuration error): {detail}"
         )))
     }
 }

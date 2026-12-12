@@ -104,7 +104,7 @@ async fn register(provider: &ProviderConfig, path: &Path) -> CliExit {
 
     if let Err(e) = write_provider(path, provider) {
         return CliExit::ConfigError(format!(
-            "no se pudo escribir la configuración en '{}': {e}",
+            "could not write the configuration to '{}': {e}",
             path.display()
         ));
     }
@@ -163,8 +163,8 @@ async fn validate_endpoint(provider: &ProviderConfig) -> Result<(), CliExit> {
     match llm_wire::build_embedding_provider(&opts, &providers, false).await {
         Ok(Some(_conn)) => Ok(()),
         Ok(None) => Err(CliExit::ConfigError(format!(
-            "el provider '{}' no se resolvió como un endpoint remoto de embeddings: \
-             el endpoint respondió pero no es OpenAI-compatible",
+            "provider '{}' did not resolve as a remote embeddings endpoint: \
+             the endpoint responded but is not OpenAI-compatible",
             provider.id
         ))),
         // `build_embedding_provider` maps BOTH construction failures (bad
@@ -288,8 +288,8 @@ fn write_provider(path: &Path, provider: &ProviderConfig) -> Result<(), std::io:
             std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 format!(
-                    "la configuración en '{}' no coincide con el documento completo que \
-                     el run carga (no se toca el archivo para no corromperlo): {e}",
+                    "the configuration at '{}' does not match the complete document that \
+                     the run loads (the file is left untouched so as not to corrupt it): {e}",
                     path.display()
                 ),
             )
@@ -298,7 +298,7 @@ fn write_provider(path: &Path, provider: &ProviderConfig) -> Result<(), std::io:
             std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 format!(
-                    "la configuración existente en '{}' no es TOML válido: {e}",
+                    "the existing configuration at '{}' is not valid TOML: {e}",
                     path.display()
                 ),
             )
@@ -380,9 +380,9 @@ fn config_drift_error(path: &Path) -> std::io::Error {
     std::io::Error::new(
         std::io::ErrorKind::InvalidData,
         format!(
-            "la configuración '{}' cambió en disco mientras connect la escribía: \
-             no se toca el archivo para no perder el registro del otro connect; \
-             ejecutá connect de nuevo",
+            "the configuration '{}' changed on disk while connect was writing it: \
+             the file is left untouched so the other connect's registration is not lost; \
+             run connect again",
             path.display()
         ),
     )

@@ -39,7 +39,7 @@ pub enum SchemaError {
     },
     /// The user-provided schema itself is invalid.
     InvalidSchema {
-        /// Reason (Spanish, user-facing).
+        /// Reason (user-facing).
         msg: String,
     },
 }
@@ -54,17 +54,17 @@ impl std::fmt::Display for SchemaError {
             } => {
                 write!(
                     f,
-                    "tipo inválido en {path}: se esperaba {expected}, se recibió {actual}"
+                    "invalid type at {path}: expected {expected}, got {actual}"
                 )
             },
             Self::MissingRequired { path, field } => {
-                write!(f, "falta el campo requerido '{field}' en {path}")
+                write!(f, "missing required field '{field}' at {path}")
             },
-            Self::NotInEnum { path } => write!(f, "valor fuera de enum en {path}"),
+            Self::NotInEnum { path } => write!(f, "value not in enum at {path}"),
             Self::ItemsTypeMismatch { path, idx } => {
-                write!(f, "elemento [{idx}] de {path} tiene tipo inválido")
+                write!(f, "element [{idx}] of {path} has an invalid type")
             },
-            Self::InvalidSchema { msg } => write!(f, "esquema inválido: {msg}"),
+            Self::InvalidSchema { msg } => write!(f, "invalid schema: {msg}"),
         }
     }
 }
@@ -93,7 +93,7 @@ fn walk_schema(node: &Value, path: &str) -> Result<(), SchemaError> {
         node.get("type")
             .and_then(Value::as_str)
             .ok_or_else(|| SchemaError::InvalidSchema {
-                msg: format!("el campo 'type' es obligatorio en {path}"),
+                msg: format!("the 'type' field is required at {path}"),
             })?;
     match ty {
         "object" => {
@@ -111,13 +111,13 @@ fn walk_schema(node: &Value, path: &str) -> Result<(), SchemaError> {
         "string" | "number" | "integer" | "boolean" | "null" => {},
         other => {
             return Err(SchemaError::InvalidSchema {
-                msg: format!("tipo no soportado '{other}' en {path}"),
+                msg: format!("unsupported type '{other}' at {path}"),
             });
         },
     }
     if node.get("enum").is_some_and(|e| !e.is_array()) {
         return Err(SchemaError::InvalidSchema {
-            msg: format!("'enum' debe ser un array en {path}"),
+            msg: format!("'enum' must be an array at {path}"),
         });
     }
     Ok(())

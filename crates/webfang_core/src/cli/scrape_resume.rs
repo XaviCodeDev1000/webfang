@@ -190,14 +190,14 @@ pub async fn apply_resume_mode(
     Ok((filtered, state_store))
 }
 
-/// P8-3 — tell the user, in Spanish, when the resume state file cannot be
+/// P8-3 — tell the user when the resume state file cannot be
 /// read, BEFORE the resume gate treats it as empty.
 ///
 /// The fresh-start policy itself is deliberate and pinned by
 /// `resume_test::corrupt_state_falls_back_to_full_scrape`; what was missing is
 /// that the only signal was an English `tracing::WARN`, so a user watched the
-/// tool silently discard their persisted state and re-do all the work. AGENTS.md
-/// reserves English for internal logs: user-facing text is Spanish.
+/// tool silently discard their persisted state and re-do all the work. This notice
+/// puts the signal on the user-facing surface instead.
 ///
 /// Shared with `export_flow` (#1587): both CLI resume paths surface the same
 /// notice. The notice states the consequence (restart from zero, prior work
@@ -211,12 +211,11 @@ pub(crate) fn warn_unreadable_state(store: &RecordStore) {
     let (symptom, path) = match store.load() {
         Ok(_) => return,
         Err(RecordStoreError::Corrupt { path }) => {
-            ("está corrupto o no es JSON válido".to_string(), path)
+            ("is corrupt or is not valid JSON".to_string(), path)
         },
-        Err(RecordStoreError::UnsupportedVersion { path, found }) => (
-            format!("pertenece a una versión no soportada ({found})"),
-            path,
-        ),
+        Err(RecordStoreError::UnsupportedVersion { path, found }) => {
+            (format!("belongs to an unsupported version ({found})"), path)
+        },
         Err(err @ (RecordStoreError::Io { .. } | RecordStoreError::Backup { .. })) => {
             // Internal detail stays in the log; the user gets the plain fact.
             warn!(error = %err, "resume state file unreadable");
@@ -226,11 +225,11 @@ pub(crate) fn warn_unreadable_state(store: &RecordStore) {
         // error variant can never fall through into silence (fail-closed).
         Err(err @ RecordStoreError::InvalidRecord { .. }) => {
             warn!(error = %err, "resume state file rejected");
-            ("fue rechazado por inválido".to_string(), store.state_path())
+            ("was rejected as invalid".to_string(), store.state_path())
         },
     };
     eprintln!(
-        "Advertencia: el archivo de estado {} {}. Se reanuda desde cero y el trabajo previo se repetirá; el original se conserva para inspección — corríjalo o elimínelo antes de reintentar con --resume.",
+        "Warning: the state file {} {}. Starting over from scratch; previous work will be repeated and the original is kept for inspection — fix or delete it before retrying with --resume.",
         path.display(),
         symptom,
     );

@@ -262,8 +262,8 @@ fn check_chrome_binary(
 ) -> Result<(), CliExit> {
     if !chromium_enabled {
         return Err(CliExit::ConfigError(
-            "--js-strategy full requiere un binario compilado con la feature `chromium`; \
-                     recompilá con --features chromium o usá --js-strategy hybrid"
+            "--js-strategy full requires a binary built with the `chromium` feature; \
+                     rebuild with --features chromium or use --js-strategy hybrid"
                 .into(),
         ));
     }
@@ -294,12 +294,12 @@ fn check_obscura_binary(binary: &str, path_value: &str) -> Result<(), CliExit> {
             version_verdict
         },
         None if has_path_separator(binary) => Err(CliExit::ConfigError(format!(
-            "--js-strategy hybrid requiere el binario obscura: la ruta \"{binary}\" no existe \
-             o no es un archivo; verificá --obscura-binary o WEBFANG_OBSCURA_BINARY"
+            "--js-strategy hybrid requires the obscura binary: the path \"{binary}\" does not exist \
+             or is not a file; check --obscura-binary or WEBFANG_OBSCURA_BINARY"
         ))),
         None => Err(CliExit::ConfigError(format!(
-            "--js-strategy hybrid requiere el binario \"{binary}\": no se encontró en PATH; \
-             instalalo o configurá una ruta con --obscura-binary o WEBFANG_OBSCURA_BINARY"
+            "--js-strategy hybrid requires the \"{binary}\" binary: not found in PATH; \
+             install it or set a path with --obscura-binary or WEBFANG_OBSCURA_BINARY"
         ))),
     }
 }
@@ -318,7 +318,7 @@ fn check_obscura_binary(binary: &str, path_value: &str) -> Result<(), CliExit> {
 /// The floor is 0.2.5, the current stable upstream release.
 const MINIMUM_OBSCURA_VERSION: (u64, u64, u64) = (0, 2, 5);
 
-/// User-facing spelling of [`MINIMUM_OBSCURA_VERSION`] for Spanish errors.
+/// User-facing spelling of [`MINIMUM_OBSCURA_VERSION`] for user-facing errors.
 pub(super) const MINIMUM_OBSCURA_VERSION_STR: &str = "0.2.5";
 
 /// Verdict of the Obscura version assessment (#793).
@@ -382,7 +382,7 @@ fn probe_obscura_version(resolved: &std::path::Path) -> Option<(u64, u64, u64)> 
         .or_else(|| parse_obscura_version(&String::from_utf8_lossy(&output.stderr)))
 }
 
-/// Spanish operator-facing text of the `Unknown` Obscura version verdict
+/// Operator-facing text of the `Unknown` Obscura version verdict
 /// (#1710).
 ///
 /// A verdict that says only "the version could not be determined" is one the
@@ -396,9 +396,9 @@ fn probe_obscura_version(resolved: &std::path::Path) -> Option<(u64, u64, u64)> 
 /// CONTENT of the warning changes.
 fn unknown_obscura_version_warning() -> String {
     format!(
-        "no se pudo determinar la versión de obscura; se esperaba al menos \
-         {MINIMUM_OBSCURA_VERSION_STR} (la sonda --version falló o su salida no es \
-         interpretable) — se continúa en modo best-effort"
+        "could not determine the obscura version; expected at least \
+         {MINIMUM_OBSCURA_VERSION_STR} (the --version probe failed or its output is not \
+         interpretable) — continuing in best-effort mode"
     )
 }
 
@@ -437,9 +437,9 @@ fn check_obscura_version(binary: &str, resolved: &std::path::Path) -> Result<(),
             Ok(())
         },
         VersionVerdict::TooOld => Err(CliExit::ConfigError(format!(
-            "--js-strategy hybrid requiere obscura {MINIMUM_OBSCURA_VERSION_STR} o superior: \
-             el binario \"{binary}\" reporta la versión {version}; actualizalo o cambiá la \
-             ruta con --obscura-binary o WEBFANG_OBSCURA_BINARY"
+            "--js-strategy hybrid requires obscura {MINIMUM_OBSCURA_VERSION_STR} or newer: \
+             the \"{binary}\" binary reports version {version}; update it or change the \
+             path with --obscura-binary or WEBFANG_OBSCURA_BINARY"
         ))),
     }
 }

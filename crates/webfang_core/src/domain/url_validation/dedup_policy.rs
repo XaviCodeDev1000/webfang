@@ -161,7 +161,7 @@ pub fn dedup_key(url: &str, policy: DedupQueryPolicy) -> String {
 ///
 /// The fields are private on purpose: the only way to build one is
 /// [`NormalizeConfig::dedup`] (the run's identity decides) or
-/// [`NormalizeConfig::preserving_query`] (the URL will be fetched as-is). A
+/// [`NormalizeConfig::preserving_query`] (normalization must keep the query). A
 /// caller therefore cannot spell `RemoveQueryParameters::All` and decide the
 /// dedup identity on its own — the defect S2 removes is not representable, so
 /// it needs no textual guard.
@@ -198,8 +198,17 @@ impl NormalizeConfig {
         }
     }
 
-    /// Configuration for a URL that is FETCHED: the query is part of the
-    /// resource identity (a paginated `/list?page=N`), so it stays.
+    /// Configuration that keeps the query string when normalizing a URL for
+    /// fetching: [`normalize_url`] returns the query untouched.
+    ///
+    /// This is only a normalization intent, not a crawl identity: it does NOT
+    /// make paginated URLs distinct documents. The dedup identity under
+    /// [`DedupQueryPolicy::Drop`] (the default) still collapses
+    /// `/list?page=1` and `/list?page=2` into one key ([`dedup_key`]);
+    /// [`DedupQueryPolicy::Keep`] is the opt-in that treats them as two. No
+    /// production fetch path builds this config today (verified by searching
+    /// for callers): the frontier dedups on [`NormalizeConfig::dedup`] and
+    /// fetches the surviving discovered URL as-is.
     #[must_use]
     pub fn preserving_query() -> Self {
         Self {
@@ -224,7 +233,9 @@ impl NormalizeConfig {
 ///
 /// * `url` — the URL to normalize.
 /// * `config` — [`NormalizeConfig::dedup`] for an identity key, or
-///   [`NormalizeConfig::preserving_query`] for a URL that is fetched as-is.
+///   [`NormalizeConfig::preserving_query`] for a normalization that must keep
+///   the query (see that constructor for why this does not decide whether
+///   paginated variants are distinct documents).
 ///
 /// # Examples
 ///

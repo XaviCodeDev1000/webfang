@@ -238,7 +238,7 @@ impl ValidUrl {
         // `file:`, `ftp:` — none are fetchable by the crawler.
         if !matches!(url.scheme(), "http" | "https") {
             return Err(crate::ScraperError::invalid_url(format!(
-                "Scheme '{}' no soportado. Solo http:// y https://",
+                "Scheme '{}' is not supported. Only http:// and https://",
                 url.scheme()
             )));
         }
@@ -352,7 +352,7 @@ fn parse_sha256_hex(s: String) -> Result<Sha256Hex, crate::ScraperError> {
         Ok(Sha256Hex(s))
     } else {
         Err(crate::ScraperError::Validation(
-            "sha256 hex inválido: se esperan exactamente 64 caracteres hexadecimales en minúscula"
+            "invalid sha256 hex: exactly 64 lowercase hexadecimal characters are expected"
                 .to_string(),
         ))
     }
