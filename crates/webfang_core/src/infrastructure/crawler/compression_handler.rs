@@ -1,8 +1,10 @@
 //! Compression Handler Module
 //!
 //! Multi-format compression detection and decompression for sitemap processing.
-//! Supports automatic detection of gzip, zstd and brotli, and decompresses
-//! deflate when a caller supplies it.
+//! Supports automatic detection of gzip, zstd and brotli. The deflate
+//! wrapper is retained but unreachable today: detection never yields
+//! deflate, and `decompress_formats` is private and only receives formats
+//! produced by detection.
 //!
 //! Detection policy (#757): **magic bytes are the sovereign truth** for
 //! snifable formats (gzip, zstd). The URL extension is only a fallback hint

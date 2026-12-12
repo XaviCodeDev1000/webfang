@@ -2153,7 +2153,7 @@ infrastructure/crawler/binary_utils.rs	10	use	crate::domain::crawler_port::filen
 infrastructure/crawler/binary_writer.rs	10	use	crate::domain::ports::BinaryWriterPort
 infrastructure/crawler/binary_writer.rs	11	use	crate::error::Result
 infrastructure/crawler/binary_writer.rs	11	use	crate::error::ScraperError
-infrastructure/crawler/compression_handler.rs	15	use	crate::domain::CompressionType
+infrastructure/crawler/compression_handler.rs	17	use	crate::domain::CompressionType
 infrastructure/crawler/http_client.rs	18	use	crate::domain::crawler_port::HttpFetchResult
 infrastructure/crawler/http_client.rs	18	use	crate::domain::crawler_port::StaticFetchPort
 infrastructure/crawler/http_client.rs	19	use	crate::domain::downloader_port::Cookie
