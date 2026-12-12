@@ -67,6 +67,7 @@ impl ArgSources {
             "ignore_waf",
             "rate_limit_burst",
             "cookie_jar_scope",
+            "adaptive_selectors",
         ];
         let present: std::collections::HashSet<&str> =
             matches.ids().map(|id| id.as_str()).collect();
@@ -126,6 +127,10 @@ pub(crate) struct FieldBook {
     /// Cookie jar lifetime (#3161): the `ConfigFile` / `Environment` / `Cli`
     /// ranks write it; the `Default` rank is the flag's own declared default.
     pub(super) cookie_jar_scope: ConfigValue<crate::domain::JarScope>,
+    /// Adaptive selector repair (#3432): staged like every other
+    /// spec-backed contested field, so config file, env and CLI rank
+    /// normally instead of the flag travelling an unranked side channel.
+    pub(super) adaptive_selectors: ConfigValue<bool>,
     // budget model overrides (additive; Q1 burst knob — design D4)
     pub(super) budget_overrides: ConfigValue<BudgetOverrides>,
 }
@@ -165,6 +170,8 @@ pub struct NormalizedConfig {
     pub quick_save: ConfigValue<bool>,
     pub ignore_waf: ConfigValue<bool>,
     pub cookie_jar_scope: ConfigValue<crate::domain::JarScope>,
+    /// Adaptive selector repair (#3432), staged at ConfigFile/Env/Cli rank.
+    pub adaptive_selectors: ConfigValue<bool>,
     /// Operator-level budget overrides carried to `BudgetModel::build`
     /// (design D4). Additive slot: the default (`rate_burst: None`)
     /// reproduces today's derived numbers exactly.
@@ -195,6 +202,7 @@ impl NormalizedConfig {
             quick_save: book.quick_save,
             ignore_waf: book.ignore_waf,
             cookie_jar_scope: book.cookie_jar_scope,
+            adaptive_selectors: book.adaptive_selectors,
             budget_overrides: book.budget_overrides,
         }
     }
@@ -230,6 +238,7 @@ impl NormalizedConfig {
         opts.export.quick_save = self.quick_save.value;
         opts.crawl.ignore_waf = self.ignore_waf.value;
         opts.network.cookie_jar_scope = self.cookie_jar_scope.value;
+        opts.adaptive_selectors = self.adaptive_selectors.value;
         opts.budget_overrides = self.budget_overrides.value;
         if let Some(explicit) = explicit_crawl {
             opts.budget_overrides.crawl =

@@ -76,8 +76,12 @@ impl AdaptiveRepairOutcome {
 pub struct AdaptiveSelectorOptions {
     /// Tier 1 score above which we trust lexical (skip Tier 2).
     pub lexical_threshold: f64,
-    /// Option value for the Tier 1 escalation lower bound; default 0.70.
-    pub escalation_lower_bound: f64,
+    // #3431: the former Tier-1 escalation lower-bound field is deleted,
+    // not rewired. Nothing in this engine ever read it (the cascade branches
+    // on `lexical_threshold` and `semantic_threshold` only); the live
+    // 0.70 lower bound belongs to extraction quality scoring
+    // (`ExtractionQualityConfig::lexical_escalation_lower_bound`), a
+    // different field that stays untouched.
     /// Tier 2 confidence threshold for accepting a semantic match.
     pub semantic_threshold: f32,
     /// Cache TTL (time-to-live) for cached repair outcomes.
@@ -92,7 +96,6 @@ impl Default for AdaptiveSelectorOptions {
     fn default() -> Self {
         Self {
             lexical_threshold: 0.85,
-            escalation_lower_bound: 0.70,
             semantic_threshold: 0.75,
             cache_ttl: Duration::from_secs(30 * 60), // 30 minutes
             max_cache_entries: 10_000,
