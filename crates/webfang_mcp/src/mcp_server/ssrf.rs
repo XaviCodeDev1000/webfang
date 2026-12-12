@@ -11,7 +11,7 @@ use tokio::net::lookup_host;
 // synchronous `wreq` redirect policy can reuse it; MCP depends on core, never
 // the other way around (#703).
 use webfang_core::domain::ssrf_guard::{
-    disables_ssrf, is_forbidden_ip, parse_ip_literal, WEBFANG_MCP_DISABLE_SSRF_ENV,
+    disables_ssrf, forbidden_ip_literal, is_forbidden_ip, WEBFANG_MCP_DISABLE_SSRF_ENV,
 };
 
 /// Check if SSRF protection is enabled (based on environment variable).
@@ -124,21 +124,22 @@ pub async fn validate_url_no_ssrf(url: &url::Url) -> Result<(), McpError> {
 
     // Shared literal-IP entry fast path (F-06 + F-32, #1217): the same
     // choke-point check the CLI request path enforces, applied here before any
-    // DNS round-trip. Message and code are unchanged from the DNS path below
-    // so existing `-32602` / `SSRF detectado` probes keep passing; hostnames
-    // and public literals fall through to the resolving validator.
-    if let Some(ip) = parse_ip_literal(host) {
+    // DNS round-trip. The verdict comes from the core literal guard
+    // (`forbidden_ip_literal`, #3438) — this layer's own kill-switch above
+    // stays the only disarmer, per the knob matrix. Message and code are
+    // unchanged from the DNS path below so existing `-32602` /
+    // `SSRF detectado` probes keep passing; hostnames and public literals
+    // fall through to the resolving validator.
+    if let Some(ip) = forbidden_ip_literal(host) {
         // CLASS: policy — the caller aimed at internal infrastructure. Stays
         // `-32602` (pinned by `mcp_ssrf_knob_matrix_test`); the slug is what
         // distinguishes it from `no_host` and from the resolved case below.
-        if is_forbidden_ip(&ip) {
-            return Err(McpError::invalid_params(
-                format!(
-                    "SSRF detectado: IP {ip} prohibida (acceso a red interna/cloud metadata bloqueado)"
-                ),
-                Some(reason(FORBIDDEN_IP_LITERAL)),
-            ));
-        }
+        return Err(McpError::invalid_params(
+            format!(
+                "SSRF detectado: IP {ip} prohibida (acceso a red interna/cloud metadata bloqueado)"
+            ),
+            Some(reason(FORBIDDEN_IP_LITERAL)),
+        ));
     }
 
     let port = url
@@ -364,6 +365,81 @@ mod tests {
         // Deprecated IPv4-compatible form ::a.b.c.d must also be re-validated.
         let ip: IpAddr = "::127.0.0.1".parse().unwrap();
         assert!(is_forbidden_ip(&ip));
+    }
+
+    // --- #3438 parity: the public entry must agree with the core guard ---
+    //
+    // `validate_url_no_ssrf` (the public MCP entry) and the core literal
+    // guard in `webfang_core::domain::ssrf_guard` must give the same verdict
+    // on every literal: forbidden literals are refused at the literal branch
+    // (`-32602`, `forbidden_ip_literal`, pinned Spanish message naming the
+    // parsed IP) before any DNS round-trip, and public literals fall
+    // through and pass. The table goes through the public entry, never the
+    // deny-list predicate directly.
+
+    #[tokio::test]
+    async fn issue_3438_forbidden_literals_rejected_through_public_entry() {
+        let _guard = webfang_test_utils::EnvGuard::clean(&[WEBFANG_MCP_DISABLE_SSRF_ENV]);
+        // (url, parsed IP the pinned message must name). The last row is the
+        // bare-decimal encoding of 127.0.0.1: the URL parser normalizes it,
+        // and the core guard parses it either way.
+        let cases: &[(&str, &str)] = &[
+            ("http://127.0.0.1:9/", "127.0.0.1"),
+            ("http://10.0.0.1:9/", "10.0.0.1"),
+            ("http://192.168.1.1:9/", "192.168.1.1"),
+            ("http://169.254.169.254:9/", "169.254.169.254"),
+            ("http://100.64.0.1:9/", "100.64.0.1"),
+            ("http://[::1]:9/", "::1"),
+            ("http://[::ffff:127.0.0.1]:9/", "::ffff:127.0.0.1"),
+            ("http://2130706433:9/", "127.0.0.1"),
+        ];
+        for (raw_url, expected_ip) in cases {
+            let url = url::Url::parse(raw_url).expect("fixture URL must parse");
+            assert!(
+                webfang_core::domain::ssrf_guard::is_forbidden_literal_host(
+                    url.host_str().expect("fixture URL must have a host")
+                ),
+                "core literal guard must forbid {raw_url}"
+            );
+            let err = validate_url_no_ssrf(&url)
+                .await
+                .expect_err("forbidden literal must be refused through the public entry");
+            assert!(
+                matches!(err.code, rmcp::model::ErrorCode::INVALID_PARAMS),
+                "{raw_url}: expected -32602 invalid_params, got code {:?}",
+                err.code
+            );
+            assert_eq!(
+                err.message,
+                format!(
+                    "SSRF detectado: IP {expected_ip} prohibida \
+                     (acceso a red interna/cloud metadata bloqueado)"
+                ),
+                "{raw_url}: message must name the parsed IP exactly as before"
+            );
+            assert_eq!(
+                err.data,
+                Some(serde_json::json!({ "reason": "forbidden_ip_literal" })),
+                "{raw_url}: literal branch must keep its reason slug"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn issue_3438_public_literals_allowed_through_public_entry() {
+        let _guard = webfang_test_utils::EnvGuard::clean(&[WEBFANG_MCP_DISABLE_SSRF_ENV]);
+        for raw_url in ["http://8.8.8.8:9/", "http://1.1.1.1:9/"] {
+            let url = url::Url::parse(raw_url).expect("fixture URL must parse");
+            assert!(
+                !webfang_core::domain::ssrf_guard::is_forbidden_literal_host(
+                    url.host_str().expect("fixture URL must have a host")
+                ),
+                "core literal guard must allow {raw_url}"
+            );
+            validate_url_no_ssrf(&url)
+                .await
+                .unwrap_or_else(|e| panic!("{raw_url}: public literal must pass, got: {e:?}"));
+        }
     }
 
     proptest! {

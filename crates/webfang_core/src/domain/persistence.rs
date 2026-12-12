@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::error::ErrorClass;
 use crate::domain::page_state::{PageStatus, PersistedRecord, MIGRATED_V1_RUN_ID};
+use crate::domain::url_validation::DedupQueryPolicy;
 
 /// Input for [`PersistenceMode::from_config`].
 ///
@@ -452,6 +453,11 @@ pub trait RecordStorePort: Send + Sync {
     /// [`RecordStoreError::Corrupt`] / [`RecordStoreError::UnsupportedVersion`]
     /// and every I/O or backup failure from the underlying store.
     fn load_or_init(&self) -> Result<DomainRecords, RecordStoreError>;
+
+    /// The dedup identity this store's record keys are produced under
+    /// (#3339). The resume/commit seam derives its key policy from here,
+    /// so a caller cannot hand it an identity the store does not use.
+    fn dedup_query_policy(&self) -> DedupQueryPolicy;
 }
 
 /// Domain-owned seam over the legacy JSON-per-domain state store (#1097).

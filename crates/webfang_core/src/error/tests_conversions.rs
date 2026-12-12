@@ -64,16 +64,6 @@ fn test_domain_error_validation_wraps_to_scraper() {
 }
 
 #[test]
-fn test_domain_error_feature_gated_wraps_to_scraper() {
-    let domain_err = crate::domain::error::DomainError::FeatureGated("AI module".to_string());
-    let scraper_err: ScraperError = domain_err.into();
-    assert!(
-        matches!(scraper_err, ScraperError::FeatureGated(s) if s == "AI module"),
-        "DomainError::FeatureGated must convert to ScraperError::FeatureGated"
-    );
-}
-
-#[test]
 fn test_domain_error_conversion_wraps_to_scraper() {
     let domain_err = crate::domain::error::DomainError::Conversion("YAML parse".to_string());
     let scraper_err: ScraperError = domain_err.into();

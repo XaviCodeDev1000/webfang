@@ -94,7 +94,7 @@ fn recorded_policy(dir: &TempDir) -> Option<String> {
 
 /// One resumed export of `pages` into `store`; returns the URLs it drove.
 fn drive(store: &RecordStore, dir: &TempDir, pages: &[ScrapedContent]) -> Vec<String> {
-    let ctx = ResumeContext::for_store(store, store.dedup_query_policy()).with_resume(true);
+    let ctx = ResumeContext::for_store(store).with_resume(true);
     process_results(
         pages,
         dir.path().to_path_buf(),
