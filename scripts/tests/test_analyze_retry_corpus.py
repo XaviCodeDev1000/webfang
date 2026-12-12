@@ -410,7 +410,8 @@ class AnalyzeRetryCorpusTests(unittest.TestCase):
         self.assertEqual(cc["delay_ms_missing_records"], 0)
         self.assertEqual(cc["retry_records_without_eventual_success"], 2)
         self.assertEqual(cc["counterfactual_mark_rate_limited"],
-                         {"urls_lost": 1, "time_saved_ms": 10000, "coverage": 0.5})
+                         {"urls_lost": 1, "retry_attempts_saved": 4,
+                          "time_saved_ms": 31000, "coverage": 0.5})
         self.assertEqual(cc["spans_with_duration"], 5)
         self.assertEqual(cc["span_duration_ms"]["max"], 12000)
         self.assertEqual(cc["span_duration_ms"]["p50"], 0)
@@ -420,7 +421,8 @@ class AnalyzeRetryCorpusTests(unittest.TestCase):
         # (2 retries each), 2 transport-then-success. Hand-counted:
         # urls_with_outcome=8, urls_2xx=6, total delay 82s of retries,
         # retry records without eventual success=4, counterfactual
-        # lost=4, saved=40s, coverage (6-4)/8=0.25.
+        # lost=4, attempts saved=8 (4 success spans x1 + 2 exhausted
+        # spans x2), time saved=80s, coverage (6-4)/8=0.25.
         path = self._write("mixed.jsonl", _mixed_corpus())
         code, out, _ = self._run(path)
         self.assertEqual(code, 0)
@@ -438,7 +440,46 @@ class AnalyzeRetryCorpusTests(unittest.TestCase):
         self.assertEqual(cc["total_delay_ms"], 82000)
         self.assertEqual(cc["retry_records_without_eventual_success"], 4)
         self.assertEqual(cc["counterfactual_mark_rate_limited"],
-                         {"urls_lost": 4, "time_saved_ms": 40000, "coverage": 0.25})
+                         {"urls_lost": 4, "retry_attempts_saved": 8,
+                          "time_saved_ms": 80000, "coverage": 0.25})
+
+    def test_counterfactual_policy_cases(self):
+        # Hand-built policy cases for "do not retry after a clamped 429"
+        # (requested over ceiling). The policy stops at the FIRST clamped
+        # 429: every retry from there on is saved, and the URL is lost
+        # only if the span would still have ended in success.
+        #  (a) clamped(10s) -> success:            lost 1, saved 1 att / 10000ms
+        #  (b) clamped(10s) -> retry(1s) -> ok:    lost 1, saved 2 att / 11000ms
+        #  (c) clamped(10s) -> exhausted:          lost 0, saved 1 att / 10000ms
+        #  (d) clamped(10s) -> retry(1s) -> fail:  lost 0, saved 2 att / 11000ms
+        #  (e) 429 under ceiling (honoured 5s requested, delay 1000)
+        #      -> success: policy does not trigger, contributes nothing
+        host = "h.example.test"
+        under = _retry(5, host, attempt=0, clamped=False)
+        under["fields"].update({"delay_ms": 1000, "retry_after_case": "delta_seconds",
+                                "requested_ms": 5000, "honored_ms": 5000})
+        retry_b = _retry(2, host, attempt=1, clamped=False)
+        retry_b["fields"]["delay_ms"] = 1000
+        retry_d = _retry(4, host, attempt=1, clamped=False)
+        retry_d["fields"]["delay_ms"] = 1000
+        lines = [
+            _retry(1, host), _outcome(1, host),
+            _retry(2, host), retry_b, _outcome(2, host),
+            _retry(3, host), _outcome(3, host, outcome="retries_exhausted", status=429),
+            _retry(4, host), retry_d,
+            _outcome(4, host, attempt=2, outcome="retries_exhausted", status=429),
+            under, _outcome(5, host),
+        ]
+        path = self._write("policy.jsonl", lines)
+        code, out, _ = self._run(path)
+        self.assertEqual(code, 0)
+        cc = json.loads(out)["coverage_and_cost"]
+        self.assertEqual(cc["urls_with_outcome"], 5)
+        self.assertEqual(cc["urls_2xx"], 3)
+        self.assertEqual(cc["retry_records_without_eventual_success"], 3)
+        self.assertEqual(cc["counterfactual_mark_rate_limited"],
+                         {"urls_lost": 2, "retry_attempts_saved": 6,
+                          "time_saved_ms": 42000, "coverage": 0.2})
 
 
 if __name__ == "__main__":

@@ -74,8 +74,10 @@ in 2xx (the `success` outcome, including first-attempt successes, which
 leave exactly one outcome record), coverage over those URLs, total retry
 `delay_ms`, per-span durations from event timestamps, retry records in
 spans that did not end in success, and the "mark rate-limited without
-retrying" counterfactual (lost URLs = clamped successes; time saved = sum
-of those retries' `delay_ms`). Definitions and limitations (redirects are
+retrying" counterfactual scoped to clamped 429s (`requested_ms` over the
+ceiling): lost URLs are triggered spans that would still have ended in
+success, and time/attempts saved are every retry from the first clamped
+429 onward in triggered spans. Definitions and limitations (redirects are
 not in the trace, so a retry record is an attempt, not a wire dial;
 cancelled spans are excluded while #3467 is open) live in
 `retry_corpus_coverage.py`.

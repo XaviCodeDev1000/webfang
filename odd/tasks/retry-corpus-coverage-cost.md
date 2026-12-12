@@ -37,6 +37,15 @@ covers Python, without widening baselines; do not touch coverage_sim.py.
   coverage_sim.py untouched (blob b2bdf75c...).
 - T3 byte-identity: existing JSON sections byte-identical before/after on
   N/P/ME/MS/X + truncated variant (new key stripped, re-dumped equal).
+- I0 correction (owner review, new commit): counterfactual aligned to the
+  policy "do not retry after a clamped 429" — first clamped 429 triggers;
+  lost = triggered spans that would still end in success; attempts/time
+  saved = every retry record/delay from the trigger onward in triggered
+  spans. Hand cases (a) clamped->success, (b) clamped->retry->success,
+  (c) clamped->failure exposed the earlier sequential-join definition
+  undercounting (b) and (c); fixed with dedicated unit test (15/15) and
+  byte-identity re-proven. Scope declared in PR body: only 429 with
+  requested over ceiling; under-ceiling/non-429 unchanged.
 
 L1: Owner message "Revisión del informe y siguiente orden" (2026-12-12): H1 GO
 concedido for the F2 gaps PR; preparation requires sibling worktree from

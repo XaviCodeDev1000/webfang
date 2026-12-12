@@ -37,12 +37,17 @@ Definitions (fixed for the run, mirroring the analyzer's docstring):
   "wasted requests counted in dials" cannot be computed exactly from
   `--trace-file` output; this field is the trace-visible lower bound,
   declared as a limitation everywhere it is reported.
-- Counterfactual "mark rate-limited without retrying": under that policy
-  every clamped retry that would have succeeded is lost, and its sleep is
-  saved. `urls_lost` counts clamped retries immediately followed by a
-  `success` outcome (the analyzer's sequential join), `time_saved_ms`
-  sums those retries' `delay_ms`, and `coverage` is the resulting
-  coverage had those URLs been marked rate-limited at the clamped 429.
+- Counterfactual "mark rate-limited without retrying", scoped to 429
+  responses whose `requested_ms` exceeded the ceiling (the clamped 429
+  records; a 429 at or below the ceiling is honoured and retried exactly
+  as today, and non-429 outcomes are untouched): under that policy the
+  crawl stops at the first clamped 429 of a span. `urls_lost` counts
+  triggered spans that would still have ended in `success`;
+  `retry_attempts_saved` counts every retry record from that first
+  clamped 429 onward in triggered spans (success-ending or not, attempts
+  that would never be made); `time_saved_ms` sums those records'
+  `delay_ms` (sleeps that would never happen); `coverage` is the
+  resulting coverage had those URLs been marked rate-limited there.
 - Cancelled spans are excluded from every aggregate in this section and
   counted in `cancelled_excluded`, while #3467 is open: cancellation is a
   control signal, not a site failure, and must not enter failure (or
@@ -68,6 +73,7 @@ def coverage_and_cost(spans):
     durations = []
     retry_without_success = 0
     lost_urls = 0
+    retry_attempts_saved = 0
     time_saved_ms = 0
 
     for events in spans:
@@ -89,16 +95,26 @@ def coverage_and_cost(spans):
                     total_delay_ms += ev["delay_ms"]
                 else:
                     delay_ms_missing_records += 1
-            if (
-                ev["kind"] == "status_retry"
+        trigger_idx = next(
+            (
+                i
+                for i, ev in enumerate(events)
+                if ev["kind"] == "status_retry"
+                and ev.get("status") == 429
                 and ev.get("clamped")
-                and i + 1 < len(events)
-                and events[i + 1]["kind"] == "outcome"
-                and events[i + 1].get("outcome") == "success"
-            ):
+            ),
+            None,
+        )
+        if trigger_idx is not None:
+            saved = [
+                ev
+                for ev in events[trigger_idx:]
+                if ev["kind"] in ("status_retry", "transport_retry")
+            ]
+            retry_attempts_saved += len(saved)
+            time_saved_ms += sum(ev["delay_ms"] for ev in saved if ev.get("delay_ms") is not None)
+            if outcome_name == "success":
                 lost_urls += 1
-                if ev.get("delay_ms") is not None:
-                    time_saved_ms += ev["delay_ms"]
 
         if terminal is not None:
             urls_with_outcome += 1
@@ -125,6 +141,7 @@ def coverage_and_cost(spans):
         "retry_records_without_eventual_success": retry_without_success,
         "counterfactual_mark_rate_limited": {
             "urls_lost": lost_urls,
+            "retry_attempts_saved": retry_attempts_saved,
             "time_saved_ms": time_saved_ms,
             "coverage": (
                 (urls_2xx - lost_urls) / urls_with_outcome if urls_with_outcome else None
