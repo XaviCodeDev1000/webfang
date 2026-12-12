@@ -37,10 +37,6 @@ pub enum DomainError {
     #[error("Validación de URL falló: {0}")]
     Validation(String),
 
-    /// Carries the name of a feature that is not available.
-    #[error("funcionalidad no disponible: {0}")]
-    FeatureGated(String),
-
     /// Conversion error (HTML to Markdown, YAML, etc.)
     #[error("Error de conversión: {0}")]
     Conversion(String),

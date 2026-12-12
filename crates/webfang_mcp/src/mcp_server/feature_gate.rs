@@ -21,8 +21,9 @@
 //!
 //! # One vocabulary, borrowed from the core
 //!
-//! The condition is the one `webfang_core::domain::error::DomainError::FeatureGated`
-//! already carries (and `domain/downloader_port.rs` raises); its display form is
+//! The condition is the one the core's live `FeatureGated` variants already
+//! carry (`domain/downloader_port.rs` raises it, and the infrastructure and
+//! `ScraperError` layers map it); its display form there is
 //! `funcionalidad no disponible: {detail}`. This module does not invent a second
 //! name for it: the machine code is that variant's name in lower snake case
 //! ([`FEATURE_GATED_CODE`](crate::mcp_server::feature_gate::FEATURE_GATED_CODE)),
@@ -49,7 +50,7 @@ use crate::mcp_server::provenance;
 /// Stable machine-readable code of "this build was compiled without the feature
 /// the tool needs".
 ///
-/// Same condition as `DomainError::FeatureGated` on the core side, and the only
+/// Same condition as the core's live `FeatureGated` variants, and the only
 /// code that distinguishes this answer from an ordinary tool failure (`isError:
 /// true` with no `structuredContent`) or from an unknown tool (JSON-RPC
 /// `-32602`, no `result`).
