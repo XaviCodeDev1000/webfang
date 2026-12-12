@@ -24,11 +24,24 @@
 //! Some cookies cannot be named at all: a redirect hop stores its cookies under
 //! a host the store never saw, and a host index that is itself bounded can
 //! forget one. Removing what is nameable is therefore not enough on its own, so
-//! a trim that still leaves the jar above its bounds REBUILDS the jar from the
-//! newest cookies that fit, re-adding each at its exact scope. A cookie whose
-//! scope cannot be named is dropped by that rebuild: the alternative is a jar
-//! that keeps more cookies than the limit, which is the defect this module
-//! exists to close.
+//! a trim that must drop anything REBUILDS the jar from the newest cookies
+//! that fit, re-adding each at its exact scope. A cookie whose scope cannot
+//! be named is dropped by that rebuild: the alternative is a jar that keeps
+//! more cookies than the limit, which is the defect this module exists to
+//! close.
+//!
+//! # Identity is the serialisation (#3295)
+//!
+//! Response cookies are stored by `wreq` into the shared jar outside the
+//! store's mutex, so no lock here can serialise an insert against a trim.
+//! Narrowing the live jar in place therefore left a window: an insert
+//! landing after the snapshot survived the trim and put the tracked jar
+//! back over its bound. Always publishing a rebuilt jar closes it by
+//! identity instead — an insert raced against the trim lands in the
+//! superseded jar, which the store no longer tracks, and the tracked jar
+//! is inside its bounds at every publish. The cost is the accepted
+//! session-transient loss of cookies an in-flight request sets into a
+//! superseded jar; the bound, not the raced cookie, is what survives.
 //!
 //! # The live jar is never emptied
 //!
@@ -52,9 +65,10 @@ const DEFAULT_COOKIE_PATH: &str = "/";
 /// What one trim pass changed, for the store's structured log.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) struct TrimOutcome {
-    /// Cookies removed one by one, each at its exact storage scope.
+    /// Oldest cookies the sizing dropped to bring the jar inside its bounds.
     pub(super) removed: usize,
-    /// Whether the jar had to be rebuilt because a cookie could not be named.
+    /// Whether the survivors were republished in a rebuilt jar (#3295:
+    /// always, whenever anything was dropped).
     pub(super) rebuilt: bool,
     /// Cookies the rebuild dropped because their storage scope could not be named.
     pub(super) unaddressed: usize,
@@ -72,9 +86,11 @@ impl TrimOutcome {
 pub(super) struct TrimmedJar {
     /// What the pass changed, for the store's structured log.
     pub(super) outcome: TrimOutcome,
-    /// The rebuilt jar, when the pass had to re-add the survivors at their exact
-    /// scope. `None` when the live jar was only narrowed in place: a trim that
-    /// can name every cookie it drops never needs to replace the jar.
+    /// The rebuilt jar holding the survivors, re-added at their exact scope.
+    /// `Some` whenever the pass dropped anything (#3295: identity is the
+    /// serialisation against raced inserts, so even a trim that could name
+    /// everything it drops publishes a replacement); `None` only when the
+    /// jar was already inside its bounds.
     ///
     /// The store installs this while holding its own mutex, so a request either
     /// keeps the jar it already holds or receives this one already populated.
@@ -82,43 +98,30 @@ pub(super) struct TrimmedJar {
 }
 
 /// Bring `jar` back inside `limits`, using `hosts` to name host-only cookies.
+///
+/// #3295: a trim that must drop anything ALWAYS rebuilds into a new jar; it
+/// never narrows the live jar in place. Response cookies are stored by
+/// `wreq` into the shared `Arc<Jar>` outside this store's mutex, so an
+/// in-flight insert landing after the snapshot would survive an in-place
+/// narrowing and leave the tracked jar over its bound. Publishing a rebuilt
+/// jar instead makes identity the serialisation: a raced insert lands in
+/// the superseded jar the store no longer tracks, and the tracked jar is
+/// inside its bounds at every publish.
 pub(super) fn trim_to_bounds(jar: &Jar, hosts: &[String], limits: SessionJarLimits) -> TrimmedJar {
     let cookies: Vec<Cookie<'static>> = jar.get_all().collect();
     let drop = how_many_to_drop(&cookies, limits);
     if drop == 0 {
         return TrimmedJar::default();
     }
-    let mut removed = 0usize;
-    for cookie in &cookies[..drop] {
-        if remove_at_storage_scope(jar, cookie, hosts) {
-            removed += 1;
-        }
-    }
-    if !is_over_bounds(jar, limits) {
-        return TrimmedJar {
-            outcome: TrimOutcome {
-                removed,
-                rebuilt: false,
-                unaddressed: 0,
-            },
-            rebuilt: None,
-        };
-    }
     let (rebuilt, unaddressed) = rebuild_within_bounds(jar, hosts, limits);
     TrimmedJar {
         outcome: TrimOutcome {
-            removed,
+            removed: drop,
             rebuilt: true,
             unaddressed,
         },
         rebuilt: Some(rebuilt),
     }
-}
-
-/// Whether the jar still holds more than `limits` allows.
-fn is_over_bounds(jar: &Jar, limits: SessionJarLimits) -> bool {
-    let cookies: Vec<Cookie<'static>> = jar.get_all().collect();
-    how_many_to_drop(&cookies, limits) > 0
 }
 
 /// Rebuild the newest cookies that fit into a NEW jar, each at its exact scope.
@@ -145,16 +148,6 @@ fn rebuild_within_bounds(
         }
     }
     (Arc::new(rebuilt), unaddressed)
-}
-
-/// Remove `cookie` at the one scope that stores it; `true` when the jar shrank.
-fn remove_at_storage_scope(jar: &Jar, cookie: &Cookie<'static>, hosts: &[String]) -> bool {
-    let Some(scope) = storage_scope(jar, cookie, hosts) else {
-        return false;
-    };
-    let before = jar.len();
-    jar.remove(cookie.clone(), scope);
-    jar.len() < before
 }
 
 /// The URL that names `cookie`'s exact storage scope, when anything can name it.
