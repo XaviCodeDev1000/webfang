@@ -3,7 +3,7 @@
 //! single on-disk representation of both refusal kinds, armed and spent at
 //! the same funnel points as the in-memory ledgers in `abandoned_bytes`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::application::abandoned_bytes::record_unbacked;
 
@@ -108,9 +108,12 @@ fn read_marker_sections(path: &Path) -> MarkerSections {
 /// sections are spent. Best-effort (#3444): a marker that cannot be written
 /// is logged; the in-memory arm at the same funnel point still refuses for
 /// the rest of this process.
+///
+/// The write is ATOMIC — `<marker>.tmp` → `sync_all` → `rename`. The marker is
+/// the durable refusal, so a process killed after an in-place truncate would
+/// erase the only on-disk record of it and the next write would overwrite the
+/// artifact this file exists to protect.
 fn write_marker_sections(path: &Path, sections: &MarkerSections) {
-    use std::io::Write as _;
-
     let marker = refusal_marker_path(path);
     if sections.is_empty() {
         let _ = std::fs::remove_file(&marker);
@@ -125,14 +128,8 @@ fn write_marker_sections(path: &Path, sections: &MarkerSections) {
             content.push('\n');
         }
     }
-    // Sync best-effort: durability across a process restart needs only the
-    // page cache; the sync additionally survives a machine crash.
-    let write_result = std::fs::File::create(&marker).and_then(|mut file| {
-        file.write_all(content.as_bytes())?;
-        let _ = file.sync_all();
-        Ok(())
-    });
-    if let Err(e) = write_result {
+    let published = write_and_rename(&marker, &content);
+    if let Err(e) = published {
         tracing::warn!(
             path = %path.display(),
             marker = %marker.display(),
@@ -140,6 +137,56 @@ fn write_marker_sections(path: &Path, sections: &MarkerSections) {
             "refusal marker could not be persisted; the refusal survives only for this process"
         );
     }
+}
+
+/// Publish `content` at `marker` in one step: a sibling `.tmp` gets the bytes
+/// and replaces `marker` by rename, so a reader never sees a truncated file.
+///
+/// A failed `sync_all` is reported but does NOT abandon the publish: the page
+/// cache already holds the bytes, so a process restart still sees the refusal;
+/// only a machine crash in that window could lose it, and dropping a marker we
+/// could write would be strictly worse. A failed create/write/rename removes
+/// the tmp file, so the marker's directory gains no orphan.
+fn write_and_rename(marker: &Path, content: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+
+    let mut raw = marker.as_os_str().to_os_string();
+    raw.push(".tmp");
+    let tmp = PathBuf::from(raw);
+    let written = std::fs::File::create(&tmp).and_then(|mut file| {
+        file.write_all(content.as_bytes())?;
+        if let Err(e) = file.sync_all() {
+            tracing::warn!(
+                marker = %marker.display(),
+                error = %e,
+                "refusal marker could not be synced; a machine crash may drop it"
+            );
+        }
+        Ok(())
+    });
+    let published = written.and_then(|()| std::fs::rename(&tmp, marker));
+    if published.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    published
+}
+
+/// Read `path`'s marker sections on behalf of a caller about to WRITE the
+/// artifact (#3444).
+///
+/// A marker whose artifact is gone protects nothing: it exists so the only copy
+/// of those bytes is never overwritten, and a missing artifact has no copy left
+/// to overwrite. Left in place it would refuse the FIRST write of the
+/// artifact's replacement forever, so it is spent here, on sight.
+fn sections_of_live_artifact(path: &Path) -> MarkerSections {
+    if path.exists() {
+        return read_marker_sections(path);
+    }
+    let stale = read_marker_sections(path);
+    if !stale.is_empty() {
+        write_marker_sections(path, &MarkerSections::default());
+    }
+    MarkerSections::default()
 }
 
 /// Arm `kind`'s marker section for `path` (#3444), keeping the other kind.
@@ -170,7 +217,7 @@ pub(crate) fn arm_unbacked_refusal(path: &Path, stage: &'static str) {
 /// the close-time consult that keeps an unbacked checkpoint after a restart.
 #[must_use]
 pub(crate) fn persistent_unbacked_stage(path: &Path) -> Option<String> {
-    read_marker_sections(path)
+    sections_of_live_artifact(path)
         .unbacked
         .filter(|stage| !stage.is_empty())
 }
@@ -188,7 +235,7 @@ pub(crate) fn spend_persistent_backup_failed(path: &Path) {
 /// operator has freed a backup slot or backed the bytes up by hand.
 #[must_use]
 pub(crate) fn persistent_overwrite_refusal(path: &Path) -> Option<String> {
-    let sections = read_marker_sections(path);
+    let sections = sections_of_live_artifact(path);
     let marker = refusal_marker_path(path);
     if let Some(stage) = sections
         .unbacked
@@ -225,7 +272,7 @@ pub(crate) fn persistent_overwrite_refusal(path: &Path) -> Option<String> {
 /// wording mirrors the in-memory causes exactly, stage marker included.
 #[must_use]
 pub(crate) fn persistent_refusal_cause(path: &Path) -> Option<String> {
-    let sections = read_marker_sections(path);
+    let sections = sections_of_live_artifact(path);
     if let Some(stage) = sections
         .unbacked
         .as_deref()

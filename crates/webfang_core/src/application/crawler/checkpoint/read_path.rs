@@ -3,7 +3,9 @@
 
 use super::*;
 
-/// small to contain the 4-byte CRC32 header.
+/// Read the checkpoint file's bytes, returning `None` when the file is missing
+/// or too small to contain the 4-byte CRC32 header (preserving those bytes
+/// first, #3308).
 pub(super) fn read_checkpoint_bytes(path: &Path) -> Option<Vec<u8>> {
     let data = match std::fs::read(path) {
         Ok(d) => d,

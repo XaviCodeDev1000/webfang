@@ -304,11 +304,11 @@ application/crawler/checkpoint/close.rs	57	inline	crate::application::abandoned_
 application/crawler/checkpoint/close.rs	58	inline	crate::application::backup_policy::spend_persistent_backup_failed
 application/crawler/checkpoint/close.rs	62	inline	crate::application::abandoned_bytes::clear_backup_failed
 application/crawler/checkpoint/close.rs	63	inline	crate::application::backup_policy::spend_persistent_backup_failed
-application/crawler/checkpoint/read_path.rs	25	inline	crate::application::backup_policy::arm_unbacked_refusal
-application/crawler/checkpoint/read_path.rs	33	inline	crate::application::backup_policy::preserve_abandoned_bytes
-application/crawler/checkpoint/read_path.rs	67	inline	crate::application::backup_policy::preserve_abandoned_bytes
-application/crawler/checkpoint/read_path.rs	116	inline	crate::application::backup_policy::preserve_pre_migration_backup
-application/crawler/checkpoint/read_path.rs	142	inline	crate::application::backup_policy::preserve_abandoned_bytes
+application/crawler/checkpoint/read_path.rs	27	inline	crate::application::backup_policy::arm_unbacked_refusal
+application/crawler/checkpoint/read_path.rs	35	inline	crate::application::backup_policy::preserve_abandoned_bytes
+application/crawler/checkpoint/read_path.rs	69	inline	crate::application::backup_policy::preserve_abandoned_bytes
+application/crawler/checkpoint/read_path.rs	118	inline	crate::application::backup_policy::preserve_pre_migration_backup
+application/crawler/checkpoint/read_path.rs	144	inline	crate::application::backup_policy::preserve_abandoned_bytes
 application/crawler/checkpoint/tests.rs	189	inline	crate::application::backup_policy::backup_sibling
 application/crawler/checkpoint/tests.rs	328	inline	crate::application::backup_policy::backup_sibling
 application/crawler/checkpoint/tests.rs	351	inline	crate::application::abandoned_bytes::FailingBackup::arm

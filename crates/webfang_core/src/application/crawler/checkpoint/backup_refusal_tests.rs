@@ -155,6 +155,33 @@ fn backup_failure_refusal_survives_process_restart() {
     );
 }
 
+/// #3444: a marker whose artifact no longer exists protects nothing. An
+/// operator who deleted the only copy on purpose must be able to write the
+/// artifact again; before the guard the persisted refusal blocked every future
+/// save (and close kept a file that was not there).
+#[test]
+fn a_marker_whose_artifact_is_gone_refuses_nothing() {
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("checkpoint.json");
+    // A previous process armed the refusal while the file existed; the
+    // operator then removed the file, leaving the marker behind.
+    crate::application::backup_policy::arm_unbacked_refusal(&path, "checkpoint_crc_mismatch");
+    crate::application::abandoned_bytes::clear_unbacked(&path);
+
+    assert!(
+        crate::application::backup_policy::persistent_unbacked_stage(&path).is_none(),
+        "a marker whose artifact is gone keeps nothing (#3444)"
+    );
+    BincodeCheckpoint::new()
+        .save(&CrawlCheckpoint::new(), &path)
+        .expect("a vanished artifact must not block the write that recreates it");
+    assert_eq!(
+        delete_checkpoint_file(&path),
+        CheckpointRemoval::Removed,
+        "the recreated checkpoint closes cleanly: the stale refusal was spent"
+    );
+}
+
 /// #3444/#3308: the unbacked-abandoned refusal must also survive a restart,
 /// at BOTH remaining writers: the next save refuses, and close-time
 /// deletion keeps the file instead of unlinking the only copy.
