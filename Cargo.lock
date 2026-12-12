@@ -5673,7 +5673,6 @@ dependencies = [
  "linux-keyutils-keyring-store",
  "lol_html",
  "loom",
- "num_cpus",
  "pathdiff",
  "percent-encoding",
  "predicates",
