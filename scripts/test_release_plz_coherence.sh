@@ -102,14 +102,14 @@ fixture_pkg_tag() { # $1 = dir, $2 = tag placed pre|post crate
   git -C "$d" -c user.email=t@t -c user.name=t commit -qm base
   git -C "$d" -c tag.gpgSign=false tag v1.0.0
   if [ "$when" = "pre" ]; then
-    git -C "$d" -c tag.gpgSign=false tag -a beta-v0.1.0 -m probe
+    git -C "$d" -c user.email=t@t -c user.name=t -c tag.gpgSign=false tag -a beta-v0.1.0 -m probe
   fi
   mkdir -p "$d/crates/beta"
   printf '[package]\nname = "beta"\nversion = "0.1.0"\n' >"$d/crates/beta/Cargo.toml"
   git -C "$d" -c user.email=t@t -c user.name=t add -A >/dev/null
   git -C "$d" -c user.email=t@t -c user.name=t commit -qm add-beta
   if [ "$when" = "post" ]; then
-    git -C "$d" -c tag.gpgSign=false tag -a beta-v0.1.0 -m probe
+    git -C "$d" -c user.email=t@t -c user.name=t -c tag.gpgSign=false tag -a beta-v0.1.0 -m probe
   fi
 }
 
@@ -139,7 +139,7 @@ fixture_stray() { # $1 = dir
   git -C "$d" add foreign.txt >/dev/null
   tree="$(git -C "$d" write-tree)"
   foreign="$(git -C "$d" -c user.email=t@t -c user.name=t commit-tree "$tree" -m foreign)"
-  git -C "$d" -c tag.gpgSign=false tag -a v99.0.0 -m stray "$foreign"
+  git -C "$d" -c user.email=t@t -c user.name=t -c tag.gpgSign=false tag -a v99.0.0 -m stray "$foreign"
 }
 
 fixture_stray "$T/stray-v99"
