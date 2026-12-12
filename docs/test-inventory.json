@@ -1532,6 +1532,15 @@
       "tier": "integration_mock"
     },
     {
+      "path": "crates/webfang_core/tests/ssrf_hatch_release_profile_test.rs",
+      "crate": "webfang_core",
+      "area": "downloader",
+      "test_count": 4,
+      "ignored_count": 0,
+      "snapshot_usage": false,
+      "tier": "integration_mock"
+    },
+    {
       "path": "crates/webfang_core/tests/ssrf_layer2_coverage_test.rs",
       "crate": "webfang_core",
       "area": "downloader",
