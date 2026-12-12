@@ -12,9 +12,10 @@ use super::retry_outcome_matrix_tests::{
     MSG_RETRY_STATUS,
 };
 use super::test_support::{
-    fetch_until_cancelled, fixture_default, fixture_with_timeout, mount_always_slow,
-    mount_first_then, mount_get, mount_rotation, observed_waits, received_count, slow_template,
-    test_downloader_with_backoff, test_downloader_with_timeout, test_downloader_with_user_agent,
+    ensure_waf_inspector, fetch_until_cancelled, fixture_default, fixture_with_timeout,
+    mount_always_slow, mount_first_then, mount_get, mount_rotation, observed_waits, received_count,
+    slow_template, test_downloader_with_backoff, test_downloader_with_timeout,
+    test_downloader_with_user_agent,
 };
 use super::*;
 
@@ -200,8 +201,10 @@ async fn matrix_exhausted_429_emits_retry_then_retries_exhausted() {
 
 /// Row 13: cancelling inside the 429 backoff — NO retry record for the
 /// cancelled attempt (the WARN sits after the sleep), one `cancelled`
-/// outcome carrying the last observed status. The return value is pinned
-/// by the behaviour asserts below and must not change.
+/// outcome carrying the last observed status. #3467 flips the return
+/// value this row used to pin: the cancelled wait returns
+/// `DownloadError::Cancelled`, never the Http 429 a real expiry
+/// returns, so it can neither teach the gate nor spend an attempt.
 #[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
 #[tokio::test]
 async fn matrix_cancel_in_429_backoff_emits_cancelled_without_a_retry_record() {
@@ -219,17 +222,10 @@ async fn matrix_cancel_in_429_backoff_emits_cancelled_without_a_retry_record() {
     let (log, _guard) = capture_layer();
     let err = fetch_until_cancelled(dl.clone(), url, &server, cancel)
         .await
-        .expect_err("a cancelled backoff still surfaces the HTTP error");
+        .expect_err("a cancelled backoff surfaces the cancellation");
     assert!(
-        matches!(
-            err,
-            DownloadError::Http {
-                status: 429,
-                retry_after_ms: Some(5000),
-                ..
-            }
-        ),
-        "expected Http 429 honored 5000 (NOT Cancelled), got {err:?}"
+        matches!(err, DownloadError::Cancelled),
+        "expected Cancelled (the wait was abandoned, never waited out), got {err:?} (#3467)"
     );
     assert_eq!(
         received_count(&server).await,
@@ -252,7 +248,9 @@ async fn matrix_cancel_in_429_backoff_emits_cancelled_without_a_retry_record() {
 }
 
 /// Row 14: cancelling inside the transport backoff — no transport WARN
-/// (it sits after the sleep), one `cancelled` outcome without status.
+/// (it sits after the sleep), one `cancelled` outcome without status,
+/// and #3467's `DownloadError::Cancelled` instead of the Timeout a
+/// real transport expiry returns.
 #[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
 #[tokio::test]
 async fn matrix_cancel_in_transport_backoff_emits_cancelled_without_status() {
@@ -266,10 +264,10 @@ async fn matrix_cancel_in_transport_backoff_emits_cancelled_without_status() {
     let (log, _guard) = capture_layer();
     let err = fetch_until_cancelled(dl.clone(), url, &server, cancel)
         .await
-        .expect_err("a cancelled transport backoff surfaces the timeout");
+        .expect_err("a cancelled transport backoff surfaces the cancellation");
     assert!(
-        matches!(err, DownloadError::Timeout { .. }),
-        "expected Timeout (NOT Cancelled), got {err:?}"
+        matches!(err, DownloadError::Cancelled),
+        "expected Cancelled, got {err:?} (#3467)"
     );
     assert_eq!(
         received_count(&server).await,
@@ -371,4 +369,59 @@ async fn matrix_transport_then_429_exhaustion_emits_retries_exhausted_with_statu
         [10, 50],
         "backoff(0)=10, then honored 50"
     );
+}
+
+/// #3469: a WAF phase-2 snippet read that fails mid-body exits
+/// `fetch_inner` with exactly ONE representation — the existing
+/// `transport_error` attempt outcome carrying the response status, and
+/// the read error returned unchanged. No second outcome, no WAF
+/// verdict: the single classified event is the whole story.
+#[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
+#[tokio::test]
+async fn matrix_waf_snippet_read_failure_emits_one_transport_error_outcome() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    ensure_waf_inspector();
+    // Raw origin: a 403 (a T2 status, so phase 2 reads the body) whose
+    // Content-Length promises 100 bytes but whose socket closes after
+    // 3 — the bounded snippet stream errors instead of completing.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("the fixture binds");
+    let addr = listener.local_addr().expect("the fixture has an address");
+    let origin = tokio::spawn(async move {
+        let (mut socket, _) = listener
+            .accept()
+            .await
+            .expect("the fixture accepts the fetch");
+        let mut buf = [0_u8; 1024];
+        let _ = socket.read(&mut buf).await;
+        socket
+            .write_all(
+                b"HTTP/1.1 403 Forbidden\r\nContent-Type: text/html\r\nContent-Length: 100\r\nConnection: close\r\n\r\nabc",
+            )
+            .await
+            .expect("the fixture answers");
+        socket.shutdown().await.expect("the fixture closes");
+    });
+
+    let dl = test_downloader_with_backoff(3, 10, 50);
+    let url: Url = format!("http://{addr}/").parse().unwrap();
+    let (log, _guard) = capture_layer();
+    let err = dl
+        .fetch(&url)
+        .await
+        .expect_err("the truncated snippet read fails the fetch");
+    origin.await.expect("the fixture task completes");
+    assert!(
+        !matches!(err, DownloadError::WafChallenge(_)),
+        "a snippet read failure is not a WAF verdict, got {err:?} (#3469)"
+    );
+    let events = log.events();
+    assert_eq!(
+        events.len(),
+        1,
+        "one request, one classified event — a single representation: {events:?}"
+    );
+    assert_outcome(only_outcome(&events), "transport_error", 0, Some(403), None);
 }

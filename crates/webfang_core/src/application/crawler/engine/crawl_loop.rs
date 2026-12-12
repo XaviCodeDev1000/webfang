@@ -14,7 +14,7 @@ use super::Engine;
 use super::{PauseTracker, PauseVerdict, PauseWatchdog, WaitOutcome};
 use crate::application::crawler::crawl_scheduler::CrawlScheduler;
 use crate::application::crawler::crawl_task::{
-    handle_crawl_result, is_terminal_settled, run_crawl_task,
+    handle_crawl_result, is_cancellation, is_terminal_settled, run_crawl_task,
 };
 use crate::application::crawler::crawl_task_ctx::CrawlTaskCtx;
 use crate::domain::CrawlError;
@@ -334,11 +334,12 @@ impl Engine {
         if let Ok((url, Err(error))) = &result {
             if is_terminal_settled(error) {
                 self.scheduler.record_settled(url);
-            } else if !matches!(error, crate::domain::CrawlError::Cancelled) {
+            } else if !is_cancellation(error) {
                 // #3314: a transient failure is counted where the ladder
                 // concluded it — the count a later resume reads to stop
                 // re-driving this URL. Cancellation is a control signal,
-                // not a failure, and never spends the bound.
+                // not a failure, and never spends the bound (#3467: in
+                // either representation — see `is_cancellation`).
                 self.scheduler.record_transient_attempt(url);
             }
         } else if let Ok((url, Ok(_))) = &result {

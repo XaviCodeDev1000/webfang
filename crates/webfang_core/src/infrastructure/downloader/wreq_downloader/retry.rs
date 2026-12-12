@@ -330,12 +330,14 @@ impl WreqDownloader {
 
     /// The concluding outcome label and honest status for a ladder that
     /// ends without recovery (#3313 PR-1a): `cancelled` when the final wait
-    /// was cut by the run token (a LABEL only — `exhausted_error` still
-    /// surfaces the last error, so transient accounting and the gate teach
-    /// are untouched); `transport_error` with no status when the ladder
-    /// ends on a transport failure; `retries_exhausted` with the last
-    /// observed status otherwise. A pure decision, split out so
-    /// `fetch_inner` gains no branch.
+    /// was cut by the run token — and, since #3467, the returned error is
+    /// the cancellation itself, so neither the gate teach nor transient
+    /// accounting can spend on a wait nobody waited out (a REAL expiry
+    /// still surfaces the last error via [`Self::exhausted_error`]);
+    /// `transport_error` with no status when the ladder ends on a
+    /// transport failure; `retries_exhausted` with the last observed
+    /// status otherwise. A pure decision, split out so `fetch_inner`
+    /// gains no branch.
     pub(super) fn exhausted_outcome(
         cancelled_in_backoff: bool,
         ended_in_transport: bool,

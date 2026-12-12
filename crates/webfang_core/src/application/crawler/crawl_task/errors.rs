@@ -12,8 +12,29 @@ use std::sync::{Arc, OnceLock};
 
 use tracing::{debug, warn};
 
+use crate::domain::downloader_port::DownloadError;
 use crate::domain::error::cause::{cause_in_chain, NetworkCause};
 use crate::domain::{CrawlError, CrawlErrorCategory};
+
+/// Whether a task failure is a cancellation, in either representation
+/// (#3467): the bare [`CrawlError::Cancelled`] the pacing waits and
+/// `ProductionPageFetcher` produce, or a boxed
+/// [`DownloadError::Cancelled`] from a fetcher that did not map it.
+/// Cancellation spends no transient attempt, teaches no gate and
+/// counts as no error — the ONE predicate every accounting seam
+/// (engine completion, error counters) reads.
+pub(crate) fn is_cancellation(error: &CrawlError) -> bool {
+    match error {
+        CrawlError::Cancelled => true,
+        CrawlError::Download(download) => {
+            matches!(
+                download.downcast_ref::<DownloadError>(),
+                Some(DownloadError::Cancelled)
+            )
+        },
+        _ => false,
+    }
+}
 
 /// Handle result from a completed crawl task
 pub(crate) fn handle_crawl_result(
@@ -116,7 +137,7 @@ fn handle_task_error(
     resolution_failures: &Arc<AtomicUsize>,
     transport_cause: &Arc<OnceLock<NetworkCause>>,
 ) {
-    if matches!(e, CrawlError::Cancelled) {
+    if is_cancellation(&e) {
         debug!("Task cancelled by engine shutdown");
         return;
     }
