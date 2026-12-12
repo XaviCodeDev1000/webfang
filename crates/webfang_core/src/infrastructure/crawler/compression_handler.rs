@@ -15,7 +15,7 @@
 use crate::domain::CompressionType;
 use async_compression::tokio::bufread::{BrotliDecoder, DeflateDecoder, GzipDecoder, ZstdDecoder};
 use std::io::Cursor;
-use tokio::io::{AsyncReadExt, BufReader};
+use tokio::io::{AsyncRead, AsyncReadExt, BufReader};
 
 /// Errors that can occur during compression handling
 #[derive(Debug, thiserror::Error)]
@@ -189,9 +189,14 @@ impl CompressionHandler {
         Ok(content.to_vec())
     }
 
-    async fn decompress_gzip(&self, content: &[u8]) -> Result<Vec<u8>> {
-        let reader = BufReader::new(Cursor::new(content));
-        let decoder = GzipDecoder::new(reader);
+    // Bounded read shared by every decoder (#3482): `take(max)` caps the
+    // read, so the `>=` check below is the only overflow signal — a payload
+    // decompressing to exactly `max` bytes is rejected. The two halves are
+    // one contract; changing either alone would silently disable the limit.
+    async fn read_bounded<R>(&self, decoder: R) -> Result<Vec<u8>>
+    where
+        R: AsyncRead + Unpin,
+    {
         let mut decompressed = Vec::new();
 
         let mut limited = decoder.take(self.max_decompressed_size as u64);
@@ -207,66 +212,30 @@ impl CompressionHandler {
         }
 
         Ok(decompressed)
+    }
+
+    async fn decompress_gzip(&self, content: &[u8]) -> Result<Vec<u8>> {
+        let reader = BufReader::new(Cursor::new(content));
+        let decoder = GzipDecoder::new(reader);
+        self.read_bounded(decoder).await
     }
 
     async fn decompress_deflate(&self, content: &[u8]) -> Result<Vec<u8>> {
         let reader = BufReader::new(Cursor::new(content));
         let decoder = DeflateDecoder::new(reader);
-        let mut decompressed = Vec::new();
-
-        let mut limited = decoder.take(self.max_decompressed_size as u64);
-        limited
-            .read_to_end(&mut decompressed)
-            .await
-            .map_err(|e| CompressionError::DecompressionFailed(e.to_string()))?;
-
-        if decompressed.len() >= self.max_decompressed_size {
-            return Err(CompressionError::SizeLimitExceeded(
-                self.max_decompressed_size,
-            ));
-        }
-
-        Ok(decompressed)
+        self.read_bounded(decoder).await
     }
 
     async fn decompress_brotli(&self, content: &[u8]) -> Result<Vec<u8>> {
         let reader = BufReader::new(Cursor::new(content));
         let decoder = BrotliDecoder::new(reader);
-        let mut decompressed = Vec::new();
-
-        let mut limited = decoder.take(self.max_decompressed_size as u64);
-        limited
-            .read_to_end(&mut decompressed)
-            .await
-            .map_err(|e| CompressionError::DecompressionFailed(e.to_string()))?;
-
-        if decompressed.len() >= self.max_decompressed_size {
-            return Err(CompressionError::SizeLimitExceeded(
-                self.max_decompressed_size,
-            ));
-        }
-
-        Ok(decompressed)
+        self.read_bounded(decoder).await
     }
 
     async fn decompress_zstd(&self, content: &[u8]) -> Result<Vec<u8>> {
         let reader = BufReader::new(Cursor::new(content));
         let decoder = ZstdDecoder::new(reader);
-        let mut decompressed = Vec::new();
-
-        let mut limited = decoder.take(self.max_decompressed_size as u64);
-        limited
-            .read_to_end(&mut decompressed)
-            .await
-            .map_err(|e| CompressionError::DecompressionFailed(e.to_string()))?;
-
-        if decompressed.len() >= self.max_decompressed_size {
-            return Err(CompressionError::SizeLimitExceeded(
-                self.max_decompressed_size,
-            ));
-        }
-
-        Ok(decompressed)
+        self.read_bounded(decoder).await
     }
 }
 
