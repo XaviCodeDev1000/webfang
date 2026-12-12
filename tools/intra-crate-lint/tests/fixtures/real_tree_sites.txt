@@ -571,9 +571,9 @@ application/crawler/engine/tests_checkpoint.rs	119	inline	crate::application::cr
 application/crawler/engine/tests_checkpoint.rs	125	inline	crate::application::crawler::session::CrawlIdentity
 application/crawler/engine/tests_checkpoint.rs	279	inline	crate::domain::persistence::PersistenceMode::Disabled
 application/crawler/engine/tests_checkpoint_robustness.rs	13	use	crate::application::crawler::checkpoint::BannedDomain
-application/crawler/engine/tests_checkpoint_robustness.rs	116	use	crate::application::crawler::session::CheckpointAction
-application/crawler/engine/tests_checkpoint_robustness.rs	116	use	crate::application::crawler::session::SessionClose
-application/crawler/engine/tests_checkpoint_robustness.rs	117	use	crate::infrastructure::observability::test_log_capture::LogBuffer
+application/crawler/engine/tests_checkpoint_robustness.rs	193	use	crate::application::crawler::session::CheckpointAction
+application/crawler/engine/tests_checkpoint_robustness.rs	193	use	crate::application::crawler::session::SessionClose
+application/crawler/engine/tests_checkpoint_robustness.rs	194	use	crate::infrastructure::observability::test_log_capture::LogBuffer
 application/crawler/engine/tests_checkpoint_settled.rs	134	inline	crate::infrastructure::observability::test_log_capture::LogBuffer::run
 application/crawler/engine/tests_checkpoint_settled.rs	235	use	crate::application::crawler::checkpoint::CheckpointStore
 application/crawler/engine/tests_common.rs	3	use	crate::application::crawler::crawl_task_ctx::CrawlTaskCtx
@@ -921,8 +921,8 @@ application/http_client/scoped.rs	21	use	crate::domain::http_error::HttpResult
 application/http_client/scoped.rs	22	use	crate::domain::http_port::HttpClientPort
 application/http_client/scoped.rs	22	use	crate::domain::http_port::HttpResponse
 application/http_client/scoped.rs	23	use	crate::domain::JarScope
-application/http_client/session_jars.rs	56	use	crate::domain::clock::Clock
-application/http_client/session_jars.rs	56	use	crate::domain::clock::SystemClock
+application/http_client/session_jars.rs	58	use	crate::domain::clock::Clock
+application/http_client/session_jars.rs	58	use	crate::domain::clock::SystemClock
 application/llm_extraction.rs	7	use	crate::application::scraper_service::enforce_robots_policy
 application/llm_extraction.rs	8	use	crate::domain::crawler_port::RobotsPort
 application/llm_extraction.rs	9	use	crate::domain::credentials::ApiKey
