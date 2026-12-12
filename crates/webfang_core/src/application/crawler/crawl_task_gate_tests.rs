@@ -205,6 +205,39 @@ async fn assert_second_worker_dials_promptly(
     );
 }
 
+/// Runs the first worker against `server`, cancels it once the mock has
+/// journalled one arrival, and pins the shared #3467 verdict: the task
+/// concludes `CrawlError::Cancelled` (the variant that spends and teaches
+/// nothing) and no attempt follows the cancelled wait. Returns the
+/// instant the cancelled task came back, for the prompt-second-dial half.
+async fn run_cancelled_first_worker(
+    server: &MockServer,
+    ctx: Arc<CrawlTaskCtx>,
+    cancel: CancellationToken,
+    verdict: &str,
+) -> Instant {
+    let first_url = format!("{}/first", server.uri());
+    let task = tokio::spawn(run_crawl_task(Arc::clone(&ctx), test_url(&first_url, 0)));
+    until_arrivals(server, 1).await;
+    cancel.cancel();
+    let result = task.await.expect("the cancelled worker joins");
+    let returned_at = Instant::now();
+    assert!(
+        matches!(result, Err(CrawlError::Cancelled)),
+        "a cancelled {verdict} must conclude Cancelled — got {result:?} (#3467)"
+    );
+    assert_eq!(
+        server
+            .received_requests()
+            .await
+            .expect("the fixture journals arrivals")
+            .len(),
+        1,
+        "no attempt may follow a cancelled wait"
+    );
+    returned_at
+}
+
 /// #3467: cancelling during the 429 backoff concludes as
 /// `CrawlError::Cancelled` (never the Http 429 a real expiry returns),
 /// dials no second attempt, teaches the floor nothing — and, being the
@@ -225,26 +258,13 @@ async fn cancel_during_429_backoff_does_not_teach_or_spend_attempt() {
         .origin_floor(floor.clone())
         .cancel_token(cancel.clone())
         .build();
-    let first_url = format!("{}/first", server.uri());
-    let task = tokio::spawn(run_crawl_task(Arc::clone(&ctx), test_url(&first_url, 0)));
-    until_arrivals(&server, 1).await;
-    cancel.cancel();
-    let result = task.await.expect("the cancelled worker joins");
-    let returned_at = Instant::now();
-    assert!(
-        matches!(result, Err(CrawlError::Cancelled)),
-        "a cancelled 429 backoff must conclude Cancelled — the variant that \
-         teaches nothing and spends nothing — got {result:?} (#3467)"
-    );
-    assert_eq!(
-        server
-            .received_requests()
-            .await
-            .expect("the fixture journals arrivals")
-            .len(),
-        1,
-        "no attempt may follow a cancelled wait"
-    );
+    let returned_at = run_cancelled_first_worker(
+        &server,
+        ctx,
+        cancel,
+        "429 backoff — the variant that teaches nothing and spends nothing",
+    )
+    .await;
     assert_second_worker_dials_promptly(collector, floor, &server.uri(), returned_at).await;
 }
 
@@ -272,26 +292,13 @@ async fn cancel_during_transport_backoff_does_not_teach_or_spend_attempt() {
         .origin_floor(floor.clone())
         .cancel_token(cancel.clone())
         .build();
-    let first_url = format!("{}/first", server.uri());
-    let task = tokio::spawn(run_crawl_task(Arc::clone(&ctx), test_url(&first_url, 0)));
-    until_arrivals(&server, 1).await;
-    cancel.cancel();
-    let result = task.await.expect("the cancelled worker joins");
-    let returned_at = Instant::now();
-    assert!(
-        matches!(result, Err(CrawlError::Cancelled)),
-        "a cancelled transport backoff must conclude Cancelled — not the \
-         Timeout a real expiry returns — got {result:?} (#3467)"
-    );
-    assert_eq!(
-        server
-            .received_requests()
-            .await
-            .expect("the fixture journals arrivals")
-            .len(),
-        1,
-        "no attempt may follow a cancelled wait"
-    );
+    let returned_at = run_cancelled_first_worker(
+        &server,
+        ctx,
+        cancel,
+        "transport backoff — not the Timeout a real expiry returns",
+    )
+    .await;
     // A transport failure carries no honored signal, so nothing may be
     // taught either way; the prompt second dial also proves the 2 s
     // backoff was abandoned, not slept into the floor.
