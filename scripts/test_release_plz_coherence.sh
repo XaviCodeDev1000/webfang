@@ -84,5 +84,66 @@ run_case "a publish = false crate without release = false fails closed" 1 "$T/pu
 fixture_publish "$T/publishable" "no" ''
 run_case "a publishable crate needs no exclusion" 0 "$T/publishable"
 
+# --- #3287: a per-package tag on a tree WITHOUT the crate -------------------
+# The guard used to skip every package with its own git_tag_name ("the lookup
+# finds nothing") — true only while NO such tag exists. Once a
+# `beta-v0.1.0` tag sits on a commit that predates the crate (the measured
+# reproducer: wrapper tag on the parent of the commit that adds it),
+# release-plz resolves THAT tag, checks out its tree, and dies with
+# `cannot find package "beta" in workspace`. The guard must fail first.
+fixture_pkg_tag() { # $1 = dir, $2 = tag placed pre|post crate
+  local d="$1" when="$2"
+  mkdir -p "$d/crates/alpha"
+  printf '[workspace]\ngit_only = true\ngit_tag_name = "v{{ version }}"\n[[package]]\nname = "beta"\nrelease = false\ngit_tag_name = "beta-v{{ version }}"\n' >"$d/release-plz.toml"
+  printf '[workspace]\nmembers = ["crates/alpha", "crates/beta"]\n' >"$d/Cargo.toml"
+  printf '[package]\nname = "alpha"\nversion = "1.0.0"\n' >"$d/crates/alpha/Cargo.toml"
+  git -C "$d" init -q
+  git -C "$d" -c user.email=t@t -c user.name=t add -A >/dev/null
+  git -C "$d" -c user.email=t@t -c user.name=t commit -qm base
+  git -C "$d" -c tag.gpgSign=false tag v1.0.0
+  if [ "$when" = "pre" ]; then
+    git -C "$d" -c user.email=t@t -c user.name=t -c tag.gpgSign=false tag -a beta-v0.1.0 -m probe
+  fi
+  mkdir -p "$d/crates/beta"
+  printf '[package]\nname = "beta"\nversion = "0.1.0"\n' >"$d/crates/beta/Cargo.toml"
+  git -C "$d" -c user.email=t@t -c user.name=t add -A >/dev/null
+  git -C "$d" -c user.email=t@t -c user.name=t commit -qm add-beta
+  if [ "$when" = "post" ]; then
+    git -C "$d" -c user.email=t@t -c user.name=t -c tag.gpgSign=false tag -a beta-v0.1.0 -m probe
+  fi
+}
+
+fixture_pkg_tag "$T/pkg-pre" pre
+run_case "a per-package tag on a tree without the crate fails closed (#3287)" 1 "$T/pkg-pre"
+
+fixture_pkg_tag "$T/pkg-post" post
+run_case "a per-package tag on a tree with the crate passes (#3287 control)" 0 "$T/pkg-post"
+
+# --- #3287: the resolved tag is chosen by HIGHEST version, not ancestry -----
+# A stray annotated v99.0.0 on a commit that is NOT an ancestor of HEAD made
+# release-plz report every package "already up to date" and propose no bump
+# (rc=0, silent freeze). The guard resolves the same highest tag and must
+# fail when it is not an ancestor of HEAD — `git describe` (reachable-only)
+# never even sees it.
+fixture_stray() { # $1 = dir
+  local d="$1" foreign tree
+  mkdir -p "$d/crates/alpha"
+  printf '[workspace]\ngit_only = true\ngit_tag_name = "v{{ version }}"\n' >"$d/release-plz.toml"
+  printf '[workspace]\nmembers = ["crates/alpha"]\n' >"$d/Cargo.toml"
+  printf '[package]\nname = "alpha"\nversion = "1.0.0"\n' >"$d/crates/alpha/Cargo.toml"
+  git -C "$d" init -q
+  git -C "$d" -c user.email=t@t -c user.name=t add -A >/dev/null
+  git -C "$d" -c user.email=t@t -c user.name=t commit -qm base
+  git -C "$d" -c tag.gpgSign=false tag v1.0.0
+  printf 'foreign\n' >"$d/foreign.txt"
+  git -C "$d" add foreign.txt >/dev/null
+  tree="$(git -C "$d" write-tree)"
+  foreign="$(git -C "$d" -c user.email=t@t -c user.name=t commit-tree "$tree" -m foreign)"
+  git -C "$d" -c user.email=t@t -c user.name=t -c tag.gpgSign=false tag -a v99.0.0 -m stray "$foreign"
+}
+
+fixture_stray "$T/stray-v99"
+run_case "a highest shared tag that is not an ancestor of HEAD fails closed (#3287)" 1 "$T/stray-v99"
+
 echo "release-plz coherence harness: $ok ok, $fail fail"
 [ "$fail" -eq 0 ]

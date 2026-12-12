@@ -377,6 +377,68 @@ else
   sed 's/^/    /' "$WORK/w5.log"
 fi
 
+# --- 19. POSITIVE CONTROL: squash landed, then HEAD advanced past it --------
+# Without # NEGATION: the measured tip is not an ancestor of the squash, and
+# HEAD has moved one commit beyond the squash, so tree-equality against HEAD
+# alone cannot prove migration. Content equivalence against the squash commit
+# IN HISTORY must count (#2889): the squash-merged commit's tree is the
+# measured tree modulo the baseline itself.
+D19="$(fixture)"
+read -r measured squash <<<"$(make_squash_tree "$D19")"
+(
+  cd "$D19" || exit 1
+  git_identity
+  git checkout -q "$squash"
+  printf 'after the squash\n' > advance.txt
+  git add -A && git commit -q -m advance
+) >/dev/null 2>&1
+ADVANCED="$(git -C "$D19" rev-parse HEAD)"
+if git -C "$D19" merge-base --is-ancestor "$measured" "$ADVANCED"; then
+  bad "invalid fixture 19: the measured SHA IS an ancestor (does not prove squash equivalence)"
+else
+  expect_ok "squash in history + HEAD advanced past it -> green" "$D19" "$ADVANCED"
+fi
+
+# --- 20. genuinely unmigrated, HEAD advanced --------------------------------
+# NEGATION: a measured tree that no commit in HEAD's history reproduces (modulo
+# the baseline) must stay red even after HEAD advances — squash-awareness is
+# content equivalence, not "any SHA passes once history grew".
+D20="$(fixture)"
+read -r measured squash <<<"$(make_squash_tree "$D20")"
+(
+  cd "$D20" || exit 1
+  git_identity
+  printf 'foreign\n' > foreign.txt
+  git add -A
+  ftree="$(git write-tree)"
+  git commit-tree "$ftree" -p "$squash" -m foreign > "$WORK/foreign.sha"
+  git checkout -q "$squash"
+  printf 'after the squash\n' > advance.txt
+  git add -A && git commit -q -m advance
+) >/dev/null 2>&1
+FOREIGN="$(cat "$WORK/foreign.sha")"
+ADVANCED20="$(git -C "$D20" rev-parse HEAD)"
+python3 - "$D20/evidence/mig-2026-01/baseline.json" "$FOREIGN" <<'PY'
+import json, sys
+p, sha = sys.argv[1], sys.argv[2]
+d = json.load(open(p))
+d["head_sha"] = sha
+json.dump(d, open(p, "w"))
+PY
+expect_red_message "unmigrated tree + advanced HEAD -> red with the tree message" "$D20" "$ADVANCED20" "the baseline was measured over another tree"
+
+# --- 21. POSITIVE CONTROL: linear ancestry ----------------------------------
+# Without # NEGATION: the plain ancestor path — measured tip is an ancestor of
+# a HEAD that advanced linearly past it. Pins the pre-existing behaviour the
+# squash scan must not disturb.
+D21="$(fixture)"
+read -r measured21 squash21 <<<"$(make_squash_tree "$D21")"
+if git -C "$D21" merge-base --is-ancestor "$measured21" HEAD && [ "$squash21" != "$measured21" ]; then
+  expect_ok "measured tip is a linear ancestor of HEAD -> green" "$D21" "$(git -C "$D21" rev-parse HEAD)"
+else
+  bad "invalid fixture 21: the measured tip is not a linear ancestor of HEAD"
+fi
+
 printf '\nmigration evidence harness: %d OK, %d FAIL\n' "$PASS" "$FAIL"
 [[ $FAIL -eq 0 ]] || exit 1
 exit 0

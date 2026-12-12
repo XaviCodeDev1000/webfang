@@ -10,16 +10,77 @@ ever consulted (#3222).
 The two ways out are a per-package `git_tag_name` (the package then has no tag to find and
 is treated as an initial release) or a tag that already contains the package. This guard
 accepts either and fails closed otherwise.
+
+#3287 widened the lookup this guard must mirror. Release-plz resolves, per package,
+the HIGHEST tag matching that package's template — ancestry-blind. Two shapes the
+old reachable-only check (`git describe`, shared template only) never saw:
+
+  * a per-package tag (`webfang_sandbox_wrapper-v0.1.0`) placed on a commit that
+    predates the crate: the package IS looked up, in a tree that lacks it, and the
+    run dies with `cannot find package "<name>" in workspace` (measured byte-for-byte
+    against the 55 red runs);
+  * a stray higher shared tag (`v99.0.0`) on a commit that is not an ancestor of
+    HEAD: every package reads "already up to date" and no bump is proposed — a
+    silent freeze instead of an error.
+
+So per member this guard resolves the same highest matching tag and asserts both
+halves of release-plz's precondition: the tag is an ancestor of HEAD, and its tree
+contains the member's Cargo.toml. No matching tag still means initial release.
 """
 
 from __future__ import annotations
 
 import pathlib
+import re
 import subprocess
 import sys
 import tomllib
 
 SHARED_TAG_DEFAULT = "v{{ version }}"
+_VERSION_PLACEHOLDER = re.compile(r"\{\{\s*version\s*\}\}")
+_VERSION_CAPTURE = r"([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)"
+
+
+def version_key(version: str) -> tuple:
+    """Ordering key mirroring release-plz's highest-tag pick: numeric core
+    first, a bare release above any prerelease of the same core."""
+    core, _, prerelease = version.partition("-")
+    parts = tuple(int(p) for p in core.split("."))
+    return (parts, 0 if prerelease else 1, prerelease)
+
+
+def tag_pattern(template: str) -> re.Pattern[str] | None:
+    """Compile a `git_tag_name` template to a full-match tag pattern.
+
+    Returns None for a template without `{{ version }}`: a fixed tag name
+    cannot be derived from the workspace version, so there is no per-package
+    resolution to mirror (the pre-existing behaviour).
+    """
+    if not _VERSION_PLACEHOLDER.search(template):
+        return None
+    source = ""
+    pos = 0
+    for m in _VERSION_PLACEHOLDER.finditer(template):
+        source += re.escape(template[pos:m.start()]) + _VERSION_CAPTURE
+        pos = m.end()
+    source += re.escape(template[pos:])
+    return re.compile(rf"^{source}$")
+
+
+def resolved_tag(root: pathlib.Path, tags: list[str], template: str) -> str | None:
+    """The tag release-plz resolves for a template: highest version wins."""
+    pattern = tag_pattern(template)
+    if pattern is None:
+        return None
+    best: tuple[tuple, str] | None = None
+    for tag in tags:
+        m = pattern.match(tag)
+        if m is None:
+            continue
+        key = version_key(m.group(1))
+        if best is None or key > best[0]:
+            best = (key, tag)
+    return best[1] if best else None
 
 
 def run(root: pathlib.Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -80,26 +141,50 @@ def main(argv: list[str]) -> int:
 
     shared = workspace.get("git_tag_name", SHARED_TAG_DEFAULT)
 
-    tag = run(root, "git", "describe", "--tags", "--abbrev=0", "--match", "v*")
-    if tag.returncode != 0:
-        print(f"OK: no v* tag yet, every package is an initial release ({tag.stderr.strip()})")
+    listed = run(root, "git", "tag", "-l")
+    if listed.returncode != 0:
+        # An unreadable tag list is not "no tags": reporting initial-release
+        # green over a broken list is the empty-list lie this repo bans
+        # elsewhere (release-plz-tags.sh exit 6).
+        print(f"::error:: `git tag -l` failed ({listed.stderr.strip()}); refusing to "
+              f"call every package an initial release over an unreadable tag list (#3287)")
+        print("FAIL: tag list unreadable")
+        return 1
+    tags = [t for t in listed.stdout.splitlines() if t.strip()]
+    if not tags:
+        print("OK: no tags yet, every package is an initial release")
         return 0
-    tag = tag.stdout.strip()
 
     failures: list[str] = []
+    resolved_names: list[str] = []
     for member in members:
         name = load(root / member / "Cargo.toml")["package"]["name"]
         entry = per_package.get(name, {})
         template = entry.get("git_tag_name", shared)
-        if "{{ version }}" not in template:
-            continue  # a fixed tag cannot be derived here; nothing to verify
-        if template != shared:
-            continue  # own tag name: the lookup finds nothing, package is an initial release
-        present = run(root, "git", "ls-tree", "-d", tag, member).stdout.strip()
-        if not present:
+        tag = resolved_tag(root, tags, template)
+        if tag is None:
+            continue  # initial release for this package: no tag to resolve
+        resolved_names.append(tag)
+        ancestor = run(root, "git", "merge-base", "--is-ancestor", tag, "HEAD")
+        if ancestor.returncode == 1:
             failures.append(
-                f'{name}: workspace member absent from {tag} and using the shared tag '
-                f'template {template!r}; give it its own git_tag_name or release it in a newer tag'
+                f'{name}: the tag release-plz resolves for it ({tag}, template '
+                f'{template!r}) is not an ancestor of HEAD; a stray higher tag '
+                f'silently freezes the release pipeline instead of failing (#3287)'
+            )
+            continue
+        if ancestor.returncode != 0:
+            failures.append(
+                f'{name}: cannot prove {tag} is an ancestor of HEAD '
+                f'({ancestor.stderr.strip()}); failing closed (#3287)'
+            )
+            continue
+        present = run(root, "git", "cat-file", "-e", f"{tag}:{member}/Cargo.toml")
+        if present.returncode != 0:
+            failures.append(
+                f'{name}: {tag} points at a tree without {member}/Cargo.toml; '
+                f'release-plz checks out that tree and dies with '
+                f'`cannot find package "{name}" in workspace` (#3287)'
             )
 
     for failure in failures:
@@ -107,7 +192,8 @@ def main(argv: list[str]) -> int:
     if failures:
         print(f"FAIL: {len(failures)} incoherent package(s) under release-plz.toml")
         return 1
-    print(f"OK: every workspace member is coherent with release-plz.toml (tag {tag})")
+    seen = ", ".join(sorted(set(resolved_names))) or "none"
+    print(f"OK: every workspace member is coherent with release-plz.toml (resolved tags: {seen})")
     return 0
 
 
