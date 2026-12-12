@@ -27,7 +27,7 @@ use std::num::{NonZeroU32, NonZeroUsize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum BudgetValidationError {
     /// Zero cannot be represented in a budget tier; the minimum is 1.
-    #[error("el valor de presupuesto no puede ser 0 (debe ser mayor que 0)")]
+    #[error("the budget value must not be 0 (must be greater than 0)")]
     Zero,
 }
 
@@ -280,8 +280,8 @@ mod tests {
     }
 
     #[test]
-    fn zero_error_message_is_spanish() {
+    fn zero_error_message_is_english() {
         let msg = BudgetValidationError::Zero.to_string();
-        assert!(msg.contains("no puede ser 0"), "unexpected message: {msg}");
+        assert!(msg.contains("must not be 0"), "unexpected message: {msg}");
     }
 }

@@ -297,7 +297,7 @@ async fn issue_1118_sink_rejects_malformed_dedup_key_and_url() {
         .await
         .expect_err("data: URL must be rejected at the sink");
     assert!(
-        err.to_string().contains("no soportado"),
+        err.to_string().contains("is not supported"),
         "rejection must name the scheme, got: {err}"
     );
 

@@ -85,7 +85,7 @@ fn concurrency_value_parser_rejects_zero() {
         .parse_ref(&clap::Command::new("test"), None, std::ffi::OsStr::new("0"))
         .expect_err("zero concurrency must be rejected at the argv boundary");
     assert!(
-        err.to_string().contains("--concurrency debe ser >= 1"),
+        err.to_string().contains("--concurrency must be >= 1"),
         "got: {err}"
     );
 }

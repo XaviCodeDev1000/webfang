@@ -178,7 +178,7 @@ fn write_chrome_like(dir: &std::path::Path, name: &str, code: i32) -> std::path:
 }
 
 /// `Full` strategy with no working candidate yields a config error whose
-/// message names Chrome (user-facing, Spanish).
+/// message names Chrome (user-facing, English).
 #[cfg_attr(miri, ignore)] // Command::spawn → posix_spawnattr_init unsupported by Miri (#775)
 #[test]
 fn full_strategy_errors_when_no_binary_found() {

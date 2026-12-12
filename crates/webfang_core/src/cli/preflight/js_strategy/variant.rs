@@ -141,9 +141,9 @@ pub(super) fn warn_on_missing_render_capability(binary: &str, resolved: &Path) {
             strategy = "hybrid",
             binary = %binary,
             variant = "no-render",
-            user_message = "el binario obscura no tiene la feature de render (variante \
-                            no-render): --screenshot y PDF no están disponibles; el \
-                            volcado HTML de Layer 2 no se ve afectado",
+            user_message = "the obscura binary lacks the render feature (variant \
+                            no-render): --screenshot and PDF are not available; the \
+                            Layer 2 HTML dump is not affected",
             "obscura_build_lacks_render_feature: diagnostic only — L2 dump semantics \
              unaffected"
         ),

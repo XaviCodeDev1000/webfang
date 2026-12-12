@@ -511,7 +511,7 @@ AI Settings:
           [default: 98304]
 
       --offline
-          Reject every embeddings provider (remote or loopback) with exit 78: no local model since 3.0.0
+          Reject every embeddings provider (remote or loopback) with exit 78
           
           [env: WEBFANG_OFFLINE=]
 

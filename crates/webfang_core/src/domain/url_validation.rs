@@ -485,9 +485,13 @@ mod tests {
     // ========================================================================
 
     #[test]
-    fn normalize_url_preserves_query_for_fetch() {
-        // query_policy: None keeps the query string so the fetcher requests the
-        // real paginated resource, not a collapsed /list.
+    fn normalize_url_preserving_query_keeps_the_query() {
+        // query_policy: None keeps the query string in the NORMALIZED URL.
+        // That does not make paginated URLs distinct documents in a crawl:
+        // the dedup identity (NormalizeConfig::dedup +
+        // DedupQueryPolicy::Drop, the default) still collapses
+        // /list?page=1 and /list?page=2 — see dedup_key in dedup_policy.rs
+        // and DedupQueryPolicy::query_removal (Drop -> All).
         let config = NormalizeConfig::preserving_query();
         let result = normalize_url("https://example.com/list?page=1&sort=asc", &config);
         assert!(

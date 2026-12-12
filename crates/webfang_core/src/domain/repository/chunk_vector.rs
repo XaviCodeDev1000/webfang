@@ -104,9 +104,7 @@ impl VectorRepository for MultiVectorRepository {
             match first_url {
                 Some(u) => Ok(u),
                 None => Err(first_err.unwrap_or_else(|| {
-                    ScraperError::persistence(
-                        "todos los sinks de vectores fallaron al guardar el recurso",
-                    )
+                    ScraperError::persistence("all vector sinks failed to save the resource")
                 })),
             }
         })
@@ -153,9 +151,7 @@ impl VectorRepository for MultiVectorRepository {
                 Ok(())
             } else {
                 Err(first_err.unwrap_or_else(|| {
-                    ScraperError::persistence(
-                        "todos los sinks de vectores fallaron al guardar el chunk",
-                    )
+                    ScraperError::persistence("all vector sinks failed to save the chunk")
                 }))
             }
         })

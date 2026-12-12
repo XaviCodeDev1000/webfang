@@ -189,7 +189,7 @@ fn phase_cause(phase: FetchPhase) -> NetworkCause {
     }
 }
 
-/// The user-facing text of a classified failure: the cause in Spanish, then
+/// The user-facing text of a classified failure: the cause in English, then
 /// the transport detail behind it.
 ///
 /// The operator reads WHAT failed before the transport's own words, and the
@@ -291,7 +291,7 @@ mod tests {
         }
     }
 
-    /// #2784: the message names the cause, in Spanish, before the detail.
+    /// #2784: the message names the cause, in English, before the detail.
     #[test]
     fn the_message_names_the_cause_before_the_detail() {
         let error = attach_cause(

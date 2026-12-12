@@ -13,7 +13,7 @@ pub(super) fn upsert_provider(
     let mut entry = toml_edit::ser::to_document(provider)
         .map_err(|e| {
             std::io::Error::other(format!(
-                "no se pudo serializar el provider '{}': {e}",
+                "could not serialize provider '{}': {e}",
                 provider.id
             ))
         })?
@@ -120,9 +120,9 @@ fn convert_inline_providers(document: &mut toml_edit::DocumentMut) -> Result<(),
 fn providers_shape_error() -> std::io::Error {
     std::io::Error::new(
         std::io::ErrorKind::InvalidData,
-        "'providers' existe en la configuración pero no es un array de tablas \
-         ([[providers]]) ni un array de tablas en línea; no se toca el archivo \
-         para no corromperlo",
+        "'providers' exists in the configuration but is not an array of tables \
+         ([[providers]]) nor an array of inline tables; the file is left untouched \
+         so as not to corrupt it",
     )
 }
 
@@ -258,10 +258,10 @@ fn cross_endpoint_error(
     std::io::Error::new(
         std::io::ErrorKind::InvalidData,
         format!(
-            "el provider '{id}' ya está registrado contra '{existing_url}' y el endpoint \
-             conectado es '{incoming_url}': no se arrastran credenciales ni políticas de \
-             red entre hosts distintos (no se toca el archivo). Usá un `--id` distinto, \
-             o editá o borrá a mano el registro existente"
+            "provider '{id}' is already registered against '{existing_url}' and the connected endpoint \
+             is '{incoming_url}': credentials and network policies are not carried over \
+             between different hosts (the file is left untouched). Use a different `--id`, \
+             or edit or delete the existing registration by hand"
         ),
     )
 }

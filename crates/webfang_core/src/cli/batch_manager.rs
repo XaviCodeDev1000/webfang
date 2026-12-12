@@ -107,9 +107,9 @@ pub(super) async fn prepare_batch_manager(
             let accounting = manager
                 .input_lines()
                 .map(input_accounting)
-                .unwrap_or_else(|| "sin líneas de entrada".to_string());
+                .unwrap_or_else(|| "no input lines".to_string());
             return Err(CliExit::UsageError(format!(
-                "No hay URLs para procesar ({accounting})"
+                "There are no URLs to process ({accounting})"
             )));
         }
     }
@@ -160,8 +160,8 @@ async fn filter_committed_batch(
             )
         })
         .await
-        .map_err(|e| CliExit::IoError(format!("No se pudo leer el estado de resume: {e}")))?
-        .map_err(|e| CliExit::IoError(format!("No se pudo leer el estado de resume: {e}")))?
+        .map_err(|e| CliExit::IoError(format!("Could not read the resume state: {e}")))?
+        .map_err(|e| CliExit::IoError(format!("Could not read the resume state: {e}")))?
     };
     let pending_set: std::collections::HashSet<String> =
         pending.iter().map(|u| u.as_str().to_string()).collect();

@@ -44,7 +44,7 @@ fn test_crawl_error_io() {
 #[test]
 fn test_crawl_error_semaphore_inanition() {
     let error = CrawlError::SemaphoreInanition;
-    assert!(error.to_string().contains("semáforo agotado"));
+    assert!(error.to_string().contains("semaphore exhausted"));
 }
 
 #[test]

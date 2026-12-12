@@ -91,7 +91,7 @@ async fn observe_reads_sidecar_state_and_spool_identity() {
 }
 
 /// An orphan spool is renamed aside — never deleted — and the disclosure
-/// names the path, the size and the recover remedy in Spanish.
+/// names the path, the size and the recover remedy.
 #[tokio::test]
 async fn an_unattributable_spool_is_quarantined_and_disclosed() {
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -125,8 +125,8 @@ async fn an_unattributable_spool_is_quarantined_and_disclosed() {
         "the orphan stays in the same directory"
     );
     assert!(orphan_path.to_string_lossy().contains(".orphaned"));
-    assert!(logs.contains("no se puede atribuir"), "{logs}");
-    assert!(logs.contains("NO se eliminó"), "{logs}");
+    assert!(logs.contains("cannot be attributed"), "{logs}");
+    assert!(logs.contains("NOT deleted"), "{logs}");
     assert!(logs.contains("webfang recover"), "{logs}");
 }
 

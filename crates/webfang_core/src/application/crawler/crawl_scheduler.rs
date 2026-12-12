@@ -51,6 +51,10 @@ use crate::domain::crawler_port::UrlSource;
 use crate::domain::url_validation::DedupQueryPolicy;
 use crate::domain::DiscoveredUrl;
 
+mod survivor_queue;
+
+use survivor_queue::SurvivorTrackingQueue;
+
 /// Scheduling policy for a crawl: visited dedup, pending-work buffer, and
 /// concurrency limits.
 ///
@@ -77,6 +81,10 @@ pub(crate) struct CrawlScheduler {
     /// behind the domain [`UrlQueuePort`]; `Arc`-shared with the
     /// per-page tasks so enqueue-time dedup stays global.
     queue: Arc<dyn UrlQueuePort>,
+    /// First canonical key a rejected query duplicate collapsed into
+    /// (#3336), shared with the [`SurvivorTrackingQueue`] decorator wrapping
+    /// `queue`; read once by the crawl summary at info level.
+    query_collapse_survivor: survivor_queue::SharedSurvivor,
     /// Local work buffer drained from `queue`; the scheduler pops from here.
     pending: VecDeque<DiscoveredUrl>,
     /// URL handed to each in-flight worker, keyed by tokio task id (#3163).
@@ -120,12 +128,23 @@ impl CrawlScheduler {
         base_concurrency: CrawlConcurrency,
         dedup_query_policy: DedupQueryPolicy,
     ) -> Self {
+        // The frontier sits behind the survivor-tracking decorator (#3336):
+        // every push path (seed, sitemap, per-page tasks) shares this one
+        // object, so the first query collapse is recorded exactly where the
+        // frontier rejects it, with delegation otherwise unchanged.
+        let survivor = survivor_queue::new_shared_survivor();
+        let queue: Arc<dyn UrlQueuePort> = Arc::new(SurvivorTrackingQueue::new(
+            crate::application::container::build_url_queue(dedup_query_policy),
+            dedup_query_policy,
+            Arc::clone(&survivor),
+        ));
         Self {
             visited: Arc::new(UrlDeduplicator::with_dedup_query_policy(dedup_query_policy)),
             visited_urls: Arc::new(RwLock::new(Vec::new())),
             settled: HashSet::new(),
             transient_attempts: HashMap::new(),
-            queue: crate::application::container::build_url_queue(dedup_query_policy),
+            queue,
+            query_collapse_survivor: survivor,
             pending: VecDeque::new(),
             dispatched: HashMap::new(),
             base_concurrency,
@@ -154,6 +173,13 @@ impl CrawlScheduler {
     /// Read once by the crawl summary.
     pub(crate) fn query_duplicates_rejected(&self) -> usize {
         self.queue.query_duplicates_rejected()
+    }
+
+    /// The first canonical key a query-bearing duplicate collapsed into
+    /// under `drop` (#3336), or `None` when the run recorded no query
+    /// collapse. Read once by the crawl summary.
+    pub(crate) fn query_collapse_survivor(&self) -> Option<String> {
+        survivor_queue::survivor_of(&self.query_collapse_survivor)
     }
 
     /// Record which URL the task with `id` was dispatched for (#3163).
@@ -367,6 +393,8 @@ impl CrawlScheduler {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_survivor;
 
 // ============================================================================
 // Task 5.1 memory probe — visited_urls string mirror growth (BEFORE numbers).

@@ -97,7 +97,7 @@ impl HttpClientPort for RefusedClient {
     ) -> Pin<Box<dyn std::future::Future<Output = HttpResult<HttpResponse>> + Send + '_>> {
         Box::pin(async move {
             Err(HttpError::Connection {
-                message: "el servidor rechazó la conexión: connection refused".to_string(),
+                message: "the server refused the connection: connection refused".to_string(),
                 source: Some(Box::new(ClassifiedNetworkError::new(
                     NetworkCause::ConnectRefused,
                     Box::new(std::io::Error::other("connection refused")),

@@ -466,7 +466,7 @@ fn show_output_discloses_the_profile_boundary() {
 /// #2106): the error talks about the embedding capability, never about a
 /// model profile.
 #[test]
-fn show_unknown_provider_id_is_a_spanish_error_naming_the_id() {
+fn show_unknown_provider_id_is_a_config_error_naming_the_id() {
     let (_dir, config) = seeded_config("");
 
     let output = run_with_config(&["--embedding-provider", "no-such-model", "show"], &config);

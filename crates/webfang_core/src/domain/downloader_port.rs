@@ -70,7 +70,7 @@ pub enum DownloadError {
 
     /// DNS resolution failure (NXDOMAIN).
     ///
-    /// The message names the classified cause in Spanish and the transport
+    /// The message names the classified cause in English and the transport
     /// detail behind it; the original error travels as the `source`, so the
     /// cause is in the chain and not only in the text (#2784).
     #[error("DNS error: {message}")]
@@ -157,8 +157,8 @@ pub enum DownloadError {
     /// (FIX-1, #1231 F-12). The read is aborted mid-body, so memory stays
     /// bounded at ~cap + one chunk regardless of what the server sends —
     /// including decompression bombs announced with a tiny Content-Length.
-    /// User-facing text in Spanish per the error-stratification convention.
-    #[error("el cuerpo de la respuesta excede el límite de {limit} bytes")]
+    /// User-facing text in English per the error-stratification convention.
+    #[error("the response body exceeds the limit of {limit} bytes")]
     BodyTooLarge {
         /// Configured cap in bytes (`--max-file-size`).
         limit: u64,
