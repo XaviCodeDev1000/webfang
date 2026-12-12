@@ -31,7 +31,7 @@
 //! (`backup_policy::marker`), the single on-disk representation of both
 //! refusal kinds. The marker shares the directory, so an unwritable
 //! directory can fail it too — the in-memory ledger still protects that
-//! process, and writers consult disk via [`overwrite_refusal_cause`].
+//! process, and writers consult disk via `overwrite_refusal_cause`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

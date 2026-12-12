@@ -10,11 +10,10 @@ use tempfile::TempDir;
 
 use super::*;
 
-/// A stale-version checkpoint whose pre-migration backup cannot be written
-/// must refuse the next save, naming the path — and must still be
-/// deletable at close (the backup-failed marker never spares deletion).
-#[test]
-fn a_failed_premigration_backup_refuses_the_next_save_and_names_the_path() {
+/// Seed a stale-version checkpoint at `checkpoint.json` in a fresh temp
+/// directory, returning the directory (kept alive by the caller) and the
+/// checkpoint path.
+fn seeded_stale_checkpoint() -> (TempDir, std::path::PathBuf) {
     let tmp = TempDir::new().unwrap();
     let path = tmp.path().join("checkpoint.json");
     let stale = CrawlCheckpoint {
@@ -24,6 +23,23 @@ fn a_failed_premigration_backup_refuses_the_next_save_and_names_the_path() {
     BincodeCheckpoint::new()
         .save(&stale, &path)
         .expect("seed the stale checkpoint");
+    (tmp, path)
+}
+
+/// The error of a save refused by a persisted overwrite refusal (#3444):
+/// the save must be refused, and the caller asserts it names the path.
+fn refused_save_error(path: &std::path::Path) -> String {
+    BincodeCheckpoint::new()
+        .save(&CrawlCheckpoint::new(), path)
+        .expect_err("the persisted refusal must refuse the overwrite after a restart")
+}
+
+/// A stale-version checkpoint whose pre-migration backup cannot be written
+/// must refuse the next save, naming the path — and must still be
+/// deletable at close (the backup-failed marker never spares deletion).
+#[test]
+fn a_failed_premigration_backup_refuses_the_next_save_and_names_the_path() {
+    let (_tmp, path) = seeded_stale_checkpoint();
 
     // Arm the backup-write failure, then load: the version gate discards
     // the stale payload and tries to preserve it as `.bak` — the copy
@@ -62,15 +78,7 @@ fn a_failed_premigration_backup_refuses_the_next_save_and_names_the_path() {
 /// holds the exact pre-migration bytes and the next save proceeds.
 #[test]
 fn a_successful_premigration_backup_never_arms_the_refusal() {
-    let tmp = TempDir::new().unwrap();
-    let path = tmp.path().join("checkpoint.json");
-    let stale = CrawlCheckpoint {
-        version: 1,
-        ..CrawlCheckpoint::new()
-    };
-    BincodeCheckpoint::new()
-        .save(&stale, &path)
-        .expect("seed the stale checkpoint");
+    let (_tmp, path) = seeded_stale_checkpoint();
     let original = std::fs::read(&path).unwrap();
 
     assert!(BincodeCheckpoint::new().load(&path).is_none());
@@ -92,15 +100,7 @@ fn a_successful_premigration_backup_never_arms_the_refusal() {
 /// mirroring the #3292 rule).
 #[test]
 fn an_existing_bak_does_not_spend_the_backup_failed_refusal() {
-    let tmp = TempDir::new().unwrap();
-    let path = tmp.path().join("checkpoint.json");
-    let stale = CrawlCheckpoint {
-        version: 1,
-        ..CrawlCheckpoint::new()
-    };
-    BincodeCheckpoint::new()
-        .save(&stale, &path)
-        .expect("seed the stale checkpoint");
+    let (_tmp, path) = seeded_stale_checkpoint();
 
     let guard = crate::application::abandoned_bytes::FailingBackup::arm(&path);
     assert!(
@@ -129,15 +129,7 @@ fn an_existing_bak_does_not_spend_the_backup_failed_refusal() {
 /// byte-identical.
 #[test]
 fn backup_failure_refusal_survives_process_restart() {
-    let tmp = TempDir::new().unwrap();
-    let path = tmp.path().join("checkpoint.json");
-    let stale = CrawlCheckpoint {
-        version: 1,
-        ..CrawlCheckpoint::new()
-    };
-    BincodeCheckpoint::new()
-        .save(&stale, &path)
-        .expect("seed the stale checkpoint");
+    let (_tmp, path) = seeded_stale_checkpoint();
     let original = std::fs::read(&path).unwrap();
 
     let guard = crate::application::abandoned_bytes::FailingBackup::arm(&path);
@@ -151,9 +143,7 @@ fn backup_failure_refusal_survives_process_restart() {
         "the in-memory marker is gone after the simulated restart"
     );
 
-    let err = BincodeCheckpoint::new()
-        .save(&CrawlCheckpoint::new(), &path)
-        .expect_err("the persisted refusal must refuse the overwrite after a restart");
+    let err = refused_save_error(&path);
     assert!(
         err.contains(&path.display().to_string()),
         "the refusal names the path: {err}"
@@ -194,9 +184,7 @@ fn unbacked_refusal_survives_process_restart() {
         "the in-memory marker is gone after the simulated restart"
     );
 
-    let err = BincodeCheckpoint::new()
-        .save(&CrawlCheckpoint::new(), &path)
-        .expect_err("the persisted refusal must refuse the overwrite after a restart");
+    let err = refused_save_error(&path);
     assert!(
         err.contains(&path.display().to_string()),
         "the refusal names the path: {err}"
@@ -218,15 +206,7 @@ fn unbacked_refusal_survives_process_restart() {
 /// (#3334 under the #3333 slot policy, mirroring #3292).
 #[test]
 fn an_unreadable_bak_arms_the_backup_failed_refusal() {
-    let tmp = TempDir::new().unwrap();
-    let path = tmp.path().join("checkpoint.json");
-    let stale = CrawlCheckpoint {
-        version: 1,
-        ..CrawlCheckpoint::new()
-    };
-    BincodeCheckpoint::new()
-        .save(&stale, &path)
-        .expect("seed the stale checkpoint");
+    let (_tmp, path) = seeded_stale_checkpoint();
 
     // Every slot is a directory wearing the backup name: no slot can hold
     // the bytes, so the refusal arms (#3334 under the #3333 slot policy).

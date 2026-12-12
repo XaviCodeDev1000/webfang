@@ -14,7 +14,7 @@
 //! same rule: only a slot provably holding these bytes spends the refusal.
 //!
 //! #3444: every arm of either ledger ALSO persists one marker file per
-//! artifact (see [`persistent_overwrite_refusal`]) — the single on-disk representation
+//! artifact (see `persistent_overwrite_refusal`) — the single on-disk representation
 //! of the refusal, encoding both kinds as sections. Checkpoint writers and
 //! `RecordStore::save` (via `overwrite_refusal_cause`) consult it, so the
 //! refusal survives a process restart instead of living only in
