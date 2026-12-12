@@ -193,7 +193,7 @@ mod tests {
     }
 
     /// Unification-map note: the 6 detection sites to migrate onto this seam
-    /// in PR2 are config.rs `resolve`, autotuning.rs `detect_cpu_cores`,
+    /// in PR2 are config.rs `resolve`, autotuning.rs `resolve_cpu_cores`,
     /// http_client/factory.rs pool_size, wreq_downloader.rs pool_size,
     /// ai/inference_engine.rs workers, cli/elastic.rs concurrency.
     #[test]
