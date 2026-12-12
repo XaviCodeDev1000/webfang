@@ -430,7 +430,7 @@ the ephemeral local listener.</p>
         output.status.code()
     );
 
-    let md_files = collect_md_files(out_dir.path());
+    let md_files = common::collect_md_files(out_dir.path());
     assert!(
         !md_files.is_empty(),
         "positive control must write a Markdown artifact under {:?}",
@@ -515,25 +515,6 @@ async fn ssrf_bypass_vars_cannot_disarm_redirect_guard() {
         1,
         "only the seed request may hit the mock server"
     );
-}
-
-fn collect_md_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
-    let mut stack = vec![dir.to_path_buf()];
-    let mut found = Vec::new();
-    while let Some(current) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&current) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                stack.push(path);
-            } else if path.extension().is_some_and(|e| e == "md") {
-                found.push(path);
-            }
-        }
-    }
-    found
 }
 
 /// Ephemeral-port helper for row 7: the address must exist so the only
