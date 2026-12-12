@@ -31,11 +31,19 @@ DEAD=0
 #      the way Rust resolves them: a crate root keeps its children in its own
 #      directory, and a non-root module file `foo.rs` (or `foo/mod.rs`) keeps
 #      them in `foo/`. Each submodule file can declare more submodules, so we
-#      recurse.
+#      recurse. `#[path = "..."] mod foo;` declarations are followed too,
+#      resolved (as rustc resolves them) relative to the declaring file's
+#      directory.
 #   3. Files matched by `trybuild::TestCases::compile_fail("...glob...")` calls
 #      in any reachable file — these are test INPUTS consumed by trybuild,
 #      not Rust modules, so cargo doesn't compile them but they still belong
 #      to a live test target. Globs resolve relative to the crate root.
+#   4. Mode 3: a `*_tests.rs` file under any crate's `src/` tree must be
+#      reachable from SOME cargo target root (lib/bin/test entry) by the
+#      rules above. `processor_resolution_tests.rs` (#3429) sat declared by
+#      nothing, so it never compiled and its tests protected nothing; the
+#      tests/-only walk could not see that class. The walk therefore starts
+#      at every target root, not only at test targets.
 # ─────────────────────────────────────────────────────────────────────────────
 REPO_ROOT="$(pwd)"
 REACHABLE="$(REPO_ROOT="$REPO_ROOT" python3 - <<'PY'
@@ -54,6 +62,11 @@ MOD_RE = re.compile(
     re.MULTILINE,
 )
 COMPILE_FAIL_RE = re.compile(r'compile_fail\(\s*"(?P<g>[^"]+)"\s*\)')
+PATH_MOD_RE = re.compile(
+    r'#\[\s*path\s*=\s*"(?P<g>[^"]+)"\s*\]'
+    r"(?:\s*#\[[^\]]*\])*\s*"
+    r"(?:pub(?:\([^)]*\))?\s+)?mod\s+[A-Za-z_][A-Za-z0-9_]*\s*;"
+)
 
 entries: dict[Path, Path] = {}  # entry → crate root
 target_roots: set[Path] = set()  # every cargo target entry point (a crate ROOT)
@@ -123,6 +136,14 @@ def visit(rs_path: Path) -> None:
                 if candidate.is_file():
                     visit(candidate)
 
+    # #[path = "..."] mod foo; — rustc resolves the path relative to the
+    # directory of the file carrying the declaration (for checkpoint.rs:
+    # #[path = "checkpoint/backup_refusal_tests.rs"] under crawler/).
+    for pm in PATH_MOD_RE.finditer(text):
+        candidate = rp.parent / pm.group("g")
+        if candidate.is_file():
+            visit(candidate)
+
     crate_root = entries.get(rp)
     if crate_root is not None:
         for gm in COMPILE_FAIL_RE.finditer(text):
@@ -130,8 +151,14 @@ def visit(rs_path: Path) -> None:
                 if match_path.is_file():
                     reachable.add(match_path.resolve())
 
+# Start at test entries (the tests/ walk) AND at every other cargo target
+# root (lib/bin/...): a `*_tests.rs` under src/ is declared from src code,
+# so only a walk rooted at lib/bin entries can see whether it is declared
+# at all (#3429, rule 4).
 for e in entries:
     visit(e)
+for r in sorted(target_roots):
+    visit(r)
 
 out = []
 for p in sorted(reachable):
@@ -178,6 +205,21 @@ while IFS= read -r -d '' rs_file; do
     DEAD=$((DEAD+1))
   fi
 done < <(find crates -path "*/tests/*" -name "*.rs" -print0 2>/dev/null)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Mode 3 — any `*_tests.rs` under crates/*/src/ not reachable from a cargo
+# target root is dead (declared by no `mod`/`#[path]`; #3429). Scoped to
+# `*_tests.rs` by design: other src files can be legitimately undeclared in
+# shapes this walk does not model (generated includes, bin helpers), while
+# a `*_tests.rs` file exists for exactly one purpose — to be declared as a
+# test module — so "not declared" is never legitimate for it.
+# ─────────────────────────────────────────────────────────────────────────────
+while IFS= read -r -d '' rs_file; do
+  if ! grep -qxF "$rs_file" <<< "$REACHABLE"; then
+    echo "ERROR: Orphaned src test file (declared by no mod/#[path] reachable from a cargo target): $rs_file"
+    DEAD=$((DEAD+1))
+  fi
+done < <(find crates -path "*/src/*" -name "*_tests.rs" -print0 2>/dev/null)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Verdict

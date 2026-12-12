@@ -405,3 +405,7 @@ mod tests;
 #[cfg(test)]
 #[path = "processor_run_tests.rs"]
 mod tests_run;
+
+#[cfg(test)]
+#[path = "processor_resolution_tests.rs"]
+mod tests_resolution;

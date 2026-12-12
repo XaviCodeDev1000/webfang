@@ -172,6 +172,43 @@ D="$(new_crate discovered_target)"
 printf '#[test]\nfn standalone() {}\n' >"$D/crates/fault/tests/standalone.rs"
 expect_pass "cargo-discovered test target is reachable" "$D"
 
+# --- 5. an orphaned *_tests.rs under src/ is dead (#3429) ----------------------
+# NEGATION: `processor_resolution_tests.rs` sat under src/ declared by no
+# mod/#[path], so it never compiled. The guard historically only walked
+# crates/*/tests/, so that class was invisible to it.
+D="$(new_crate orphan_src_tests)"
+printf '#[test]\nfn orphan_src() {}\n' >"$D/crates/fault/src/orphan_tests.rs"
+expect_fail_naming "orphaned src *_tests.rs is reported dead" "$D" \
+  "crates/fault/src/orphan_tests.rs"
+
+# --- 6. a src *_tests.rs wired via #[path] from the lib root is live ----------
+D="$(new_crate wired_src_tests)"
+cat >"$D/crates/fault/src/lib.rs" <<'EOF'
+pub fn f() -> u8 { 0 }
+
+#[cfg(test)]
+#[path = "wired_tests.rs"]
+mod wired_tests;
+EOF
+printf '#[test]\nfn wired() {}\n' >"$D/crates/fault/src/wired_tests.rs"
+expect_pass "src *_tests.rs wired via #[path] is reachable" "$D"
+
+# --- 7. plain mod from file-module and mod.rs parents reach stem children -----
+# Rust rules: `mod child_tests;` in `parent.rs` resolves under
+# `parent/child_tests.rs`; in `parent2/mod.rs` under `parent2/child2_tests.rs`.
+D="$(new_crate plain_mod_src_tests)"
+cat >"$D/crates/fault/src/lib.rs" <<'EOF'
+pub fn f() -> u8 { 0 }
+pub mod parent;
+pub mod parent2;
+EOF
+mkdir -p "$D/crates/fault/src/parent" "$D/crates/fault/src/parent2"
+printf '#[cfg(test)]\nmod child_tests;\n' >"$D/crates/fault/src/parent.rs"
+printf '#[test]\nfn child() {}\n' >"$D/crates/fault/src/parent/child_tests.rs"
+printf '#[cfg(test)]\nmod child2_tests;\n' >"$D/crates/fault/src/parent2/mod.rs"
+printf '#[test]\nfn child2() {}\n' >"$D/crates/fault/src/parent2/child2_tests.rs"
+expect_pass "plain-mod src *_tests.rs (file-module + mod.rs) reachable" "$D"
+
 echo
 echo "check_dead_tests semantics harness: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

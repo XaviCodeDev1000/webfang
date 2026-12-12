@@ -775,6 +775,43 @@ append_test_mod "$SB/crates/webfang_x/src/aggr.rs" 2
 run_pre --format "crates/webfang_x/src/aggr.rs"
 expect_match "20.11 --format's aggregate span still answers in its lexed form" "$OUT" "^inline_tests	[0-9]+	lines	awk"
 
+# --- 21. a top-level braced PRODUCTION mod is not inline tests (#2958) -------
+# NEGATION: the aggregate --format counted EVERY top-level braced mod into
+# inline_tests, so a production `mod prod { ... }` inflated the figure (and
+# could misfire the tests-majority classification). Only a mod whose
+# attribute run carries #[cfg(test)] counts; --lex-span still names EVERY
+# braced mod (section 20), because split_tests.sh selects by name.
+new_sandbox c31
+{
+  printf 'pub fn head() {}\n'
+  printf 'pub mod prod {\n'
+  printf '    pub fn helper() -> usize { 3 }\n'
+  printf '}\n'
+  printf '#[cfg(test)]\n'
+  printf 'mod tests {\n'
+  printf '    #[test]\n'
+  printf '    fn only() { assert!(true); }\n'
+  printf '}\n'
+} > "$SB/crates/webfang_x/src/prodmod.rs"
+run_pre --format "crates/webfang_x/src/prodmod.rs"
+expect_rc "21.1 a file with a production braced mod is measured (rc=0)" 0 "$RC" "$ERRF"
+expect_eq "21.2 inline_tests is only the cfg(test) span (5..9)" "$(field "$OUT" inline_tests)" "5"
+expect_eq "21.3 production includes the prod mod (1+3)" "$(field "$OUT" production)" "4"
+run_pre --lex-span "crates/webfang_x/src/prodmod.rs"
+expect_match "21.4 --lex-span still names the production mod" "$OUT" "^SPAN	2:4	prod$"
+expect_match "21.5 --lex-span still names the test mod" "$OUT" "^SPAN	5:9	tests$"
+
+new_sandbox c32
+{
+  printf 'pub mod prod {\n'
+  printf '    pub fn helper() -> usize { 3 }\n'
+  printf '}\n'
+  printf 'pub fn tail() {}\n'
+} > "$SB/crates/webfang_x/src/onlyprod.rs"
+run_pre --format "crates/webfang_x/src/onlyprod.rs"
+expect_eq "21.6 a production-only braced mod counts zero inline tests" "$(field "$OUT" inline_tests)" "0"
+expect_eq "21.7 ... and every line is production" "$(field "$OUT" production)" "4"
+
 # --- summary ------------------------------------------------------------------
 
 echo "----------------------------------------"

@@ -25,7 +25,14 @@
 # distinguishable from "the detector failed" (a non-zero jscpd exit), which was
 # already fail-closed.
 #
-# Usage: bash scripts/check_duplication.sh
+# Usage:
+#   bash scripts/check_duplication.sh           # the gate (never writes)
+#   bash scripts/check_duplication.sh --update # claim a VERIFIED descent:
+#                         # re-measure, and only on a strict decrease write the
+#                         # measured value as the new baseline. An increase or
+#                         # an equal count is refused and nothing is written:
+#                         # banking a descent is a deliberate, reviewed act,
+#                         # never a side effect of running the check (#3300).
 
 set -euo pipefail
 
@@ -33,6 +40,24 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BASELINE_FILE="$ROOT/scripts/quality-baselines.json"
 WORKDIR="$(mktemp -d)"
 trap 'rm -rf "$WORKDIR"' EXIT
+
+# --- mode ---------------------------------------------------------------------
+# Default is the gate: measure and decide, write nothing. --update is the
+# only writing mode, and it writes only a measured strict descent (#3300).
+MODE="check"
+if [ "${1:-}" = "--update" ]; then
+  MODE="update"
+elif [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+  sed -n '28,36p' "$0"
+  exit 0
+elif [ -n "${1:-}" ]; then
+  echo "::error::unknown argument '$1' (usage: bash scripts/check_duplication.sh [--update])"
+  exit 1
+fi
+if [ "$#" -gt 1 ]; then
+  echo "::error::too many arguments (usage: bash scripts/check_duplication.sh [--update])"
+  exit 1
+fi
 
 # --- the baseline ------------------------------------------------------------
 #
@@ -287,4 +312,89 @@ if [ "$CURRENT" -gt "$BASELINE" ]; then
   exit 1
 fi
 
+# --- claim a descent (--update only, #3300) -----------------------------------
+#
+# The plain check above never writes: a descent is banked only when a human
+# asks for it with --update, and only from THIS measurement (the value comes
+# from the detector run above, never from a caller-supplied number). The
+# writer re-validates descending-only against the baseline it read, so an
+# equal or increased count — or a baseline that moved under us — writes
+# nothing. The JSON shape matches check_file_size.sh's writer (the other
+# writer of this same file): 2-space indent, key order preserved, no
+# trailing newline.
+write_descent() {
+  python3 - "$BASELINE_FILE" "$CURRENT" "$BASELINE" <<'PY'
+import json, sys
+
+path, new_raw, expected_raw = sys.argv[1], sys.argv[2], sys.argv[3]
+
+
+def emit(status, value=""):
+    print("%s\t%s" % (status, value))
+
+
+try:
+    with open(path) as fh:
+        raw = fh.read()
+except FileNotFoundError:
+    emit("MISSING_FILE", path)
+    sys.exit(0)
+except OSError as exc:
+    emit("UNREADABLE", str(exc))
+    sys.exit(0)
+
+try:
+    data = json.loads(raw)
+except ValueError as exc:
+    emit("BAD_JSON", str(exc))
+    sys.exit(0)
+
+if not isinstance(data, dict) or "duplicated_lines_rust" not in data:
+    emit("MISSING_KEY", "duplicated_lines_rust")
+    sys.exit(0)
+
+old = data["duplicated_lines_rust"]
+if isinstance(old, bool) or not isinstance(old, int):
+    emit("NOT_AN_INTEGER", repr(old))
+    sys.exit(0)
+
+new = int(new_raw)
+if old != int(expected_raw):
+    emit("BASELINE_MOVED", "%d != %s" % (old, expected_raw))
+    sys.exit(0)
+if new >= old:
+    emit("REFUSED_NOT_A_DESCENT", "%d >= %d" % (new, old))
+    sys.exit(0)
+
+data["duplicated_lines_rust"] = new
+ensure_ascii = all(ord(ch) < 128 for ch in raw)
+with open(path, "w") as fh:
+    fh.write(json.dumps(data, indent=2, ensure_ascii=ensure_ascii))
+emit("OK", str(new))
+PY
+}
+
+if [ "$MODE" = "update" ]; then
+  if [ "$CURRENT" -eq "$BASELINE" ]; then
+    echo "::error::--update refused: $CURRENT is not below the baseline $BASELINE (nothing to claim; nothing was written)."
+    exit 1
+  fi
+  WRITE_RAW="$(write_descent)"
+  WRITE_STATUS="${WRITE_RAW%%$'\t'*}"
+  WRITE_VALUE="${WRITE_RAW#*$'\t'}"
+  case "$WRITE_STATUS" in
+    OK)
+      echo "OK: descent claimed: duplicated_lines_rust $BASELINE -> $WRITE_VALUE in $BASELINE_FILE"
+      exit 0
+      ;;
+    *)
+      echo "::error::--update refused ($WRITE_STATUS): $WRITE_VALUE (nothing was written)."
+      exit 1
+      ;;
+  esac
+fi
+
 echo "OK: duplication at or below baseline."
+if [ "$CURRENT" -lt "$BASELINE" ]; then
+  echo "::notice::duplication is below the baseline ($CURRENT < $BASELINE): claim the descent deliberately with: bash scripts/check_duplication.sh --update"
+fi

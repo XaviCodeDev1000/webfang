@@ -35,8 +35,12 @@
 #
 # Decl shape (the #2950 verified manual extraction): the block's attribute
 # lines are kept verbatim; plain `mod <name>;` when the dest IS the standard
-# child file of the declaring source (<source-stem>/<name>.rs beside it),
-# `#[path = "<dest relative to the source's dir>"] mod <name>;` otherwise.
+# child file of the declaring source, `#[path = "<dest relative to the
+# source's dir>"] mod <name>;` otherwise. "Standard child" follows Rust's
+# resolution (#3475): a file module `a/b.rs` keeps children under `a/b/`, but
+# a root file (`lib.rs`/`main.rs`/`mod.rs`) keeps them in its OWN directory —
+# `mod <name>;` there resolves to the sibling `<name>.rs`, never to a stem
+# directory.
 #
 # Exit codes: 0 extraction done and the partition holds · 1 tool failure
 # (named: python3/span-lexer unreachable, a cut that loses items) · 4
@@ -235,11 +239,17 @@ while moved and moved[-1] == "":
     moved.pop()
 
 # the declaration: attributes verbatim, #[path] when the dest is not the
-# standard child file (<source-stem>/<name>.rs beside the source)
+# standard child file. Rust's resolution (#3475): a non-root file module
+# `a/b.rs` resolves `mod <name>;` under `a/b/<name>.rs`; a root file
+# (lib.rs/main.rs/mod.rs) resolves it to the sibling `<name>.rs` in its own
+# directory. A plain decl is emitted only for that exact dest.
 src_dir = os.path.dirname(os.path.abspath(src_path))
 stem = os.path.splitext(os.path.basename(src_path))[0]
 dest_abs = os.path.abspath(dest_path)
-standard_child = os.path.join(src_dir, stem, mod_name + ".rs")
+if os.path.basename(src_path) in ("mod.rs", "lib.rs", "main.rs"):
+    standard_child = os.path.join(src_dir, mod_name + ".rs")
+else:
+    standard_child = os.path.join(src_dir, stem, mod_name + ".rs")
 decl = list(attr_lines)
 if os.path.abspath(standard_child) != dest_abs:
     rel = os.path.relpath(dest_abs, src_dir)

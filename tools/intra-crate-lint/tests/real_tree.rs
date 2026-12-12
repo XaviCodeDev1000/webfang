@@ -2,7 +2,11 @@
 //!
 //! The golden set is the extractor's complete output over
 //! `crates/webfang_core/src` at the moment it was measured. It pins the
-//! extractor's behaviour on the real code.
+//! extractor's behaviour on the real code — semantically (#3442): the
+//! comparison is over the multiset of `(file, kind, path)` sites, so a
+//! comment-only edit that merely shifts line numbers does not invalidate
+//! the golden set. Line numbers stay in the fixture (and in the extractor's
+//! output) for humans; they are dropped only for this comparison.
 //!
 //! The golden set is only meaningful for the tree it was measured on: a change
 //! to `crates/webfang_core/src` legitimately changes it, and the set is
@@ -24,12 +28,12 @@
 #[path = "common/mod.rs"]
 mod common;
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
 use common::{real_tree_root, TempTree};
-use intra_crate_lint::extract_tree;
-
+use intra_crate_lint::{extract_tree, Kind, Site};
 
 fn golden_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -59,21 +63,21 @@ fn the_real_tree_parses_without_errors_and_matches_the_golden_set() {
         extraction.errors
     );
 
-    let produced: String = extraction
-        .sites
-        .iter()
-        .map(|site| format!("{site}\n"))
-        .collect();
     let golden = fs::read_to_string(golden_path()).expect("read the golden set");
+    let produced = produced_keys(&extraction.sites);
+    let golden = golden_keys(&golden);
 
     assert_eq!(
-        produced.lines().count(),
-        golden.lines().count(),
+        produced.len(),
+        golden.len(),
         "the number of sites changed — {GOLDEN_REMEDY}"
     );
-    assert_eq!(
-        produced, golden,
-        "the extracted sites changed — {GOLDEN_REMEDY}"
+    let diff = semantic_diff(&produced, &golden);
+    assert!(
+        diff.is_empty(),
+        "the extracted site set changed (compared as file/kind/path multisets, \
+         line-insensitive, #3442):\n{}\n{GOLDEN_REMEDY}",
+        diff.join("\n")
     );
 }
 
@@ -91,6 +95,148 @@ const BLIND_SPOT_FILE: &str = r#"//! A module whose doc comment mentions `#[cfg(
 /// The read sits behind `#[cfg(test)]` in production builds.
 use crate::application::llm_extraction::LLM_SSRF_TEST_HATCH_ENV;
 "#;
+
+/// The semantic identity of one site: `(file, kind, path)`. The line field
+/// of the `<file>\t<line>\t<kind>\t<path>` record is deliberately dropped
+/// (#3442): line numbers are layout, not behaviour, so a comment-only edit
+/// above a site must not invalidate the golden set. Multiplicity is kept —
+/// two identical keys on different lines are two sites.
+type SiteKey = (String, String, String);
+
+fn produced_keys(sites: &[Site]) -> Vec<SiteKey> {
+    sites
+        .iter()
+        .map(|site| (site.file.clone(), site.kind.to_string(), site.path.clone()))
+        .collect()
+}
+
+fn golden_keys(golden: &str) -> Vec<SiteKey> {
+    golden
+        .lines()
+        .map(|line| {
+            let fields: Vec<&str> = line.split('\t').collect();
+            assert_eq!(
+                fields.len(),
+                4,
+                "malformed golden record (want <file>\\t<line>\\t<kind>\\t<path>): {line:?}"
+            );
+            // The line field is validated (a non-numeric line means a
+            // malformed fixture) but not compared (#3442).
+            let _line_no: usize = fields[1]
+                .parse()
+                .expect("golden record line field must be a number");
+            (
+                fields[0].to_string(),
+                fields[2].to_string(),
+                fields[3].to_string(),
+            )
+        })
+        .collect()
+}
+
+/// The symmetric difference of two site-key multisets, one line per
+/// mismatched key: `+` for keys produced more often than golden, `-` for
+/// keys golden has more often. Empty means the multisets are equal.
+fn semantic_diff(produced: &[SiteKey], golden: &[SiteKey]) -> Vec<String> {
+    let mut counts: BTreeMap<&SiteKey, (usize, usize)> = BTreeMap::new();
+    for key in produced {
+        counts.entry(key).or_default().0 += 1;
+    }
+    for key in golden {
+        counts.entry(key).or_default().1 += 1;
+    }
+    counts
+        .into_iter()
+        .filter(|(_, (p, g))| p != g)
+        .map(|((file, kind, path), (p, g))| {
+            let sign = if p > g { "+" } else { "-" };
+            format!("{sign}{file}\t{kind}\t{path} (produced {p}, golden {g})")
+        })
+        .collect()
+}
+
+const SHIFT_BASE: &str = "use crate::domain::Production;\n";
+
+const SHIFTED: &str = "\
+// A comment-only edit above the site: three lines added, no code change.
+// Second added line.
+// Third added line.
+use crate::domain::Production;
+";
+
+#[test]
+fn a_pure_line_shift_passes_the_semantic_comparison() {
+    let base = TempTree::new("golden-shift-base");
+    base.write("domain/mod_a.rs", SHIFT_BASE);
+    let golden: String = base
+        .sites()
+        .iter()
+        .map(|site| format!("{site}\n"))
+        .collect();
+
+    let shifted = TempTree::new("golden-shifted");
+    shifted.write("domain/mod_a.rs", SHIFTED);
+    let shifted_sites = shifted.sites();
+
+    // Sanity: the shift is real — the site sits on a different line.
+    assert_ne!(
+        base.sites()[0].line,
+        shifted_sites[0].line,
+        "fixture must actually shift the line"
+    );
+
+    let diff = semantic_diff(&produced_keys(&shifted_sites), &golden_keys(&golden));
+    assert!(
+        diff.is_empty(),
+        "a pure line-number shift must pass the semantic comparison (#3442): {diff:?}"
+    );
+}
+
+#[test]
+fn a_genuine_site_change_still_fails_the_semantic_comparison() {
+    let base = TempTree::new("golden-genuine-base");
+    base.write("domain/mod_a.rs", SHIFT_BASE);
+    let golden: String = base
+        .sites()
+        .iter()
+        .map(|site| format!("{site}\n"))
+        .collect();
+
+    let changed = TempTree::new("golden-genuine-changed");
+    changed.write(
+        "domain/mod_a.rs",
+        "use crate::domain::Production;\nuse crate::infrastructure::ExtraSite;\n",
+    );
+    let diff = semantic_diff(&produced_keys(&changed.sites()), &golden_keys(&golden));
+    assert!(
+        diff.iter().any(|line| line.contains("ExtraSite")),
+        "a genuinely new site must appear in the diff: {diff:?}"
+    );
+    assert!(
+        diff.iter().all(|line| line.contains("ExtraSite")),
+        "unchanged sites must not appear in the diff: {diff:?}"
+    );
+}
+
+#[test]
+fn multiplicity_is_preserved_in_the_semantic_comparison() {
+    let site = |line| Site {
+        file: "domain/mod_a.rs".to_string(),
+        line,
+        kind: Kind::Use,
+        path: "crate::domain::Production".to_string(),
+    };
+    // Same key on DIFFERENT lines: still two sites (multiplicity is kept
+    // even though the line field is dropped, #3442).
+    let produced = vec![site(7), site(9)];
+    let golden = vec![site(7)];
+    let diff = semantic_diff(&produced_keys(&produced), &produced_keys(&golden));
+    assert_eq!(diff.len(), 1, "one excess occurrence must diff: {diff:?}");
+    assert!(
+        diff[0].contains("produced 2, golden 1"),
+        "the diff names both counts: {diff:?}"
+    );
+}
 
 #[test]
 fn the_extractor_sees_past_the_doc_comment_blind_spot() {

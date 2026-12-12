@@ -211,12 +211,14 @@ load_baseline_maps() {
 # --- the inline-tests span lexer -------------------------------------------------
 #
 # lex_span <abs-path> [named]: prints "SPANS<TAB>s:e s:e ...<TAB>total" (1-based,
-# inclusive) or "INDETERMINATE<TAB><reason>". The span starts at the
-# #[cfg(test)] attribute line and closes at the mod's closing brace. Strings,
+# inclusive) or "INDETERMINATE<TAB><reason>". The aggregate counts ONLY mods
+# whose attribute run carries #[cfg(test)] (#2958: a top-level braced
+# PRODUCTION mod is production lines, never inline tests); each counted span
+# starts at its attribute run and closes at the mod's closing brace. Strings,
 # byte strings, raw strings, comments and lifetimes never move it. With the
 # second argument "named", prints instead one "SPAN<TAB>start:end<TAB><name>"
-# line per top-level braced mod (the --lex-span mode's contract; the aggregate
-# format stays byte-identical for its existing consumer).
+# line per top-level braced mod, production included (the --lex-span mode's
+# contract; split_tests.sh selects by name and verifies cfg(test) itself).
 lex_span() {
   python3 -I - "$1" "${2:-}" <<'PY'
 import re
@@ -420,37 +422,42 @@ for idx, code in enumerate(row_code):
     a = idx
     while a - 1 >= 0 and attr_re.match(row_code[a - 1]):
         a -= 1
-    spans.append((a, end, mod_match.group(3)))
+    spans.append((a, end, mod_match.group(3), idx))
 
 if NAMED:
-    # the --lex-span contract: one line per top-level braced mod, the
-    # aggregate format untouched for its existing consumer.
-    for (a, e2, name) in spans:
+    # the --lex-span contract: one line per top-level braced mod, production
+    # included (split_tests.sh selects by name and verifies cfg(test)).
+    for (a, e2, name, _mod_idx) in spans:
         print("SPAN\t%d:%d\t%s" % (a + 1, e2 + 1, name))
     sys.exit(0)
 
-if not spans:
-    print("SPANS\t\t0")
-    sys.exit(0)
-
-# a bare #[test] FUNCTION outside the mod spans (depth 0) means the inline-test
-# figure would UNDERCOUNT: the fn's lines are tests the span never covered. A
-# determinate-but-wrong number is worse than none: the span goes indeterminate
-# with the offender's line. cfg(test) attrs gating a declared `mod` or a `use`
-# do NOT undercount this file (the tests live elsewhere / nothing is added
-# here), so only fn-shaped items fire the guard.
-test_attr_re = re.compile(r"^\s*#\[\s*test\s*\]$")
+# the aggregate (--format) counts ONLY #[cfg(test)]-attributed mods as inline
+# tests (#2958): a top-level braced production mod is production lines.
 cfg_test_attr_re = re.compile(r"^\s*#\[\s*cfg\s*\(\s*[^)]*test[^)]*\)\s*\]$")
+test_spans = [
+    (a, e, nm)
+    for (a, e, nm, mod_idx) in spans
+    if any(cfg_test_attr_re.match(row_code[k]) for k in range(a, mod_idx))
+]
+
+# a bare #[test] FUNCTION outside the cfg(test) mod spans (depth 0) means the
+# inline-test figure would UNDERCOUNT: the fn's lines are tests the span never
+# covered. A determinate-but-wrong number is worse than none: the span goes
+# indeterminate with the offender's line. cfg(test) attrs gating a declared
+# `mod` or a `use` do NOT undercount this file (the tests live elsewhere /
+# nothing is added here), so only fn-shaped items fire the guard. The scan
+# covers the whole top level, not just the tail after the last span: a bare
+# test fn BEFORE the first test mod undercounts exactly the same.
+test_attr_re = re.compile(r"^\s*#\[\s*test\s*\]$")
 fn_re = re.compile(r"^\s*(pub(\s*\([a-zA-Z ]+\))?\s+)?(async\s+)?fn\b")
-last_end = spans[-1][1]
-idx = last_end + 1
+idx = 0
 while idx < len(row_code):
     if row_start[idx] == 0:
         code = row_code[idx]
         if test_attr_re.match(code):
             print(
-                "INDETERMINATE\tline %d has a bare #[test] fn OUTSIDE the mod spans (they end at %d): the inline-tests total would undercount"
-                % (idx + 1, last_end + 1)
+                "INDETERMINATE\tline %d has a bare #[test] fn OUTSIDE the cfg(test) mod spans: the inline-tests total would undercount"
+                % (idx + 1)
             )
             sys.exit(0)
         if cfg_test_attr_re.match(code):
@@ -459,15 +466,19 @@ while idx < len(row_code):
                 j += 1
             if j < len(row_code) and fn_re.match(row_code[j]):
                 print(
-                    "INDETERMINATE\tline %d has a #[cfg(test)] fn OUTSIDE the mod spans (they end at %d): the inline-tests total would undercount"
-                    % (idx + 1, last_end + 1)
+                    "INDETERMINATE\tline %d has a #[cfg(test)] fn OUTSIDE the cfg(test) mod spans: the inline-tests total would undercount"
+                    % (idx + 1)
                 )
                 sys.exit(0)
             idx = j  # mod/use items: no undercount here, keep scanning
     idx += 1
 
-pairs = " ".join("%d:%d" % (s + 1, e + 1) for (s, e, _name) in spans)
-total = sum(e - s + 1 for (s, e, _name) in spans)
+if not test_spans:
+    print("SPANS\t\t0")
+    sys.exit(0)
+
+pairs = " ".join("%d:%d" % (s + 1, e + 1) for (s, e, _name) in test_spans)
+total = sum(e - s + 1 for (s, e, _name) in test_spans)
 print("SPANS\t%s\t%d" % (pairs, total))
 PY
 }
