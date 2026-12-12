@@ -42,7 +42,11 @@
 #       (issue #2925: the assertion fails despite holding);
 #  10. the harness watches its own house: --negation flips one expectation so
 #      the harness FAILS on a correct tree (#2056: a harness that cannot fail
-#      proves nothing).
+#      proves nothing);
+#  11. the standard child follows Rust's resolution per source shape (#3475):
+#      file module `hub.rs` -> `hub/<name>.rs`, but root files
+#      (`lib.rs`/`mod.rs`) keep children as siblings in their own directory,
+#      so a stem-dir dest from a root takes the #[path] branch.
 #
 # HERMETIC: every scenario runs in a mktemp sandbox holding a COPY of the tool
 # and of the preflight (the tool resolves its span owner as its sibling), with
@@ -250,15 +254,17 @@ expect_match "1.5 --help names --header-file" "$OUT_HELP" '\-\-header-file'
 expect_match "1.6 --help names the preflight span owner" "$OUT_HELP" 'file_size_preflight'
 
 # --- 2. the green extraction (plain decl branch) -----------------------------------
-# Dest IS the standard child file of src/lib.rs (src/lib/tests.rs), so the decl
-# must be a bare `mod tests;` -- the #2950 hub-children shape.
+# Dest IS the standard child file of src/lib.rs. A crate root's children live
+# in its OWN directory (src/tests.rs), never in a stem directory (src/lib/):
+# that is Rust's rule for lib.rs/main.rs/mod.rs roots, and a plain
+# `mod tests;` there resolves to the sibling (#3475's resolution class).
 new_sandbox green
-DEST="$SB/src/lib/tests.rs"
+DEST="$SB/src/tests.rs"
 run_split "$SRC" --mod tests --dest "$DEST"
 expect_rc "2.1 green extraction exits 0" 0 "$RC" "$ERRF"
 if [ "$RC" -eq 0 ]; then
   expect_match "2.2 emission names the extracted mod and span" "$ERR_ALL" 'extracted.*tests'
-  expect_match "2.3 emission carries the dest" "$ERR_ALL" "dest.*src/lib/tests.rs"
+  expect_match "2.3 emission carries the dest" "$ERR_ALL" "dest.*src/tests\.rs"
   expect_match "2.4 proof: before=5 after=1 dest=4" "$ERR_ALL" 'before=5 after=1 dest=4'
   expect_eq "2.5 dest exists" "yes" "$([ -f "$DEST" ] && printf yes || printf no)"
   expect_eq "2.6 moved item once in dest: builds_a_widget" "1" "$(count_name "$DEST" builds_a_widget)"
@@ -274,7 +280,7 @@ if [ "$RC" -eq 0 ]; then
   expect_count "2.16 source after: cfg(test) kept on the decl" "$SRC" '^#\[cfg\(test\)\]$' 2
   expect_count "2.17 source after: the prod mod is untouched" "$SRC" 'pub mod prod' 1
   expect_eq "2.18 hermeticity: the witness is untouched" "same" "$(cmp -s "$SB/witness.txt" <(printf 'witness\n') && printf same || printf diff)"
-  expect_eq "2.19 hermeticity: src/ holds only lib.rs and the new child dir" "2" "$(ls -A "$SB/src" | wc -l)"
+  expect_eq "2.19 hermeticity: src/ holds only lib.rs and the new child file" "2" "$(find "$SB/src" -mindepth 1 -maxdepth 1 | wc -l)"
   expect_match "2.20 emission keys are the closed English list" "$ERR_ALL" '(^|	)(extracted|dest|decl|proof)(	|$)'
 fi
 
@@ -447,6 +453,34 @@ else
     bad "10.2 the negated run reports the flipped case" "the negation output does not name the flip"
   fi
 fi
+
+# --- 11. the standard child follows Rust's resolution per source shape (#3475) ----------
+# File module `hub.rs`: children under `hub/` (the pre-existing shape).
+new_sandbox filemod
+SRC="$SB/src/hub.rs"
+write_fixture "$SRC"
+run_split "$SRC" --mod tests --dest "$SB/src/hub/tests.rs"
+expect_rc "11.1 file-module extraction exits 0" 0 "$RC" "$ERRF"
+expect_count "11.2 file-module standard child is a bare decl" "$SRC" '^mod tests;$' 1
+expect_count "11.3 ... with no #[path]" "$SRC" '#\[path' 0
+
+# `mod.rs` root: children in its OWN directory, not a `mod/` stem directory.
+new_sandbox modrs
+SRC="$SB/src/hub/mod.rs"
+write_fixture "$SRC"
+run_split "$SRC" --mod tests --dest "$SB/src/hub/tests.rs"
+expect_rc "11.4 mod.rs extraction exits 0" 0 "$RC" "$ERRF"
+expect_count "11.5 mod.rs standard child (sibling) is a bare decl" "$SRC" '^mod tests;$' 1
+expect_count "11.6 ... with no #[path]" "$SRC" '#\[path' 0
+
+# The stem directory of a crate root is NOT standard: dest src/lib/tests.rs
+# from src/lib.rs must take the #[path] branch, because a bare `mod tests;`
+# in lib.rs would resolve to src/tests.rs, not to src/lib/tests.rs.
+new_sandbox libstem
+DESTL="$SB/src/lib/tests.rs"
+run_split "$SRC" --mod tests --dest "$DESTL"
+expect_rc "11.7 lib.rs to a stem-dir dest exits 0" 0 "$RC" "$ERRF"
+expect_count "11.8 ... and takes the #[path] branch" "$SRC" '^#\[path = "lib/tests\.rs"\]$' 1
 
 # --- summary ------------------------------------------------------------------------------
 printf '\n'

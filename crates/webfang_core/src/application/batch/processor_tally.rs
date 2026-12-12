@@ -16,7 +16,7 @@ use crate::error::ScraperError;
 /// isolated failure. At this, the resolver is plainly down: every remaining
 /// URL would pay the same connect timeout, which is exactly the "50 URLs
 /// frenadas como si fuera un WAF" the issue describes.
-const RESOLUTION_ABORT_THRESHOLD: usize = 5;
+pub(super) const RESOLUTION_ABORT_THRESHOLD: usize = 5;
 
 /// Run-level tally of a batch: the two failure populations and the streak.
 ///

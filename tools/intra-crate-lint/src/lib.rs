@@ -243,8 +243,11 @@ fn declared_test_files(files: &[PathBuf]) -> Vec<PathBuf> {
 
 /// The file a `mod x;` declaration loads: the explicit `#[path]` attribute
 /// resolved relative to the declaring file's directory, or the default
-/// `<x>.rs` sibling. A declaration whose target does not exist is skipped —
-/// reporting it is the compiler's job, not the extractor's.
+/// resolution Rust itself uses (#3475) — a root file (`mod.rs`/`lib.rs`/
+/// `main.rs`) loads `<dir>/<x>.rs` or `<dir>/<x>/mod.rs`, while a file module
+/// `a/b.rs` loads `a/b/<x>.rs` or `a/b/<x>/mod.rs`. A declaration whose
+/// target does not exist is skipped — reporting it is the compiler's job,
+/// not the extractor's.
 fn declared_mod_file(declaring: &Path, item_mod: &ItemMod) -> Option<PathBuf> {
     let explicit = item_mod.attrs.iter().find_map(|attribute| {
         if !attribute.path().is_ident("path") {
@@ -261,11 +264,30 @@ fn declared_mod_file(declaring: &Path, item_mod: &ItemMod) -> Option<PathBuf> {
         }
     });
     let base = declaring.parent()?;
-    let candidate = match explicit {
-        Some(path) => base.join(path),
-        None => base.join(format!("{}.rs", item_mod.ident)),
+    let candidates: Vec<PathBuf> = match explicit {
+        Some(path) => vec![base.join(path)],
+        None => {
+            // Rust's default module resolution: the directory a module's
+            // children live in depends on the DECLARING file's shape. Root
+            // files keep children beside them; a file module `b.rs` keeps
+            // them under `b/`. Each child may itself be `<x>.rs` or
+            // `<x>/mod.rs`.
+            let is_root = declaring
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| matches!(name, "mod.rs" | "lib.rs" | "main.rs"));
+            let child_dir = if is_root {
+                base.to_path_buf()
+            } else {
+                base.join(declaring.file_stem()?)
+            };
+            vec![
+                child_dir.join(format!("{}.rs", item_mod.ident)),
+                child_dir.join(item_mod.ident.to_string()).join("mod.rs"),
+            ]
+        },
     };
-    candidate.is_file().then_some(candidate)
+    candidates.into_iter().find(|candidate| candidate.is_file())
 }
 
 /// Every `.rs` file under `root`, in a deterministic order.
