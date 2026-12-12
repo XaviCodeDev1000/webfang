@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [12.2.0] - 2026-12-11
+
+
+### 🎉 Added
+
+- Record the Retry-After case on 503 without using it ([#3472](https://github.com/XaviCodeDev1000/webfang/pull/3472))
+
+### 🏗️ Architecture Improvements
+
+- Extract validated_obsidian_uri helper in obsidian handlers ([#3473](https://github.com/XaviCodeDev1000/webfang/pull/3473))
 ## [12.1.0] - 2026-12-11
 
 
