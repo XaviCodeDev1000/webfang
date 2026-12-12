@@ -2082,13 +2082,13 @@ jobs:
   # MEASURE it (2-3 runs). With that number: promote, or fall back to
   # schedule-only, or justify the GB.
   #
-  # EXIT CONDITION (same shape as test-crossplatform above): this job is NON
-  # REQUIRED while it proves itself — a runner-image or mingw/cmake
+  # STATUS (#3135): this job is NON-REQUIRED. A runner-image or mingw/cmake
   # incompatibility unrelated to a PR must not be able to redden every PR.
-  # Promote it into `gate`'s needs only after 20 consecutive green runs, AND
-  # only if the measured cost is acceptable. It is a lint, so unlike the
-  # timing lane its failures are deterministic and safe to gate on — once
-  # proven.
+  # There is no counter and no recorded cost measurement in the repo, so
+  # there is no automatic promotion condition to satisfy: promoting this
+  # lint into `gate`'s needs is an owner decision that must be preceded by
+  # a recorded cost measurement. Its failures are deterministic, so once
+  # promoted it is safe to gate on.
   #
   # Path-gated by `needs_crossplatform`, the same fail-closed detector
   # (scripts/ci_crossplatform_scope.sh) that gates the crossplatform lane: a

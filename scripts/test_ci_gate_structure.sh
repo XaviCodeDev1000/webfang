@@ -225,7 +225,7 @@ miri|conditional:continue-on-error: true|nightly FFI lane, job-level continue-on
 miri-infra-fast|conditional:continue-on-error: true|nightly FFI lane, job-level continue-on-error
 miri-infra-slow|conditional:continue-on-error: true|nightly FFI lane, job-level continue-on-error
 flake-detection|conditional:continue-on-error: true|nightly retries-0 flake report, job-level continue-on-error (#2286)
-cfg-windows-lint|conditional:needs_crossplatform == 'true'|planner-gated cfg(windows) cross-lint (#2658 class found by #2732/#2733). The 'promoted to required after 20 consecutive green runs' promise is NOT counted by anything: it is a headstone until a counter exists"
+cfg-windows-lint|conditional:needs_crossplatform == 'true'|planner-gated cfg(windows) cross-lint (#2658 class found by #2732/#2733). NON-REQUIRED, status as-is (#3135): the ci.yml 'promote after 20 consecutive green runs' text is NOT a live condition — nothing counts the streak, no measured-cost record exists in the repo, and the text does not define what a countable run is (skipped-by-the-planner runs included or not), so wiring a counter would invent promotion policy rather than implement the stated one. Promotion needs an owner decision with a recorded cost measurement; until then this entry states the job's actual status, not a promise"
 
 
 while IFS= read -r job; do

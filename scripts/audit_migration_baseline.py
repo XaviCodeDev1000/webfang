@@ -126,24 +126,59 @@ def git(root: Path, *args: str) -> str:
     return out.strip()
 
 
+def _tree_matches_modulo_baseline(root: Path, sha: str, other: str) -> bool:
+    """True iff `other`'s tree equals the measured tree outside the baseline.
+
+    `--write` freezes the tip ALREADY measured and only afterwards writes
+    baseline.json, so between the SHA's tree and a squash's the only
+    legitimate change is the baseline itself. Any other difference (or a git
+    without that object) stays fail-closed.
+    """
+    rc, changed = git_rc(root, "diff", "--name-only", "-z", sha, other)
+    if rc != 0:
+        return False
+    return all(path == DEFAULT_EVIDENCE for path in changed.split("\0") if path)
+
+
 def head_sha_matches_history(root: Path, sha: str, live_head: str) -> bool:
     """Accepts HEAD, real ancestry, or a SQUASH that preserved the measured tree.
 
     The merge queue uses SQUASH: the PR tip is not an ancestor of main, but its
-    tree does survive the squash. `--write` freezes the tip ALREADY measured and
-    only afterwards writes baseline.json, so between the SHA's tree and the
-    squash's the only legitimate change is the baseline itself. Any other
-    difference (or a git without that object) stays fail-closed.
+    tree does survive the squash (#2889). The squash commit need not be HEAD:
+    once it lands, later commits advance HEAD past it, and comparing only
+    against HEAD then reds every subsequent PR for a baseline that DID
+    migrate. Equivalence is therefore content-based against every commit in
+    HEAD's history — a commit whose tree matches the measured tree modulo the
+    baseline itself counts as the migration. A measured tree no history
+    commit reproduces stays fail-closed (harness case 20).
     """
     if sha == live_head:
         return True
     rc, _ = git_rc(root, "merge-base", "--is-ancestor", sha, live_head)
     if rc == 0:
         return True
-    rc, changed = git_rc(root, "diff", "--name-only", "-z", sha, live_head)
+    if _tree_matches_modulo_baseline(root, sha, live_head):
+        return True
+    # Fast path: one `git log` lists every history tree; an exact tree match
+    # is the common squash shape and costs no per-commit diff.
+    rc, listing = git_rc(root, "log", "--format=%H %T", live_head)
     if rc != 0:
         return False
-    return all(path == DEFAULT_EVIDENCE for path in changed.split("\0") if path)
+    measured_tree = git(root, "rev-parse", f"{sha}^{{tree}}")
+    candidates = []
+    for line in listing.splitlines():
+        parts = line.split()
+        if len(parts) == 2:
+            candidates.append(parts[0])
+            if parts[1] == measured_tree:
+                return True
+    # Baseline-only difference: diff newest-first so a recent squash breaks
+    # the scan immediately; a genuinely unmigrated tree scans all of history
+    # and still fails closed.
+    for candidate in candidates:
+        if _tree_matches_modulo_baseline(root, sha, candidate):
+            return True
+    return False
 
 
 def resolve_head_sha(root: Path, explicit: str | None) -> str:
@@ -590,7 +625,7 @@ def verify(root: Path, evidence_path: Path, prd_path: Path,
     elif live_head and not head_sha_matches_history(root, sha, live_head):
         errors.append(
             f"head_sha {sha[:12]} is not HEAD, an ancestor, nor tree-equivalent to "
-            f"{live_head[:12]}: the baseline was measured over another tree"
+            f"any commit in {live_head[:12]}'s history: the baseline was measured over another tree"
         )
     if not live_head:
         errors.append("could not determine the live HEAD (git or MIGRATION_HEAD_SHA)")

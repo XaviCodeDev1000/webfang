@@ -113,6 +113,20 @@ jobs:
       # the job reported success with NOTHING re-evaluating the failure. Here the
       # failure is re-evaluated by the step right below, which fails the job on
       # anything that is not a verified correct tag. Green means verified tag.
+      #
+      # TAG TREES MUST RESOLVE BEFORE RELEASE-PLZ RUNS (#3287). Release-plz
+      # resolves each package's HIGHEST matching tag and checks out its tree; a
+      # per-package tag on a tree that predates the crate dies inside the run
+      # with `cannot find package "<name>" in workspace` (the 55-red-runs
+      # class), and a stray higher tag off HEAD's history silently freezes
+      # every bump. scripts/check_release_plz_coherence.py mirrors that
+      # resolution offline — highest tag per package template, ancestor of
+      # HEAD, member Cargo.toml present in the tagged tree — and fails HERE,
+      # before the publish machinery moves. It also runs in ci.yml's
+      # repo-guards; this step is the same guard at the point of use, where a
+      # tag pushed after the PR checks ran is still caught before publishing.
+      - name: Check release-plz tag coherence
+        run: python3 scripts/check_release_plz_coherence.py .
       - name: Run release-plz
         id: release
         continue-on-error: true
@@ -238,6 +252,13 @@ jobs:
           private-key: ${{ secrets.RELEASE_PLZ_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
+      # Same pre-publish guard as the release job (#3287): the next-version
+      # determination this job is about to run is exactly where a tag on a
+      # tree without its crate dies with `cannot find package`. Failing here
+      # names the tag and the missing member instead of release-plz's
+      # workspace error five steps deep.
+      - name: Check release-plz tag coherence
+        run: python3 scripts/check_release_plz_coherence.py .
       - name: Run release-plz
         id: release-plz
         uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
