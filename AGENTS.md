@@ -293,7 +293,7 @@ with its route, syntax and failure modes — load `codedb` or `codegraph` before
 | What a change reaches, which tests it touches | **CodeGraph** `impact` / `affected` |
 | Diagnostics after an edit | `cargo check` / `cargo clippy` — codedb has none |
 | A public repo, no clone | **DeepWiki** MCP `ask_wiki_question` — remote; the other two are local |
-| Read or edit YAML/JSON/XML/TOML | **yq** — expression + file, `-i` edits in place |
+| Structured data (YAML/JSON/TOML/CSV/XML) | **yq-jaq** skill — `jaq` computes, `yq -i` writes in place |
 
 `grep`/`rg`, `find`/`fd`, `cat`/`head`/`tail` and `Read` are the fallback, not the default: reach for
 them when the tools cannot answer — no index, a file outside it, logs, CI output, raw config text.
