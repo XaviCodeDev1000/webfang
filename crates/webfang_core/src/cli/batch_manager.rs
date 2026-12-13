@@ -156,7 +156,6 @@ async fn filter_committed_batch(
             crate::application::resume::filter_committed(
                 parsed,
                 &store as &dyn crate::domain::persistence::RecordStorePort,
-                dedup_query_policy,
             )
         })
         .await
