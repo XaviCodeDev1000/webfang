@@ -206,6 +206,37 @@ impl OptionSpec {
         BoundError::MinViolated { min: 0 }
     }
 
+    /// The declared unsigned-integer default, when the spec carries one.
+    /// Lets downstream surfaces (the normalization pipeline's default
+    /// stage) read the default from the SSOT instead of restating it.
+    #[must_use]
+    pub const fn default_uint(&self) -> Option<u64> {
+        match self.default {
+            Some(super::DefaultValue::Uint(n)) => Some(n),
+            _ => None,
+        }
+    }
+
+    /// The declared boolean default, when the spec carries one. Entries
+    /// whose clap shape is an implicit `SetTrue` declare no default; their
+    /// effective default is `false` (see `default_bool_or_false` callers).
+    #[must_use]
+    pub const fn default_bool(&self) -> Option<bool> {
+        match self.default {
+            Some(super::DefaultValue::Bool(b)) => Some(b),
+            _ => None,
+        }
+    }
+
+    /// The declared string default, when the spec carries one.
+    #[must_use]
+    pub const fn default_str(&self) -> Option<&'static str> {
+        match self.default {
+            Some(super::DefaultValue::Str(s)) => Some(s),
+            _ => None,
+        }
+    }
+
     /// Accepted variants when this option is [`ValueKind::Enum`] (in
     /// declaration order); `None` for every other kind. Lets downstream
     /// surfaces (MCP validation, schema bridge) derive closed value sets
