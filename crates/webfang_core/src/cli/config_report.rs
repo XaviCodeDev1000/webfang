@@ -32,31 +32,13 @@
 use std::path::Path;
 
 /// The root keys [`ConfigDefaults`](crate::cli::config::ConfigDefaults)
-/// models (`cli/config.rs`).
-const ROOT_KEYS: &[&str] = &[
-    "format",
-    "export_format",
-    "concurrency",
-    "selector",
-    "max_pages",
-    "delay_ms",
-    "jitter_ms",
-    "log_level",
-    "use_sitemap",
-    "obsidian_wiki_links",
-    "obsidian_tags",
-    "obsidian_relative_assets",
-    "vault_path",
-    "ignore_waf",
-    "rate_limit_burst",
-    // #3161: modeled by `ConfigDefaults::cookie_jar_scope`, parsed by
-    // `JarScope::FromStr`. Listed here so an applied key is not reported as a
-    // key this version does not apply.
-    "cookie_jar_scope",
-    "providers",
-    "proxies",
-    "model_profiles",
-];
+/// models, derived from the spec registry
+/// ([`CONFIG_FILE_BINDINGS`](crate::domain::options_spec::CONFIG_FILE_BINDINGS))
+/// instead of a hand-written parallel list (#3130): adding a spec-backed
+/// config key is one registry entry, and this allowlist follows.
+fn root_keys() -> Vec<&'static str> {
+    crate::domain::options_spec::config_file::root_keys()
+}
 
 /// The keys one `[[proxies]]` catalog entry models: `ProxyConfig` plus its
 /// flattened `ProxyDefinition`.
@@ -119,7 +101,7 @@ fn detect_ignored_keys(content: &str) -> Option<Vec<String>> {
     let raw: toml::Value = toml::from_str(content).ok()?;
     let root = raw.as_table()?;
     let mut ignored = Vec::new();
-    walk_table(root, ROOT_KEYS, "", &mut ignored);
+    walk_table(root, &root_keys(), "", &mut ignored);
     if let Some(entries) = root.get("proxies").and_then(toml::Value::as_array) {
         for (i, entry) in entries.iter().enumerate() {
             walk_entry(
@@ -185,6 +167,17 @@ fn walk_table(table: &toml::Table, allow: &[&str], prefix: &str, ignored: &mut V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #3432: `adaptive_selectors` is a modeled root key (its OptionSpec is
+    /// config-file backed), so the report must not name it as dropped.
+    #[test]
+    fn adaptive_selectors_is_a_modeled_root_key() {
+        let ignored = detect_ignored_keys("adaptive_selectors = true\n").expect("parses");
+        assert!(
+            ignored.is_empty(),
+            "adaptive_selectors must be applied, not reported as ignored: {ignored:?}"
+        );
+    }
 
     /// A root typo is named, bare — the root document needs no path.
     #[test]

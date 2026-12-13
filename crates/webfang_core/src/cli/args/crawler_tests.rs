@@ -252,6 +252,27 @@ fn parse_max_pages_rejects_non_numeric() {
     assert_eq!(err, "'abc' is not a valid number for --max-pages");
 }
 
+/// #3434: `--max-retries` is capped at the documented bound (10) through
+/// the spec; zero (single attempt) and the cap itself stay valid.
+#[test]
+fn parse_max_retries_accepts_zero_and_values_up_to_the_cap() {
+    assert_eq!(parse_max_retries("0"), Ok(0));
+    assert_eq!(parse_max_retries("3"), Ok(3));
+    assert_eq!(parse_max_retries("10"), Ok(10));
+}
+
+#[test]
+fn parse_max_retries_rejects_values_above_the_cap() {
+    let err = parse_max_retries("11").unwrap_err();
+    assert_eq!(err, "--max-retries must be <= 10");
+}
+
+#[test]
+fn parse_max_retries_rejects_non_numeric() {
+    let err = parse_max_retries("abc").unwrap_err();
+    assert_eq!(err, "`abc` is not a valid integer");
+}
+
 #[test]
 #[cfg_attr(
     miri,
