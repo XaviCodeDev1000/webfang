@@ -109,8 +109,8 @@ pub fn check_export_format_vector(opts: &CrawlOptions) -> Result<(), CliExit> {
 
     warn!("--export-format vector rejected without --clean-ai; no embeddings to export");
     Err(CliExit::DataFormatError(
-        "No hay vectores para exportar: '--export-format vector' requiere \
-         '--clean-ai' para generar embeddings"
+        "There are no vectors to export: '--export-format vector' requires \
+         '--clean-ai' to generate embeddings"
             .to_string(),
     ))
 }

@@ -29,7 +29,7 @@ fn export_format_vector_without_clean_ai_errors() {
         .expect_err("the gate must reject --export-format vector without --clean-ai");
     match err {
         CliExit::DataFormatError(msg) => assert!(
-            msg.contains("No hay vectores para exportar") && msg.contains("--export-format vector"),
+            msg.contains("There are no vectors to export") && msg.contains("--export-format vector"),
             "data format error must carry the English message, got: {msg}"
         ),
         other => panic!("expected DataFormatError, got: {other:?}"),
