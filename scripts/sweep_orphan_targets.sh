@@ -2,7 +2,9 @@
 # sweep_orphan_targets.sh — classify CARGO_TARGET_DIR leftovers.
 #
 # Dry-run by default: it never deletes unless --execute AND the owner-provided
-# SWEEP_CONFIRM_TOKEN are present. The live set comes from the CARGO_TARGET_DIR
+# SWEEP_CONFIRM_TOKEN are present. That token is a WebFang-local owner
+# confirmation defined by these sweep scripts, not a requirement of any
+# external tool. The live set comes from the CARGO_TARGET_DIR
 # declarations of live worktrees, not from worktree root paths; reserved
 # identities are matched by canonical path, never by string prefix.
 #
@@ -27,7 +29,8 @@ sweep_orphan_targets.sh — classify orphan cargo target dirs (dry-run default)
 
 Options:
   --idle DUR           minimum age of the newest file in a target (e.g. 48h, 7d)
-  --execute            actually delete candidates (requires SWEEP_CONFIRM_TOKEN)
+  --execute            actually delete candidates (requires the WebFang-local
+                       SWEEP_CONFIRM_TOKEN owner confirmation)
   --target-cache DIR   cache root to scan (default: $HOME/.cache/cargo-target)
   --repo DIR           git worktree root used for the live registry (default: cwd toplevel)
   --report-file FILE   also write the JSON report to FILE
