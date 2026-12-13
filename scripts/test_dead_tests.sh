@@ -308,6 +308,141 @@ printf '#[test]\nfn bar_shadow() {}\n' >"$D/crates/fault/src/bar_tests.rs"
 expect_fail_naming "stacked-attribute #[path] is exclusive too" "$D" \
   "crates/fault/src/bar_tests.rs"
 
+# --- 17a. a // comment between #[path] and its mod does not detach it -------------
+D="$(new_crate path_comment_between)"
+cat >"$D/crates/fault/src/lib.rs" <<'EOF'
+pub fn f() -> u8 { 0 }
+
+#[cfg(test)]
+#[path = "real_tests.rs"]
+// a comment between the attribute and its mod
+mod foo_tests;
+EOF
+printf '#[test]\nfn real_one() {}\n' >"$D/crates/fault/src/real_tests.rs"
+printf '#[test]\nfn shadow_orphan() {}\n' >"$D/crates/fault/src/foo_tests.rs"
+expect_fail_naming "a // comment does not detach #[path] from its mod" "$D" \
+  "crates/fault/src/foo_tests.rs"
+
+# --- 17b. a /// doc comment between #[path] and its mod does not detach it ---------
+D="$(new_crate path_doccomment_between)"
+cat >"$D/crates/fault/src/lib.rs" <<'EOF'
+pub fn f() -> u8 { 0 }
+
+#[cfg(test)]
+#[path = "real_tests.rs"]
+/// a doc comment between the attribute and its mod
+mod foo_tests;
+EOF
+printf '#[test]\nfn real_one() {}\n' >"$D/crates/fault/src/real_tests.rs"
+printf '#[test]\nfn shadow_orphan() {}\n' >"$D/crates/fault/src/foo_tests.rs"
+expect_fail_naming "a /// doc comment does not detach #[path] from its mod" "$D" \
+  "crates/fault/src/foo_tests.rs"
+
+# --- 18. cfg_attr(path = ...) makes BOTH destinations reachable (documented) ------
+# The textual guard cannot evaluate the cfg_attr predicate, so it cannot
+# know whether rustc loads the #[path] target or the default candidate.
+# Both count as reachable: no false dead report, and the shadow-file
+# detection is knowingly lost for this declaration shape.
+D="$(new_crate cfg_attr_path_both)"
+cat >"$D/crates/fault/src/lib.rs" <<'EOF'
+pub fn f() -> u8 { 0 }
+
+#[cfg_attr(test, path = "real_tests.rs")]
+mod foo_tests;
+EOF
+printf '#[test]\nfn real_one() {}\n' >"$D/crates/fault/src/real_tests.rs"
+printf '#[test]\nfn shadow_both() {}\n' >"$D/crates/fault/src/foo_tests.rs"
+expect_pass "cfg_attr(path) counts both destinations reachable" "$D"
+
+# --- 19. a bare mod inside an inline mod resolves under the inline dir ------------
+D="$(new_crate inline_mod_correct)"
+cat >"$D/crates/fault/src/lib.rs" <<'EOF'
+pub fn f() -> u8 { 0 }
+
+mod a {
+    pub mod w;
+}
+EOF
+mkdir -p "$D/crates/fault/src/a"
+printf 'pub fn w() {}\n' >"$D/crates/fault/src/a/w.rs"
+expect_pass "inline-nested mod resolves under a/ (correct location)" "$D"
+
+# --- 20. mirror: the same file at the wrong location is dead -----------------------
+D="$(new_crate inline_mod_wrong)"
+cat >"$D/crates/fault/src/lib.rs" <<'EOF'
+pub fn f() -> u8 { 0 }
+
+mod a {
+    pub mod w;
+}
+EOF
+printf 'pub fn w() {}\n' >"$D/crates/fault/src/w.rs"
+expect_fail_naming "inline-nested mod at the wrong location is dead" "$D" \
+  "crates/fault/src/w.rs"
+
+# --- 21. single-line inline mod: correct location reachable, wrong one dead -------
+D="$(new_crate inline_oneline_correct)"
+printf 'pub fn f() -> u8 { 0 }\nmod a { pub mod w; }\n' >"$D/crates/fault/src/lib.rs"
+mkdir -p "$D/crates/fault/src/a"
+printf 'pub fn w() {}\n' >"$D/crates/fault/src/a/w.rs"
+expect_pass "single-line inline mod resolves under a/" "$D"
+
+D="$(new_crate inline_oneline_wrong)"
+printf 'pub fn f() -> u8 { 0 }\nmod a { pub mod w; }\n' >"$D/crates/fault/src/lib.rs"
+printf 'pub fn w() {}\n' >"$D/crates/fault/src/w.rs"
+expect_fail_naming "single-line inline mod's wrong location is dead" "$D" \
+  "crates/fault/src/w.rs"
+
+# --- 22. two inline levels resolve under both components --------------------------
+D="$(new_crate inline_two_levels)"
+cat >"$D/crates/fault/src/lib.rs" <<'EOF'
+pub fn f() -> u8 { 0 }
+
+mod a {
+    pub mod b {
+        pub mod w;
+    }
+}
+EOF
+mkdir -p "$D/crates/fault/src/a/b"
+printf 'pub fn w() {}\n' >"$D/crates/fault/src/a/b/w.rs"
+expect_pass "two-level inline mod resolves under a/b/" "$D"
+
+D="$(new_crate inline_two_levels_wrong)"
+cat >"$D/crates/fault/src/lib.rs" <<'EOF'
+pub fn f() -> u8 { 0 }
+
+mod a {
+    pub mod b {
+        pub mod w;
+    }
+}
+EOF
+printf 'pub fn w() {}\n' >"$D/crates/fault/src/w.rs"
+expect_fail_naming "two-level inline mod's wrong location is dead" "$D" \
+  "crates/fault/src/w.rs"
+
+# --- 23. a declaration inside a comment does not count ----------------------------
+D="$(new_crate comment_ghost)"
+cat >"$D/crates/fault/src/lib.rs" <<'EOF'
+pub fn f() -> u8 { 0 }
+
+// mod ghost_tests;
+EOF
+printf '#[test]\nfn ghost() {}\n' >"$D/crates/fault/src/ghost_tests.rs"
+expect_fail_naming "a mod declaration in a comment does not count" "$D" \
+  "crates/fault/src/ghost_tests.rs"
+
+# --- 24. pub(crate) visibility still resolves ---------------------------------------
+D="$(new_crate pub_crate_mod)"
+cat >"$D/crates/fault/src/lib.rs" <<'EOF'
+pub fn f() -> u8 { 0 }
+
+pub(crate) mod z_tests;
+EOF
+printf '#[test]\nfn zed() {}\n' >"$D/crates/fault/src/z_tests.rs"
+expect_pass "pub(crate) mod declaration is reachable" "$D"
+
 echo
 echo "check_dead_tests semantics harness: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

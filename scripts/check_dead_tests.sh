@@ -64,13 +64,114 @@ meta = json.loads(raw)
 
 # One declaration pattern carrying its attribute run, so a #[path] is bound
 # to ITS mod (stacked attributes included) and never detached from it.
-MOD_DECL_RE = re.compile(
-    r"^\s*(?P<attrs>(?:#\[[^\]]*\]\s*)*)"
-    r"(?:pub(?:\([^)]*\))?\s+)?mod\s+(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*;",
-    re.MULTILINE,
-)
-PATH_ATTR_RE = re.compile(r'#\[\s*path\s*=\s*"(?P<g>[^"]+)"\s*\]')
 COMPILE_FAIL_RE = re.compile(r'compile_fail\(\s*"(?P<g>[^"]+)"\s*\)')
+
+
+def _tokenize(text):
+    """Tokens (kind, value): ident, str, char, or single-char punct.
+
+    Line/doc/block comments (nested) vanish, so a comment between an
+    attribute and its mod cannot detach them, and a declaration inside a
+    comment tokenizes to nothing. String/raw-string/char contents stay
+    inside their single token, so braces and `mod` words inside them
+    never reach the declaration scan.
+    """
+    toks = []
+    i = 0
+    n = len(text)
+    block = 0
+    while i < n:
+        c = text[i]
+        if block:
+            if text.startswith("/*", i):
+                block += 1
+                i += 2
+            elif text.startswith("*/", i):
+                block -= 1
+                i += 2
+            else:
+                i += 1
+            continue
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            i = n if j == -1 else j
+            continue
+        if text.startswith("/*", i):
+            block = 1
+            i += 2
+            continue
+        if c == '"' or (c == "b" and i + 1 < n and text[i + 1] == '"'):
+            j = i + 2 if c == "b" else i + 1
+            buf = []
+            while j < n:
+                if text[j] == "\\" and j + 1 < n:
+                    buf.append(text[j + 1])
+                    j += 2
+                    continue
+                if text[j] == '"':
+                    break
+                buf.append(text[j])
+                j += 1
+            toks.append(("str", "".join(buf)))
+            i = j + 1
+            continue
+        if c == "r" or (c == "b" and i + 1 < n and text[i + 1] == "r"):
+            j = i + 2 if c == "b" else i + 1
+            hashes = 0
+            while j + hashes < n and text[j + hashes] == "#":
+                hashes += 1
+            if j + hashes < n and text[j + hashes] == '"':
+                start = j + hashes + 1
+                marker = '"' + "#" * hashes
+                k = text.find(marker, start)
+                if k == -1:
+                    k = n
+                toks.append(("str", text[start:k]))
+                i = k + len(marker)
+                continue
+            # not a raw string: fall through to identifier handling
+        if c == "'":
+            if i + 2 < n and text[i + 2] == "'" and text[i + 1] != "\\":
+                toks.append(("char", text[i + 1]))
+                i += 3
+                continue
+            if i + 1 < n and text[i + 1] == "\\":
+                k = text.find("'", i + 2)
+                if k != -1 and k - i <= 12:
+                    toks.append(("char", text[i:k + 1]))
+                    i = k + 1
+                    continue
+            toks.append(("punct", "'"))
+            i += 1
+            continue
+        if c.isalpha() or c == "_":
+            j = i + 1
+            while j < n and (text[j].isalnum() or text[j] == "_"):
+                j += 1
+            toks.append(("ident", text[i:j]))
+            i = j
+            continue
+        if c in "{}();[]=,#":
+            toks.append(("punct", c))
+        i += 1
+    return toks
+
+
+def _attr_path(attr):
+    """('path' | 'cfg_attr_path', value) for path-carrying attrs, else None."""
+    if not attr or attr[0][0] != "ident":
+        return None
+    if attr[0][1] == "path" and len(attr) >= 3 and attr[1] == ("punct", "=") and attr[2][0] == "str":
+        return ("path", attr[2][1])
+    if attr[0][1] == "cfg_attr":
+        for k in range(len(attr) - 2):
+            if (
+                attr[k] == ("ident", "path")
+                and attr[k + 1] == ("punct", "=")
+                and attr[k + 2][0] == "str"
+            ):
+                return ("cfg_attr_path", attr[k + 2][1])
+    return None
 
 entries: dict[Path, Path] = {}  # entry → crate root
 target_roots: set[Path] = set()  # every cargo target entry point (a crate ROOT)
@@ -121,6 +222,43 @@ def module_dirs(rp: Path) -> list:
     return out
 
 
+def _visit_decl(rp: Path, name: str, inline: list, pending: list) -> None:
+    """Follow one `mod name;` leaf: #[path] is exclusive to its target,
+    cfg_attr(path = ...) counts BOTH destinations reachable (the textual
+    walk cannot evaluate the cfg_attr predicate, so it cannot know which
+    file rustc loads — documented loss of shadow detection for that one
+    declaration shape), and a bare declaration follows the default
+    candidates under module_dirs plus any inline components."""
+    direct = next((v for (k2, v) in pending if k2 == "path"), None)
+    cfgattr = next((v for (k2, v) in pending if k2 == "cfg_attr_path"), None)
+
+    def explicit_dirs():
+        if not inline:
+            return [rp.parent]
+        return [d.joinpath(*inline) for d in module_dirs(rp)]
+
+    def bare_candidates():
+        for d in module_dirs(rp):
+            base = d.joinpath(*inline) if inline else d
+            yield base / f"{name}.rs"
+            yield base / name / "mod.rs"
+
+    if direct is not None:
+        for d in explicit_dirs():
+            cand = d / direct
+            if cand.is_file():
+                visit(cand)
+        return
+    if cfgattr is not None:
+        for d in explicit_dirs():
+            cand = d / cfgattr
+            if cand.is_file():
+                visit(cand)
+    for cand in bare_candidates():
+        if cand.is_file():
+            visit(cand)
+
+
 def visit(rs_path: Path) -> None:
     rp = rs_path.resolve()
     if rp in reachable:
@@ -133,26 +271,80 @@ def visit(rs_path: Path) -> None:
     except (OSError, UnicodeDecodeError):
         return
 
-    # One pass over every `mod x;` declaration with its attribute run:
-    # a declaration carrying #[path] resolves ONLY to that target (rustc
-    # never loads the default candidate for it — visiting both marked
-    # shadow files reachable that nothing compiles); a bare declaration
-    # follows the default candidates in every child directory the
-    # declaring file allows. #[path] resolves relative to the directory
-    # of the file carrying the declaration (for checkpoint.rs:
-    # #[path = "checkpoint/backup_refusal_tests.rs"] under crawler/).
-    for m in MOD_DECL_RE.finditer(text):
-        pm = PATH_ATTR_RE.search(m.group("attrs") or "")
-        if pm is not None:
-            candidate = rp.parent / pm.group("g")
-            if candidate.is_file():
-                visit(candidate)
+    # Token scan (comments stripped by _tokenize, so they can neither
+    # detach an attribute from its mod nor fake a declaration): a stack
+    # tracks inline `mod a { … }` nesting at any depth, the pending
+    # attribute run attaches to the next item only, and every leaf
+    # declaration is followed by _visit_decl under the inline path.
+    toks = _tokenize(text)
+    stack = []
+    pending = []
+    i = 0
+    while i < len(toks):
+        kind, val = toks[i]
+        if kind == "punct" and val == "#" and i + 1 < len(toks) and toks[i + 1] == ("punct", "["):
+            depth = 0
+            attr = []
+            j = i + 2
+            while j < len(toks):
+                tk = toks[j]
+                if tk == ("punct", "["):
+                    depth += 1
+                elif tk == ("punct", "]"):
+                    if depth == 0:
+                        break
+                    depth -= 1
+                attr.append(tk)
+                j += 1
+            found = _attr_path(attr)
+            if found is not None:
+                pending.append(found)
+            i = j + 1
             continue
-        name = m.group("name")
-        for child_dir in module_dirs(rp):
-            for candidate in (child_dir / f"{name}.rs", child_dir / name / "mod.rs"):
-                if candidate.is_file():
-                    visit(candidate)
+        j = i
+        if (kind, val) == ("ident", "pub"):
+            j = i + 1
+            if j < len(toks) and toks[j] == ("punct", "("):
+                depth = 0
+                while j < len(toks):
+                    if toks[j] == ("punct", "("):
+                        depth += 1
+                    elif toks[j] == ("punct", ")"):
+                        depth -= 1
+                        if depth == 0:
+                            j += 1
+                            break
+                    j += 1
+            if not (j < len(toks) and toks[j] == ("ident", "mod")):
+                pending = []
+                i = j
+                continue
+            kind, val = toks[j]
+            i = j
+        if (kind, val) == ("ident", "mod") and i + 2 < len(toks) and toks[i + 1][0] == "ident":
+            name = toks[i + 1][1]
+            nxt = toks[i + 2]
+            if nxt == ("punct", "{"):
+                stack.append(("mod", name))
+            elif nxt == ("punct", ";"):
+                inline = [nm for (tp, nm) in stack if tp == "mod"]
+                _visit_decl(rp, name, inline, pending)
+            pending = []
+            i += 3
+            continue
+        if (kind, val) == ("punct", "{"):
+            stack.append(("brace", None))
+            pending = []
+            i += 1
+            continue
+        if (kind, val) == ("punct", "}"):
+            if stack:
+                stack.pop()
+            pending = []
+            i += 1
+            continue
+        pending = []
+        i += 1
 
     crate_root = entries.get(rp)
     if crate_root is not None:
