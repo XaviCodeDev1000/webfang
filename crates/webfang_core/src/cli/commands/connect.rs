@@ -110,7 +110,7 @@ async fn register(provider: &ProviderConfig, path: &Path) -> CliExit {
     }
 
     println!(
-        "Provider '{}' conectado y registrado en {}",
+        "Provider '{}' connected and registered in {}",
         provider.id,
         path.display()
     );

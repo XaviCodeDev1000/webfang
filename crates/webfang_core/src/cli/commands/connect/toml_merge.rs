@@ -153,7 +153,7 @@ fn merge_provider(
     // against the `base_url` they were written for. `connect` accepts an
     // explicit `--id`, so without this guard one host's keyring entry and
     // allowlist would be shipped to a different host while `register` printed
-    // "conectado y registrado" — and the stale `embedding_dim` would fail the
+    // "connected and registered" — and the stale `embedding_dim` would fail the
     // next run closed. Checked BEFORE any mutation, so a refusal leaves nothing
     // half-merged and nothing written.
     if carries_operator_fields(existing) && !same_endpoint(existing, incoming) {
