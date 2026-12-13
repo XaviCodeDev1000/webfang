@@ -282,7 +282,7 @@ pub(super) fn apply_cross_field_rules(book: &mut FieldBook) -> usize {
 #[instrument(skip_all, fields(fields_written))]
 pub(super) fn validate_stage(book: &FieldBook) -> Result<(), CliExit> {
     if book.max_pages.value == 0 {
-        let msg = "max_pages debe ser mayor que 0".to_string();
+        let msg = "max_pages must be greater than 0".to_string();
         log_scrape_error(&msg, "", "validate_stage", None, "validation failed");
         return Err(CliExit::ConfigError(msg));
     }

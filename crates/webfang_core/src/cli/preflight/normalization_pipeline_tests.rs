@@ -138,7 +138,7 @@ fn normalize_reports_field_errors_before_the_capability_gate() {
         .expect_err("max_pages 0 must still be rejected");
     match err {
         CliExit::ConfigError(msg) => assert!(
-            msg.contains("max_pages"),
+            msg.contains("max_pages must be greater than 0"),
             "the long-standing max_pages error must keep winning, got: {msg}"
         ),
         other => panic!("expected ConfigError, got: {other:?}"),
@@ -238,7 +238,7 @@ fn validate_stage_blocks_invalid_max_pages() {
     let err = validate_stage(&book).expect_err("max_pages 0 must fail validation");
     match err {
         CliExit::ConfigError(msg) => assert!(
-            msg.contains("max_pages"),
+            msg.contains("max_pages must be greater than 0"),
             "English validation error, got: {msg}"
         ),
         other => panic!("expected ConfigError, got {other:?}"),
