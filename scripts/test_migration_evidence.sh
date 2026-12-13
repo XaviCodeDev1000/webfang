@@ -558,6 +558,8 @@ elif mode == "upper":
     d["content_fingerprint"] = d["content_fingerprint"].upper()
 elif mode == "zeros":
     d["content_fingerprint"] = "0" * 40
+elif mode == "null":
+    d["content_fingerprint"] = None
 json.dump(d, open(p, "w"))
 PY
   expect_red_message "$label" "$D25" "$ADVANCED25" "$msg"
@@ -571,6 +573,29 @@ else
   fp_case "all-zero content_fingerprint -> red with the no-match message" zeros "matches no commit"
 fi
 cp "$WORK/orig25.json" "$D25/evidence/mig-2026-01/baseline.json"
+
+# --- 29. NEGATION: an explicit null fingerprint must not degrade to legacy --
+# NEGATION: only an absent field may fall back to the head_sha logic. A null
+# value is a malformed fingerprint and must red on format, even though the
+# head_sha on its own would verify.
+fp_case "null content_fingerprint -> red with the format message" null "content_fingerprint is not a full SHA"
+
+# --- 30. --write with an unreadable measured commit says so ------------------
+# Without # NEGATION: when the measured object cannot be read, --write omits
+# the fingerprint and must say the baseline will depend on that object,
+# instead of silently degrading every later clone to the legacy check.
+D30="$(fixture)"
+OUT30="$(python3 "$AUDITOR" --root "$D30" --write "$WORK/baseline30.json" \
+  --head-sha ffffffffffffffffffffffffffffffffffffffff --allow-unmerged-anchor 2>&1)"
+RC30=$?
+if [ "$RC30" -eq 0 ] \
+  && printf '%s\n' "$OUT30" | grep -q 'NOTE: the measured commit is not readable' \
+  && python3 -c 'import json,sys; sys.exit(0 if "content_fingerprint" not in json.load(open(sys.argv[1])) else 1)' "$WORK/baseline30.json"; then
+  ok "unreadable measured commit -> NOTE and no fingerprint written"
+else
+  bad "unreadable measured commit -> NOTE and no fingerprint written (rc=$RC30)"
+  printf '%s\n' "$OUT30"
+fi
 
 printf '\nmigration evidence harness: %d OK, %d FAIL\n' "$PASS" "$FAIL"
 [[ $FAIL -eq 0 ]] || exit 1

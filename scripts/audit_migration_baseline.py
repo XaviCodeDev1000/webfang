@@ -643,6 +643,13 @@ def collect(root: Path, head_sha: str) -> dict:
     fingerprint = content_fingerprint(root, head_sha)
     if fingerprint:
         data["content_fingerprint"] = fingerprint
+    else:
+        print(
+            "NOTE: the measured commit is not readable in this repository, so no "
+            "content_fingerprint was written; this baseline will depend on the "
+            "measured commit object surviving in every clone that verifies it",
+            file=sys.stderr,
+        )
     return data
 
 
@@ -699,15 +706,14 @@ def verify(root: Path, evidence_path: Path, prd_path: Path,
     # 5. the baseline SHA is still in the history (or in the squash) --------
     # When the baseline carries a content fingerprint it prevails over
     # head_sha: the fingerprint scan never reads the measured commit, so a
-    # clone that lacks that object can still verify the squash. A baseline
-    # without the field (every baseline frozen before this field existed)
-    # keeps the head_sha logic below, unchanged.
+    # clone that lacks that object can still verify the squash. Only an
+    # absent field keeps the head_sha logic below: a present but malformed
+    # value (null included) is a format error, never a silent legacy fallback.
     sha = str(ev.get("head_sha", ""))
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         errors.append(f"head_sha is not a full SHA: {sha!r}")
-    fingerprint = ev.get("content_fingerprint")
-    if fingerprint is not None:
-        fingerprint = str(fingerprint)
+    if "content_fingerprint" in ev:
+        fingerprint = str(ev.get("content_fingerprint"))
         if not re.fullmatch(r"[0-9a-f]{40}", fingerprint):
             errors.append(f"content_fingerprint is not a full SHA: {fingerprint!r}")
         elif live_head and not fingerprint_matches_history(root, fingerprint, live_head):
