@@ -555,6 +555,53 @@ expect_rc "14.3 an unknown mod is a defect (rc=4)" 4 "$RC" "$ERRF"
 expect_match "14.4 ... naming that no cfg(test) mod has that name" "$ERR_ALL" "no top-level braced cfg\(test\) mod named 'nope'"
 expect_no_match "14.5 ... and not the exists-but-not-test message" "$ERR_ALL" 'carries no'
 
+# --- 15. the root contract for cargo target shapes (#3475 equivalence) ----------------
+# src/main.rs (crate root discovery via Cargo.toml) keeps children beside it.
+new_sandbox srcmainroot
+printf '[package]\nname = "x"\nversion = "0.0.0"\nedition = "2021"\n' > "$SB/Cargo.toml"
+SRC="$SB/src/main.rs"
+write_fixture "$SRC"
+run_split "$SRC" --mod tests --dest "$SB/src/tests.rs"
+expect_rc "15.1 src/main.rs extraction exits 0" 0 "$RC" "$ERRF"
+expect_count "15.2 ... bare decl (crate-root child)" "$SRC" '^mod tests;$' 1
+expect_count "15.3 ... with no #[path]" "$SRC" '#\[path' 0
+
+new_sandbox binentrymain
+printf '[package]\nname = "x"\nversion = "0.0.0"\nedition = "2021"\n' > "$SB/Cargo.toml"
+SRC="$SB/src/bin/t/main.rs"
+write_fixture "$SRC"
+run_split "$SRC" --mod tests --dest "$SB/src/bin/t/tests.rs"
+expect_rc "15.4 src/bin/t/main.rs extraction exits 0" 0 "$RC" "$ERRF"
+expect_count "15.5 ... bare decl (bin entry child)" "$SRC" '^mod tests;$' 1
+expect_count "15.6 ... with no #[path]" "$SRC" '#\[path' 0
+
+new_sandbox testsroot
+printf '[package]\nname = "x"\nversion = "0.0.0"\nedition = "2021"\n' > "$SB/Cargo.toml"
+SRC="$SB/tests/x.rs"
+write_fixture "$SRC"
+run_split "$SRC" --mod tests --dest "$SB/tests/tests.rs"
+expect_rc "15.7 tests/x.rs extraction exits 0" 0 "$RC" "$ERRF"
+expect_count "15.8 ... bare decl (target-root child)" "$SRC" '^mod tests;$' 1
+expect_count "15.9 ... with no #[path]" "$SRC" '#\[path' 0
+
+new_sandbox buildroot
+printf '[package]\nname = "x"\nversion = "0.0.0"\nedition = "2021"\n' > "$SB/Cargo.toml"
+SRC="$SB/build.rs"
+write_fixture "$SRC"
+run_split "$SRC" --mod tests --dest "$SB/tests.rs"
+expect_rc "15.10 build.rs extraction exits 0" 0 "$RC" "$ERRF"
+expect_count "15.11 ... bare decl (build-root child)" "$SRC" '^mod tests;$' 1
+expect_count "15.12 ... with no #[path]" "$SRC" '#\[path' 0
+
+new_sandbox benchesroot
+printf '[package]\nname = "x"\nversion = "0.0.0"\nedition = "2021"\n' > "$SB/Cargo.toml"
+SRC="$SB/benches/b.rs"
+write_fixture "$SRC"
+run_split "$SRC" --mod tests --dest "$SB/benches/tests.rs"
+expect_rc "15.13 benches/b.rs extraction exits 0" 0 "$RC" "$ERRF"
+expect_count "15.14 ... bare decl (bench-root child)" "$SRC" '^mod tests;$' 1
+expect_count "15.15 ... with no #[path]" "$SRC" '#\[path' 0
+
 # --- summary ------------------------------------------------------------------------------
 printf '\n'
 printf '  %s passed, %s failed\n' "$passed" "$failed"

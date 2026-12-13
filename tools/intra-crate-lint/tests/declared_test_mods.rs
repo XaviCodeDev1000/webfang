@@ -312,6 +312,197 @@ fn a_src_bin_entry_is_a_root_with_children_beside_it() {
     );
 }
 
+const ALL_PARENT: &str = r#"//! `#[cfg(all(test, …))]` on the declaration gates the child file just
+//! as `#[cfg(test)]` does (the extractor's predicate).
+use crate::domain::Production;
+
+#[cfg(all(test, unix))]
+mod tests;
+"#;
+
+const ANY_PARENT: &str = r#"//! `#[cfg(any(test, …))]` on the declaration gates the child file.
+use crate::domain::Production;
+
+#[cfg(any(test, feature = "x"))]
+mod tests;
+"#;
+
+const NOT_PARENT: &str = r#"//! `#[cfg(not(test))]` is a production gate: the declared file is
+//! production code, compiled exactly when NOT testing.
+use crate::domain::Production;
+
+#[cfg(not(test))]
+mod tests;
+"#;
+
+const INLINE2_PATH_PARENT: &str = r#"//! A #[path] two inline levels deep in a file module resolves under
+//! stem + both inline components (`parent/o1/o2/real.rs`).
+use crate::domain::Production;
+
+mod o1 {
+    pub mod o2 {
+        #[cfg(test)]
+        #[path = "real.rs"]
+        mod tests;
+    }
+}
+"#;
+
+#[test]
+fn a_src_main_rs_is_a_crate_root() {
+    let tree = TempTree::new("declared-src-main-root");
+    tree.write("src/main.rs", BARE_PARENT);
+    tree.write("src/tests.rs", BARE_TEST_FILE);
+    tree.write("src/main/tests.rs", DECOY_FILE);
+    let records = tree.records();
+    assert!(
+        !records.iter().any(|r| r.contains("InsideBareTestFile")),
+        "src/tests.rs beside src/main.rs is the crate-root child: {records:?}"
+    );
+    assert!(
+        records.iter().any(|r| r.contains("DecoySite")),
+        "src/main/tests.rs is not the crate root's child: {records:?}"
+    );
+}
+
+#[test]
+fn a_src_bin_entry_dir_main_rs_is_a_root() {
+    let tree = TempTree::new("declared-bin-entry-main");
+    tree.write("src/bin/t/main.rs", BARE_PARENT);
+    tree.write("src/bin/t/tests.rs", BARE_TEST_FILE);
+    tree.write("src/bin/t/main/tests.rs", DECOY_FILE);
+    let records = tree.records();
+    assert!(
+        !records.iter().any(|r| r.contains("InsideBareTestFile")),
+        "src/bin/t/tests.rs beside the bin entry main.rs is its child: {records:?}"
+    );
+    assert!(
+        records.iter().any(|r| r.contains("DecoySite")),
+        "src/bin/t/main/tests.rs is not the bin entry's child: {records:?}"
+    );
+}
+
+#[test]
+fn a_tests_file_is_a_target_root() {
+    let tree = TempTree::new("declared-tests-root");
+    tree.write("tests/x.rs", BARE_PARENT);
+    tree.write("tests/tests.rs", BARE_TEST_FILE);
+    tree.write("tests/x/tests.rs", DECOY_FILE);
+    let records = tree.records();
+    assert!(
+        !records.iter().any(|r| r.contains("InsideBareTestFile")),
+        "tests/tests.rs beside tests/x.rs is the target root's child: {records:?}"
+    );
+    assert!(
+        records.iter().any(|r| r.contains("DecoySite")),
+        "tests/x/tests.rs is not the target root's child: {records:?}"
+    );
+}
+
+#[test]
+fn a_tests_entry_dir_main_rs_is_a_target_root() {
+    let tree = TempTree::new("declared-tests-entry-main");
+    tree.write("tests/x/main.rs", BARE_PARENT);
+    tree.write("tests/x/tests.rs", BARE_TEST_FILE);
+    tree.write("tests/x/main/tests.rs", DECOY_FILE);
+    let records = tree.records();
+    assert!(
+        !records.iter().any(|r| r.contains("InsideBareTestFile")),
+        "tests/x/tests.rs beside tests/x/main.rs is the target root's child: {records:?}"
+    );
+    assert!(
+        records.iter().any(|r| r.contains("DecoySite")),
+        "tests/x/main/tests.rs is not the target root's child: {records:?}"
+    );
+}
+
+#[test]
+fn a_build_rs_is_a_target_root() {
+    let tree = TempTree::new("declared-build-root");
+    tree.write("build.rs", BARE_PARENT);
+    tree.write("tests.rs", BARE_TEST_FILE);
+    tree.write("build/tests.rs", DECOY_FILE);
+    let records = tree.records();
+    assert!(
+        !records.iter().any(|r| r.contains("InsideBareTestFile")),
+        "tests.rs beside build.rs is the build root's child: {records:?}"
+    );
+    assert!(
+        records.iter().any(|r| r.contains("DecoySite")),
+        "build/tests.rs is not the build root's child: {records:?}"
+    );
+}
+
+#[test]
+fn a_benches_file_is_a_target_root() {
+    let tree = TempTree::new("declared-benches-root");
+    tree.write("benches/b.rs", BARE_PARENT);
+    tree.write("benches/tests.rs", BARE_TEST_FILE);
+    tree.write("benches/b/tests.rs", DECOY_FILE);
+    let records = tree.records();
+    assert!(
+        !records.iter().any(|r| r.contains("InsideBareTestFile")),
+        "benches/tests.rs beside benches/b.rs is the bench root's child: {records:?}"
+    );
+    assert!(
+        records.iter().any(|r| r.contains("DecoySite")),
+        "benches/b/tests.rs is not the bench root's child: {records:?}"
+    );
+}
+
+#[test]
+fn path_attr_two_inline_levels_deep_resolves_under_both_components() {
+    let tree = TempTree::new("declared-inline2-path");
+    tree.write("application/parent.rs", INLINE2_PATH_PARENT);
+    tree.write("application/parent/o1/o2/real.rs", BARE_TEST_FILE);
+    tree.write("application/parent/real.rs", DECOY_FILE);
+    let records = tree.records();
+    assert!(
+        !records.iter().any(|r| r.contains("InsideBareTestFile")),
+        "parent/o1/o2/real.rs is the two-level inline #[path] target: {records:?}"
+    );
+    assert!(
+        records.iter().any(|r| r.contains("DecoySite")),
+        "parent/real.rs is not the two-level inline #[path] target: {records:?}"
+    );
+}
+
+#[test]
+fn cfg_all_on_a_declaration_gates_the_child_file() {
+    let tree = TempTree::new("declared-cfg-all");
+    tree.write("application/parent.rs", ALL_PARENT);
+    tree.write("application/parent/tests.rs", BARE_TEST_FILE);
+    let records = tree.records();
+    assert!(
+        !records.iter().any(|r| r.contains("InsideBareTestFile")),
+        "cfg(all(test, unix)) on the declaration makes the child a test region: {records:?}"
+    );
+}
+
+#[test]
+fn cfg_any_on_a_declaration_gates_the_child_file() {
+    let tree = TempTree::new("declared-cfg-any");
+    tree.write("application/parent.rs", ANY_PARENT);
+    tree.write("application/parent/tests.rs", BARE_TEST_FILE);
+    let records = tree.records();
+    assert!(
+        !records.iter().any(|r| r.contains("InsideBareTestFile")),
+        "cfg(any(test, feature)) on the declaration makes the child a test region: {records:?}"
+    );
+}
+
+#[test]
+fn cfg_not_on_a_declaration_does_not_gate_the_child_file() {
+    let tree = TempTree::new("declared-cfg-not");
+    tree.write("application/parent.rs", NOT_PARENT);
+    tree.write("application/parent/tests.rs", BARE_TEST_FILE);
+    let records = tree.records();
+    assert!(
+        records.iter().any(|r| r.contains("InsideBareTestFile")),
+        "cfg(not(test)) is a production gate: the declared file stays production: {records:?}"
+    );
+}
+
 #[test]
 fn a_sibling_next_to_a_file_module_is_not_its_declared_child() {
     // The mirror of the file-module case: `tests.rs` BESIDE `parent.rs` is

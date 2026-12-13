@@ -289,24 +289,54 @@ while moved and moved[-1] == "":
 # the declaration: attributes verbatim, #[path] when the dest is not the
 # standard child file. Rust's resolution (#3475): a non-root file module
 # `a/b.rs` resolves `mod <name>;` under `a/b/<name>.rs`; a root-shape file
-# (any mod.rs, a crate-root lib.rs/main.rs in src/, a src/bin entry)
-# resolves it to the sibling `<name>.rs` in its own directory. A plain
-# decl is emitted only for that exact dest.
+# (any mod.rs, a crate-root lib.rs/main.rs, a src/bin entry, build.rs, or a
+# tests/benches/examples entry) resolves it to the sibling `<name>.rs` in
+# its own directory. A plain decl is emitted only for that exact dest.
 src_dir = os.path.dirname(os.path.abspath(src_path))
 stem = os.path.splitext(os.path.basename(src_path))[0]
 dest_abs = os.path.abspath(dest_path)
 
 
+def _crate_root_for(path):
+    d = os.path.dirname(path)
+    while True:
+        if os.path.isfile(os.path.join(d, "Cargo.toml")):
+            return d
+        parent = os.path.dirname(d)
+        if parent == d:
+            return None
+        d = parent
+
+
 def _is_root_shape(path):
-    # The same rule the extractor applies (#3475): any mod.rs; a lib.rs /
-    # main.rs only as a crate root (directly in a src/ directory); and a
-    # src/bin entry (src/bin/<name>.rs or src/bin/<name>/main.rs), whose
-    # children live beside it. A lib.rs/main.rs in a subdirectory is a
-    # plain file module with a stem directory.
+    # The one contract the extractor, this tool and the dead-test guard
+    # share (#3475 equivalence): relative to a crate root the roots are
+    # src/lib.rs, src/main.rs, src/bin/<name>.rs, src/bin/<name>/main.rs,
+    # build.rs, and tests/benches/examples entries (<name>.rs and
+    # <name>/main.rs); any mod.rs is a root shape. A lib.rs/main.rs
+    # outside those positions is a plain file module with a stem dir.
+    # Without a crate manifest above (synthetic trees), fall back to the
+    # name-based shapes under a src/ directory.
     base = os.path.basename(path)
-    parent = os.path.dirname(path)
     if base == "mod.rs":
         return True
+    crate_root = _crate_root_for(path)
+    if crate_root is not None:
+        rel = os.path.relpath(path, crate_root).split(os.sep)
+        if rel == ["build.rs"]:
+            return True
+        if len(rel) == 2 and rel[0] == "src" and rel[1] in ("lib.rs", "main.rs"):
+            return True
+        if len(rel) == 3 and rel[0] == "src" and rel[1] == "bin":
+            return True
+        if len(rel) == 4 and rel[0] == "src" and rel[1] == "bin" and rel[3] == "main.rs":
+            return True
+        if len(rel) == 2 and rel[0] in ("tests", "benches", "examples"):
+            return True
+        if len(rel) == 3 and rel[0] in ("tests", "benches", "examples") and rel[2] == "main.rs":
+            return True
+        return False
+    parent = os.path.dirname(path)
     if base in ("lib.rs", "main.rs") and os.path.basename(parent) == "src":
         return True
     if os.path.basename(parent) == "bin" and os.path.basename(os.path.dirname(parent)) == "src":

@@ -260,21 +260,20 @@ fn collect_declared_mods(
 }
 
 /// Whether `declaring` keeps its children beside it (root shape) rather
-/// than under its stem directory, decided by Rust's rules rather than by
-/// filename alone (#3475): any `mod.rs`; a `lib.rs`/`main.rs` only as a
-/// crate root — directly in the scanned root; and a `src/bin` entry
-/// (`bin/<name>.rs` or `bin/<name>/main.rs` under the scanned root, the
-/// production root being the crate's `src/` dir), which cargo treats as a
-/// bin target root with children in its own directory. A `main.rs` or
-/// `lib.rs` anywhere else is a plain file module.
+/// than under its stem directory. The one contract the extractor,
+/// `split_tests.sh` and the dead-test guard share (#3475 equivalence):
+/// the scanned directory is a crate's `src/` or a crate root, and the
+/// roots are `lib.rs`/`main.rs` (directly in the scanned root, or at
+/// `src/` under a crate root), `build.rs` directly in a crate root,
+/// `bin/<name>.rs` and `bin/<name>/main.rs` (under the scanned root or
+/// under `src/`), and `tests/`/`benches/`/`examples/` entries —
+/// `<name>.rs` and `<name>/main.rs`. Any `mod.rs` is a root shape. A
+/// `lib.rs`/`main.rs` outside those positions is a plain file module.
 fn is_root_shape(root: &Path, declaring: &Path) -> bool {
     let Some(name) = declaring.file_name().and_then(|name| name.to_str()) else {
         return false;
     };
     if name == "mod.rs" {
-        return true;
-    }
-    if declaring.parent() == Some(root) && matches!(name, "lib.rs" | "main.rs") {
         return true;
     }
     let Ok(rel) = declaring.strip_prefix(root) else {
@@ -287,10 +286,16 @@ fn is_root_shape(root: &Path, declaring: &Path) -> bool {
             _ => None,
         })
         .collect();
-    matches!(
-        comps.as_slice(),
-        ["bin", _] | ["bin", _, "main.rs"] | ["src", "bin", _] | ["src", "bin", _, "main.rs"]
-    )
+    let root_is_src = root.file_name().is_some_and(|part| part == "src");
+    match comps.as_slice() {
+        [only] => matches!(*only, "lib.rs" | "main.rs") || (*only == "build.rs" && !root_is_src),
+        ["src", only] => matches!(*only, "lib.rs" | "main.rs"),
+        ["bin", _] | ["src", "bin", _] => true,
+        ["bin", _, "main.rs"] | ["src", "bin", _, "main.rs"] => true,
+        ["tests", _] | ["benches", _] | ["examples", _] => true,
+        ["tests", _, "main.rs"] | ["benches", _, "main.rs"] | ["examples", _, "main.rs"] => true,
+        _ => false,
+    }
 }
 
 /// The file a `mod x;` declaration loads, under the rules Rust itself

@@ -443,6 +443,45 @@ EOF
 printf '#[test]\nfn zed() {}\n' >"$D/crates/fault/src/z_tests.rs"
 expect_pass "pub(crate) mod declaration is reachable" "$D"
 
+# --- 25. a benches target root and its child are reachable --------------------------
+D="$(new_crate benches_root_reachable)"
+cat >>"$D/crates/fault/Cargo.toml" <<'EOF'
+
+[[bench]]
+name = "b"
+path = "benches/b.rs"
+harness = false
+EOF
+mkdir -p "$D/crates/fault/benches"
+printf 'mod helper;\nfn main() { helper::h(); }\n' >"$D/crates/fault/benches/b.rs"
+printf 'pub fn h() {}\n' >"$D/crates/fault/benches/helper.rs"
+expect_pass "benches target root and its child are reachable" "$D"
+
+# --- 26. a tests/<name>/main.rs [[test]] target root and its child ------------------
+D="$(new_crate tests_main_root_reachable)"
+cat >>"$D/crates/fault/Cargo.toml" <<'EOF'
+
+[[test]]
+name = "xmain"
+path = "tests/x/main.rs"
+EOF
+mkdir -p "$D/crates/fault/tests/x"
+printf 'mod helper;\n' >"$D/crates/fault/tests/x/main.rs"
+printf '#[test]\nfn helpered() {}\n' >"$D/crates/fault/tests/x/helper.rs"
+expect_pass "tests/<name>/main.rs target root and its child are reachable" "$D"
+
+# --- 27. a src/main.rs [[bin]] target root and its child ----------------------------
+D="$(new_crate src_main_root_reachable)"
+cat >>"$D/crates/fault/Cargo.toml" <<'EOF'
+
+[[bin]]
+name = "mainbin"
+path = "src/main.rs"
+EOF
+printf 'mod helper;\nfn main() { helper::h(); }\n' >"$D/crates/fault/src/main.rs"
+printf 'pub fn h() {}\n' >"$D/crates/fault/src/helper.rs"
+expect_pass "src/main.rs bin root and its child are reachable" "$D"
+
 echo
 echo "check_dead_tests semantics harness: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]
