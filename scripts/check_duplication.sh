@@ -41,6 +41,20 @@ BASELINE_FILE="$ROOT/scripts/quality-baselines.json"
 WORKDIR="$(mktemp -d)"
 trap 'rm -rf "$WORKDIR"' EXIT
 
+usage() {
+  cat <<'EOF'
+Usage:
+  bash scripts/check_duplication.sh            the gate (never writes the baseline)
+  bash scripts/check_duplication.sh --update   claim a verified descent (strict decrease only)
+  bash scripts/check_duplication.sh --help     print this usage
+
+The plain check measures and decides, and writes nothing. --update
+re-measures and writes the measured value as the new baseline only on a
+strict descent; an increase or an equal count is refused and nothing is
+written (#3300).
+EOF
+}
+
 # --- mode ---------------------------------------------------------------------
 # Default is the gate: measure and decide, write nothing. --update is the
 # only writing mode, and it writes only a measured strict descent (#3300).
@@ -48,7 +62,7 @@ MODE="check"
 if [ "${1:-}" = "--update" ]; then
   MODE="update"
 elif [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
-  sed -n '28,36p' "$0"
+  usage
   exit 0
 elif [ -n "${1:-}" ]; then
   echo "::error::unknown argument '$1' (usage: bash scripts/check_duplication.sh [--update])"
@@ -321,10 +335,12 @@ fi
 # equal or increased count — or a baseline that moved under us — writes
 # nothing. The JSON shape matches check_file_size.sh's writer (the other
 # writer of this same file): 2-space indent, key order preserved, no
-# trailing newline.
+# trailing newline. The write is atomic: the new content goes to a temp
+# file in the SAME directory, is fsynced, and is os.replace()d over the
+# baseline — a crash mid-write can never leave a truncated JSON behind.
 write_descent() {
   python3 - "$BASELINE_FILE" "$CURRENT" "$BASELINE" <<'PY'
-import json, sys
+import json, os, sys, tempfile
 
 path, new_raw, expected_raw = sys.argv[1], sys.argv[2], sys.argv[3]
 
@@ -368,8 +384,25 @@ if new >= old:
 
 data["duplicated_lines_rust"] = new
 ensure_ascii = all(ord(ch) < 128 for ch in raw)
-with open(path, "w") as fh:
-    fh.write(json.dumps(data, indent=2, ensure_ascii=ensure_ascii))
+text = json.dumps(data, indent=2, ensure_ascii=ensure_ascii)
+directory = os.path.dirname(os.path.abspath(path)) or "."
+fd, tmp_path = tempfile.mkstemp(dir=directory, prefix=".quality-baselines.", suffix=".tmp")
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    try:
+        os.chmod(tmp_path, os.stat(path).st_mode & 0o7777)
+    except OSError:
+        pass
+    os.replace(tmp_path, path)
+except BaseException:
+    try:
+        os.unlink(tmp_path)
+    except OSError:
+        pass
+    raise
 emit("OK", str(new))
 PY
 }

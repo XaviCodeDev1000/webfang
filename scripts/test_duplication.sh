@@ -546,6 +546,41 @@ else
   bad "an unknown argument is refused and writes nothing" "rc=$RC baseline=$(baseline_value "$D")" "$OUT"
 fi
 
+# --- 10. --help content and no tmp left behind (#3300 hardening) ---------------
+# NEGATION: --help used to sed-print whatever happened to sit on fixed line
+# numbers of the script, so any header edit silently changed the text; and
+# the baseline writer truncated the JSON in place, so a crash mid-write
+# corrupted the one file every other guard reads.
+tmp_left() { find "$1/scripts" -name '.quality-baselines.*.tmp' -print | wc -l; }
+
+D="$(new_sandbox help_text)"
+write_baseline "$D" 100
+export JSCPD_STUB_REPORT="$REPORTS/rust_50.json"
+export JSCPD_STUB_VERSION="jscpd 5.4.0"
+unset JSCPD_STUB_EXIT
+run_guard_args "$D" --help
+if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | grep -qF -- "--help" && printf '%s' "$OUT" | grep -qF -- "--update" && printf '%s' "$OUT" | grep -qi "never writes"; then
+  ok "--help prints usage naming --help, --update and the never-writes gate" "rc=0"
+else
+  bad "--help prints usage naming --help, --update and the never-writes gate" "rc=$RC" "$OUT"
+fi
+
+run_guard_args "$D" --update
+if [ "$RC" -eq 0 ] && [ "$(baseline_value "$D")" = "50" ] && [ "$(tmp_left "$D")" -eq 0 ]; then
+  ok "--update writes atomically and leaves no tmp" "rc=0 baseline=50 tmp=0"
+else
+  bad "--update writes atomically and leaves no tmp" "rc=$RC baseline=$(baseline_value "$D") tmp=$(tmp_left "$D")" "$OUT"
+fi
+
+D="$(new_sandbox descent_refused_no_tmp)"
+write_baseline "$D" 50
+run_guard_args "$D" --update
+if [ "$RC" -ne 0 ] && [ "$(baseline_value "$D")" = "50" ] && [ "$(tmp_left "$D")" -eq 0 ]; then
+  ok "a refused --update leaves no tmp and writes nothing" "rc=$RC baseline=50 tmp=0"
+else
+  bad "a refused --update leaves no tmp and writes nothing" "rc=$RC baseline=$(baseline_value "$D") tmp=$(tmp_left "$D")" "$OUT"
+fi
+
 echo
 echo "check_duplication semantics harness: $passed passed, $failed failed"
 echo "PASS=$passed FAIL=$failed"
