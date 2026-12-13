@@ -125,10 +125,10 @@ pub(crate) fn load_preserving(store: &dyn RecordStorePort) -> DomainRecords {
 /// Records are looked up by canonical URL, so `www.`/apex variants of a
 /// committed page share one entry (spec www/apex scenario).
 ///
-/// `policy` is the run's ONE dedup identity value (S2): the same value the
-/// record writer used for the keys it stored. Passing a different one than the
-/// store was written under is how pages that are already committed get
-/// re-driven, so a store records the policy it was written with and
+/// The dedup identity is derived from `store` itself (S2): it cannot differ
+/// from the identity the record writer used for the keys it stored, which is
+/// how a resumed run would otherwise silently re-drive pages it already has.
+/// A store records the policy it was written with and
 /// [`RecordStore`](crate::infrastructure::export::RecordStore) reports the
 /// mismatch before this gate ever runs (S4).
 ///
@@ -138,8 +138,8 @@ pub(crate) fn load_preserving(store: &dyn RecordStorePort) -> DomainRecords {
 pub fn filter_committed(
     urls: impl IntoIterator<Item = Url>,
     store: &dyn RecordStorePort,
-    policy: DedupQueryPolicy,
 ) -> Result<(Vec<Url>, RunId), RecordStoreError> {
+    let policy = store.dedup_query_policy();
     let records = store.load_or_init()?;
     let original = urls.into_iter().collect::<Vec<_>>();
     let pending: Vec<Url> = original
@@ -289,8 +289,7 @@ mod tests {
                 let candidate_urls: Vec<Url> =
                     candidates.iter().map(|u| Url::parse(u).unwrap()).collect();
                 let (pending, _) =
-                    filter_committed(candidate_urls, &store, DedupQueryPolicy::default())
-                        .expect("fresh store must load");
+                    filter_committed(candidate_urls, &store).expect("fresh store must load");
 
                 let pending_strs: Vec<String> = pending.iter().map(Url::to_string).collect();
                 assert_eq!(
