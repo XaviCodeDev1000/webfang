@@ -30,11 +30,15 @@ fixture() {  # $1 = dir, $2 = extra [[package]] body, $3 = git_only, $4 = was be
   fi
 }
 
-run_case() {  # $1 = label, $2 = expected rc, $3 = dir
-  local label="$1" want="$2" dir="$3" out rc
-  out="$(python3 "$SCRIPT" "$dir" 2>&1)"
+run_case() {  # $1 = label, $2 = expected rc, $3 = dir [, $4 = extra script arg] [, $5 = expect NOTE]
+  local label="$1" want="$2" dir="$3" extra="${4:-}" want_note="${5:-}" out rc
+  if [ -n "$extra" ]; then
+    out="$(python3 "$SCRIPT" "$extra" "$dir" 2>&1)"
+  else
+    out="$(python3 "$SCRIPT" "$dir" 2>&1)"
+  fi
   rc=$?
-  if [ "$rc" = "$want" ]; then
+  if [ "$rc" = "$want" ] && { [ "$want_note" != "note" ] || printf '%s\n' "$out" | grep -q 'NOTE:'; }; then
     echo "  ok   $label (rc=$rc)"
     ok=$((ok + 1))
   else
@@ -144,6 +148,17 @@ fixture_stray() { # $1 = dir
 
 fixture_stray "$T/stray-v99"
 run_case "a highest shared tag that is not an ancestor of HEAD fails closed (#3287)" 1 "$T/stray-v99"
+
+# --- relaxed ancestry: only for PRs targeting release/support lines ----------
+# A base cut before the highest tag legitimately lacks that tag in its
+# ancestry, so the relaxed mode skips only the ancestry half (with a NOTE);
+# the strict mode on the same stray tree still fails closed, and a tag that
+# predates the crate still fails on the member-manifest half even relaxed.
+fixture_stray "$T/stray-relaxed"
+run_case "a non-ancestor highest tag passes relaxed with a NOTE" 0 "$T/stray-relaxed" --allow-non-ancestor-tag note
+run_case "a non-ancestor highest tag still fails strictly" 1 "$T/stray-relaxed"
+fixture_pkg_tag "$T/pkg-pre-relaxed" pre
+run_case "a tag predating the crate still fails relaxed (manifest half)" 1 "$T/pkg-pre-relaxed" --allow-non-ancestor-tag
 
 echo "release-plz coherence harness: $ok ok, $fail fail"
 [ "$fail" -eq 0 ]

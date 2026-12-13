@@ -26,6 +26,12 @@ old reachable-only check (`git describe`, shared template only) never saw:
 So per member this guard resolves the same highest matching tag and asserts both
 halves of release-plz's precondition: the tag is an ancestor of HEAD, and its tree
 contains the member's Cargo.toml. No matching tag still means initial release.
+
+An explicit `--allow-non-ancestor-tag` option relaxes only the ancestry half:
+the workflow enables it solely for pull requests targeting a `release/*` or
+`support/*` line, whose base legitimately lacks the highest tag resolved on
+`main`. The member-manifest half and the unreadable-tag-list failure stay
+strict in that mode, and each relaxed check is reported as a NOTE.
 """
 
 from __future__ import annotations
@@ -121,7 +127,10 @@ def unpublishable_without_exclusion(
 
 
 def main(argv: list[str]) -> int:
-    root = pathlib.Path(argv[1] if len(argv) > 1 else ".").resolve()
+    args = argv[1:]
+    relax_non_ancestor = "--allow-non-ancestor-tag" in args
+    positional = [arg for arg in args if arg != "--allow-non-ancestor-tag"]
+    root = pathlib.Path(positional[0] if positional else ".").resolve()
     config = load(root / "release-plz.toml")
     workspace = config.get("workspace", {})
     per_package = {entry["name"]: entry for entry in config.get("package", [])}
@@ -167,13 +176,20 @@ def main(argv: list[str]) -> int:
         resolved_names.append(tag)
         ancestor = run(root, "git", "merge-base", "--is-ancestor", tag, "HEAD")
         if ancestor.returncode == 1:
-            failures.append(
-                f'{name}: the tag release-plz resolves for it ({tag}, template '
-                f'{template!r}) is not an ancestor of HEAD; a stray higher tag '
-                f'silently freezes the release pipeline instead of failing (#3287)'
-            )
-            continue
-        if ancestor.returncode != 0:
+            if relax_non_ancestor:
+                print(
+                    f"NOTE: {name}: skipping the tag-ancestry check for {tag} "
+                    f"(not an ancestor of HEAD) under --allow-non-ancestor-tag; "
+                    f"the member-manifest check still applies"
+                )
+            else:
+                failures.append(
+                    f'{name}: the tag release-plz resolves for it ({tag}, template '
+                    f'{template!r}) is not an ancestor of HEAD; a stray higher tag '
+                    f'silently freezes the release pipeline instead of failing (#3287)'
+                )
+                continue
+        elif ancestor.returncode != 0:
             failures.append(
                 f'{name}: cannot prove {tag} is an ancestor of HEAD '
                 f'({ancestor.stderr.strip()}); failing closed (#3287)'

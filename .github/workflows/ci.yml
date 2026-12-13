@@ -1494,7 +1494,20 @@ jobs:
       # `git_tag_name` or a tag that already contains the crate, and fails closed
       # otherwise. Wired in the same PR as its harness.
       - name: release-plz coherence
-        run: python3 scripts/check_release_plz_coherence.py .
+        env:
+          # The resolved PR base, exposed through env: (never spliced into
+          # run:), following the Plan step above. Only a pull request whose
+          # base is a release/* or support/* line relaxes tag ancestry: such
+          # a base legitimately lacks the highest tag resolved on main. The
+          # head ref never feeds this switch, and push, merge_group and
+          # workflow_dispatch stay strict.
+          COHERENCE_RELAX_TAG_ANCESTRY: ${{ github.event_name == 'pull_request' && (startsWith(github.event.pull_request.base.ref, 'release/') || startsWith(github.event.pull_request.base.ref, 'support/')) }}
+        run: |
+          if [ "$COHERENCE_RELAX_TAG_ANCESTRY" = "true" ]; then
+            python3 scripts/check_release_plz_coherence.py --allow-non-ancestor-tag .
+          else
+            python3 scripts/check_release_plz_coherence.py .
+          fi
       - name: release-plz coherence semantics harness
         run: bash scripts/test_release_plz_coherence.sh
       # `release-plz update` must reach its verdict with NO GitHub token (#3234):
