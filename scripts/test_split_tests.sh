@@ -632,6 +632,16 @@ expect_rc "16.1 src/tests/x.rs extraction exits 0" 0 "$RC" "$ERRF"
 expect_count "16.2 ... bare decl at the stem child" "$SRC" '^mod tests;$' 1
 expect_count "16.3 ... with no #[path]" "$SRC" '#\[path' 0
 
+# --- 17. tests/<name>/main.rs is a target root for split too (#3475 equivalence) -----
+new_sandbox testsmainroot
+printf '[package]\nname = "x"\nversion = "0.0.0"\nedition = "2021"\n' > "$SB/Cargo.toml"
+SRC="$SB/tests/x/main.rs"
+write_fixture "$SRC"
+run_split "$SRC" --mod tests --dest "$SB/tests/x/tests.rs"
+expect_rc "17.1 tests/x/main.rs extraction exits 0" 0 "$RC" "$ERRF"
+expect_count "17.2 ... bare decl (target-root child)" "$SRC" '^mod tests;$' 1
+expect_count "17.3 ... with no #[path]" "$SRC" '#\[path' 0
+
 # --- summary ------------------------------------------------------------------------------
 printf '\n'
 printf '  %s passed, %s failed\n' "$passed" "$failed"

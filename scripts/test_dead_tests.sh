@@ -515,6 +515,34 @@ EOF
 printf '#[test]\nfn real_one() {}\n' >"$D/crates/fault/src/real_tests.rs"
 expect_pass "char literal before a #[path] mod keeps it live" "$D"
 
+# --- 30. a src/bin/<name>/main.rs bin root and its child are reachable --------------
+D="$(new_crate bin_entry_main_root)"
+cat >>"$D/crates/fault/Cargo.toml" <<'EOF'
+
+[[bin]]
+name = "t"
+path = "src/bin/t/main.rs"
+EOF
+mkdir -p "$D/crates/fault/src/bin/t"
+printf 'mod helper;\nfn main() { helper::h(); }\n' >"$D/crates/fault/src/bin/t/main.rs"
+printf 'pub fn h() {}\n' >"$D/crates/fault/src/bin/t/helper.rs"
+expect_pass "src/bin/<name>/main.rs bin root and its child are reachable" "$D"
+
+# --- 31. mirror: an undeclared file beside the bin entry root is dead ---------------
+D="$(new_crate bin_entry_main_shadow)"
+cat >>"$D/crates/fault/Cargo.toml" <<'EOF'
+
+[[bin]]
+name = "t"
+path = "src/bin/t/main.rs"
+EOF
+mkdir -p "$D/crates/fault/src/bin/t"
+printf 'mod helper;\nfn main() { helper::h(); }\n' >"$D/crates/fault/src/bin/t/main.rs"
+printf 'pub fn h() {}\n' >"$D/crates/fault/src/bin/t/helper.rs"
+printf 'pub fn shadow() {}\n' >"$D/crates/fault/src/bin/t/shadow.rs"
+expect_fail_naming "an undeclared file beside the bin entry root is dead" "$D" \
+  "crates/fault/src/bin/t/shadow.rs"
+
 echo
 echo "check_dead_tests semantics harness: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]
