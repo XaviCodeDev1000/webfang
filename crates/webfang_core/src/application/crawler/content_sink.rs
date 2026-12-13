@@ -241,7 +241,7 @@ pub async fn extract_page_content(
             return Err((
                 page.url.clone(),
                 crate::error::ScraperError::invalid_url(format!(
-                    "No se pudo parsear la URL capturada: {e}",
+                    "Could not parse the captured URL: {e}",
                 )),
             ));
         },

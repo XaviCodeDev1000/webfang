@@ -457,8 +457,8 @@ mod tests {
         store.cache_dir = cache_dir;
         let err = store.load_or_default().unwrap_err();
         assert!(
-            err.to_string().contains("no soportada"),
-            "future version must propagate the Spanish boundary error, got: {err}"
+            err.to_string().contains("unsupported export state version"),
+            "future version must propagate the English boundary error, got: {err}"
         );
     }
 

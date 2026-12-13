@@ -188,7 +188,7 @@ fn hidden_placeholder_help(spec: &OptionSpec) -> &'static str {
 
 /// Typed text parser per spec id. Only ids that must NOT stay a plain
 /// `String` bind here (#1239: `url` hardens at the argv boundary via
-/// `parse_seed_url`; the Spanish error surfaces as a clap usage error,
+/// `parse_seed_url`; the validation error surfaces as a clap usage error,
 /// exit 64, never a panic).
 fn text_binding(id: &str) -> Option<ValueParser> {
     match id {
@@ -285,7 +285,7 @@ pub(crate) fn export_args(headings: Headings) -> Vec<clap::Arg> {
 /// One slot of the AI layout: either a spec entry or the hand-built
 /// deferred `threshold` arg, positioned exactly where the field is declared.
 /// Mirrors the [`CrawlerSlot`] pattern (slice 2). The manual `threshold` slot
-/// carries the `f32` parser + range check + verbatim Spanish error message
+/// carries the `f32` parser + range check + verbatim error messages
 /// that the spec SSOT does not yet model (see [`options_spec::ai::THRESHOLD`]).
 enum AiSlot {
     Spec(&'static OptionSpec),

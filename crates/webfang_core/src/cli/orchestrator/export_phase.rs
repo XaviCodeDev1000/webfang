@@ -57,9 +57,9 @@ pub(crate) async fn export_phase_with_resume(
 ) -> CliExit {
     if opts.export.output_dir == std::path::Path::new("-") {
         return CliExit::UsageError(
-            "\"-o -\" no está soportado para exportación multi-archivo. \
-             Usa \"--output-vectors -\" para exportar vectores a stdout, \
-             o especifica un directorio de salida."
+            "\"-o -\" is not supported for multi-file export. \
+             Use \"--output-vectors -\" to export vectors to stdout, \
+             or specify an output directory."
                 .to_string(),
         );
     }
@@ -85,7 +85,7 @@ pub(crate) async fn export_phase_with_resume(
         // `exists()` pre-check is gone.
         if let Err(e) = tokio::fs::create_dir_all(&inbox).await {
             return CliExit::ConfigError(format!(
-                "no se pudo crear el inbox '{}': {e}",
+                "could not create the inbox '{}': {e}",
                 inbox.display()
             ));
         }
@@ -140,9 +140,7 @@ pub(crate) async fn export_phase_with_resume(
 /// partial output may already be written (after the export) or not (the
 /// nothing-pending short-circuit), but the run always reports FAILED.
 pub(super) fn truncated_discovery_exit(detail: &str, reason: &str) -> CliExit {
-    CliExit::NetworkError(format!(
-        "el rastreo terminó anticipadamente; {detail}: {reason}"
-    ))
+    CliExit::NetworkError(format!("the crawl ended early; {detail}: {reason}"))
 }
 
 /// #705 Paso 2: a `--resume` run where every discovered URL was already

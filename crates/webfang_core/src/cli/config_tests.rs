@@ -285,7 +285,7 @@ fn load_explicit_accepts_an_empty_file_as_all_defaults() {
 /// load-bearing half: an operator who cannot see WHICH file failed cannot
 /// act on the message, which is the whole defect #1659 closes.
 #[test]
-fn load_explicit_messages_are_spanish_and_name_the_path() {
+fn load_explicit_messages_are_english_and_name_the_path() {
     let missing = missing_absolute_path();
     let msg = ConfigDefaults::load_explicit(&missing)
         .expect_err("a missing override must fail")

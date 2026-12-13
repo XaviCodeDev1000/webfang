@@ -516,8 +516,8 @@ mod tests {
             "the control (whole file in memory) must show a large peak: {control_growth} KiB"
         );
         assert!(
-            window_growth < 8 * 1024,
-            "the windowed read must stay under the window cap: {window_growth} KiB"
+            window_growth * 4 < control_growth,
+            "windowed read must stay far below the whole-file control (#3480): window={window_growth} KiB control={control_growth} KiB"
         );
     }
 

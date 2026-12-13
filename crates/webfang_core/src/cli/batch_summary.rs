@@ -82,7 +82,7 @@ pub(crate) fn log_batch_summary(
 /// final summary prints.
 pub(crate) fn input_accounting(stats: &BatchInputLines) -> String {
     format!(
-        "líneas leídas: {}, válidas: {}, rechazadas: {}, vacías: {}, comentarios: {}",
+        "lines read: {}, valid: {}, rejected: {}, empty: {}, comments: {}",
         stats.lines_read, stats.valid, stats.rejected, stats.blank, stats.comment
     )
 }
@@ -110,8 +110,8 @@ pub(crate) fn enforce_strict_input(
         "--strict-input policy violated by the batch input"
     );
     Err(CliExit::ConfigError(format!(
-        "--strict-input activo: la entrada tiene líneas rechazadas ({}). \
-         Corregí las líneas indicadas en los avisos o volvé a correr sin --strict-input.",
+        "--strict-input active: the input has rejected lines ({}). \
+         Fix the lines named in the warnings or run again without --strict-input.",
         input_accounting(stats)
     )))
 }

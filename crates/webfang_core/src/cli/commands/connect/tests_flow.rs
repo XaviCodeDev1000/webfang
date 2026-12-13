@@ -43,7 +43,7 @@ model = \"nomic-embed-text\"
     match exit {
         CliExit::ConfigError(msg) => {
             assert!(
-                msg.contains("documento completo"),
+                msg.contains("complete document"),
                 "the refusal must name the full-document gate: {msg}"
             );
             assert!(
