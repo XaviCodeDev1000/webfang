@@ -618,6 +618,20 @@ expect_rc "15.13 benches/b.rs extraction exits 0" 0 "$RC" "$ERRF"
 expect_count "15.14 ... bare decl (bench-root child)" "$SRC" '^mod tests;$' 1
 expect_count "15.15 ... with no #[path]" "$SRC" '#\[path' 0
 
+# --- 16. equivalence row: src/tests/x.rs is a file module, not a root -----------------
+# The same synthetic crate layout the extractor fixtures classify
+# (Cargo.toml at the root): under src/, a tests/ entry is a plain file
+# module, so the standard child is its stem dir — the extractor and this
+# tool must agree.
+new_sandbox srctestsfilemodule
+printf '[package]\nname = "x"\nversion = "0.0.0"\nedition = "2021"\n' > "$SB/Cargo.toml"
+SRC="$SB/src/tests/x.rs"
+write_fixture "$SRC"
+run_split "$SRC" --mod tests --dest "$SB/src/tests/x/tests.rs"
+expect_rc "16.1 src/tests/x.rs extraction exits 0" 0 "$RC" "$ERRF"
+expect_count "16.2 ... bare decl at the stem child" "$SRC" '^mod tests;$' 1
+expect_count "16.3 ... with no #[path]" "$SRC" '#\[path' 0
+
 # --- summary ------------------------------------------------------------------------------
 printf '\n'
 printf '  %s passed, %s failed\n' "$passed" "$failed"

@@ -17,6 +17,24 @@
 mod common;
 
 use common::TempTree;
+use intra_crate_lint::extract_tree;
+
+/// Records of a scan whose root is a subdirectory of the tree — how the
+/// production gate scans (`root` = a crate's `src/` dir), so the
+/// root-shape rules see a `src`-named scanned root.
+fn records_under(tree: &TempTree, sub: &str) -> Vec<String> {
+    let extraction = extract_tree(&tree.root.join(sub)).expect("scan the src subdir");
+    assert!(
+        extraction.errors.is_empty(),
+        "unexpected extraction errors: {:?}",
+        extraction.errors
+    );
+    extraction
+        .sites
+        .iter()
+        .map(|site| format!("{}\t{}\t{}", site.line, site.kind, site.path))
+        .collect()
+}
 
 const PARENT: &str = r#"//! The production module.
 use crate::domain::Production;
@@ -148,8 +166,8 @@ fn bare_declaration_from_a_mod_rs_resolves_the_sibling() {
 #[test]
 fn bare_declaration_from_a_crate_root_resolves_the_sibling() {
     let tree = TempTree::new("declared-bare-root");
-    tree.write("lib.rs", ROOT_PARENT);
-    tree.write("tests.rs", BARE_TEST_FILE);
+    tree.write("src/lib.rs", ROOT_PARENT);
+    tree.write("src/tests.rs", BARE_TEST_FILE);
     let records = tree.records();
     assert!(
         !records.iter().any(|r| r.contains("InsideBareTestFile")),
@@ -500,6 +518,99 @@ fn cfg_not_on_a_declaration_does_not_gate_the_child_file() {
     assert!(
         records.iter().any(|r| r.contains("InsideBareTestFile")),
         "cfg(not(test)) is a production gate: the declared file stays production: {records:?}"
+    );
+}
+
+const FILE_MODULE_C_PARENT: &str = r#"//! A bare `mod c;` declaration: the child resolves by the declaring
+//! file's shape (beside a root, under the stem dir for a file module).
+use crate::domain::Production;
+
+#[cfg(test)]
+mod c;
+"#;
+
+#[test]
+fn under_a_src_root_only_lib_main_and_bin_entries_are_roots() {
+    // Scanned root is the crate's src/ dir: tests/, benches/ and
+    // examples/ entries under it are plain file modules (stem dir),
+    // while lib.rs and bin entries keep children beside them.
+    let tree = TempTree::new("declared-src-root-shapes");
+    tree.write("src/lib.rs", FILE_MODULE_C_PARENT);
+    tree.write("src/c.rs", BARE_TEST_FILE);
+    tree.write("src/lib/c.rs", DECOY_FILE);
+    tree.write("src/bin/t.rs", FILE_MODULE_C_PARENT);
+    tree.write("src/bin/c.rs", BARE_TEST_FILE);
+    tree.write("src/bin/t/c.rs", DECOY_FILE);
+    tree.write("src/tests/x.rs", FILE_MODULE_C_PARENT);
+    tree.write("src/tests/x/c.rs", BARE_TEST_FILE);
+    tree.write("src/tests/c.rs", DECOY_FILE);
+    tree.write("src/benches/b.rs", FILE_MODULE_C_PARENT);
+    tree.write("src/benches/b/c.rs", BARE_TEST_FILE);
+    tree.write("src/benches/c.rs", DECOY_FILE);
+    tree.write("src/examples/e.rs", FILE_MODULE_C_PARENT);
+    tree.write("src/examples/e/c.rs", BARE_TEST_FILE);
+    tree.write("src/examples/c.rs", DECOY_FILE);
+    tree.write("src/tests/x/main.rs", FILE_MODULE_C_PARENT);
+    tree.write("src/tests/x/main/c.rs", BARE_TEST_FILE);
+    tree.write("src/tests/x/c.rs", DECOY_FILE);
+    let records = records_under(&tree, "src");
+    assert!(
+        !records.iter().any(|r| r.contains("InsideBareTestFile")),
+        "every declared child (beside roots, under stems) is a test region: {records:?}"
+    );
+    assert!(
+        records.iter().any(|r| r.contains("DecoySite")),
+        "every decoy at the wrong location stays production: {records:?}"
+    );
+}
+
+#[test]
+fn a_bin_directly_under_a_crate_root_is_not_a_root() {
+    // Crate-root scan: bin/<name>.rs is a root only under src/bin/, never
+    // directly under the crate root.
+    let tree = TempTree::new("declared-crate-bin-direct");
+    tree.write("bin/x.rs", FILE_MODULE_C_PARENT);
+    tree.write("bin/x/c.rs", BARE_TEST_FILE);
+    tree.write("bin/c.rs", DECOY_FILE);
+    let records = tree.records();
+    assert!(
+        !records.iter().any(|r| r.contains("InsideBareTestFile")),
+        "bin/x/c.rs is the stem child of the file module bin/x.rs: {records:?}"
+    );
+    assert!(
+        records.iter().any(|r| r.contains("DecoySite")),
+        "bin/c.rs beside bin/x.rs is not its child: {records:?}"
+    );
+}
+
+#[test]
+fn equivalence_tree_classifies_the_same_shapes_as_split_tests() {
+    // The same synthetic crate layout split_tests.sh extracts from
+    // (with Cargo.toml): src/tests/x.rs is a file module (stem child),
+    // tests/x.rs is a target root (beside child), and src/bin/t/main.rs
+    // is a bin entry root (beside child).
+    let tree = TempTree::new("declared-equivalence-tree");
+    tree.write(
+        "Cargo.toml",
+        "[package]\nname = \"equiv\"\nversion = \"0.0.0\"\n",
+    );
+    tree.write("src/tests/x.rs", FILE_MODULE_C_PARENT);
+    tree.write("src/tests/x/c.rs", BARE_TEST_FILE);
+    tree.write("src/tests/c.rs", DECOY_FILE);
+    tree.write("tests/x.rs", FILE_MODULE_C_PARENT);
+    tree.write("tests/c.rs", BARE_TEST_FILE);
+    tree.write("tests/x/c.rs", DECOY_FILE);
+    tree.write("src/bin/t/main.rs", FILE_MODULE_C_PARENT);
+    tree.write("src/bin/t/c.rs", BARE_TEST_FILE);
+    tree.write("src/bin/t/main/c.rs", DECOY_FILE);
+    let records = tree.records();
+    assert!(
+        !records.iter().any(|r| r.contains("InsideBareTestFile")),
+        "every declared child in the equivalence tree is a test region: {records:?}"
+    );
+    assert!(
+        records.iter().any(|r| r.contains("DecoySite")),
+        "every decoy at the wrong location stays production: {records:?}"
     );
 }
 
