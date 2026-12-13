@@ -63,13 +63,13 @@ pub enum Capability {
 #[derive(Debug, thiserror::Error)]
 pub enum RegistryError {
     /// No provider with the requested id exists in the config.
-    #[error("provider '{provider_id}' no está configurado")]
+    #[error("provider '{provider_id}' is not configured")]
     ProviderNotFound {
         /// The id that was requested.
         provider_id: String,
     },
     /// The provider exists but does not offer the requested capability.
-    #[error("provider '{provider_id}' no ofrece la capacidad '{capability:?}'")]
+    #[error("provider '{provider_id}' does not offer the '{capability:?}' capability")]
     CapabilityMismatch {
         /// The id that was requested.
         provider_id: String,

@@ -5,14 +5,14 @@ fn url(path: &str) -> Url {
     Url::parse(&format!("https://example.com{path}")).unwrap()
 }
 
-fn disc(path: &str) -> DiscoveredUrl {
+pub(super) fn disc(path: &str) -> DiscoveredUrl {
     let u = url(path);
     DiscoveredUrl::html(u.clone(), 0, u)
 }
 
 /// Test constructor wrapping the NonZero-gated newtype: a raw `usize`
 /// bound is no longer representable (task 2.2b — D4 tier newtype).
-fn sched(n: usize) -> CrawlScheduler {
+pub(super) fn sched(n: usize) -> CrawlScheduler {
     CrawlScheduler::new(CrawlConcurrency::new(n).expect("test concurrency non-zero"))
 }
 

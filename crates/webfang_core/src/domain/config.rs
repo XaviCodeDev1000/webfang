@@ -442,7 +442,7 @@ impl clap::builder::TypedValueParser for ConcurrencyValueParser {
         if parsed == 0 {
             return Err(clap::Error::raw(
                 clap::error::ErrorKind::InvalidValue,
-                "--concurrency debe ser >= 1 (usa 'auto' para autodetectar)",
+                "--concurrency must be >= 1 (use 'auto' to autodetect)",
             ));
         }
         Ok(ConcurrencyConfig::new(parsed))

@@ -58,10 +58,10 @@ pub fn extract_links(html: &str, base_url: &str) -> Result<Vec<String>, crate::d
 
 /// Extract all crawlable links from HTML content under the run's dedup policy
 ///
-/// The counterpart of [`extract_links`] for a crawl run whose dedup identity is
-/// not the default: `policy` decides whether two links that differ only in their
-/// query string are the same document (#3185). `Drop` reproduces
-/// [`extract_links`] byte for byte.
+/// Counterpart of [`extract_links`] for non-default dedup identity (#3185);
+/// `Drop` reproduces it byte for byte. `policy` only shapes the key compared
+/// against RAW collected URLs, so query variants are NOT collapsed here —
+/// the frontier ([`DedupQueryPolicy`]) decides distinctness.
 ///
 /// # Errors
 ///
@@ -114,9 +114,10 @@ pub fn extract_links_with_policy(
             // Resolve relative URLs
             match base.join(href) {
                 Ok(absolute_url) => {
-                    // Preserve the raw absolute URL (query string included) for
-                    // fetching; the dedup key is the canonical form under the
-                    // run's `policy`, so `keep` keeps query variants distinct.
+                    // Preserve the raw absolute URL for fetching. The dedup
+                    // key is canonical under `policy`, but the check compares
+                    // it against RAW collected URLs, so only query-less
+                    // repeats match; the frontier decides distinctness.
                     let fetch_url = absolute_url.as_str().to_string();
                     let dedup_key = normalize_url(&fetch_url, &NormalizeConfig::dedup(policy));
                     if !links.contains(&dedup_key) {
@@ -519,8 +520,7 @@ mod tests {
         "#;
 
         let links = extract_links(html, "https://example.com").unwrap();
-        // Empty href resolves to the base URL; the RAW fetch URL is preserved
-        // (trailing slash kept) while dedup still collapses query variants (#651).
+        // Empty href resolves to the base URL; RAW fetch URL preserved (no query collapse at extraction, #651 shape).
         assert!(links.contains(&"https://example.com/".to_string()));
         assert!(links.contains(&"https://example.com/page".to_string()));
     }

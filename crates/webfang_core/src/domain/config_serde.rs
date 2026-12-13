@@ -8,7 +8,7 @@
 //!
 //! One shared scan (`no_null_option`), one named wrapper per field type:
 //! `serde`'s `deserialize_with = "path"` only accepts monomorphic functions,
-//! so each optional field gets a wrapper carrying its own Spanish message.
+//! so each optional field gets a wrapper carrying its own message.
 //! The wrapper bodies are four lines against one core — keeping them inline
 //! per module would duplicate the visitor, and a jscpd clone against a
 //! descending ratchet is the worse ratchet.
@@ -57,7 +57,7 @@ where
 }
 
 const DIM_NO_NULL_MSG: &str =
-    "embedding_dim: null explícito no permitido; omití el campo para adoptar la dimensión remota";
+    "embedding_dim: explicit null is not allowed; omit the field to adopt the remote dimension";
 
 /// Reject an explicit `null` for `embedding_dim` while keeping the
 /// absent-means-`None` default (#1462).
@@ -69,7 +69,7 @@ where
 }
 
 const PROXY_NO_NULL_MSG: &str =
-    "proxy: null explícito no permitido; omití el campo, o referenciá un id de [[proxies]] o escribí la tabla inline";
+    "proxy: explicit null is not allowed; omit the field, or reference an id from [[proxies]], or write the table inline";
 
 /// Reject an explicit `null` for the per-provider `proxy` reference while
 /// keeping the absent-means-direct-egress default.
@@ -114,7 +114,7 @@ mod tests {
     }
 
     #[test]
-    fn explicit_null_is_a_spanish_error_naming_the_field() {
+    fn explicit_null_error_names_the_field() {
         let err = serde_json::from_str::<Dim>(r#"{"dim": null}"#).expect_err("null is a typo");
         assert!(
             err.to_string().contains("embedding_dim"),

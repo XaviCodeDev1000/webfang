@@ -37,13 +37,13 @@ impl TryFrom<RawExportState> for ExportState {
     fn try_from(raw: RawExportState) -> Result<Self, Self::Error> {
         if raw.domain.trim().is_empty() {
             return Err(crate::ScraperError::Config(
-                "el dominio del estado de exportación no puede estar vacío".to_string(),
+                "the export state domain must not be empty".to_string(),
             ));
         }
         if let Some(total) = raw.total_exported {
             if total != raw.processed_urls.len() as u64 {
                 return Err(crate::ScraperError::Config(format!(
-                    "estado de exportación inconsistente: total_exported {total} != {} URLs procesadas",
+                    "inconsistent export state: total_exported {total} != {} processed URLs",
                     raw.processed_urls.len()
                 )));
             }
@@ -106,7 +106,7 @@ impl ExportState {
         let domain = domain.into();
         if domain.trim().is_empty() {
             return Err(crate::ScraperError::Config(
-                "el dominio del estado de exportación no puede estar vacío".to_string(),
+                "the export state domain must not be empty".to_string(),
             ));
         }
         Ok(Self {
@@ -255,7 +255,7 @@ mod tests {
         let err = serde_json::from_str::<ExportState>(desynced)
             .expect_err("total_exported != len(processed_urls) must be rejected");
         assert!(
-            err.to_string().contains("inconsistente"),
+            err.to_string().contains("inconsistent"),
             "rejection must name the desync, got: {err}"
         );
 
@@ -263,7 +263,7 @@ mod tests {
         let err = serde_json::from_str::<ExportState>(empty_domain)
             .expect_err("empty domain must be rejected at the boundary");
         assert!(
-            err.to_string().contains("vacío"),
+            err.to_string().contains("empty"),
             "rejection must name the empty domain, got: {err}"
         );
 
@@ -298,8 +298,8 @@ mod tests {
         assert_eq!(back.domain(), "example.com");
     }
 
-    /// #1162: versions newer than CURRENT fail fast at the boundary with a
-    /// Spanish error — a raw `u32` accepted anything, risking a
+    /// #1162: versions newer than CURRENT fail fast at the boundary with an
+    /// English error — a raw `u32` accepted anything, risking a
     /// maybe-compatible load of an unreadable future schema.
     #[test]
     fn issue_1162_unknown_version_rejected_at_boundary() {
@@ -307,8 +307,8 @@ mod tests {
         let err = serde_json::from_str::<ExportState>(future)
             .expect_err("unknown version must be rejected at the boundary");
         assert!(
-            err.to_string().contains("no soportada"),
-            "rejection must name the unsupported version in Spanish, got: {err}"
+            err.to_string().contains("unsupported"),
+            "rejection must name the unsupported version, got: {err}"
         );
     }
 

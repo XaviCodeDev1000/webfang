@@ -44,7 +44,7 @@ fn test_crawl_error_io() {
 #[test]
 fn test_crawl_error_semaphore_inanition() {
     let error = CrawlError::SemaphoreInanition;
-    assert!(error.to_string().contains("semáforo agotado"));
+    assert!(error.to_string().contains("semaphore exhausted"));
 }
 
 #[test]
@@ -63,8 +63,8 @@ fn test_crawl_error_internal() {
 fn test_crawl_error_storage_display() {
     let error = CrawlError::Storage("archivo corrupto".to_string());
     assert!(
-        error.to_string().contains("error de almacenamiento"),
-        "expected Storage display to contain 'error de almacenamiento', got: {error}"
+        error.to_string().contains("storage error"),
+        "expected Storage display to contain 'storage error', got: {error}"
     );
     assert!(error.to_string().contains("archivo corrupto"));
 }
@@ -72,7 +72,7 @@ fn test_crawl_error_storage_display() {
 #[test]
 fn test_crawl_error_storage_empty_message() {
     let error = CrawlError::Storage(String::new());
-    assert!(error.to_string().contains("error de almacenamiento"));
+    assert!(error.to_string().contains("storage error"));
 }
 
 #[test]

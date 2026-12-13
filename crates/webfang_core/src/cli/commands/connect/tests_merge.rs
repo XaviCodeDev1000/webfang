@@ -242,7 +242,7 @@ network_policy = { mode = \"allowlist\", allow_cidrs = [\"10.0.0.0/8\"], allow_h
 /// `--id`, so an operator can point an id that already carries one host's
 /// credentials and LAN allowlist at a completely different host. Carrying
 /// the operator-owned fields across would ship `old.host`'s keyring entry
-/// to `new.host` while `register` prints "conectado y registrado". The
+/// to `new.host` while `register` prints "connected and registered". The
 /// write fails closed and the file is untouched.
 #[test]
 fn write_provider_refuses_to_carry_operator_fields_across_endpoints() {

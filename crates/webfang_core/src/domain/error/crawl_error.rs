@@ -139,7 +139,7 @@ pub enum CrawlError {
     SitemapNotFound(String),
 
     /// Storage error (append-only log corruption, backpressure, serialization)
-    #[error("error de almacenamiento: {0}")]
+    #[error("storage error: {0}")]
     Storage(String),
 
     /// Checkpoint serialization/deserialization error
@@ -261,7 +261,7 @@ pub enum CrawlError {
     SitemapDepthExceeded,
 
     /// Semaphore exhausted (backpressure)
-    #[error("semáforo agotado: no hay permisos disponibles")]
+    #[error("semaphore exhausted: no permits available")]
     SemaphoreInanition,
 
     /// Task cancelled by engine shutdown (#509)

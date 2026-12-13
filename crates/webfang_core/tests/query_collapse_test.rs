@@ -289,7 +289,11 @@ fn normalize_config_can_only_be_built_from_the_identity() {
         normalize_url("https://example.com/list?page=2", &keeping),
         LIST_PAGE_2
     );
-    // The fetch-side rewrite keeps the query it will request.
+    // preserving_query is a normalization intent only: it keeps the query in
+    // the normalized string. No production fetch path routes through it —
+    // the frontier dedups on NormalizeConfig::dedup(policy) and fetches the
+    // surviving discovered URL as-is, so under the default Drop policy
+    // paginated variants still collapse to one fetched page.
     assert_eq!(
         normalize_url(
             "https://example.com/list?page=2",

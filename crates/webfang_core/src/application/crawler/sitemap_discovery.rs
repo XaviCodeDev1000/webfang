@@ -35,7 +35,7 @@ use self::sitemap_discovery_subpath::crawl_with_subpath_sitemaps;
 /// Kept for the frozen `discover_sitemap_wiremock` contract (that suite is
 /// outside this slice's surfaces, so its call sites cannot be repointed
 /// here). It routes through the same `SitemapConfig` boundary as the live
-/// path: an explicit URL is validated EARLY (Spanish, typed) instead of
+/// path: an explicit URL is validated EARLY (typed) instead of
 /// failing late at fetch/parse time, and `None` keeps the historical
 /// auto-discovery semantics.
 ///
@@ -182,7 +182,7 @@ fn crawl_with_sitemap_resolved_boxed<'a>(
 /// driving wiremock through this path disarm only this layer (#1217).
 fn reject_sitemap_entry_target(raw_url: &str) -> Result<(), CrawlError> {
     let parsed =
-        Url::parse(raw_url).map_err(|e| CrawlError::InvalidUrl(format!("URL inválida: {e}")))?;
+        Url::parse(raw_url).map_err(|e| CrawlError::InvalidUrl(format!("invalid URL: {e}")))?;
     if let Err(rejection) = crate::domain::ssrf_guard::reject_forbidden_literal_url(&parsed) {
         tracing::warn!(
             url = raw_url,
