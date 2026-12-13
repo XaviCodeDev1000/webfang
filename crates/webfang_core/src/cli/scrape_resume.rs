@@ -219,7 +219,7 @@ pub(crate) fn warn_unreadable_state(store: &RecordStore) {
         Err(err @ (RecordStoreError::Io { .. } | RecordStoreError::Backup { .. })) => {
             // Internal detail stays in the log; the user gets the plain fact.
             warn!(error = %err, "resume state file unreadable");
-            ("no se pudo leer".to_string(), store.state_path())
+            ("could not be read".to_string(), store.state_path())
         },
         // Writer-side rejection: not reachable from a read, matched so a new
         // error variant can never fall through into silence (fail-closed).
