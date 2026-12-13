@@ -9,9 +9,10 @@
 //!    and rejects forbidden targets with a typed error BEFORE any socket
 //!    opens. The CLI request path (`FetchRouter::fetch`, the robots fetcher,
 //!    the scrape seed gate) calls [`reject_forbidden_literal_url`]; the MCP
-//!    entry validator (`validate_url_no_ssrf`) applies `parse_ip_literal` and
-//!    `is_forbidden_ip` inline. Hostnames return `Ok` — they are covered by the async
-//!    DNS entry check (MCP) and layer 2 below. This stays as fast-fail typed
+//!    entry validator (`validate_url_no_ssrf`) calls [`forbidden_ip_literal`]
+//!    for the same parse-plus-deny-list verdict. Hostnames return `Ok` — they
+//!    are covered by the async DNS entry check (MCP) and layer 2 below. This
+//!    stays as fast-fail typed
 //!    UX.
 //! 2. **Connect-time enforcement** — the validating DNS resolver (defined in
 //!    the infrastructure `ssrf` module, real GAI I/O stays there) is installed
@@ -228,7 +229,7 @@ pub fn seed_guard_refusal(url: &url::Url) -> Option<ForbiddenLiteral> {
         return None;
     }
     let host = url.host_str().unwrap_or("");
-    let ip = parse_ip_literal(host).filter(is_forbidden_ip)?;
+    let ip = forbidden_ip_literal(host)?;
     Some(ForbiddenLiteral {
         host: host.to_owned(),
         ip,
