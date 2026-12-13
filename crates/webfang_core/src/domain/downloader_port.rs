@@ -146,7 +146,7 @@ pub enum DownloadError {
     ResourceExhausted(String),
 
     /// Feature not compiled in — typed so classification does not rely on string matching.
-    #[error("funcionalidad no disponible: {0}")]
+    #[error("feature not available: {0}")]
     FeatureGated(String),
 
     /// Acquisition cancelled by the engine's cancellation token.
