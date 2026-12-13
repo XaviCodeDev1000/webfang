@@ -94,7 +94,7 @@ fn recorded_policy(dir: &TempDir) -> Option<String> {
 
 /// One resumed export of `pages` into `store`; returns the URLs it drove.
 fn drive(store: &RecordStore, dir: &TempDir, pages: &[ScrapedContent]) -> Vec<String> {
-    let ctx = ResumeContext::for_store(store, store.dedup_query_policy()).with_resume(true);
+    let ctx = ResumeContext::for_store(store).with_resume(true);
     process_results(
         pages,
         dir.path().to_path_buf(),
@@ -107,12 +107,12 @@ fn drive(store: &RecordStore, dir: &TempDir, pages: &[ScrapedContent]) -> Vec<St
 }
 
 /// How many of `urls` the resume gate still considers pending.
-fn pending(store: &RecordStore, policy: DedupQueryPolicy, urls: &[&str]) -> usize {
+fn pending(store: &RecordStore, urls: &[&str]) -> usize {
     let parsed = urls
         .iter()
         .map(|u| Url::parse(u).expect("fixture url"))
         .collect::<Vec<_>>();
-    filter_committed(parsed, store, policy)
+    filter_committed(parsed, store)
         .expect("the store reads")
         .0
         .len()
@@ -363,11 +363,7 @@ fn resumed_store_written_under_another_policy_is_rekeyed_not_re_driven() {
     // S4's promise, and this slice's acceptance criterion: the resumed run
     // does NOT re-drive the pages it already had.
     assert_eq!(
-        pending(
-            &switched,
-            DedupQueryPolicy::Keep,
-            &[LIST_PAGE_1, OTHER_PAGE]
-        ),
+        pending(&switched, &[LIST_PAGE_1, OTHER_PAGE]),
         0,
         "a re-keyed record matches, so the page is skipped"
     );
@@ -498,7 +494,7 @@ fn writer_and_reader_agree_under_keep() {
         "both URLs are already committed under `keep`"
     );
     assert_eq!(
-        pending(&store, DedupQueryPolicy::Keep, &[LIST_PAGE_1, LIST_PAGE_2]),
+        pending(&store, &[LIST_PAGE_1, LIST_PAGE_2]),
         0,
         "the resume gate finds both records"
     );
@@ -531,7 +527,7 @@ fn writer_collapses_the_variants_under_drop() {
 
     // A resumed `drop` run drives nothing: one key already covers both.
     assert_eq!(
-        pending(&store, DedupQueryPolicy::Drop, &[LIST_PAGE_1, LIST_PAGE_2]),
+        pending(&store, &[LIST_PAGE_1, LIST_PAGE_2]),
         0,
         "both variants collapse onto one record"
     );

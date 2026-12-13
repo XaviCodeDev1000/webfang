@@ -243,7 +243,6 @@ impl From<crate::domain::error::DomainError> for ScraperError {
                 ScraperError::ExtractionFailed { url, reason }
             },
             crate::domain::error::DomainError::Validation(msg) => ScraperError::Validation(msg),
-            crate::domain::error::DomainError::FeatureGated(msg) => ScraperError::FeatureGated(msg),
             crate::domain::error::DomainError::Conversion(msg) => ScraperError::Conversion(msg),
         }
     }

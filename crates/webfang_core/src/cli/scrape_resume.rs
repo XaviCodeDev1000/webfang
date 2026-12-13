@@ -178,7 +178,7 @@ pub async fn apply_resume_mode(
             guard_recorded_output_root(&records, persistence_root, export_dir)?;
             // #3185/S2: the gate looks the URLs up under the SAME identity
             // the export writes them under.
-            filter_committed(urls_to_scrape, &record_store, dedup_query_policy)
+            filter_committed(urls_to_scrape, &record_store)
                 .map_err(|e| CliExit::IoError(e.to_string()))?
                 .0
         },

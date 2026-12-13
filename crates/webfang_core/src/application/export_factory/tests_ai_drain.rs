@@ -23,7 +23,7 @@ fn ai_cancelled_drain_commits_the_first_chunk_and_leaves_the_rest_untouched() {
 
     let token = tokio_util::sync::CancellationToken::new();
     token.cancel();
-    let ctx = ResumeContext::for_store(&ctx_store, ctx_store.dedup_query_policy())
+    let ctx = ResumeContext::for_store(&ctx_store)
         .with_resume(false)
         .observing_cancel(&token);
 
@@ -118,8 +118,7 @@ fn ai_cancelled_drain_with_every_chunk_already_committed_invents_nothing() {
     // Seed: a normal fresh run commits both chunks and writes both
     // lines — the state a crashed-and-resumed run leaves behind.
     let seed_store = store.clone();
-    let seed =
-        ResumeContext::for_store(&seed_store, seed_store.dedup_query_policy()).with_resume(false);
+    let seed = ResumeContext::for_store(&seed_store).with_resume(false);
     process_results_with_chunks(
         &chunks,
         dir.path().to_path_buf(),
@@ -138,7 +137,7 @@ fn ai_cancelled_drain_with_every_chunk_already_committed_invents_nothing() {
     let resume_store = store.clone();
     let token = tokio_util::sync::CancellationToken::new();
     token.cancel();
-    let resume = ResumeContext::for_store(&resume_store, resume_store.dedup_query_policy())
+    let resume = ResumeContext::for_store(&resume_store)
         .with_resume(true)
         .observing_cancel(&token);
     process_results_with_chunks(
