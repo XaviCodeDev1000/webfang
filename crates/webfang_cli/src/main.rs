@@ -222,6 +222,10 @@ async fn __main() -> CliExit {
     // the run here. Without this line the file route and the ranking would stop
     // at `NormalizedConfig` — accepted and unapplied, the class this slice closes.
     opts.network.cookie_jar_scope = projected.network.cookie_jar_scope;
+    // #3432: the config-file route for --adaptive-selectors reaches the run
+    // here. Without this copy a TOML `adaptive_selectors = true` would be
+    // accepted by preflight and silently dropped by the binary's final merge.
+    opts.adaptive_selectors = projected.adaptive_selectors;
     // No sitemap coercion here (#1190): `into_crawl_options` already
     // applies the cross-field rule, and `SitemapConfig::resolve` is the
     // single home of the `Some(url) implies intent` rule at projection.

@@ -27,8 +27,8 @@ mod errors;
 mod fetch;
 mod sessions;
 
-pub(crate) use errors::handle_crawl_result;
 pub(crate) use errors::is_terminal_settled;
+pub(crate) use errors::{handle_crawl_result, is_cancellation};
 use fetch::{fetch_page, ingest_cookies};
 use sessions::{acquire_session, report_session_success};
 
