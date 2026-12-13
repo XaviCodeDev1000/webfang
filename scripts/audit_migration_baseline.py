@@ -17,7 +17,10 @@ The structural fix is taking the facts away from the document:
   * `--check`  verifies that the PRD v2 contains no literal facts, that every
                {{BASELINE.path}} resolves, that it cites no nonexistent RFs,
                that the SHA is still HEAD, an ancestor, or the tree of a
-               squash, and that the DECISIONS the v1 wrote by hand (major,
+               squash — or, when the baseline carries a content fingerprint,
+               that some commit in HEAD's history matches that fingerprint
+               outside the baseline itself — and that the DECISIONS the v1
+               wrote by hand (major,
                backport line, Miri gate, edition flip) are still the ones
                DERIVED from the repo's living policies.
 
@@ -43,9 +46,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -178,6 +183,75 @@ def head_sha_matches_history(root: Path, sha: str, live_head: str) -> bool:
     for candidate in candidates:
         if _tree_matches_modulo_baseline(root, sha, candidate):
             return True
+    return False
+
+
+def _git_with_index(root: Path, index_file: str, *args: str) -> tuple[int, str]:
+    """Runs git against a temporary index; the real index is never touched."""
+    if not (root / ".git").exists():
+        return 1, ""
+    env = dict(os.environ)
+    env["GIT_INDEX_FILE"] = index_file
+    try:
+        p = subprocess.run(
+            ["git", "-C", str(root), *args],
+            capture_output=True, text=True, timeout=10, check=False, env=env,
+        )
+        return p.returncode, p.stdout
+    except (OSError, subprocess.SubprocessError):
+        return 1, ""
+
+
+def _content_fingerprint_at(root: Path, rev: str, index_file: str) -> str:
+    """Tree id of `rev`'s tree with the baseline path removed (temporary index).
+
+    Removing the path from the index leaves every other entry untouched, so
+    two trees that differ only in the baseline itself share a fingerprint.
+    A revision predating the baseline path simply has nothing to remove.
+    """
+    rc, _ = _git_with_index(root, index_file, "read-tree", rev)
+    if rc != 0:
+        return ""
+    rc, _ = _git_with_index(
+        root, index_file, "update-index", "--force-remove", "--", DEFAULT_EVIDENCE
+    )
+    if rc != 0:
+        return ""
+    rc, out = _git_with_index(root, index_file, "write-tree")
+    return out.strip() if rc == 0 else ""
+
+
+def content_fingerprint(root: Path, rev: str) -> str:
+    """Fingerprint of a revision's tree outside the baseline ("" if unreadable)."""
+    if not rev:
+        return ""
+    with tempfile.TemporaryDirectory() as td:
+        return _content_fingerprint_at(root, rev, str(Path(td) / "index"))
+
+
+def fingerprint_matches_history(root: Path, fingerprint: str, live_head: str) -> bool:
+    """Newest-first scan for a commit whose tree carries `fingerprint`.
+
+    This never reads the measured commit named by `head_sha`: the fingerprint
+    alone decides, so a clone that lacks that object can still verify a
+    squash-merged baseline. The first match wins; no match after a full
+    scan stays fail-closed.
+    """
+    with tempfile.TemporaryDirectory() as td:
+        index_file = str(Path(td) / "index")
+        if _content_fingerprint_at(root, live_head, index_file) == fingerprint:
+            return True
+        rc, listing = git_rc(root, "log", "--format=%H", live_head)
+        if rc != 0:
+            return False
+        for candidate in listing.splitlines():
+            candidate = candidate.strip()
+            if (
+                candidate
+                and candidate != live_head
+                and _content_fingerprint_at(root, candidate, index_file) == fingerprint
+            ):
+                return True
     return False
 
 
@@ -534,7 +608,7 @@ def collect(root: Path, head_sha: str) -> dict:
     pins = toolchain_pin_facts(root)
     readme = read(root, "README.md")
     quick = quick_facts(root)
-    return {
+    data = {
         "schema": SCHEMA,
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "head_sha": head_sha,
@@ -566,6 +640,10 @@ def collect(root: Path, head_sha: str) -> dict:
         "decision_facts": DECISION_FACTS,
         "banned_literals": BANNED_LITERALS,
     }
+    fingerprint = content_fingerprint(root, head_sha)
+    if fingerprint:
+        data["content_fingerprint"] = fingerprint
+    return data
 
 
 # --------------------------------------------------------------------------
@@ -619,10 +697,25 @@ def verify(root: Path, evidence_path: Path, prd_path: Path,
         notes.append(f"{len(defined)} RFs defined, {len(mentioned)} cited, 0 orphans" if not orphan else "incomplete RF index")
 
     # 5. the baseline SHA is still in the history (or in the squash) --------
+    # When the baseline carries a content fingerprint it prevails over
+    # head_sha: the fingerprint scan never reads the measured commit, so a
+    # clone that lacks that object can still verify the squash. A baseline
+    # without the field (every baseline frozen before this field existed)
+    # keeps the head_sha logic below, unchanged.
     sha = str(ev.get("head_sha", ""))
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         errors.append(f"head_sha is not a full SHA: {sha!r}")
-    elif live_head and not head_sha_matches_history(root, sha, live_head):
+    fingerprint = ev.get("content_fingerprint")
+    if fingerprint is not None:
+        fingerprint = str(fingerprint)
+        if not re.fullmatch(r"[0-9a-f]{40}", fingerprint):
+            errors.append(f"content_fingerprint is not a full SHA: {fingerprint!r}")
+        elif live_head and not fingerprint_matches_history(root, fingerprint, live_head):
+            errors.append(
+                f"content_fingerprint {fingerprint[:12]} matches no commit in "
+                f"{live_head[:12]}'s history: the baseline was measured over another tree"
+            )
+    elif re.fullmatch(r"[0-9a-f]{40}", sha) and live_head and not head_sha_matches_history(root, sha, live_head):
         errors.append(
             f"head_sha {sha[:12]} is not HEAD, an ancestor, nor tree-equivalent to "
             f"any commit in {live_head[:12]}'s history: the baseline was measured over another tree"

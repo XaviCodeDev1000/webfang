@@ -137,6 +137,15 @@ make_squash_tree() { # dir -> "<measured_sha> <squash_sha>"
   )
 }
 
+tree_fingerprint() { # dir rev -> tree id of rev excluding the baseline path
+  local d="$1" rev="$2" idx
+  idx="$WORK/fp-index"
+  rm -f "$idx"
+  GIT_INDEX_FILE="$idx" git -C "$d" read-tree "$rev" >/dev/null 2>&1 || return 1
+  GIT_INDEX_FILE="$idx" git -C "$d" update-index --force-remove -- evidence/mig-2026-01/baseline.json >/dev/null 2>&1 || return 1
+  GIT_INDEX_FILE="$idx" git -C "$d" write-tree
+}
+
 expect_red_message() { # label tree head_sha expected_message
   local label="$1" tree="$2" sha="$3" msg="$4"
   if run_guard "$tree" "$sha"; then
@@ -231,11 +240,13 @@ read -r measured squash <<<"$(make_squash_tree "$D12")"
   git add -A && git commit -q -m other
 )
 other="$(git -C "$D12" rev-parse HEAD)"
-python3 - "$D12/evidence/mig-2026-01/baseline.json" "$other" <<'PY'
+FP12="$(tree_fingerprint "$D12" "$other")"
+python3 - "$D12/evidence/mig-2026-01/baseline.json" "$other" "$FP12" <<'PY'
 import json, sys
-p, sha = sys.argv[1], sys.argv[2]
+p, sha, fp = sys.argv[1], sys.argv[2], sys.argv[3]
 d = json.load(open(p))
 d["head_sha"] = sha
+d["content_fingerprint"] = fp
 json.dump(d, open(p, "w"))
 PY
 expect_red_message "SHA of another tree -> red with the tree message" "$D12" "$squash" "the baseline was measured over another tree"
@@ -249,6 +260,7 @@ import json, sys
 p = sys.argv[1]
 d = json.load(open(p))
 d["head_sha"] = "f" * 40
+d.pop("content_fingerprint", None)
 json.dump(d, open(p, "w"))
 PY
 expect_red_message "nonexistent head_sha with real git -> red with the message" "$D13" "$squash" "the baseline was measured over another tree"
@@ -418,11 +430,13 @@ read -r measured squash <<<"$(make_squash_tree "$D20")"
 ) >/dev/null 2>&1
 FOREIGN="$(cat "$WORK/foreign.sha")"
 ADVANCED20="$(git -C "$D20" rev-parse HEAD)"
-python3 - "$D20/evidence/mig-2026-01/baseline.json" "$FOREIGN" <<'PY'
+FP20="$(tree_fingerprint "$D20" "$FOREIGN")"
+python3 - "$D20/evidence/mig-2026-01/baseline.json" "$FOREIGN" "$FP20" <<'PY'
 import json, sys
-p, sha = sys.argv[1], sys.argv[2]
+p, sha, fp = sys.argv[1], sys.argv[2], sys.argv[3]
 d = json.load(open(p))
 d["head_sha"] = sha
+d["content_fingerprint"] = fp
 json.dump(d, open(p, "w"))
 PY
 expect_red_message "unmigrated tree + advanced HEAD -> red with the tree message" "$D20" "$ADVANCED20" "the baseline was measured over another tree"
@@ -437,6 +451,75 @@ if git -C "$D21" merge-base --is-ancestor "$measured21" HEAD && [ "$squash21" !=
   expect_ok "measured tip is a linear ancestor of HEAD -> green" "$D21" "$(git -C "$D21" rev-parse HEAD)"
 else
   bad "invalid fixture 21: the measured tip is not a linear ancestor of HEAD"
+fi
+
+# --- 22. POSITIVE CONTROL: fresh clone without the measured object ----------
+# Without # NEGATION: make_squash_tree's --write now freezes a content
+# fingerprint, so a single-branch clone of the advanced squash — which never
+# receives the measured commit object — still verifies green by fingerprint
+# alone. This is the real shape of #2889 (PR branch deleted after the squash).
+D22="$(fixture)"
+read -r measured22 squash22 <<<"$(make_squash_tree "$D22")"
+(
+  cd "$D22" || exit 1
+  git_identity
+  git checkout -q "$squash22"
+  printf 'after the squash\n' > advance.txt
+  git add -A && git commit -q -m advance
+) >/dev/null 2>&1
+ADVANCED22="$(git -C "$D22" rev-parse HEAD)"
+git -C "$D22" branch -f main "$ADVANCED22"
+if python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("content_fingerprint") else 1)' "$D22/evidence/mig-2026-01/baseline.json"; then
+  CLONE22="$WORK/clone22"
+  git clone -q --no-local --single-branch --branch main "file://$D22" "$CLONE22"
+  if git -C "$CLONE22" cat-file -e "$measured22" 2>/dev/null; then
+    bad "invalid fixture 22: the measured object IS present in the fresh clone"
+  else
+    expect_ok "fresh clone without the measured object + fingerprint baseline -> green" "$CLONE22" "$(git -C "$CLONE22" rev-parse HEAD)"
+  fi
+else
+  bad "invalid fixture 22: the baseline written by --write carries no content_fingerprint"
+fi
+
+# --- 23. NEGATION: same fresh clone, legacy baseline without fingerprint ----
+# NEGATION: stripping the fingerprint field drops the check back to the
+# head_sha logic, which needs the measured object the clone does not have —
+# the legacy baseline must stay red instead of degrading to green.
+python3 - "$CLONE22/evidence/mig-2026-01/baseline.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+d.pop("content_fingerprint", None)
+json.dump(d, open(p, "w"))
+PY
+expect_red_message "fresh clone without the measured object + legacy baseline -> red" "$CLONE22" "$(git -C "$CLONE22" rev-parse HEAD)" "the baseline was measured over another tree"
+
+# --- 24. NEGATION: unmigrated tree carrying a fingerprint --------------------
+# NEGATION: a fingerprint frozen over a tree that HEAD's history never
+# reproduces must stay red after a full scan — fingerprint matching is
+# content equivalence, not "any fingerprint passes once the field exists".
+D24="$(fixture)"
+read -r measured24 squash24 <<<"$(make_squash_tree "$D24")"
+(
+  cd "$D24" || exit 1
+  git_identity
+  git checkout -q "$squash24"
+  printf 'after the squash\n' > advance.txt
+  git add -A && git commit -q -m advance
+) >/dev/null 2>&1
+ADVANCED24="$(git -C "$D24" rev-parse HEAD)"
+(
+  cd "$D24" || exit 1
+  git_identity
+  printf 'unmigrated\n' > notes.txt
+  git add -A && git commit -q -m other
+  python3 "$AUDITOR" --root "$D24" --write "$D24/evidence/mig-2026-01/baseline.json" \
+    --allow-unmerged-anchor >/dev/null 2>&1 || exit 1
+) >/dev/null 2>&1
+if git -C "$D24" merge-base --is-ancestor "$measured24" "$ADVANCED24"; then
+  bad "invalid fixture 24: the measured SHA IS an ancestor of the advanced HEAD"
+else
+  expect_red_message "unmigrated tree + fingerprint -> red with the tree message" "$D24" "$ADVANCED24" "the baseline was measured over another tree"
 fi
 
 printf '\nmigration evidence harness: %d OK, %d FAIL\n' "$PASS" "$FAIL"
