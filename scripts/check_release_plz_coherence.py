@@ -9,7 +9,9 @@ ever consulted (#3222).
 
 The two ways out are a per-package `git_tag_name` (the package then has no tag to find and
 is treated as an initial release) or a tag that already contains the package. This guard
-accepts either and fails closed otherwise.
+accepts either and otherwise fails closed: the ancestry half alone is relaxed
+for pull requests targeting a `release/*` or `support/*` line (see the option
+below), while every other event stays strict.
 
 #3287 widened the lookup this guard must mirror. Release-plz resolves, per package,
 the HIGHEST tag matching that package's template — ancestry-blind. Two shapes the

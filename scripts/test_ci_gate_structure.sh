@@ -711,6 +711,29 @@ else
   bad "profile-level flaky-result drifted: got [$FLAKY_PROFILES], expected [$FLAKY_PROFILES_EXPECTED]. Coverage is deliberately neutral because it measures lines, not retries; any other profile needs its reason here"
 fi
 
+# --- S9: the relaxed tag-ancestry wiring is a decision, so it is pinned -------
+# The coherence step may relax only the ancestry half, and only for a pull
+# request whose base is a release or support line. An always-true switch
+# would silently disable the ancestry guard on every PR to main, and a
+# non-empty test in the shell would let the string "false" enable the
+# relaxation: both shapes must red here, never pass as wiring drift.
+RELAX_LINE="$(grep -F 'COHERENCE_RELAX_TAG_ANCESTRY:' "$CI_YML" | head -1 || true)"
+if printf '%s' "$RELAX_LINE" | grep -qF "github.event_name == 'pull_request'" \
+  && printf '%s' "$RELAX_LINE" | grep -qF "startsWith(github.event.pull_request.base.ref, 'release/')" \
+  && printf '%s' "$RELAX_LINE" | grep -qF "startsWith(github.event.pull_request.base.ref, 'support/')"; then
+  ok "tag ancestry is relaxed only for pull requests targeting release or support lines"
+else
+  bad "the tag-ancestry relaxation no longer depends on the event and the PR base ref with release/ and support/ prefixes (got: $RELAX_LINE): an always-true or base-blind switch would silently disable the ancestry guard on main"
+fi
+RELEASE_PLZ_YML="$WF_ROOT/release-plz.yml"
+# shellcheck disable=SC2016  # the pattern is literal ci.yml source text, not a shell expansion
+if grep -qF '[ "$COHERENCE_RELAX_TAG_ANCESTRY" = "true" ]' "$CI_YML" \
+  && { [[ ! -f "$RELEASE_PLZ_YML" ]] || ! grep -qF -- '--allow-non-ancestor-tag' "$RELEASE_PLZ_YML"; }; then
+  ok "the coherence step passes the relaxation only on an exact true and release-plz.yml stays strict"
+else
+  bad "the coherence step must compare the switch against \"true\" (a non-empty test would let 'false' enable the relaxation) and release-plz.yml must never pass --allow-non-ancestor-tag"
+fi
+
 
 echo
 if [[ "$fail" -ne 0 ]]; then
@@ -992,9 +1015,19 @@ export GUARD_PARITY_GATE="$SELF/fast-gate.sh"
 expect_fail "guard parity loses a wired guard"
 unset GUARD_PARITY_GATE
 
+# Case 26: the relaxed tag-ancestry switch becomes always true.
+sed 's|^          COHERENCE_RELAX_TAG_ANCESTRY:.*$|          COHERENCE_RELAX_TAG_ANCESTRY: true|' "$CI_YML" > "$SELF/ci.yml"
+if cmp -s "$SELF/ci.yml" "$CI_YML"; then
+  bad "self-test 'relaxed tag ancestry becomes always true': the mutation did not apply"
+  exit 1
+fi
+export CI_GATE_STRUCTURE_YML="$SELF/ci.yml"
+expect_fail "relaxed tag ancestry becomes always true"
+unset CI_GATE_STRUCTURE_YML
+
 if [ "$fail" -ne 0 ]; then
   echo "FAILED: at least one check or self-test went red; see the FAIL lines above." >&2
   exit 1
 fi
-echo "All ci_gate_structure checks passed ($PASSED assertions, 24 self-tests)."
+echo "All ci_gate_structure checks passed ($PASSED assertions, 25 self-tests)."
 exit 0

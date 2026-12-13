@@ -469,6 +469,7 @@ read -r measured22 squash22 <<<"$(make_squash_tree "$D22")"
 ) >/dev/null 2>&1
 ADVANCED22="$(git -C "$D22" rev-parse HEAD)"
 git -C "$D22" branch -f main "$ADVANCED22"
+CLONE22=""
 if python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("content_fingerprint") else 1)' "$D22/evidence/mig-2026-01/baseline.json"; then
   CLONE22="$WORK/clone22"
   git clone -q --no-local --single-branch --branch main "file://$D22" "$CLONE22"
@@ -485,14 +486,18 @@ fi
 # NEGATION: stripping the fingerprint field drops the check back to the
 # head_sha logic, which needs the measured object the clone does not have —
 # the legacy baseline must stay red instead of degrading to green.
-python3 - "$CLONE22/evidence/mig-2026-01/baseline.json" <<'PY'
+if [ -n "$CLONE22" ] && [ -d "$CLONE22" ]; then
+  python3 - "$CLONE22/evidence/mig-2026-01/baseline.json" <<'PY'
 import json, sys
 p = sys.argv[1]
 d = json.load(open(p))
 d.pop("content_fingerprint", None)
 json.dump(d, open(p, "w"))
 PY
-expect_red_message "fresh clone without the measured object + legacy baseline -> red" "$CLONE22" "$(git -C "$CLONE22" rev-parse HEAD)" "the baseline was measured over another tree"
+  expect_red_message "fresh clone without the measured object + legacy baseline -> red" "$CLONE22" "$(git -C "$CLONE22" rev-parse HEAD)" "the baseline was measured over another tree"
+else
+  bad "invalid fixture 23: case 22 produced no fresh clone to reuse"
+fi
 
 # --- 24. NEGATION: unmigrated tree carrying a fingerprint --------------------
 # NEGATION: a fingerprint frozen over a tree that HEAD's history never
@@ -521,6 +526,51 @@ if git -C "$D24" merge-base --is-ancestor "$measured24" "$ADVANCED24"; then
 else
   expect_red_message "unmigrated tree + fingerprint -> red with the tree message" "$D24" "$ADVANCED24" "the baseline was measured over another tree"
 fi
+
+# --- 25-28. NEGATION: malformed fingerprints must red with a clear message --
+# NEGATION: a present but malformed fingerprint is not an absent one — empty,
+# non-hex and upper-case values fail on format, and a well-formed fingerprint
+# no commit carries fails on the full scan. None may degrade to a green
+# legacy check or pass silently.
+D25="$(fixture)"
+read -r measured25 squash25 <<<"$(make_squash_tree "$D25")"
+(
+  cd "$D25" || exit 1
+  git_identity
+  git checkout -q "$squash25"
+  printf 'after the squash\n' > advance.txt
+  git add -A && git commit -q -m advance
+) >/dev/null 2>&1
+ADVANCED25="$(git -C "$D25" rev-parse HEAD)"
+cp "$D25/evidence/mig-2026-01/baseline.json" "$WORK/orig25.json"
+fp_case() { # label mode expected_message
+  local label="$1" mode="$2" msg="$3"
+  cp "$WORK/orig25.json" "$D25/evidence/mig-2026-01/baseline.json"
+  python3 - "$D25/evidence/mig-2026-01/baseline.json" "$mode" <<'PY'
+import json, sys
+p, mode = sys.argv[1], sys.argv[2]
+d = json.load(open(p))
+if mode == "empty":
+    d["content_fingerprint"] = ""
+elif mode == "abc":
+    d["content_fingerprint"] = "abc"
+elif mode == "upper":
+    d["content_fingerprint"] = d["content_fingerprint"].upper()
+elif mode == "zeros":
+    d["content_fingerprint"] = "0" * 40
+json.dump(d, open(p, "w"))
+PY
+  expect_red_message "$label" "$D25" "$ADVANCED25" "$msg"
+}
+if git -C "$D25" merge-base --is-ancestor "$measured25" "$ADVANCED25"; then
+  bad "invalid fixture 25: the measured SHA IS an ancestor of the advanced HEAD"
+else
+  fp_case "empty content_fingerprint -> red with the format message" empty "content_fingerprint is not a full SHA"
+  fp_case "non-hex content_fingerprint -> red with the format message" abc "content_fingerprint is not a full SHA"
+  fp_case "upper-case content_fingerprint -> red with the format message" upper "content_fingerprint is not a full SHA"
+  fp_case "all-zero content_fingerprint -> red with the no-match message" zeros "matches no commit"
+fi
+cp "$WORK/orig25.json" "$D25/evidence/mig-2026-01/baseline.json"
 
 printf '\nmigration evidence harness: %d OK, %d FAIL\n' "$PASS" "$FAIL"
 [[ $FAIL -eq 0 ]] || exit 1

@@ -1492,7 +1492,10 @@ jobs:
       # reconstructed tree and the run dies in `workspace_package` before
       # `release = false` is consulted (#3222). The guard accepts a per-package
       # `git_tag_name` or a tag that already contains the crate, and fails closed
-      # otherwise. Wired in the same PR as its harness.
+      # otherwise — except on a pull request targeting a `release/*` or
+      # `support/*` line, where only the ancestry half is relaxed (see the
+      # step's env: switch below); every other event stays strict. Wired in
+      # the same PR as its harness.
       - name: release-plz coherence
         env:
           # The resolved PR base, exposed through env: (never spliced into
