@@ -264,6 +264,50 @@ printf 'mod build_helper;\nfn main() { build_helper::bh(); }\n' >"$D/crates/faul
 printf 'pub fn bh() {}\n' >"$D/crates/fault/build_helper.rs"
 expect_pass "build.rs target root is reachable" "$D"
 
+# --- 14. a #[path] mod never reaches its default candidate (Q-11) -------------------
+# NEGATION: `mod foo_tests;` with #[path = "real_tests.rs"] loads ONLY
+# real_tests.rs; a foo_tests.rs beside it is declared by nobody and must be
+# reported, not silently treated as reachable through the default rule.
+D="$(new_crate path_exclusive_orphan)"
+cat >"$D/crates/fault/src/lib.rs" <<'EOF'
+pub fn f() -> u8 { 0 }
+
+#[cfg(test)]
+#[path = "real_tests.rs"]
+mod foo_tests;
+EOF
+printf '#[test]\nfn real_one() {}\n' >"$D/crates/fault/src/real_tests.rs"
+printf '#[test]\nfn shadow_orphan() {}\n' >"$D/crates/fault/src/foo_tests.rs"
+expect_fail_naming "path-declared mod does not reach its default candidate" "$D" \
+  "crates/fault/src/foo_tests.rs"
+
+# --- 15. mirror: without the shadow file the same declaration is live --------------
+D="$(new_crate path_exclusive_live)"
+cat >"$D/crates/fault/src/lib.rs" <<'EOF'
+pub fn f() -> u8 { 0 }
+
+#[cfg(test)]
+#[path = "real_tests.rs"]
+mod foo_tests;
+EOF
+printf '#[test]\nfn real_one() {}\n' >"$D/crates/fault/src/real_tests.rs"
+expect_pass "#[path] mod reaches only its declared target" "$D"
+
+# --- 16. stacked attributes: #[path] is still bound to its own declaration ---------
+D="$(new_crate path_stacked_attrs)"
+cat >"$D/crates/fault/src/lib.rs" <<'EOF'
+pub fn f() -> u8 { 0 }
+
+#[cfg(test)]
+#[path = "real2_tests.rs"]
+#[allow(dead_code)]
+mod bar_tests;
+EOF
+printf '#[test]\nfn real_two() {}\n' >"$D/crates/fault/src/real2_tests.rs"
+printf '#[test]\nfn bar_shadow() {}\n' >"$D/crates/fault/src/bar_tests.rs"
+expect_fail_naming "stacked-attribute #[path] is exclusive too" "$D" \
+  "crates/fault/src/bar_tests.rs"
+
 echo
 echo "check_dead_tests semantics harness: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

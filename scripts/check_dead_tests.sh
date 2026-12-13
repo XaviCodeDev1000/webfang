@@ -33,7 +33,9 @@ DEAD=0
 #      them in `foo/`. Each submodule file can declare more submodules, so we
 #      recurse. `#[path = "..."] mod foo;` declarations are followed too,
 #      resolved (as rustc resolves them) relative to the declaring file's
-#      directory.
+#      directory — and EXCLUSIVELY there: the default candidate of a
+#      path-carrying declaration is never loaded by rustc, so the walk
+#      must not visit it either.
 #   3. Files matched by `trybuild::TestCases::compile_fail("...glob...")` calls
 #      in any reachable file — these are test INPUTS consumed by trybuild,
 #      not Rust modules, so cargo doesn't compile them but they still belong
@@ -60,16 +62,15 @@ raw = subprocess.run(
 ).stdout
 meta = json.loads(raw)
 
-MOD_RE = re.compile(
-    r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;",
+# One declaration pattern carrying its attribute run, so a #[path] is bound
+# to ITS mod (stacked attributes included) and never detached from it.
+MOD_DECL_RE = re.compile(
+    r"^\s*(?P<attrs>(?:#\[[^\]]*\]\s*)*)"
+    r"(?:pub(?:\([^)]*\))?\s+)?mod\s+(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*;",
     re.MULTILINE,
 )
+PATH_ATTR_RE = re.compile(r'#\[\s*path\s*=\s*"(?P<g>[^"]+)"\s*\]')
 COMPILE_FAIL_RE = re.compile(r'compile_fail\(\s*"(?P<g>[^"]+)"\s*\)')
-PATH_MOD_RE = re.compile(
-    r'#\[\s*path\s*=\s*"(?P<g>[^"]+)"\s*\]'
-    r"(?:\s*#\[[^\]]*\])*\s*"
-    r"(?:pub(?:\([^)]*\))?\s+)?mod\s+[A-Za-z_][A-Za-z0-9_]*\s*;"
-)
 
 entries: dict[Path, Path] = {}  # entry → crate root
 target_roots: set[Path] = set()  # every cargo target entry point (a crate ROOT)
@@ -132,20 +133,26 @@ def visit(rs_path: Path) -> None:
     except (OSError, UnicodeDecodeError):
         return
 
-    for child_dir in module_dirs(rp):
-        for m in MOD_RE.finditer(text):
-            name = m.group(1)
+    # One pass over every `mod x;` declaration with its attribute run:
+    # a declaration carrying #[path] resolves ONLY to that target (rustc
+    # never loads the default candidate for it — visiting both marked
+    # shadow files reachable that nothing compiles); a bare declaration
+    # follows the default candidates in every child directory the
+    # declaring file allows. #[path] resolves relative to the directory
+    # of the file carrying the declaration (for checkpoint.rs:
+    # #[path = "checkpoint/backup_refusal_tests.rs"] under crawler/).
+    for m in MOD_DECL_RE.finditer(text):
+        pm = PATH_ATTR_RE.search(m.group("attrs") or "")
+        if pm is not None:
+            candidate = rp.parent / pm.group("g")
+            if candidate.is_file():
+                visit(candidate)
+            continue
+        name = m.group("name")
+        for child_dir in module_dirs(rp):
             for candidate in (child_dir / f"{name}.rs", child_dir / name / "mod.rs"):
                 if candidate.is_file():
                     visit(candidate)
-
-    # #[path = "..."] mod foo; — rustc resolves the path relative to the
-    # directory of the file carrying the declaration (for checkpoint.rs:
-    # #[path = "checkpoint/backup_refusal_tests.rs"] under crawler/).
-    for pm in PATH_MOD_RE.finditer(text):
-        candidate = rp.parent / pm.group("g")
-        if candidate.is_file():
-            visit(candidate)
 
     crate_root = entries.get(rp)
     if crate_root is not None:
