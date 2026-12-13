@@ -642,6 +642,21 @@ expect_rc "17.1 tests/x/main.rs extraction exits 0" 0 "$RC" "$ERRF"
 expect_count "17.2 ... bare decl (target-root child)" "$SRC" '^mod tests;$' 1
 expect_count "17.3 ... with no #[path]" "$SRC" '#\[path' 0
 
+# --- 18. equivalence row: bin/<n>.rs directly under the crate root is NOT a root -------
+# The extractor fixture equivalence_tree_classifies_the_same_shapes_as_split_tests
+# classifies this same layout (src/tests/x.rs stem, tests/x.rs beside,
+# src/bin/t/main.rs beside, tests/x/main.rs beside, benches/b.rs beside,
+# bin/x.rs stem) under a crate-root scan; here split_tests must agree row
+# by row (§15/§16/§17 carry the other rows, this one was missing).
+new_sandbox cratebindirect
+printf '[package]\nname = "x"\nversion = "0.0.0"\nedition = "2021"\n' > "$SB/Cargo.toml"
+SRC="$SB/bin/x.rs"
+write_fixture "$SRC"
+run_split "$SRC" --mod tests --dest "$SB/bin/x/tests.rs"
+expect_rc "18.1 bin/x.rs extraction exits 0" 0 "$RC" "$ERRF"
+expect_count "18.2 ... bare decl at the stem child" "$SRC" '^mod tests;$' 1
+expect_count "18.3 ... with no #[path]" "$SRC" '#\[path' 0
+
 # --- summary ------------------------------------------------------------------------------
 printf '\n'
 printf '  %s passed, %s failed\n' "$passed" "$failed"

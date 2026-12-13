@@ -583,12 +583,23 @@ fn a_bin_directly_under_a_crate_root_is_not_a_root() {
     );
 }
 
+const FILE_MODULE_D_PARENT: &str = r#"//! A bare `mod d;` declaration (the d-row twin of FILE_MODULE_C_PARENT).
+use crate::domain::Production;
+
+#[cfg(test)]
+mod d;
+"#;
+
 #[test]
 fn equivalence_tree_classifies_the_same_shapes_as_split_tests() {
     // The same synthetic crate layout split_tests.sh extracts from
     // (with Cargo.toml): src/tests/x.rs is a file module (stem child),
-    // tests/x.rs is a target root (beside child), and src/bin/t/main.rs
-    // is a bin entry root (beside child).
+    // tests/x.rs is a target root (beside child), src/bin/t/main.rs
+    // is a bin entry root (beside child), tests/x/main.rs is a target
+    // root (beside child), benches/b.rs is a bench root (beside child),
+    // and bin/x.rs directly under the crate root is NOT a root (stem
+    // child). Scanned as a crate root; the src/-root scan of the same
+    // shapes is under_a_src_root_only_lib_main_and_bin_entries_are_roots.
     let tree = TempTree::new("declared-equivalence-tree");
     tree.write(
         "Cargo.toml",
@@ -603,6 +614,15 @@ fn equivalence_tree_classifies_the_same_shapes_as_split_tests() {
     tree.write("src/bin/t/main.rs", FILE_MODULE_C_PARENT);
     tree.write("src/bin/t/c.rs", BARE_TEST_FILE);
     tree.write("src/bin/t/main/c.rs", DECOY_FILE);
+    tree.write("tests/x/main.rs", FILE_MODULE_D_PARENT);
+    tree.write("tests/x/d.rs", BARE_TEST_FILE);
+    tree.write("tests/x/main/d.rs", DECOY_FILE);
+    tree.write("benches/b.rs", FILE_MODULE_C_PARENT);
+    tree.write("benches/c.rs", BARE_TEST_FILE);
+    tree.write("benches/b/c.rs", DECOY_FILE);
+    tree.write("bin/x.rs", FILE_MODULE_C_PARENT);
+    tree.write("bin/x/c.rs", BARE_TEST_FILE);
+    tree.write("bin/c.rs", DECOY_FILE);
     let records = tree.records();
     assert!(
         !records.iter().any(|r| r.contains("InsideBareTestFile")),
