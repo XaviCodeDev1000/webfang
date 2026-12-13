@@ -121,10 +121,25 @@ fn golden_keys(golden: &str) -> Vec<SiteKey> {
                 "malformed golden record (want <file>\\t<line>\\t<kind>\\t<path>): {line:?}"
             );
             // The line field is validated (a non-numeric line means a
-            // malformed fixture) but not compared (#3442).
-            let _line_no: usize = fields[1]
+            // malformed fixture) but not compared (#3442). Strictness is
+            // fail-closed on every field the extractor can emit: a line
+            // below 1, a kind outside use|inline|choke, or an empty file
+            // or path is a malformed fixture, never a comparable record.
+            let line_no: usize = fields[1]
                 .parse()
                 .expect("golden record line field must be a number");
+            assert!(
+                line_no >= 1,
+                "malformed golden record (line must be >= 1): {line:?}"
+            );
+            assert!(
+                matches!(fields[2], "use" | "inline" | "choke"),
+                "malformed golden record (kind must be one of use|inline|choke): {line:?}"
+            );
+            assert!(
+                !fields[0].is_empty() && !fields[3].is_empty(),
+                "malformed golden record (file and path must be non-empty): {line:?}"
+            );
             (
                 fields[0].to_string(),
                 fields[2].to_string(),
@@ -208,13 +223,11 @@ fn a_genuine_site_change_still_fails_the_semantic_comparison() {
         "use crate::domain::Production;\nuse crate::infrastructure::ExtraSite;\n",
     );
     let diff = semantic_diff(&produced_keys(&changed.sites()), &golden_keys(&golden));
-    assert!(
-        diff.iter().any(|line| line.contains("ExtraSite")),
-        "a genuinely new site must appear in the diff: {diff:?}"
-    );
-    assert!(
-        diff.iter().all(|line| line.contains("ExtraSite")),
-        "unchanged sites must not appear in the diff: {diff:?}"
+    // The diff is compared COMPLETE and exact: a genuinely new site appears
+    // alone, and nothing unchanged leaks into it (#3442 strictness).
+    assert_eq!(
+        diff,
+        vec!["+domain/mod_a.rs\tuse\tcrate::infrastructure::ExtraSite (produced 1, golden 0)"]
     );
 }
 
@@ -231,11 +244,50 @@ fn multiplicity_is_preserved_in_the_semantic_comparison() {
     let produced = vec![site(7), site(9)];
     let golden = vec![site(7)];
     let diff = semantic_diff(&produced_keys(&produced), &produced_keys(&golden));
-    assert_eq!(diff.len(), 1, "one excess occurrence must diff: {diff:?}");
-    assert!(
-        diff[0].contains("produced 2, golden 1"),
-        "the diff names both counts: {diff:?}"
+    assert_eq!(
+        diff,
+        vec!["+domain/mod_a.rs\tuse\tcrate::domain::Production (produced 2, golden 1)"]
     );
+}
+
+// --- malformed golden records: strict parsing, one form per test ----------------
+// The golden is a fixture other tools regenerate; a record it cannot read
+// must fail loudly here instead of comparing as something else.
+
+#[test]
+#[should_panic(expected = "malformed golden record")]
+fn a_golden_record_with_too_few_fields_is_malformed() {
+    let _ = golden_keys("domain/mod_a.rs\t7\tuse\n");
+}
+
+#[test]
+#[should_panic(expected = "golden record line field must be a number")]
+fn a_golden_record_with_a_non_numeric_line_is_malformed() {
+    let _ = golden_keys("domain/mod_a.rs\txx\tuse\tcrate::domain::Production\n");
+}
+
+#[test]
+#[should_panic(expected = "line must be >= 1")]
+fn a_golden_record_with_line_zero_is_malformed() {
+    let _ = golden_keys("domain/mod_a.rs\t0\tuse\tcrate::domain::Production\n");
+}
+
+#[test]
+#[should_panic(expected = "kind must be one of use|inline|choke")]
+fn a_golden_record_with_an_unknown_kind_is_malformed() {
+    let _ = golden_keys("domain/mod_a.rs\t7\tbogus\tcrate::domain::Production\n");
+}
+
+#[test]
+#[should_panic(expected = "file and path must be non-empty")]
+fn a_golden_record_with_an_empty_file_is_malformed() {
+    let _ = golden_keys("\t7\tuse\tcrate::domain::Production\n");
+}
+
+#[test]
+#[should_panic(expected = "file and path must be non-empty")]
+fn a_golden_record_with_an_empty_path_is_malformed() {
+    let _ = golden_keys("domain/mod_a.rs\t7\tuse\t\n");
 }
 
 #[test]
