@@ -115,6 +115,30 @@ impl WreqDownloader {
         self.read_body_bounded(response, WAF_SNIFF_MAX_BYTES, BoundedRead::Truncate)
             .await
     }
+
+    /// The WAF phase-2 snippet read `fetch_inner` consumes (#3469): a
+    /// read that fails mid-body leaves through the ONE existing
+    /// representation for a request that never completed — a
+    /// `transport_error` attempt outcome carrying the observed status,
+    /// with the read error returned unchanged to the caller. Exiting
+    /// without the outcome left the request unclassified, breaking the
+    /// exactly-once classification the outcome matrix pins. Lives here
+    /// so the grandfathered ladder file does not grow for it.
+    pub(super) async fn read_waf_snippet(
+        &self,
+        response: wreq::Response,
+        url: &Url,
+        attempt: u32,
+        status: u16,
+    ) -> Result<String, DownloadError> {
+        match self.read_body_snippet(response).await {
+            Ok(snippet) => Ok(snippet),
+            Err(e) => {
+                self.log_attempt_outcome(url, attempt, Some(status), "transport_error", false);
+                Err(e)
+            },
+        }
+    }
 }
 
 #[cfg(test)]

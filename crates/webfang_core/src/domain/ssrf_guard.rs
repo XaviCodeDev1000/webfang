@@ -9,9 +9,10 @@
 //!    and rejects forbidden targets with a typed error BEFORE any socket
 //!    opens. The CLI request path (`FetchRouter::fetch`, the robots fetcher,
 //!    the scrape seed gate) calls [`reject_forbidden_literal_url`]; the MCP
-//!    entry validator (`validate_url_no_ssrf`) applies `parse_ip_literal` and
-//!    `is_forbidden_ip` inline. Hostnames return `Ok` — they are covered by the async
-//!    DNS entry check (MCP) and layer 2 below. This stays as fast-fail typed
+//!    entry validator (`validate_url_no_ssrf`) calls [`forbidden_ip_literal`]
+//!    for the same parse-plus-deny-list verdict. Hostnames return `Ok` — they
+//!    are covered by the async DNS entry check (MCP) and layer 2 below. This
+//!    stays as fast-fail typed
 //!    UX.
 //! 2. **Connect-time enforcement** — the validating DNS resolver (defined in
 //!    the infrastructure `ssrf` module, real GAI I/O stays there) is installed
@@ -184,7 +185,7 @@ pub use classification::{
 pub(crate) use env_hatches::{redirect_guard_disabled_by_env, validating_resolver_disabled_by_env};
 pub use forbidden_literal::ForbiddenLiteral;
 pub use ip_helpers::{
-    ipv6_6to4_embedded_v4, ipv6_isatap_embedded_v4, ipv6_nat64_embedded_v4,
+    forbidden_ip_literal, ipv6_6to4_embedded_v4, ipv6_isatap_embedded_v4, ipv6_nat64_embedded_v4,
     is_forbidden_literal_host, is_forbidden_literal_host_with,
     is_forbidden_literal_host_with_policy, is_forbidden_resolved_address,
     is_ipv6_nat64_non_canonical, is_ipv6_teredo, parse_ip_literal,
@@ -228,7 +229,7 @@ pub fn seed_guard_refusal(url: &url::Url) -> Option<ForbiddenLiteral> {
         return None;
     }
     let host = url.host_str().unwrap_or("");
-    let ip = parse_ip_literal(host).filter(is_forbidden_ip)?;
+    let ip = forbidden_ip_literal(host)?;
     Some(ForbiddenLiteral {
         host: host.to_owned(),
         ip,
@@ -236,7 +237,8 @@ pub fn seed_guard_refusal(url: &url::Url) -> Option<ForbiddenLiteral> {
 }
 
 /// Shared literal-IP entry guard for the CLI request path; the MCP entry
-/// validator applies the same parse and deny list inline.
+/// validator calls [`forbidden_ip_literal`] for the same verdict instead of
+/// applying the parse and deny list inline (#3438).
 ///
 /// Returns `Err` when `url`'s host parses (via [`parse_ip_literal`]) to an
 /// address [`is_forbidden_ip`] rejects — before any socket opens. Hostnames

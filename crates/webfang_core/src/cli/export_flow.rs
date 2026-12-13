@@ -124,8 +124,7 @@ fn resume_context<'a>(
     record_store.map(|store| {
         // #3185/S4: the key `CommitSession` writes and the key the resume gate
         // looks up come from the SAME policy value — the store's own.
-        let ctx = export_factory::ResumeContext::for_store(store, store.dedup_query_policy())
-            .with_resume(resume);
+        let ctx = export_factory::ResumeContext::for_store(store).with_resume(resume);
         match cancel {
             Some(token) => ctx.observing_cancel(token),
             None => ctx,

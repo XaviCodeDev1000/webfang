@@ -26,7 +26,7 @@ use webfang_core::ExportFormat;
 /// A resumed context under the store's OWN dedup identity — the only
 /// construction a run that persists through this store may use.
 fn resumed(store: &RecordStore) -> ResumeContext<'_> {
-    ResumeContext::for_store(store, store.dedup_query_policy()).with_resume(true)
+    ResumeContext::for_store(store).with_resume(true)
 }
 
 #[test]
