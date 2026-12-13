@@ -139,7 +139,7 @@ pub enum CrawlError {
     SitemapNotFound(String),
 
     /// Storage error (append-only log corruption, backpressure, serialization)
-    #[error("error de almacenamiento: {0}")]
+    #[error("storage error: {0}")]
     Storage(String),
 
     /// Checkpoint serialization/deserialization error
