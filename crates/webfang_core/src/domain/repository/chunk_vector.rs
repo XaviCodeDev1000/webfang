@@ -77,9 +77,7 @@ impl VectorRepository for MultiVectorRepository {
     ) -> Pin<Box<dyn Future<Output = Result<String, ScraperError>> + Send + 'a>> {
         Box::pin(async move {
             if self.repos.is_empty() {
-                return Err(ScraperError::persistence(
-                    "no vector sinks are registered",
-                ));
+                return Err(ScraperError::persistence("no vector sinks are registered"));
             }
             let mut first_url: Option<String> = None;
             let mut first_err: Option<ScraperError> = None;
@@ -121,9 +119,7 @@ impl VectorRepository for MultiVectorRepository {
     ) -> Pin<Box<dyn Future<Output = Result<(), ScraperError>> + Send + 'a>> {
         Box::pin(async move {
             if self.repos.is_empty() {
-                return Err(ScraperError::persistence(
-                    "no vector sinks are registered",
-                ));
+                return Err(ScraperError::persistence("no vector sinks are registered"));
             }
             let mut any_ok = false;
             let mut first_err: Option<ScraperError> = None;
