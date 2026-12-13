@@ -51,7 +51,9 @@ intelligence tools appear to resolve to `main`. Skip for trivial in-place edits.
 - `scripts/sweep_orphan_targets.sh` is dry-run by default. Its live registry is the
   `CARGO_TARGET_DIR` declarations in live worktrees' `.envrc`, never worktree root paths. It
   protects the four reserved identities, uses `lsof` and newest-file mtime, and rechecks all guards
-  at delete time. `--execute` requires `SWEEP_CONFIRM_TOKEN` from the owner; never run it ad hoc.
+  at delete time. `--execute` requires `SWEEP_CONFIRM_TOKEN` from the owner
+  (a WebFang-local confirmation defined by the sweep scripts themselves, not a
+  requirement of codedb or any external tool); never run it ad hoc.
 - **Residue classification is by exact commit identity, never by inference.** A worktree is a
   removable residue only when it is clean **and** its branch's PR is `MERGED` **and** the PR's
   recorded `headRefOid` is exactly the worktree's current `HEAD` **and** the PR is not

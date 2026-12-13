@@ -6,7 +6,8 @@
 # the worktree, so `git worktree remove` never touches it. This sweep finds
 # the leftovers: a `<hash>/project.txt` whose recorded project path no longer
 # exists. Dry-run by default; deletion requires --execute AND the owner-set
-# SWEEP_CONFIRM_TOKEN, mirroring sweep_orphan_targets.sh.
+# SWEEP_CONFIRM_TOKEN — a WebFang-local owner confirmation defined by these
+# sweep scripts, not a codedb requirement — mirroring sweep_orphan_targets.sh.
 #
 # Safety invariants:
 # - A directory without project.txt is never a candidate (it cannot be tied
@@ -30,7 +31,8 @@ sweep_orphan_codedb_indexes.sh — reclaim codedb indexes of removed worktrees
 Options:
   --path <abs-path>   only indexes recorded against this removed path
                       (repeatable); default: every orphan index
-  --execute           actually delete candidates (requires SWEEP_CONFIRM_TOKEN)
+  --execute           actually delete candidates (requires the WebFang-local
+                      SWEEP_CONFIRM_TOKEN owner confirmation)
   --root <dir>        codedb projects root (default: ~/.codedb/projects)
   -h, --help          this text
 EOF
