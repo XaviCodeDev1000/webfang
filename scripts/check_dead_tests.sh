@@ -38,12 +38,15 @@ DEAD=0
 #      in any reachable file — these are test INPUTS consumed by trybuild,
 #      not Rust modules, so cargo doesn't compile them but they still belong
 #      to a live test target. Globs resolve relative to the crate root.
-#   4. Mode 3: a `*_tests.rs` file under any crate's `src/` tree must be
+#   4. Mode 3: EVERY `.rs` file under any crate's `src/` tree must be
 #      reachable from SOME cargo target root (lib/bin/test entry) by the
 #      rules above. `processor_resolution_tests.rs` (#3429) sat declared by
 #      nothing, so it never compiled and its tests protected nothing; the
 #      tests/-only walk could not see that class. The walk therefore starts
-#      at every target root, not only at test targets.
+#      at every target root, not only at test targets, and Mode 3's scope is
+#      the whole src/ tree — after #3429 the same class hid behind names
+#      other than `*_tests.rs` (`tests.rs`, `test_support.rs`). `src/bin`
+#      entries are target roots in their own right, never an exemption.
 # ─────────────────────────────────────────────────────────────────────────────
 REPO_ROOT="$(pwd)"
 REACHABLE="$(REPO_ROOT="$REPO_ROOT" python3 - <<'PY'
@@ -207,19 +210,19 @@ while IFS= read -r -d '' rs_file; do
 done < <(find crates -path "*/tests/*" -name "*.rs" -print0 2>/dev/null)
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Mode 3 — any `*_tests.rs` under crates/*/src/ not reachable from a cargo
-# target root is dead (declared by no `mod`/`#[path]`; #3429). Scoped to
-# `*_tests.rs` by design: other src files can be legitimately undeclared in
-# shapes this walk does not model (generated includes, bin helpers), while
-# a `*_tests.rs` file exists for exactly one purpose — to be declared as a
-# test module — so "not declared" is never legitimate for it.
+# Mode 3 — any `.rs` under crates/*/src/ not reachable from a cargo target
+# root is dead (declared by no `mod`/`#[path]`; #3429 full scope). Together
+# with Mode 2 (tests/) this is the whole crate: every source file must be
+# compiled by some target. `src/bin/*.rs` entries are cargo target roots
+# (visited above), so bin helpers declared from them stay reachable — they
+# are roots, not a blind exemption.
 # ─────────────────────────────────────────────────────────────────────────────
 while IFS= read -r -d '' rs_file; do
   if ! grep -qxF "$rs_file" <<< "$REACHABLE"; then
-    echo "ERROR: Orphaned src test file (declared by no mod/#[path] reachable from a cargo target): $rs_file"
+    echo "ERROR: Orphaned src file (declared by no mod/#[path] reachable from a cargo target): $rs_file"
     DEAD=$((DEAD+1))
   fi
-done < <(find crates -path "*/src/*" -name "*_tests.rs" -print0 2>/dev/null)
+done < <(find crates -path "*/src/*" -name "*.rs" -print0 2>/dev/null)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Verdict

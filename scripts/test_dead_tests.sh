@@ -27,7 +27,10 @@
 #      (`tests/sub.rs` -> `tests/sub/leaf.rs`) is reachable, not dead;
 #   2. the same chain through a `mod.rs` is reachable too;
 #   3. a file nothing references IS dead and is reported;
-#   4. a file cargo auto-discovers as its own test target is not dead.
+#   4. a file cargo auto-discovers as its own test target is not dead;
+#   5. Mode 3's full scope: EVERY .rs under a crate's src/ (not only
+#      `*_tests.rs`) and tests/ trees must be reachable from a cargo target
+#      root — `src/bin` entries and `build.rs` are roots, never exemptions.
 #
 # Usage: bash scripts/test_dead_tests.sh
 
@@ -208,6 +211,58 @@ printf '#[test]\nfn child() {}\n' >"$D/crates/fault/src/parent/child_tests.rs"
 printf '#[cfg(test)]\nmod child2_tests;\n' >"$D/crates/fault/src/parent2/mod.rs"
 printf '#[test]\nfn child2() {}\n' >"$D/crates/fault/src/parent2/child2_tests.rs"
 expect_pass "plain-mod src *_tests.rs (file-module + mod.rs) reachable" "$D"
+
+# --- 8. an orphaned plain src tests.rs is dead (full Mode 3 scope) ----------------
+# NEGATION: Mode 3 used to scope only `*_tests.rs`; the dominant src test-file
+# name is `tests.rs`, so an undeclared one sat outside the guard entirely.
+D="$(new_crate orphan_src_plain_tests_rs)"
+printf '#[test]\nfn orphan_plain() {}\n' >"$D/crates/fault/src/tests.rs"
+expect_fail_naming "orphaned src tests.rs is reported dead" "$D" \
+  "crates/fault/src/tests.rs"
+
+# --- 9. an orphaned src test_support.rs is dead (full Mode 3 scope) ---------------
+D="$(new_crate orphan_src_test_support)"
+printf '#[test]\nfn orphan_support() {}\n' >"$D/crates/fault/src/test_support.rs"
+expect_fail_naming "orphaned src test_support.rs is reported dead" "$D" \
+  "crates/fault/src/test_support.rs"
+
+# --- 10. an orphaned file in a tests/ subdirectory is dead -------------------------
+D="$(new_crate orphan_tests_subdir)"
+mkdir -p "$D/crates/fault/tests/deep/nested"
+printf '#[test]\nfn deep_orphan() {}\n' >"$D/crates/fault/tests/deep/nested/orphan.rs"
+expect_fail_naming "orphaned tests/ subdirectory file is reported dead" "$D" \
+  "crates/fault/tests/deep/nested/orphan.rs"
+
+# --- 11. a src/bin target root and its child are reachable -------------------------
+# NEGATION: `src/bin/*.rs` is a cargo target root, not an exception: the bin
+# entry itself and the helper it declares are compiled, so neither is dead.
+D="$(new_crate bin_root_reachable)"
+mkdir -p "$D/crates/fault/src/bin"
+printf 'mod helper;\nfn main() { helper::h(); }\n' >"$D/crates/fault/src/bin/tool.rs"
+printf 'pub fn h() {}\n' >"$D/crates/fault/src/bin/helper.rs"
+expect_pass "src/bin target root and its child are reachable" "$D"
+
+# --- 12. mirrors: wired plain src files are reachable -------------------------------
+D="$(new_crate wired_plain_src)"
+cat >"$D/crates/fault/src/lib.rs" <<'EOF'
+pub fn f() -> u8 { 0 }
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+#[path = "test_support.rs"]
+mod test_support;
+EOF
+printf '#[test]\nfn wired_plain() {}\n' >"$D/crates/fault/src/tests.rs"
+printf '#[test]\nfn wired_support() {}\n' >"$D/crates/fault/src/test_support.rs"
+expect_pass "wired src tests.rs/test_support.rs are reachable" "$D"
+
+# --- 13. a build.rs target root is reachable ----------------------------------------
+D="$(new_crate build_root_reachable)"
+printf 'mod build_helper;\nfn main() { build_helper::bh(); }\n' >"$D/crates/fault/build.rs"
+printf 'pub fn bh() {}\n' >"$D/crates/fault/build_helper.rs"
+expect_pass "build.rs target root is reachable" "$D"
 
 echo
 echo "check_dead_tests semantics harness: $passed passed, $failed failed"
