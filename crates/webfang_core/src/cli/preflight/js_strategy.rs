@@ -275,7 +275,7 @@ fn check_chrome_binary(
     }
 
     Err(CliExit::ConfigError(
-        "--js-strategy full requiere Google Chrome instalado".into(),
+        "--js-strategy full requires Google Chrome installed".into(),
     ))
 }
 
