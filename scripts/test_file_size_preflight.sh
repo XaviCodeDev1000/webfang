@@ -749,11 +749,12 @@ mod tests {
 PROBE
 run_pre --lex-span "crates/webfang_x/src/lexprobe.rs"
 expect_rc "20.1 --lex-span exits 0" 0 "$RC" "$ERRF"
-expect_match "20.2 the production span is named (prod 1:5)" "$OUT" "^SPAN	1:5	prod$"
 expect_match "20.3 the test span is named and the traps do not move its end (tests 7:16)" "$OUT" "^SPAN	7:16	tests$"
 ATTR_LINE="$(printf '%s\n' "$OUT" | awk -F'\t' '$3=="tests" {split($2, r, ":"); print r[1]}')"
 expect_eq "20.4 the span starts at the attribute run, not the mod line" "$ATTR_LINE" "7"
-expect_match "20.5 both spans on one invocation" "$OUT" "^SPAN	1:5	prod$"
+PROD_SPANS="$(printf '%s\n' "$OUT" | grep -c '^SPAN.*	prod$' || true)"
+expect_eq "20.2 --lex-span names ONLY test spans (the production span is not named)" "${PROD_SPANS:-0}" "0"
+expect_eq "20.5 exactly one span is named on this invocation" "$(printf '%s\n' "$OUT" | grep -c '^SPAN' || true)" "1"
 
 printf 'pub mod only_decl;\n' > "$SB/crates/webfang_x/src/nodecls.rs"
 run_pre --lex-span "crates/webfang_x/src/nodecls.rs"
@@ -779,8 +780,9 @@ expect_match "20.11 --format's aggregate span still answers in its lexed form" "
 # NEGATION: the aggregate --format counted EVERY top-level braced mod into
 # inline_tests, so a production `mod prod { ... }` inflated the figure (and
 # could misfire the tests-majority classification). Only a mod whose
-# attribute run carries #[cfg(test)] counts; --lex-span still names EVERY
-# braced mod (section 20), because split_tests.sh selects by name.
+# attribute run carries #[cfg(test)] counts; --lex-span names only the
+# same test spans (section 20), because split_tests.sh selects by name and
+# the three consumers must agree on what a test mod is (#2958).
 new_sandbox c31
 {
   printf 'pub fn head() {}\n'
@@ -798,7 +800,8 @@ expect_rc "21.1 a file with a production braced mod is measured (rc=0)" 0 "$RC" 
 expect_eq "21.2 inline_tests is only the cfg(test) span (5..9)" "$(field "$OUT" inline_tests)" "5"
 expect_eq "21.3 production includes the prod mod (1+3)" "$(field "$OUT" production)" "4"
 run_pre --lex-span "crates/webfang_x/src/prodmod.rs"
-expect_match "21.4 --lex-span still names the production mod" "$OUT" "^SPAN	2:4	prod$"
+PROD_SPANS="$(printf '%s\n' "$OUT" | grep -c '^SPAN.*	prod$' || true)"
+expect_eq "21.4 --lex-span does not name the production mod" "${PROD_SPANS:-0}" "0"
 expect_match "21.5 --lex-span still names the test mod" "$OUT" "^SPAN	5:9	tests$"
 
 new_sandbox c32
@@ -811,6 +814,61 @@ new_sandbox c32
 run_pre --format "crates/webfang_x/src/onlyprod.rs"
 expect_eq "21.6 a production-only braced mod counts zero inline tests" "$(field "$OUT" inline_tests)" "0"
 expect_eq "21.7 ... and every line is production" "$(field "$OUT" production)" "4"
+
+# --- 22. one cfg(test) predicate: all/any count, not/feature do not (#2958) -----
+# NEGATION: the old regex stopped at the first `)`, so `cfg(all(test, …))`
+# mods were counted as production by the aggregate while the extractor
+# treats them as test regions — the consumers disagreed on the same file.
+new_sandbox c33
+cat > "$SB/crates/webfang_x/src/cfgvariants.rs" <<'VARIANTS'
+pub fn head() {}
+#[cfg(all(test, unix))]
+mod allmod {
+    #[test]
+    fn a() {}
+}
+#[cfg(any(test, feature = "x"))]
+mod anymod {
+    #[test]
+    fn b() {}
+}
+#[cfg(not(test))]
+mod notmod {
+    pub fn helper() -> usize { 3 }
+}
+#[cfg(feature = "test")]
+mod featuremod {
+    pub fn helper2() -> usize { 4 }
+}
+#[cfg(test)]
+mod plainmod {
+    #[test]
+    fn c() {}
+}
+VARIANTS
+run_pre --format "crates/webfang_x/src/cfgvariants.rs"
+expect_rc "22.1 the cfg-variants file is measured (rc=0)" 0 "$RC" "$ERRF"
+expect_eq "22.2 inline_tests counts all/any/plain test spans only (5+5+5)" "$(field "$OUT" inline_tests)" "15"
+expect_eq "22.3 production keeps notmod and featuremod (24-15)" "$(field "$OUT" production)" "9"
+run_pre --lex-span "crates/webfang_x/src/cfgvariants.rs"
+expect_match "22.4 --lex-span names the all(test,…) mod" "$OUT" "^SPAN	2:6	allmod$"
+expect_match "22.5 --lex-span names the any(test,…) mod" "$OUT" "^SPAN	7:11	anymod$"
+expect_match "22.6 --lex-span names the plain cfg(test) mod" "$OUT" "^SPAN	20:24	plainmod$"
+expect_eq "22.7 --lex-span names no other span" "$(printf '%s\n' "$OUT" | grep -c '^SPAN' || true)" "3"
+
+new_sandbox c34
+cat > "$SB/crates/webfang_x/src/early.rs" <<'EARLY'
+#[test]
+fn early() {}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn inside() {}
+}
+EARLY
+run_pre --format "crates/webfang_x/src/early.rs"
+expect_rc "22.8 a bare #[test] before the first mod is measured (rc=0)" 0 "$RC" "$ERRF"
+expect_match "22.9 ... and the figure goes indeterminate, never undercounted" "$OUT" "^inline_tests	indeterminate"
 
 # --- summary ------------------------------------------------------------------
 

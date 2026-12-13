@@ -482,6 +482,40 @@ run_split "$SRC" --mod tests --dest "$DESTL"
 expect_rc "11.7 lib.rs to a stem-dir dest exits 0" 0 "$RC" "$ERRF"
 expect_count "11.8 ... and takes the #[path] branch" "$SRC" '^#\[path = "lib/tests\.rs"\]$' 1
 
+# --- 12. a cfg(all(test, unix)) mod is a test mod for split too (#2958) ----------------
+# NEGATION: split_tests verified the target with the same first-`)` regex
+# the aggregate used, so a cfg(all(test, …)) mod was refused here while the
+# extractor counts it as a test region. One predicate, three consumers.
+new_sandbox allcfg
+cat > "$SRC" <<'FIXTURE'
+pub fn head() {}
+
+#[cfg(all(test, unix))]
+mod tests {
+    #[test]
+    fn allcfg_item() {}
+}
+
+pub fn tail() {}
+FIXTURE
+run_split "$SRC" --mod tests --dest "$SB/src/tests.rs"
+expect_rc "12.1 cfg(all(test, unix)) extraction exits 0" 0 "$RC" "$ERRF"
+expect_count "12.2 ... the item moved once" "$SB/src/tests.rs" 'fn allcfg_item' 1
+expect_count "12.3 source keeps the cfg(all(...)) attr verbatim" "$SRC" '^#\[cfg\(all\(test, unix\)\)\]$' 1
+expect_count "12.4 source decl is bare (standard child of lib.rs)" "$SRC" '^mod tests;$' 1
+
+new_sandbox notcfg
+cat > "$SRC" <<'FIXTURE'
+#[cfg(not(test))]
+mod tests {
+    #[test]
+    fn nope() {}
+}
+FIXTURE
+run_split "$SRC" --mod tests --dest "$SB/src/tests.rs"
+expect_rc "12.5 a cfg(not(test)) mod is a defect" 4 "$RC" "$ERRF"
+expect_match "12.6 ... naming the cfg(test) requirement" "$ERR_ALL" 'cfg\(test\)|test mod'
+
 # --- summary ------------------------------------------------------------------------------
 printf '\n'
 printf '  %s passed, %s failed\n' "$passed" "$failed"

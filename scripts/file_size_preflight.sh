@@ -212,13 +212,14 @@ load_baseline_maps() {
 #
 # lex_span <abs-path> [named]: prints "SPANS<TAB>s:e s:e ...<TAB>total" (1-based,
 # inclusive) or "INDETERMINATE<TAB><reason>". The aggregate counts ONLY mods
-# whose attribute run carries #[cfg(test)] (#2958: a top-level braced
+# whose attribute run carries a test cfg predicate (#2958: a top-level braced
 # PRODUCTION mod is production lines, never inline tests); each counted span
 # starts at its attribute run and closes at the mod's closing brace. Strings,
 # byte strings, raw strings, comments and lifetimes never move it. With the
 # second argument "named", prints instead one "SPAN<TAB>start:end<TAB><name>"
-# line per top-level braced mod, production included (the --lex-span mode's
-# contract; split_tests.sh selects by name and verifies cfg(test) itself).
+# line per top-level braced TEST mod — the same predicate (the --lex-span
+# mode's contract; split_tests.sh selects by name from these spans and
+# re-verifies with the same rule).
 lex_span() {
   python3 -I - "$1" "${2:-}" <<'PY'
 import re
@@ -424,21 +425,62 @@ for idx, code in enumerate(row_code):
         a -= 1
     spans.append((a, end, mod_match.group(3), idx))
 
-if NAMED:
-    # the --lex-span contract: one line per top-level braced mod, production
-    # included (split_tests.sh selects by name and verifies cfg(test)).
-    for (a, e2, name, _mod_idx) in spans:
-        print("SPAN\t%d:%d\t%s" % (a + 1, e2 + 1, name))
-    sys.exit(0)
+# The ONE cfg(test) predicate (#2958): the aggregate, the named mode and
+# split_tests.sh's verification classify a mod as test by the same rule the
+# extractor uses — cfg(test), cfg(all(test, …)) and cfg(any(test, …)) count
+# (recursively); cfg(not(test)) and name=value predicates (feature = "…")
+# never do. The old regex stopped at the first `)`, so every all(…) mod was
+# misclassified as production here while the extractor excluded it.
+def _cfg_items(pred):
+    items = []
+    depth = 0
+    cur = ""
+    for ch in pred:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        if ch == "," and depth == 0:
+            items.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    items.append(cur)
+    return items
 
-# the aggregate (--format) counts ONLY #[cfg(test)]-attributed mods as inline
-# tests (#2958): a top-level braced production mod is production lines.
-cfg_test_attr_re = re.compile(r"^\s*#\[\s*cfg\s*\(\s*[^)]*test[^)]*\)\s*\]$")
+
+def _mentions_test(pred):
+    for part in _cfg_items(pred):
+        p = part.strip()
+        if p == "test":
+            return True
+        for kw in ("all(", "any("):
+            if p.startswith(kw) and p.endswith(")"):
+                if _mentions_test(p[len(kw) : -1]):
+                    return True
+    return False
+
+
+def is_test_cfg_attr(code):
+    m = re.match(r"^\s*#\[\s*cfg\s*\((.*)\)\s*\]\s*$", code)
+    return bool(m and _mentions_test(m.group(1)))
+
+
+# the aggregate (--format) counts ONLY test-attributed mods as inline tests
+# (#2958): a top-level braced production mod is production lines.
 test_spans = [
     (a, e, nm)
     for (a, e, nm, mod_idx) in spans
-    if any(cfg_test_attr_re.match(row_code[k]) for k in range(a, mod_idx))
+    if any(is_test_cfg_attr(row_code[k]) for k in range(a, mod_idx))
 ]
+
+if NAMED:
+    # the --lex-span contract: one line per top-level braced TEST mod, by
+    # the same predicate the aggregate counts with (split_tests.sh selects
+    # by name from these and re-verifies with the same rule).
+    for (a, e2, name) in test_spans:
+        print("SPAN\t%d:%d\t%s" % (a + 1, e2 + 1, name))
+    sys.exit(0)
 
 # a bare #[test] FUNCTION outside the cfg(test) mod spans (depth 0) means the
 # inline-test figure would UNDERCOUNT: the fn's lines are tests the span never
@@ -460,7 +502,7 @@ while idx < len(row_code):
                 % (idx + 1)
             )
             sys.exit(0)
-        if cfg_test_attr_re.match(code):
+        if is_test_cfg_attr(code):
             j = idx + 1
             while j < len(row_code) and (attr_re.match(row_code[j]) or not row_code[j].strip()):
                 j += 1
