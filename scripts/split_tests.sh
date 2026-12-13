@@ -38,7 +38,8 @@
 # child file of the declaring source, `#[path = "<dest relative to the
 # source's dir>"] mod <name>;` otherwise. "Standard child" follows Rust's
 # resolution (#3475): a file module `a/b.rs` keeps children under `a/b/`, but
-# a root file (`lib.rs`/`main.rs`/`mod.rs`) keeps them in its OWN directory —
+# a root-shape file (any `mod.rs`, a crate-root `lib.rs`/`main.rs` in `src/`,
+# a `src/bin` entry) keeps them in its OWN directory —
 # `mod <name>;` there resolves to the sibling `<name>.rs`, never to a stem
 # directory.
 #
@@ -277,13 +278,39 @@ while moved and moved[-1] == "":
 
 # the declaration: attributes verbatim, #[path] when the dest is not the
 # standard child file. Rust's resolution (#3475): a non-root file module
-# `a/b.rs` resolves `mod <name>;` under `a/b/<name>.rs`; a root file
-# (lib.rs/main.rs/mod.rs) resolves it to the sibling `<name>.rs` in its own
-# directory. A plain decl is emitted only for that exact dest.
+# `a/b.rs` resolves `mod <name>;` under `a/b/<name>.rs`; a root-shape file
+# (any mod.rs, a crate-root lib.rs/main.rs in src/, a src/bin entry)
+# resolves it to the sibling `<name>.rs` in its own directory. A plain
+# decl is emitted only for that exact dest.
 src_dir = os.path.dirname(os.path.abspath(src_path))
 stem = os.path.splitext(os.path.basename(src_path))[0]
 dest_abs = os.path.abspath(dest_path)
-if os.path.basename(src_path) in ("mod.rs", "lib.rs", "main.rs"):
+
+
+def _is_root_shape(path):
+    # The same rule the extractor applies (#3475): any mod.rs; a lib.rs /
+    # main.rs only as a crate root (directly in a src/ directory); and a
+    # src/bin entry (src/bin/<name>.rs or src/bin/<name>/main.rs), whose
+    # children live beside it. A lib.rs/main.rs in a subdirectory is a
+    # plain file module with a stem directory.
+    base = os.path.basename(path)
+    parent = os.path.dirname(path)
+    if base == "mod.rs":
+        return True
+    if base in ("lib.rs", "main.rs") and os.path.basename(parent) == "src":
+        return True
+    if os.path.basename(parent) == "bin" and os.path.basename(os.path.dirname(parent)) == "src":
+        return True
+    if (
+        base == "main.rs"
+        and os.path.basename(os.path.dirname(parent)) == "bin"
+        and os.path.basename(os.path.dirname(os.path.dirname(parent))) == "src"
+    ):
+        return True
+    return False
+
+
+if _is_root_shape(os.path.abspath(src_path)):
     standard_child = os.path.join(src_dir, mod_name + ".rs")
 else:
     standard_child = os.path.join(src_dir, stem, mod_name + ".rs")

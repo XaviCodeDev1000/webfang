@@ -516,6 +516,34 @@ run_split "$SRC" --mod tests --dest "$SB/src/tests.rs"
 expect_rc "12.5 a cfg(not(test)) mod is a defect" 4 "$RC" "$ERRF"
 expect_match "12.6 ... naming the cfg(test) requirement" "$ERR_ALL" 'cfg\(test\)|test mod'
 
+# --- 13. root-by-name alone is not rooted: subdir main/lib and src/bin (#3475) --------
+# A `main.rs`/`lib.rs` in a subdirectory is a plain file module (stem dir);
+# only `src/bin/*.rs` entries (and the crate root at the src dir) keep
+# children beside them.
+new_sandbox subdirmain
+SRC="$SB/src/nested/main.rs"
+write_fixture "$SRC"
+run_split "$SRC" --mod tests --dest "$SB/src/nested/main/tests.rs"
+expect_rc "13.1 subdirectory main.rs extraction exits 0" 0 "$RC" "$ERRF"
+expect_count "13.2 ... standard child is the stem dir (bare decl)" "$SRC" '^mod tests;$' 1
+expect_count "13.3 ... with no #[path]" "$SRC" '#\[path' 0
+
+new_sandbox subdirlib
+SRC="$SB/src/nested/lib.rs"
+write_fixture "$SRC"
+run_split "$SRC" --mod tests --dest "$SB/src/nested/lib/tests.rs"
+expect_rc "13.4 subdirectory lib.rs extraction exits 0" 0 "$RC" "$ERRF"
+expect_count "13.5 ... standard child is the stem dir (bare decl)" "$SRC" '^mod tests;$' 1
+expect_count "13.6 ... with no #[path]" "$SRC" '#\[path' 0
+
+new_sandbox binroot
+SRC="$SB/src/bin/tool.rs"
+write_fixture "$SRC"
+run_split "$SRC" --mod tests --dest "$SB/src/bin/tests.rs"
+expect_rc "13.7 src/bin entry extraction exits 0" 0 "$RC" "$ERRF"
+expect_count "13.8 ... standard child is beside the bin root (bare decl)" "$SRC" '^mod tests;$' 1
+expect_count "13.9 ... with no #[path]" "$SRC" '#\[path' 0
+
 # --- summary ------------------------------------------------------------------------------
 printf '\n'
 printf '  %s passed, %s failed\n' "$passed" "$failed"

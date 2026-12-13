@@ -148,12 +148,167 @@ fn bare_declaration_from_a_mod_rs_resolves_the_sibling() {
 #[test]
 fn bare_declaration_from_a_crate_root_resolves_the_sibling() {
     let tree = TempTree::new("declared-bare-root");
-    tree.write("src/lib.rs", ROOT_PARENT);
-    tree.write("src/tests.rs", BARE_TEST_FILE);
+    tree.write("lib.rs", ROOT_PARENT);
+    tree.write("tests.rs", BARE_TEST_FILE);
     let records = tree.records();
     assert!(
         !records.iter().any(|r| r.contains("InsideBareTestFile")),
         "a bare declaration in lib.rs makes the sibling tests.rs a test region: {records:?}"
+    );
+}
+
+const INLINE_PARENT: &str = r#"//! A bare mod inside an inline mod: Rust resolves it under the inline
+//! component (`parent/inner/tests.rs` from `parent.rs`), never as a sibling
+//! of the declaring file.
+use crate::domain::Production;
+
+mod inner {
+    #[cfg(test)]
+    mod tests;
+}
+
+use crate::infrastructure::AfterInline;
+"#;
+
+const INLINE_PATH_PARENT: &str = r#"//! A #[path] inside an inline mod of a file module: the path resolves
+//! relative to the stem directory plus the inline components
+//! (`parent/inner/real.rs`).
+use crate::domain::Production;
+
+mod inner {
+    #[cfg(test)]
+    #[path = "real.rs"]
+    mod tests;
+}
+"#;
+
+const CFG_INLINE_PARENT: &str = r#"//! A bare mod inside a #[cfg(test)] inline mod is a test region by
+//! ancestry: the inline gate compiles it only under test.
+use crate::domain::Production;
+
+#[cfg(test)]
+mod inner {
+    mod tests;
+}
+"#;
+
+const DECOY_FILE: &str = r#"use crate::infrastructure::DecoySite;
+"#;
+
+#[test]
+fn bare_mod_inside_an_inline_mod_in_a_file_module_resolves_under_the_inline_dir() {
+    let tree = TempTree::new("declared-inline-file-module");
+    tree.write("application/parent.rs", INLINE_PARENT);
+    tree.write("application/parent/inner/tests.rs", BARE_TEST_FILE);
+    tree.write("application/parent/tests.rs", DECOY_FILE);
+    let records = tree.records();
+    assert!(
+        !records.iter().any(|r| r.contains("InsideBareTestFile")),
+        "parent/inner/tests.rs is the inline child file-module resolution: {records:?}"
+    );
+    assert!(
+        records.iter().any(|r| r.contains("DecoySite")),
+        "parent/tests.rs beside parent.rs is NOT the inline declaration's child: {records:?}"
+    );
+    assert!(
+        records.iter().any(|r| r.contains("AfterInline")),
+        "production code after the inline mod is still scanned: {records:?}"
+    );
+}
+
+#[test]
+fn bare_mod_inside_an_inline_mod_in_a_mod_rs_resolves_under_the_inline_dir() {
+    let tree = TempTree::new("declared-inline-modrs");
+    tree.write("application/parent/mod.rs", INLINE_PARENT);
+    tree.write("application/parent/inner/tests.rs", BARE_TEST_FILE);
+    let records = tree.records();
+    assert!(
+        !records.iter().any(|r| r.contains("InsideBareTestFile")),
+        "a bare declaration inside an inline mod of mod.rs makes parent/inner/tests.rs a test region: {records:?}"
+    );
+}
+
+#[test]
+fn path_attr_inside_an_inline_mod_resolves_relative_to_stem_plus_inline() {
+    let tree = TempTree::new("declared-inline-path");
+    tree.write("application/parent.rs", INLINE_PATH_PARENT);
+    tree.write("application/parent/inner/real.rs", BARE_TEST_FILE);
+    tree.write("application/parent/real.rs", DECOY_FILE);
+    let records = tree.records();
+    assert!(
+        !records.iter().any(|r| r.contains("InsideBareTestFile")),
+        "parent/inner/real.rs is the #[path] target inside the inline mod: {records:?}"
+    );
+    assert!(
+        records.iter().any(|r| r.contains("DecoySite")),
+        "parent/real.rs is not the #[path] target: {records:?}"
+    );
+}
+
+#[test]
+fn bare_mod_inside_a_cfg_test_inline_mod_is_a_test_region_by_ancestry() {
+    let tree = TempTree::new("declared-cfg-inline-ancestor");
+    tree.write("application/parent.rs", CFG_INLINE_PARENT);
+    tree.write("application/parent/inner/tests.rs", BARE_TEST_FILE);
+    let records = tree.records();
+    assert!(
+        !records.iter().any(|r| r.contains("InsideBareTestFile")),
+        "a bare mod under #[cfg(test)] mod inner is test-only by ancestry: {records:?}"
+    );
+    assert!(
+        records.iter().any(|r| r.contains("Production")),
+        "production code in the file module is still scanned: {records:?}"
+    );
+}
+
+#[test]
+fn a_main_rs_in_a_subdirectory_is_a_file_module_not_a_root() {
+    let tree = TempTree::new("declared-subdir-main");
+    tree.write("application/main.rs", BARE_PARENT);
+    tree.write("application/main/tests.rs", BARE_TEST_FILE);
+    tree.write("application/tests.rs", DECOY_FILE);
+    let records = tree.records();
+    assert!(
+        !records.iter().any(|r| r.contains("InsideBareTestFile")),
+        "application/main/tests.rs is the stem child of a file module named main.rs: {records:?}"
+    );
+    assert!(
+        records.iter().any(|r| r.contains("DecoySite")),
+        "the sibling beside a subdirectory main.rs is NOT its child: {records:?}"
+    );
+}
+
+#[test]
+fn a_lib_rs_in_a_subdirectory_is_a_file_module_not_a_root() {
+    let tree = TempTree::new("declared-subdir-lib");
+    tree.write("application/lib.rs", BARE_PARENT);
+    tree.write("application/lib/tests.rs", BARE_TEST_FILE);
+    tree.write("application/tests.rs", DECOY_FILE);
+    let records = tree.records();
+    assert!(
+        !records.iter().any(|r| r.contains("InsideBareTestFile")),
+        "application/lib/tests.rs is the stem child of a file module named lib.rs: {records:?}"
+    );
+    assert!(
+        records.iter().any(|r| r.contains("DecoySite")),
+        "the sibling beside a subdirectory lib.rs is NOT its child: {records:?}"
+    );
+}
+
+#[test]
+fn a_src_bin_entry_is_a_root_with_children_beside_it() {
+    let tree = TempTree::new("declared-bin-root");
+    tree.write("src/bin/tool.rs", BARE_PARENT);
+    tree.write("src/bin/tests.rs", BARE_TEST_FILE);
+    tree.write("src/bin/tool/tests.rs", DECOY_FILE);
+    let records = tree.records();
+    assert!(
+        !records.iter().any(|r| r.contains("InsideBareTestFile")),
+        "src/bin/tests.rs is the sibling child of the bin root tool.rs: {records:?}"
+    );
+    assert!(
+        records.iter().any(|r| r.contains("DecoySite")),
+        "src/bin/tool/tests.rs is NOT the bin root's child: {records:?}"
     );
 }
 
