@@ -29,8 +29,8 @@ impl<'a> ResumeContext<'a> {
     ///
     /// Test-only. A shipping path that built this instead of
     /// [`Self::for_store`] would key records with the default identity while the
-    /// run is configured for another one — the S2 defect — so production can
-    /// only name its policy.
+    /// run is configured for another one — the S2 defect — so production
+    /// derives the identity from the store via [`Self::for_store`].
     #[cfg(test)]
     #[must_use]
     pub fn new(store: &'a dyn RecordStorePort) -> Self {
@@ -49,12 +49,13 @@ impl<'a> ResumeContext<'a> {
         }
     }
 
-    /// The context for `store` under the caller's dedup policy —
-    /// THE only production-correct construction, and why the field stays
-    /// private: the key written and the key looked up are one value.
+    /// The context for `store`, under the store's OWN dedup identity
+    /// (#3339) — THE only production-correct construction, and why the
+    /// field stays private: the key written and the key looked up are one
+    /// value, derived here so no caller can hand in a mismatched policy.
     #[must_use]
-    pub fn for_store(store: &'a dyn RecordStorePort, policy: DedupQueryPolicy) -> Self {
-        Self::base(store, policy)
+    pub fn for_store(store: &'a dyn RecordStorePort) -> Self {
+        Self::base(store, store.dedup_query_policy())
     }
 
     /// Enable `--resume` semantics: skip ONLY `COMMITTED`-proven records.

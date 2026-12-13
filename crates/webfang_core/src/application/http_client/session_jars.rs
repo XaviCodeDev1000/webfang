@@ -30,9 +30,11 @@
 //!   host-only cookie carries no domain, so the session's host index names it.
 //! - **The bound is a guarantee, not a claim.** Removing the cookies it can name
 //!   is not always enough (a redirect hop stores cookies under a host the store
-//!   never saw), so a trim that still leaves the jar above its bounds rebuilds
-//!   it into a NEW jar, published under the store's mutex so no reader sees it
-//!   emptied; `session_jars/trim.rs` documents what that costs.
+//!   never saw), so a trim that must drop anything rebuilds the jar into a NEW
+//!   one, published under the store's mutex so no reader sees it emptied.
+//!   Publishing on every dropping trim is also the #3295 serialisation: a
+//!   `wreq` insert raced against the trim lands in the superseded jar, never
+//!   in the tracked one. `session_jars/trim.rs` documents what that costs.
 //! - **Host index.** A jar may hold host-only cookies, and naming their scope
 //!   needs the hosts the session requested: one entry per host, most recently
 //!   used last, never more than `max_hosts_per_jar`. A session that crawls
@@ -248,13 +250,17 @@ impl SessionJarStore {
     /// Called after a request, because that is when the jar has grown: the
     /// cookies a response set are only visible once `wreq` has stored them.
     ///
-    /// The bounds hold when this returns: cookies the store can name are removed
-    /// one by one at their exact scope, and a jar whose unnameable cookies keep
-    /// it over its bounds is replaced by a new one rebuilt from the newest
-    /// cookies that fit. The replacement is published here, under the store's
-    /// own mutex, so no reader of this session's jar can observe it emptied:
-    /// `wreq`'s jar locks per operation, so clearing the live jar and re-adding
-    /// its survivors would open exactly that window.
+    /// The bounds hold when this returns: the survivors are rebuilt into a new
+    /// jar from the newest cookies that fit, each re-added at its exact scope,
+    /// and published here under the store's own mutex, so no reader of this
+    /// session's jar can observe it emptied: `wreq`'s jar locks per operation,
+    /// so clearing the live jar and re-adding its survivors would open exactly
+    /// that window.
+    ///
+    /// Every dropping trim publishes a replacement (#3295): response cookies
+    /// are stored by `wreq` outside this mutex, so identity is the only
+    /// serialisation available — an insert raced against the trim lands in
+    /// the superseded jar and cannot put the tracked one back over its bound.
     pub fn trim(&self, session: &str) {
         let mut state = self.lock();
         let Some(entry) = state.entries.get_mut(session) else {

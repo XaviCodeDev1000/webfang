@@ -5,11 +5,19 @@
 //! byte-for-byte the entry that lived there, in the same relative order. The
 //! group re-exports them, so `crawler::ACCEPT_LANGUAGE` and the rest keep
 //! resolving to the same path.
-use crate::domain::options_spec::{DefaultValue, OptionSpec, ValueKind};
+use crate::domain::options_spec::{DefaultValue, NumericPolicy, OptionSpec, ValueKind};
 
 /// `--max-retries <MAX_RETRIES>`: the value is carried as
 /// `NetworkOptions::max_retries` into the downloader retry bound
-/// (`0..=max_retries`); the spec kind is `ValueKind::uint_unbounded()`.
+/// (`0..=max_retries`).
+///
+/// #3434: capped at the upper bound the legacy `Config::validate`
+/// already states (`max retries must be <= 10`, `crate::config`) — the
+/// one existing downstream limit for this knob. Zero stays valid (a
+/// single attempt, the preview path). The width itself (`u32`) and the
+/// saturating retry-budget arithmetic would tolerate more, but no other
+/// code in the repo sanctions a larger ladder, so the spec now states
+/// the bound that exists instead of accepting any unsigned value.
 pub const MAX_RETRIES: OptionSpec = OptionSpec {
     id: "max_retries",
     value_name: "MAX_RETRIES",
@@ -22,7 +30,10 @@ pub const MAX_RETRIES: OptionSpec = OptionSpec {
     description_override: None,
     help: "Maximum number of retry attempts",
     heading: Some("HTTP Client Settings"),
-    kind: ValueKind::uint_unbounded(),
+    kind: ValueKind::uint(NumericPolicy::zero_valid_capped(
+        10,
+        "--max-retries must be <= 10",
+    )),
     visible_aliases: &[],
     feature_gate: None,
     value_delimiter: None,

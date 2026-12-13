@@ -172,7 +172,7 @@ async fn batch_stdin_processes_urls() {
     );
 }
 
-/// #1697: an empty `--batch` on stdin must exit 64 with the Spanish message.
+/// #1697: an empty `--batch` on stdin must exit 64 with the English message.
 ///
 /// Runs under [`assert_spawn_within`] for the same reason as its
 /// `batch_empty_file_exits_64` sibling. #1697 shipped the budget for that
@@ -213,7 +213,7 @@ fn batch_empty_stdin_exits_64() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             // #2795: the no-URLs error counts what the source yielded (an
             // empty file read 0 lines) instead of a bare "no URLs".
-            if !stderr.contains("No hay URLs para procesar") {
+            if !stderr.contains("There are no URLs to process") {
                 return Err(format!(
                     "stderr must name the empty batch, got: {}",
                     stderr.trim()
@@ -410,7 +410,7 @@ async fn batch_file_processes_urls() {
     );
 }
 
-/// #1697: an empty `--batch-file` must exit 64 with the Spanish message.
+/// #1697: an empty `--batch-file` must exit 64 with the English message.
 ///
 /// Runs under [`assert_spawn_within`] because this test carries the
 /// `windows-latest` spawn-latency flake: its `.timeout(5s)` was not honoured
@@ -434,7 +434,7 @@ fn batch_empty_file_exits_64() {
         &[],
         temp.path(),
         64,
-        &["No hay URLs para procesar"],
+        &["There are no URLs to process"],
     );
 }
 
@@ -931,8 +931,8 @@ fn batch_strict_input_fails_on_rejected_line() {
         &["--strict-input"],
         temp.path(),
         78,
-        &["--strict-input activo: la entrada tiene líneas rechazadas \
-             (líneas leídas: 2, válidas: 1, rechazadas: 1"],
+        &["--strict-input active: the input has rejected lines \
+             (lines read: 2, valid: 1, rejected: 1"],
     );
 }
 
@@ -1002,7 +1002,7 @@ fn batch_all_invalid_file_reports_counts() {
         temp.path(),
         64,
         &[
-            "No hay URLs para procesar (líneas leídas: 2, válidas: 0, rechazadas: 2",
+            "There are no URLs to process (lines read: 2, valid: 0, rejected: 2",
             "line: 1, reason:",
             "line: 2, reason:",
         ],
@@ -1024,8 +1024,8 @@ fn batch_blank_only_file_reports_counts() {
         temp.path(),
         64,
         &[
-            "No hay URLs para procesar (líneas leídas: 3, válidas: 0, rechazadas: 0, \
-             vacías: 3",
+            "There are no URLs to process (lines read: 3, valid: 0, rejected: 0, \
+             empty: 3",
         ],
     );
 }

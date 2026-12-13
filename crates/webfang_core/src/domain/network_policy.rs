@@ -119,7 +119,7 @@ pub struct CidrBlock {
 }
 
 impl CidrBlock {
-    /// Parse `text` as a CIDR block. Errors are user-facing (Spanish) — this
+    /// Parse `text` as a CIDR block. Errors are user-facing (English) — this
     /// runs at config load.
     pub fn parse(text: &str) -> Result<Self, NetworkPolicyError> {
         let entry = text.trim();
@@ -381,20 +381,20 @@ impl<'de> serde::Deserialize<'de> for NetworkPolicy {
     }
 }
 
-/// Config-validation errors for [`NetworkPolicy`] — user-facing, Spanish,
+/// Config-validation errors for [`NetworkPolicy`] — user-facing,
 /// fail-loud (#1462 pattern: a typo is an error, never a silent default).
 #[derive(Debug, thiserror::Error)]
 pub enum NetworkPolicyError {
     /// The entry is not a CIDR block.
     #[error(
-        "allow_cidrs: '{entry}' no es un CIDR válido (formato esperado: a.b.c.d/len o IPv6/len)"
+        "allow_cidrs: '{entry}' is not a valid CIDR (expected format: a.b.c.d/len or IPv6/len)"
     )]
     InvalidCidr {
         /// The offending entry.
         entry: String,
     },
     /// The entry overlaps a range that can never be allowlisted (FIN-017).
-    #[error("allow_cidrs: '{entry}' se solapa con '{range}' ({class}), un rango que nunca se puede habilitar")]
+    #[error("allow_cidrs: '{entry}' overlaps '{range}' ({class}), a range that can never be allowlisted")]
     NeverAllowable {
         /// The offending entry.
         entry: String,
@@ -404,25 +404,25 @@ pub enum NetworkPolicyError {
         class: String,
     },
     /// The entry overlaps loopback, which is `allow_loopback`'s domain.
-    #[error("allow_cidrs: '{entry}' incluye loopback; para endpoints locales usá 'allow_loopback' en el provider")]
+    #[error("allow_cidrs: '{entry}' includes loopback; for local endpoints use 'allow_loopback' on the provider")]
     LoopbackEntry {
         /// The offending entry.
         entry: String,
     },
     /// Entries were declared without `mode: "allowlist"`.
-    #[error("network_policy: hay entradas declaradas pero mode no es 'allowlist'; las entradas sin ese mode nunca toman efecto")]
+    #[error("network_policy: entries are declared but mode is not 'allowlist'; entries without that mode never take effect")]
     EntriesWithoutAllowlistMode,
     /// A host entry is an IP literal — it belongs in `allow_cidrs`.
-    #[error("allow_hosts: '{entry}' es una IP literal; declará su rango en allow_cidrs")]
+    #[error("allow_hosts: '{entry}' is a literal IP; declare its range in allow_cidrs")]
     HostIpLiteral {
         /// The offending entry.
         entry: String,
     },
     /// A host entry is blank.
-    #[error("allow_hosts: las entradas no pueden estar vacías")]
+    #[error("allow_hosts: entries must not be empty")]
     HostBlank,
     /// A CIDR entry is an IPv4 address written in IPv6 form.
-    #[error("allow_cidrs: '{entry}' es una IPv4 en forma IPv6 (mapeada/compatible); usá el CIDR IPv4 directo (ej.: 10.0.0.0/8)")]
+    #[error("allow_cidrs: '{entry}' is an IPv4 in IPv6 form (mapped/compatible); use the direct IPv4 CIDR (e.g.: 10.0.0.0/8)")]
     MappedV6Entry {
         /// The offending entry.
         entry: String,
@@ -441,7 +441,7 @@ mod tests {
     fn cidr_parse_rejects_garbage() {
         let err = CidrBlock::parse("no-un-cidr").expect_err("garbage must fail");
         assert!(
-            err.to_string().contains("no es un CIDR válido"),
+            err.to_string().contains("is not a valid CIDR"),
             "got: {err}"
         );
     }
@@ -450,12 +450,12 @@ mod tests {
     fn cidr_parse_rejects_bad_prefix() {
         let err = CidrBlock::parse("10.0.0.0/33").expect_err("prefix > family max must fail");
         assert!(
-            err.to_string().contains("no es un CIDR válido"),
+            err.to_string().contains("is not a valid CIDR"),
             "got: {err}"
         );
         let err = CidrBlock::parse("fd00::/129").expect_err("v6 prefix > 128 must fail");
         assert!(
-            err.to_string().contains("no es un CIDR válido"),
+            err.to_string().contains("is not a valid CIDR"),
             "got: {err}"
         );
     }
@@ -483,7 +483,7 @@ mod tests {
         ))
         .expect_err("FIN-017: cloud metadata must never be allowlistable");
         assert!(
-            err.to_string().contains("nunca se puede habilitar"),
+            err.to_string().contains("can never be allowlisted"),
             "got: {err}"
         );
     }
@@ -591,7 +591,7 @@ mod tests {
         ))
         .expect_err("entries under restricted mode never take effect");
         assert!(
-            err.to_string().contains("mode no es 'allowlist'"),
+            err.to_string().contains("mode is not 'allowlist'"),
             "got: {err}"
         );
     }
@@ -604,7 +604,7 @@ mod tests {
             "[\"10.0.0.5\"]",
         ))
         .expect_err("IP literals belong in allow_cidrs");
-        assert!(err.to_string().contains("es una IP literal"), "got: {err}");
+        assert!(err.to_string().contains("is a literal IP"), "got: {err}");
     }
 
     #[test]
@@ -612,10 +612,7 @@ mod tests {
         let err =
             serde_json::from_str::<NetworkPolicy>(&policy_json("allowlist", "[]", "[\"   \"]"))
                 .expect_err("blank host entries are a typo");
-        assert!(
-            err.to_string().contains("no pueden estar vacías"),
-            "got: {err}"
-        );
+        assert!(err.to_string().contains("must not be empty"), "got: {err}");
     }
 
     #[test]
@@ -626,7 +623,7 @@ mod tests {
             "[]",
         ))
         .expect_err("IPv4-in-IPv6 forms must be written as plain IPv4");
-        assert!(err.to_string().contains("forma IPv6"), "got: {err}");
+        assert!(err.to_string().contains("IPv6 form"), "got: {err}");
     }
 
     #[test]

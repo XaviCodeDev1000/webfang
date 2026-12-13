@@ -42,7 +42,11 @@ pub(crate) fn delete_checkpoint_file(path: &Path) -> CheckpointRemoval {
     // whose abandoned bytes were never backed up is the operator's only copy.
     // Deleting it here would destroy it in the same process that recorded the
     // failure, so keep it and let the close say why.
-    if crate::application::abandoned_bytes::unbacked_abandoned_bytes(path).is_some() {
+    if crate::application::abandoned_bytes::unbacked_abandoned_bytes(path).is_some()
+        // #3444: the persisted marker survives the restart that forgot the
+        // in-memory ledger — the only copy is kept either way.
+        || crate::application::backup_policy::persistent_unbacked_stage(path).is_some()
+    {
         return CheckpointRemoval::KeptUnbacked;
     }
     match std::fs::remove_file(path) {
@@ -51,10 +55,12 @@ pub(crate) fn delete_checkpoint_file(path: &Path) -> CheckpointRemoval {
             // (#3334) — the next lineage's first save must not inherit a
             // refusal for bytes that no longer exist.
             crate::application::abandoned_bytes::clear_backup_failed(path);
+            crate::application::backup_policy::spend_persistent_backup_failed(path);
             debug!(path = %path.display(), "checkpoint removed after successful crawl");
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             crate::application::abandoned_bytes::clear_backup_failed(path);
+            crate::application::backup_policy::spend_persistent_backup_failed(path);
         },
         Err(e) => {
             warn!(

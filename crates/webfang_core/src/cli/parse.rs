@@ -72,14 +72,14 @@ pub fn subcommand_args(args: &Args) -> SubcommandArgs {
 pub fn parse_provider_id(raw: &str) -> Result<String, String> {
     let s = raw.trim();
     if s.is_empty() {
-        return Err("el identificador del provider no puede ser vacío".into());
+        return Err("the provider identifier must not be empty".into());
     }
     if !s
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
     {
         return Err(format!(
-            "el identificador «{s}» contiene caracteres no permitidos (solo alfanuméricos, '_', '-', '.')"
+            "the identifier '{s}' contains characters that are not allowed (alphanumeric, '_', '-', '.' only)"
         ));
     }
     Ok(s.to_string())

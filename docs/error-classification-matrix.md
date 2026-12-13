@@ -32,6 +32,15 @@ where the error is born and derived upward through existing `From` conversions.
 
 Exit-code knowledge stays OUT of the domain. The mapping lives in `cli/error.rs`.
 
+The numeric codes themselves are defined once, as the `EXIT_*` constants in
+`crates/webfang_core/src/cli/error.rs`; this document is the contract those
+constants and helpers are pinned against
+(`matrix_doc_agrees_with_the_class_exit_helpers` for the class defaults,
+`matrix_doc_exit_codes_are_exit_constants` for every family/override row,
+`test_exit_code_constants_values` for the literals). If a row and a constant
+disagree the tests fail and the document is fixed in the same change — there
+is no second authoritative copy of the numbers.
+
 | Class | Default exit |
 |---|---|
 | `TransientRetriable` / `TransientBackoff` | 69 (EX_UNAVAILABLE) |
@@ -256,7 +265,12 @@ every consumer of `ErrorClass` at the `ScraperError` layer.
     1. `matrix_doc_agrees_with_the_class_exit_helpers` (`src/cli/error.rs`) parses the
        "Default exit codes by class" rows and compares them against the helper, including
        the two classes that must stay unpinned. The document cannot drift from the code.
-    2. The existing DoD tests pin the helper's own values.
+    2. `matrix_doc_exit_codes_are_exit_constants` (`src/cli/error.rs`) parses every
+       exit number in the Family tables and the Typed-overrides table and checks
+       each against the `EXIT_*` constants in `cli/error.rs`, and each constant
+       against the document — a code invented in prose or dropped from the
+       prose fails (#3436).
+    3. The existing DoD tests pin the helper's own values.
     
     If the taxonomy is ever adopted, do it row by row with an exit-code test per site, not
     by rewriting the mapping call-sites in one pass.

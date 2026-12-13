@@ -644,7 +644,7 @@ mod tests {
         );
         assert!(
             !message.contains("local model"),
-            "the message must not send the operator to a local model removed in 3.0.0: {message}"
+            "the message must not send the operator to a local model: {message}"
         );
         assert!(
             message.contains("--offline"),

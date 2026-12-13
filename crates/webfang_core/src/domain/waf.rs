@@ -27,11 +27,23 @@ pub enum WafTier {
 impl WafTier {
     /// User-facing label for the evidence chain (REQ-WAF-08).
     #[must_use]
-    pub const fn label_es(self) -> &'static str {
+    pub const fn label(self) -> &'static str {
         match self {
             Self::Challenge => "challenge",
             Self::Fingerprint => "fingerprint",
         }
+    }
+
+    /// Legacy alias of [`Self::label`].
+    ///
+    /// The `_es` suffix claimed these labels were Spanish; they are English
+    /// (`"challenge"` / `"fingerprint"`). Kept only so out-of-tree callers
+    /// keep compiling; new code uses [`Self::label`].
+    #[deprecated = "the name claims Spanish but the labels are English; use label()"]
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn label_es(self) -> &'static str {
+        self.label()
     }
 }
 
@@ -87,7 +99,7 @@ impl WafVerdict {
 
     /// User-facing evidence chain for the block error (REQ-WAF-08).
     ///
-    /// Each evidence renders as `provider (pattern: <pattern>, tier: <label_es>)`,
+    /// Each evidence renders as `provider (pattern: <pattern>, tier: <label>)`,
     /// joined by `; `. Falls back to a generic label when the verdict carries no
     /// evidence. Callers that raise a block error (HTTP client, scraper service,
     /// crawler discovery, MCP) pass this string as the `provider` payload so the
@@ -104,7 +116,7 @@ impl WafVerdict {
                     "{} (pattern: {}, tier: {})",
                     e.provider,
                     e.matched_pattern,
-                    e.tier.label_es()
+                    e.tier.label()
                 )
             })
             .collect::<Vec<_>>()
@@ -356,7 +368,7 @@ mod tests {
     }
 
     #[test]
-    fn waf_verdict_carries_all_evidences_and_formats_spanish_chain() {
+    fn waf_verdict_carries_all_evidences_and_formats_evidence_chain() {
         let v = fixtures::two_evidence_verdict(true, EvidenceSource::Header);
         assert_eq!(v.evidences.len(), 2);
         let chain = v.evidence_chain();
@@ -369,9 +381,9 @@ mod tests {
     }
 
     #[test]
-    fn waf_tier_label_es_spanish() {
-        assert_eq!(WafTier::Challenge.label_es(), "challenge");
-        assert_eq!(WafTier::Fingerprint.label_es(), "fingerprint");
+    fn waf_tier_label_is_english() {
+        assert_eq!(WafTier::Challenge.label(), "challenge");
+        assert_eq!(WafTier::Fingerprint.label(), "fingerprint");
     }
 
     #[test]

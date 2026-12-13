@@ -68,16 +68,40 @@ gates:
 clamped retries — below them the verdict is inconclusive regardless.
 503 is descriptive only; no threshold applies to it.
 
+Coverage and cost (additive, report-only — no decision reads it): the
+`coverage_and_cost` section counts URLs with a terminal outcome, URLs ended
+in 2xx (the `success` outcome, including first-attempt successes, which
+leave exactly one outcome record), coverage over those URLs, total retry
+`delay_ms`, per-span durations from event timestamps, retry records in
+spans that did not end in success, and the "mark rate-limited without
+retrying" counterfactual scoped to clamped 429s (`requested_ms` over the
+ceiling): lost URLs are triggered spans that would still have ended in
+success, and time/attempts saved are every retry from the first clamped
+429 onward in triggered spans. Definitions and limitations (redirects are
+not in the trace, so a retry record is an attempt, not a wire dial;
+cancelled spans are excluded while #3467 is open) live in
+`retry_corpus_coverage.py`.
+
 Usage:
     scripts/analyze_retry_corpus.py [--seed N] [--bootstraps N] [--out F] TRACE.jsonl [...]
 """
 
 import argparse
+import importlib.util
 import json
 import random
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
+
+# Coverage/cost aggregates live in a sibling module (additive section only);
+# loaded by path from this file's directory so the analyzer behaves the same
+# as a script, as an imported module, and under coverage_sim's subprocess.
+_cov_spec = importlib.util.spec_from_file_location(
+    "retry_corpus_coverage", Path(__file__).resolve().parent / "retry_corpus_coverage.py"
+)
+coverage_mod = importlib.util.module_from_spec(_cov_spec)
+_cov_spec.loader.exec_module(coverage_mod)
 
 SEED = 20261211
 BOOTSTRAPS = 10000
@@ -163,6 +187,8 @@ def load_records(paths):
                         "clamped": fields.get("clamped") is True,
                         "outcome": fields.get("outcome"),
                         "ua_rotated": fields.get("ua_rotated") is True,
+                        "delay_ms": as_int(fields.get("delay_ms")),
+                        "timestamp_ms": coverage_mod.epoch_ms(rec.get("timestamp")),
                     }
                 )
     return [spans[key] for key in order]
@@ -453,6 +479,7 @@ def main(argv=None):
         return percentile(ordered, q)
 
     result = {
+        "coverage_and_cost": coverage_mod.coverage_and_cost(spans),
         "parameters": {
             "seed": args.seed,
             "bootstraps": args.bootstraps,

@@ -71,7 +71,6 @@ heck = "0.5"
 sha2 = "0.10"
 rand = "0.9"
 dirs = "5"
-num_cpus = "1"
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
 
 # HTML to Markdown (single engine: htmd — #2360 dropped html-to-markdown-rs)
@@ -201,9 +200,9 @@ expect_used = { level = "deny" }
 # - `unused_workspace_dependencies` cannot coexist with the Feature matrix job
 #   (`cargo hack check --each-feature --workspace --no-dev-deps`): dropping
 #   dev-dependencies makes every dev-only workspace entry look uninherited.
-# - `unused_dependencies` flags this tree's two structural cases — `arapuca` is
-#   depended on for the binary it builds, not its API, and `num_cpus` is called
-#   only from test code — and cargo has no per-dependency suppression.
+# - `unused_dependencies` flags this tree's one structural case — `arapuca` is
+#   depended on for the binary it builds, not its API — and cargo has no
+#   per-dependency suppression.
 [workspace.lints.cargo]
 unused_workspace_package_fields = "deny"
 missing_lints_inheritance = "deny"

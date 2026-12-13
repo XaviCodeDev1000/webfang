@@ -59,6 +59,20 @@ const BACKOFF_MAX_MS: u64 = 60_000;
 /// ceiling), 10.41-10.51 s with 8 CPU burners (20 runs), 16.07 s on the first
 /// run after a rebuild (1.61x the ceiling). The bound is 3x the ceiling, i.e.
 /// 2.89x the steady state and 1.87x the worst observed.
+///
+/// Failure modes, named so a red run is diagnosable instead of a mystery
+/// (#3474 / #3421 — the same test, two different failures):
+/// - #3474: a cold target paid the `cargo build` inside this test's timed
+///   window (49.77 s measured) — `cmd()` resolves the binary lazily, so
+///   resolving it after `started` charged compilation to the scrape. The
+///   fix resolves/pre-warms the binary BEFORE the timer; the bound, the
+///   lower bound and every other assertion below are unchanged.
+/// - #3421: on another attempt a different, still-unidentified assertion
+///   failed. This fix does NOT close #3421: it closes only when that
+///   failing assertion is identified with evidence (which assert, on
+///   which run). Until then a failure here must be captured with the
+///   assertion name and the elapsed/stderr it printed — never folded
+///   into #3474's cold-build story.
 const RUN_BOUND: Duration = Duration::from_millis(SCRAPING_CEILING_MS * 3);
 
 /// Kill guard only — never the discriminator: a pre-fix run sleeps the 60 s cap
@@ -84,6 +98,13 @@ async fn a_hostile_retry_after_cannot_park_the_scrape() {
         .mount(&server)
         .await;
     let out = TempDir::new().expect("temp output dir");
+
+    // #3474: resolve (and on a cold target, BUILD) the binary before the
+    // timer starts. `webfang_path()` shells out to `cargo build` on first
+    // use in this process — paid inside the timed window below, a cold
+    // build alone measured 49.77 s against this test's own 30 s bound.
+    // The timer must measure the scrape, never the compiler.
+    let _binary = common::cli_harness::webfang_path();
 
     let started = std::time::Instant::now();
     let output = cmd()

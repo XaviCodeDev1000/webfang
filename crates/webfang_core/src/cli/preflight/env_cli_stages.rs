@@ -178,6 +178,19 @@ fn stage_env_cli_obsidian(book: &mut FieldBook, args: &Args, sources: &ArgSource
             n += 1;
         }
     }
+    // #3432: env/cli delivery, ranked above the config file like every
+    // other contested bool. The capability gate ORs the raw Args flag on
+    // top of this staged value (fail-closed for unrecorded provenance).
+    if let Some(src) = sources.source_of("adaptive_selectors") {
+        if try_write(
+            &mut book.adaptive_selectors,
+            args.crawler.adaptive_selectors,
+            src,
+            "adaptive_selectors",
+        ) {
+            n += 1;
+        }
+    }
     if let Some(src) = sources.source_of("ignore_waf") {
         if try_write(
             &mut book.ignore_waf,
