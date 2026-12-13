@@ -42,7 +42,11 @@
 #       (issue #2925: the assertion fails despite holding);
 #  10. the harness watches its own house: --negation flips one expectation so
 #      the harness FAILS on a correct tree (#2056: a harness that cannot fail
-#      proves nothing).
+#      proves nothing);
+#  11. the standard child follows Rust's resolution per source shape (#3475):
+#      file module `hub.rs` -> `hub/<name>.rs`, but root files
+#      (`lib.rs`/`mod.rs`) keep children as siblings in their own directory,
+#      so a stem-dir dest from a root takes the #[path] branch.
 #
 # HERMETIC: every scenario runs in a mktemp sandbox holding a COPY of the tool
 # and of the preflight (the tool resolves its span owner as its sibling), with
@@ -58,12 +62,27 @@ TSV="$REPO_ROOT/scripts/ci_fast_gate_coverage.tsv"
 CI_YML="$REPO_ROOT/.github/workflows/ci.yml"
 FAST_GATE="$REPO_ROOT/scripts/ci_fast_gate.sh"
 
+usage() {
+  cat <<'EOF'
+Usage: bash scripts/test_split_tests.sh [--negation]
+
+Semantics harness for scripts/split_tests.sh: every scenario runs the
+tool (with its span owner, scripts/file_size_preflight.sh, as a sibling
+copy) in a mktemp sandbox against a synthetic fixture and checks the
+extraction, the partition proof and the named defect causes.
+
+  --negation   flip one expectation so the harness FAILS on a correct
+               tree (a harness that cannot fail proves nothing)
+  -h, --help   print this usage
+EOF
+}
+
 NEGATION=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --negation) NEGATION=1 ;;
     -h | --help)
-      sed -n '2,42p' "$0"
+      usage
       exit 0
       ;;
     *)
@@ -250,15 +269,17 @@ expect_match "1.5 --help names --header-file" "$OUT_HELP" '\-\-header-file'
 expect_match "1.6 --help names the preflight span owner" "$OUT_HELP" 'file_size_preflight'
 
 # --- 2. the green extraction (plain decl branch) -----------------------------------
-# Dest IS the standard child file of src/lib.rs (src/lib/tests.rs), so the decl
-# must be a bare `mod tests;` -- the #2950 hub-children shape.
+# Dest IS the standard child file of src/lib.rs. A crate root's children live
+# in its OWN directory (src/tests.rs), never in a stem directory (src/lib/):
+# that is Rust's rule for lib.rs/main.rs/mod.rs roots, and a plain
+# `mod tests;` there resolves to the sibling (#3475's resolution class).
 new_sandbox green
-DEST="$SB/src/lib/tests.rs"
+DEST="$SB/src/tests.rs"
 run_split "$SRC" --mod tests --dest "$DEST"
 expect_rc "2.1 green extraction exits 0" 0 "$RC" "$ERRF"
 if [ "$RC" -eq 0 ]; then
   expect_match "2.2 emission names the extracted mod and span" "$ERR_ALL" 'extracted.*tests'
-  expect_match "2.3 emission carries the dest" "$ERR_ALL" "dest.*src/lib/tests.rs"
+  expect_match "2.3 emission carries the dest" "$ERR_ALL" "dest.*src/tests\.rs"
   expect_match "2.4 proof: before=5 after=1 dest=4" "$ERR_ALL" 'before=5 after=1 dest=4'
   expect_eq "2.5 dest exists" "yes" "$([ -f "$DEST" ] && printf yes || printf no)"
   expect_eq "2.6 moved item once in dest: builds_a_widget" "1" "$(count_name "$DEST" builds_a_widget)"
@@ -274,7 +295,7 @@ if [ "$RC" -eq 0 ]; then
   expect_count "2.16 source after: cfg(test) kept on the decl" "$SRC" '^#\[cfg\(test\)\]$' 2
   expect_count "2.17 source after: the prod mod is untouched" "$SRC" 'pub mod prod' 1
   expect_eq "2.18 hermeticity: the witness is untouched" "same" "$(cmp -s "$SB/witness.txt" <(printf 'witness\n') && printf same || printf diff)"
-  expect_eq "2.19 hermeticity: src/ holds only lib.rs and the new child dir" "2" "$(ls -A "$SB/src" | wc -l)"
+  expect_eq "2.19 hermeticity: src/ holds only lib.rs and the new child file" "2" "$(find "$SB/src" -mindepth 1 -maxdepth 1 | wc -l)"
   expect_match "2.20 emission keys are the closed English list" "$ERR_ALL" '(^|	)(extracted|dest|decl|proof)(	|$)'
 fi
 
@@ -318,6 +339,7 @@ expect_match "4.5 ... with a NAMED cause" "$ERR_ALL" 'header|phantom|partition'
 new_sandbox dedent
 DEST5="$SB/src/lib/tests.rs"
 run_split "$SRC" --mod tests --dest "$DEST5"
+expect_rc "5.0 the dedent extraction itself exits 0" 0 "$RC" "$ERRF"
 if [ "$RC" -eq 0 ]; then
   expect_count "5.1 mod-level items land at column 0" "$DEST5" '^#\[test\]$' 2
   expect_count "5.1b the tokio item lands at column 0 too" "$DEST5" '^#\[tokio::test\]$' 1
@@ -447,6 +469,193 @@ else
     bad "10.2 the negated run reports the flipped case" "the negation output does not name the flip"
   fi
 fi
+
+# --- 11. the standard child follows Rust's resolution per source shape (#3475) ----------
+# File module `hub.rs`: children under `hub/` (the pre-existing shape).
+new_sandbox filemod
+SRC="$SB/src/hub.rs"
+write_fixture "$SRC"
+run_split "$SRC" --mod tests --dest "$SB/src/hub/tests.rs"
+expect_rc "11.1 file-module extraction exits 0" 0 "$RC" "$ERRF"
+expect_count "11.2 file-module standard child is a bare decl" "$SRC" '^mod tests;$' 1
+expect_count "11.3 ... with no #[path]" "$SRC" '#\[path' 0
+
+# `mod.rs` root: children in its OWN directory, not a `mod/` stem directory.
+new_sandbox modrs
+SRC="$SB/src/hub/mod.rs"
+write_fixture "$SRC"
+run_split "$SRC" --mod tests --dest "$SB/src/hub/tests.rs"
+expect_rc "11.4 mod.rs extraction exits 0" 0 "$RC" "$ERRF"
+expect_count "11.5 mod.rs standard child (sibling) is a bare decl" "$SRC" '^mod tests;$' 1
+expect_count "11.6 ... with no #[path]" "$SRC" '#\[path' 0
+
+# The stem directory of a crate root is NOT standard: dest src/lib/tests.rs
+# from src/lib.rs must take the #[path] branch, because a bare `mod tests;`
+# in lib.rs would resolve to src/tests.rs, not to src/lib/tests.rs.
+new_sandbox libstem
+DESTL="$SB/src/lib/tests.rs"
+run_split "$SRC" --mod tests --dest "$DESTL"
+expect_rc "11.7 lib.rs to a stem-dir dest exits 0" 0 "$RC" "$ERRF"
+expect_count "11.8 ... and takes the #[path] branch" "$SRC" '^#\[path = "lib/tests\.rs"\]$' 1
+
+# --- 12. a cfg(all(test, unix)) mod is a test mod for split too (#2958) ----------------
+# NEGATION: split_tests verified the target with the same first-`)` regex
+# the aggregate used, so a cfg(all(test, …)) mod was refused here while the
+# extractor counts it as a test region. One predicate, three consumers.
+new_sandbox allcfg
+cat > "$SRC" <<'FIXTURE'
+pub fn head() {}
+
+#[cfg(all(test, unix))]
+mod tests {
+    #[test]
+    fn allcfg_item() {}
+}
+
+pub fn tail() {}
+FIXTURE
+run_split "$SRC" --mod tests --dest "$SB/src/tests.rs"
+expect_rc "12.1 cfg(all(test, unix)) extraction exits 0" 0 "$RC" "$ERRF"
+expect_count "12.2 ... the item moved once" "$SB/src/tests.rs" 'fn allcfg_item' 1
+expect_count "12.3 source keeps the cfg(all(...)) attr verbatim" "$SRC" '^#\[cfg\(all\(test, unix\)\)\]$' 1
+expect_count "12.4 source decl is bare (standard child of lib.rs)" "$SRC" '^mod tests;$' 1
+
+new_sandbox notcfg
+cat > "$SRC" <<'FIXTURE'
+#[cfg(not(test))]
+mod tests {
+    #[test]
+    fn nope() {}
+}
+FIXTURE
+run_split "$SRC" --mod tests --dest "$SB/src/tests.rs"
+expect_rc "12.5 a cfg(not(test)) mod is a defect" 4 "$RC" "$ERRF"
+expect_match "12.6 ... naming the cfg(test) requirement" "$ERR_ALL" 'cfg\(test\)|test mod'
+
+# --- 13. root-by-name alone is not rooted: subdir main/lib and src/bin (#3475) --------
+# A `main.rs`/`lib.rs` in a subdirectory is a plain file module (stem dir);
+# only `src/bin/*.rs` entries (and the crate root at the src dir) keep
+# children beside them.
+new_sandbox subdirmain
+SRC="$SB/src/nested/main.rs"
+write_fixture "$SRC"
+run_split "$SRC" --mod tests --dest "$SB/src/nested/main/tests.rs"
+expect_rc "13.1 subdirectory main.rs extraction exits 0" 0 "$RC" "$ERRF"
+expect_count "13.2 ... standard child is the stem dir (bare decl)" "$SRC" '^mod tests;$' 1
+expect_count "13.3 ... with no #[path]" "$SRC" '#\[path' 0
+
+new_sandbox subdirlib
+SRC="$SB/src/nested/lib.rs"
+write_fixture "$SRC"
+run_split "$SRC" --mod tests --dest "$SB/src/nested/lib/tests.rs"
+expect_rc "13.4 subdirectory lib.rs extraction exits 0" 0 "$RC" "$ERRF"
+expect_count "13.5 ... standard child is the stem dir (bare decl)" "$SRC" '^mod tests;$' 1
+expect_count "13.6 ... with no #[path]" "$SRC" '#\[path' 0
+
+new_sandbox binroot
+SRC="$SB/src/bin/tool.rs"
+write_fixture "$SRC"
+run_split "$SRC" --mod tests --dest "$SB/src/bin/tests.rs"
+expect_rc "13.7 src/bin entry extraction exits 0" 0 "$RC" "$ERRF"
+expect_count "13.8 ... standard child is beside the bin root (bare decl)" "$SRC" '^mod tests;$' 1
+expect_count "13.9 ... with no #[path]" "$SRC" '#\[path' 0
+
+# --- 14. exists-but-not-test is told apart from does-not-exist -------------------------
+new_sandbox diffmsg
+run_split "$SRC" --mod prod --dest "$SB/src/prod_tests.rs"
+expect_rc "14.1 a production mod is a defect (rc=4)" 4 "$RC" "$ERRF"
+expect_match "14.2 ... naming that it exists but carries no cfg(test)" "$ERR_ALL" 'carries no #\[cfg\(test\)\] attribute'
+
+run_split "$SRC" --mod nope --dest "$SB/src/nope_tests.rs"
+expect_rc "14.3 an unknown mod is a defect (rc=4)" 4 "$RC" "$ERRF"
+expect_match "14.4 ... naming that no cfg(test) mod has that name" "$ERR_ALL" "no top-level braced cfg\(test\) mod named 'nope'"
+expect_no_match "14.5 ... and not the exists-but-not-test message" "$ERR_ALL" 'carries no'
+
+# --- 15. the root contract for cargo target shapes (#3475 equivalence) ----------------
+# src/main.rs (crate root discovery via Cargo.toml) keeps children beside it.
+new_sandbox srcmainroot
+printf '[package]\nname = "x"\nversion = "0.0.0"\nedition = "2021"\n' > "$SB/Cargo.toml"
+SRC="$SB/src/main.rs"
+write_fixture "$SRC"
+run_split "$SRC" --mod tests --dest "$SB/src/tests.rs"
+expect_rc "15.1 src/main.rs extraction exits 0" 0 "$RC" "$ERRF"
+expect_count "15.2 ... bare decl (crate-root child)" "$SRC" '^mod tests;$' 1
+expect_count "15.3 ... with no #[path]" "$SRC" '#\[path' 0
+
+new_sandbox binentrymain
+printf '[package]\nname = "x"\nversion = "0.0.0"\nedition = "2021"\n' > "$SB/Cargo.toml"
+SRC="$SB/src/bin/t/main.rs"
+write_fixture "$SRC"
+run_split "$SRC" --mod tests --dest "$SB/src/bin/t/tests.rs"
+expect_rc "15.4 src/bin/t/main.rs extraction exits 0" 0 "$RC" "$ERRF"
+expect_count "15.5 ... bare decl (bin entry child)" "$SRC" '^mod tests;$' 1
+expect_count "15.6 ... with no #[path]" "$SRC" '#\[path' 0
+
+new_sandbox testsroot
+printf '[package]\nname = "x"\nversion = "0.0.0"\nedition = "2021"\n' > "$SB/Cargo.toml"
+SRC="$SB/tests/x.rs"
+write_fixture "$SRC"
+run_split "$SRC" --mod tests --dest "$SB/tests/tests.rs"
+expect_rc "15.7 tests/x.rs extraction exits 0" 0 "$RC" "$ERRF"
+expect_count "15.8 ... bare decl (target-root child)" "$SRC" '^mod tests;$' 1
+expect_count "15.9 ... with no #[path]" "$SRC" '#\[path' 0
+
+new_sandbox buildroot
+printf '[package]\nname = "x"\nversion = "0.0.0"\nedition = "2021"\n' > "$SB/Cargo.toml"
+SRC="$SB/build.rs"
+write_fixture "$SRC"
+run_split "$SRC" --mod tests --dest "$SB/tests.rs"
+expect_rc "15.10 build.rs extraction exits 0" 0 "$RC" "$ERRF"
+expect_count "15.11 ... bare decl (build-root child)" "$SRC" '^mod tests;$' 1
+expect_count "15.12 ... with no #[path]" "$SRC" '#\[path' 0
+
+new_sandbox benchesroot
+printf '[package]\nname = "x"\nversion = "0.0.0"\nedition = "2021"\n' > "$SB/Cargo.toml"
+SRC="$SB/benches/b.rs"
+write_fixture "$SRC"
+run_split "$SRC" --mod tests --dest "$SB/benches/tests.rs"
+expect_rc "15.13 benches/b.rs extraction exits 0" 0 "$RC" "$ERRF"
+expect_count "15.14 ... bare decl (bench-root child)" "$SRC" '^mod tests;$' 1
+expect_count "15.15 ... with no #[path]" "$SRC" '#\[path' 0
+
+# --- 16. equivalence row: src/tests/x.rs is a file module, not a root -----------------
+# The same synthetic crate layout the extractor fixtures classify
+# (Cargo.toml at the root): under src/, a tests/ entry is a plain file
+# module, so the standard child is its stem dir — the extractor and this
+# tool must agree.
+new_sandbox srctestsfilemodule
+printf '[package]\nname = "x"\nversion = "0.0.0"\nedition = "2021"\n' > "$SB/Cargo.toml"
+SRC="$SB/src/tests/x.rs"
+write_fixture "$SRC"
+run_split "$SRC" --mod tests --dest "$SB/src/tests/x/tests.rs"
+expect_rc "16.1 src/tests/x.rs extraction exits 0" 0 "$RC" "$ERRF"
+expect_count "16.2 ... bare decl at the stem child" "$SRC" '^mod tests;$' 1
+expect_count "16.3 ... with no #[path]" "$SRC" '#\[path' 0
+
+# --- 17. tests/<name>/main.rs is a target root for split too (#3475 equivalence) -----
+new_sandbox testsmainroot
+printf '[package]\nname = "x"\nversion = "0.0.0"\nedition = "2021"\n' > "$SB/Cargo.toml"
+SRC="$SB/tests/x/main.rs"
+write_fixture "$SRC"
+run_split "$SRC" --mod tests --dest "$SB/tests/x/tests.rs"
+expect_rc "17.1 tests/x/main.rs extraction exits 0" 0 "$RC" "$ERRF"
+expect_count "17.2 ... bare decl (target-root child)" "$SRC" '^mod tests;$' 1
+expect_count "17.3 ... with no #[path]" "$SRC" '#\[path' 0
+
+# --- 18. equivalence row: bin/<n>.rs directly under the crate root is NOT a root -------
+# The extractor fixture equivalence_tree_classifies_the_same_shapes_as_split_tests
+# classifies this same layout (src/tests/x.rs stem, tests/x.rs beside,
+# src/bin/t/main.rs beside, tests/x/main.rs beside, benches/b.rs beside,
+# bin/x.rs stem) under a crate-root scan; here split_tests must agree row
+# by row (§15/§16/§17 carry the other rows, this one was missing).
+new_sandbox cratebindirect
+printf '[package]\nname = "x"\nversion = "0.0.0"\nedition = "2021"\n' > "$SB/Cargo.toml"
+SRC="$SB/bin/x.rs"
+write_fixture "$SRC"
+run_split "$SRC" --mod tests --dest "$SB/bin/x/tests.rs"
+expect_rc "18.1 bin/x.rs extraction exits 0" 0 "$RC" "$ERRF"
+expect_count "18.2 ... bare decl at the stem child" "$SRC" '^mod tests;$' 1
+expect_count "18.3 ... with no #[path]" "$SRC" '#\[path' 0
 
 # --- summary ------------------------------------------------------------------------------
 printf '\n'

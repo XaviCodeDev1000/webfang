@@ -29,7 +29,7 @@ use std::error::Error;
 use std::fmt;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use proc_macro2::{Spacing, TokenTree};
 use syn::punctuated::Punctuated;
@@ -175,7 +175,7 @@ pub fn extract_file(root: &Path, file: &Path) -> Result<Vec<Site>, ExtractError>
 /// cannot hide the rest of the tree.
 pub fn extract_tree(root: &Path) -> Result<TreeExtraction, ExtractError> {
     let files = collect_rs_files(root)?;
-    let declared: HashSet<PathBuf> = declared_test_files(&files).into_iter().collect();
+    let declared: HashSet<PathBuf> = declared_test_files(root, &files).into_iter().collect();
     let mut extraction = TreeExtraction::default();
     for file in files {
         if declared.contains(&file) {
@@ -205,10 +205,14 @@ pub fn extract_tree(root: &Path) -> Result<TreeExtraction, ExtractError> {
 /// The gate lives at the declaration site, so the child file carries no `cfg`
 /// attribute of its own; without this pass the extractor would scan it as
 /// production code and report the intra-crate references that the same
-/// references never produced while they lived inline in the parent. One level
-/// of declaration is followed: a declared test file that itself declares test
-/// mods is already a test region, so its declarations do not matter.
-fn declared_test_files(files: &[PathBuf]) -> Vec<PathBuf> {
+/// references never produced while they lived inline in the parent.
+/// Declarations are followed through inline mods too: a bare mod inside
+/// `mod inner { … }` resolves under the inline component's directory, and
+/// a declaration under a `#[cfg(test)]` inline ancestor is a test region
+/// by ancestry. One level of *file* declaration is followed: a declared
+/// test file that itself declares test mods is already a test region, so
+/// its declarations do not matter.
+fn declared_test_files(root: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
     let mut declared = Vec::new();
     for file in files {
         let source = match fs::read_to_string(file) {
@@ -221,31 +225,112 @@ fn declared_test_files(files: &[PathBuf]) -> Vec<PathBuf> {
             Ok(parsed) => parsed,
             Err(_) => continue,
         };
-        for item in &parsed.items {
-            let Item::Mod(item_mod) = item else { continue };
-            if item_mod.content.is_some() {
-                // Inline content: already excluded as a subtree in the same
-                // file; nothing is declared to another file.
-                continue;
-            }
-            if !is_test_region(&item_mod.attrs) {
-                continue;
-            }
-            if let Some(path) = declared_mod_file(file, item_mod) {
-                declared.push(path);
-            }
-        }
+        collect_declared_mods(root, file, &parsed.items, &[], false, &mut declared);
     }
     declared.sort();
     declared.dedup();
     declared
 }
 
-/// The file a `mod x;` declaration loads: the explicit `#[path]` attribute
-/// resolved relative to the declaring file's directory, or the default
-/// `<x>.rs` sibling. A declaration whose target does not exist is skipped —
-/// reporting it is the compiler's job, not the extractor's.
-fn declared_mod_file(declaring: &Path, item_mod: &ItemMod) -> Option<PathBuf> {
+/// Collect the files declared by test-gated `mod x;` leaves under `items`,
+/// descending into inline mods. `inline_path` is the chain of inline mod
+/// names from the file top to `items`; `ancestor_is_test` carries a
+/// `#[cfg(test)]` gate inherited from an inline ancestor.
+fn collect_declared_mods(
+    root: &Path,
+    declaring: &Path,
+    items: &[Item],
+    inline_path: &[String],
+    ancestor_is_test: bool,
+    declared: &mut Vec<PathBuf>,
+) {
+    for item in items {
+        let Item::Mod(item_mod) = item else { continue };
+        let is_test = ancestor_is_test || is_test_region(&item_mod.attrs);
+        if let Some((_, nested)) = &item_mod.content {
+            let mut child_path = inline_path.to_vec();
+            child_path.push(item_mod.ident.to_string());
+            collect_declared_mods(root, declaring, nested, &child_path, is_test, declared);
+        } else if is_test {
+            if let Some(path) = declared_mod_file(root, declaring, item_mod, inline_path) {
+                declared.push(path);
+            }
+        }
+    }
+}
+
+/// Whether `declaring` keeps its children beside it (root shape) rather
+/// than under its stem directory. The one contract the extractor,
+/// `split_tests.sh` and the dead-test guard share (#3475 equivalence),
+/// keyed by what the scanned directory IS:
+///
+/// * scanned root is a crate's `src/`: only `lib.rs`/`main.rs` directly
+///   in it and `bin/<name>.rs` / `bin/<name>/main.rs` entries beside it
+///   are roots. `tests/`, `benches/`, `examples/` and `build.rs` under
+///   `src/` are plain file modules with stem directories.
+/// * scanned root is a crate root: `lib.rs`/`main.rs` only via `src/`,
+///   `src/bin/…` entries, `build.rs` directly in the crate root, and
+///   `tests/`/`benches/`/`examples/` entries (`<name>.rs` and
+///   `<name>/main.rs`). A `bin/<name>.rs` directly in the crate root is
+///   NOT a root.
+///
+/// Any `mod.rs` is a root shape in both modes. A `lib.rs`/`main.rs`
+/// outside its mode's positions is a plain file module.
+fn is_root_shape(root: &Path, declaring: &Path) -> bool {
+    let Some(name) = declaring.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    if name == "mod.rs" {
+        return true;
+    }
+    let Ok(rel) = declaring.strip_prefix(root) else {
+        return false;
+    };
+    let comps: Vec<&str> = rel
+        .components()
+        .filter_map(|component| match component {
+            Component::Normal(part) => part.to_str(),
+            _ => None,
+        })
+        .collect();
+    let root_is_src = root.file_name().is_some_and(|part| part == "src");
+    match comps.as_slice() {
+        [only] => {
+            if root_is_src {
+                matches!(*only, "lib.rs" | "main.rs")
+            } else {
+                *only == "build.rs"
+            }
+        },
+        ["src", only] => !root_is_src && matches!(*only, "lib.rs" | "main.rs"),
+        ["bin", _] => root_is_src,
+        ["src", "bin", _] => !root_is_src,
+        ["bin", _, "main.rs"] => root_is_src,
+        ["src", "bin", _, "main.rs"] => !root_is_src,
+        ["tests", _] | ["benches", _] | ["examples", _] => !root_is_src,
+        ["tests", _, "main.rs"] | ["benches", _, "main.rs"] | ["examples", _, "main.rs"] => {
+            !root_is_src
+        },
+        _ => false,
+    }
+}
+
+/// The file a `mod x;` declaration loads, under the rules Rust itself
+/// uses (#3475): the child directory depends on the declaring file's
+/// shape — a root-shape file loads `<dir>/<x>.rs` or `<dir>/<x>/mod.rs`,
+/// a file module `a/b.rs` loads `a/b/<x>.rs` or `a/b/<x>/mod.rs` — and a
+/// declaration inside inline mods lives under the inline components'
+/// directories on top of that base. An explicit `#[path]` outside an
+/// inline mod resolves against the declaring file's directory; inside
+/// one, against that child base plus the inline components. A
+/// declaration whose target does not exist is skipped — reporting it is
+/// the compiler's job, not the extractor's.
+fn declared_mod_file(
+    root: &Path,
+    declaring: &Path,
+    item_mod: &ItemMod,
+    inline_path: &[String],
+) -> Option<PathBuf> {
     let explicit = item_mod.attrs.iter().find_map(|attribute| {
         if !attribute.path().is_ident("path") {
             return None;
@@ -261,11 +346,32 @@ fn declared_mod_file(declaring: &Path, item_mod: &ItemMod) -> Option<PathBuf> {
         }
     });
     let base = declaring.parent()?;
-    let candidate = match explicit {
-        Some(path) => base.join(path),
-        None => base.join(format!("{}.rs", item_mod.ident)),
+    // The child base for this declaring file: beside it for a root shape,
+    // under its stem directory for a file module.
+    let child_base = if is_root_shape(root, declaring) {
+        base.to_path_buf()
+    } else {
+        base.join(declaring.file_stem()?)
     };
-    candidate.is_file().then_some(candidate)
+    let with_inline = |dir: PathBuf| inline_path.iter().fold(dir, |dir, part| dir.join(part));
+    let candidates: Vec<PathBuf> = match explicit {
+        Some(path) => {
+            let dir = if inline_path.is_empty() {
+                base.to_path_buf()
+            } else {
+                with_inline(child_base)
+            };
+            vec![dir.join(path)]
+        },
+        None => {
+            let child_dir = with_inline(child_base);
+            vec![
+                child_dir.join(format!("{}.rs", item_mod.ident)),
+                child_dir.join(item_mod.ident.to_string()).join("mod.rs"),
+            ]
+        },
+    };
+    candidates.into_iter().find(|candidate| candidate.is_file())
 }
 
 /// Every `.rs` file under `root`, in a deterministic order.

@@ -35,8 +35,13 @@
 #
 # Decl shape (the #2950 verified manual extraction): the block's attribute
 # lines are kept verbatim; plain `mod <name>;` when the dest IS the standard
-# child file of the declaring source (<source-stem>/<name>.rs beside it),
-# `#[path = "<dest relative to the source's dir>"] mod <name>;` otherwise.
+# child file of the declaring source, `#[path = "<dest relative to the
+# source's dir>"] mod <name>;` otherwise. "Standard child" follows Rust's
+# resolution (#3475): a file module `a/b.rs` keeps children under `a/b/`, but
+# a root-shape file (any `mod.rs`, a crate-root `lib.rs`/`main.rs` in `src/`,
+# a `src/bin` entry) keeps them in its OWN directory —
+# `mod <name>;` there resolves to the sibling `<name>.rs`, never to a stem
+# directory.
 #
 # Exit codes: 0 extraction done and the partition holds · 1 tool failure
 # (named: python3/span-lexer unreachable, a cut that loses items) · 4
@@ -156,19 +161,29 @@ if [ -z "$SPAN_RAW" ]; then
   if [ "${SPAN_RC}" -ne 0 ]; then
     die_tool "the preflight's --lex-span failed (rc=$SPAN_RC): the tool never cuts a span it cannot see (fail-closed)"
   fi
-  die_plan "no top-level braced mod named '$MOD_NAME' in $SOURCE_PATH (the file has no braced mods)"
+  die_plan "no top-level braced cfg(test) mod named '$MOD_NAME' in $SOURCE_PATH (the file has no test mod spans)"
 fi
 if [[ "$SPAN_RAW" == INDETERMINATE* ]]; then
   die_plan "the span of $SOURCE_PATH is ${SPAN_RAW%%$'\t'*}: ${SPAN_RAW#*$'\t'} -- an unprovable block is never cut"
 fi
 
 SPAN_RANGES=()
+NOTTEST_RANGES=()
 while IFS=$'\t' read -r _span_tag span_range span_name; do
-  [ "${span_name:-}" = "$MOD_NAME" ] && SPAN_RANGES+=("${span_range:-}")
+  if [ "${span_name:-}" = "$MOD_NAME" ]; then
+    if [ "${_span_tag:-}" = "NOTTEST" ]; then
+      NOTTEST_RANGES+=("${span_range:-}")
+    else
+      SPAN_RANGES+=("${span_range:-}")
+    fi
+  fi
 done < <(printf '%s\n' "$SPAN_RAW")
 
 if [ "${#SPAN_RANGES[@]}" -eq 0 ]; then
-  die_plan "no top-level braced mod named '$MOD_NAME' in $SOURCE_PATH"
+  if [ "${#NOTTEST_RANGES[@]}" -gt 0 ]; then
+    die_plan "the mod '$MOD_NAME' exists in $SOURCE_PATH but carries no #[cfg(test)] attribute: split_tests.sh extracts test mods only (policy 4.3 step 5)"
+  fi
+  die_plan "no top-level braced cfg(test) mod named '$MOD_NAME' in $SOURCE_PATH"
 fi
 if [ "${#SPAN_RANGES[@]}" -gt 1 ]; then
   die_plan "ambiguous mod name '$MOD_NAME': ${#SPAN_RANGES[@]} top-level braced mods carry it (${SPAN_RANGES[*]})"
@@ -216,9 +231,46 @@ if mod_idx is None:
     print("defect: the span %d:%d does not open with 'mod %s {'" % (s_1, e_1, mod_name), file=sys.stderr)
     sys.exit(4)
 
-cfg_re = re.compile(r"^\s*#\[cfg\([^)]*test[^)]*\)\s*\]\s*$")
+# The ONE cfg(test) predicate, as in file_size_preflight.sh's lex_span
+# (#2958): cfg(test), cfg(all(test, …)) and cfg(any(test, …)) count
+# (recursively); cfg(not(test)) and name=value predicates never do.
+def _cfg_items(pred):
+    items = []
+    depth = 0
+    cur = ""
+    for ch in pred:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        if ch == "," and depth == 0:
+            items.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    items.append(cur)
+    return items
+
+
+def _mentions_test(pred):
+    for part in _cfg_items(pred):
+        p = part.strip()
+        if p == "test":
+            return True
+        for kw in ("all(", "any("):
+            if p.startswith(kw) and p.endswith(")"):
+                if _mentions_test(p[len(kw) : -1]):
+                    return True
+    return False
+
+
+def _is_test_cfg(line):
+    m = re.match(r"^\s*#\[\s*cfg\s*\((.*)\)\s*\]\s*$", line)
+    return bool(m and _mentions_test(m.group(1)))
+
+
 attr_lines = lines[s_idx:mod_idx]
-if not any(cfg_re.match(line) for line in attr_lines):
+if not any(_is_test_cfg(line) for line in attr_lines):
     print(
         "defect: the target mod '%s' carries no #[cfg(test)] attribute: "
         "split_tests.sh extracts test mods only (policy 4.3 step 5)" % mod_name,
@@ -235,11 +287,73 @@ while moved and moved[-1] == "":
     moved.pop()
 
 # the declaration: attributes verbatim, #[path] when the dest is not the
-# standard child file (<source-stem>/<name>.rs beside the source)
+# standard child file. Rust's resolution (#3475): a non-root file module
+# `a/b.rs` resolves `mod <name>;` under `a/b/<name>.rs`; a root-shape file
+# (any mod.rs, a crate-root lib.rs/main.rs, a src/bin entry, build.rs, or a
+# tests/benches/examples entry) resolves it to the sibling `<name>.rs` in
+# its own directory. A plain decl is emitted only for that exact dest.
 src_dir = os.path.dirname(os.path.abspath(src_path))
 stem = os.path.splitext(os.path.basename(src_path))[0]
 dest_abs = os.path.abspath(dest_path)
-standard_child = os.path.join(src_dir, stem, mod_name + ".rs")
+
+
+def _crate_root_for(path):
+    d = os.path.dirname(path)
+    while True:
+        if os.path.isfile(os.path.join(d, "Cargo.toml")):
+            return d
+        parent = os.path.dirname(d)
+        if parent == d:
+            return None
+        d = parent
+
+
+def _is_root_shape(path):
+    # The one contract the extractor, this tool and the dead-test guard
+    # share (#3475 equivalence): relative to a crate root the roots are
+    # src/lib.rs, src/main.rs, src/bin/<name>.rs, src/bin/<name>/main.rs,
+    # build.rs, and tests/benches/examples entries (<name>.rs and
+    # <name>/main.rs); any mod.rs is a root shape. A lib.rs/main.rs
+    # outside those positions is a plain file module with a stem dir.
+    # Without a crate manifest above (synthetic trees), fall back to the
+    # name-based shapes under a src/ directory.
+    base = os.path.basename(path)
+    if base == "mod.rs":
+        return True
+    crate_root = _crate_root_for(path)
+    if crate_root is not None:
+        rel = os.path.relpath(path, crate_root).split(os.sep)
+        if rel == ["build.rs"]:
+            return True
+        if len(rel) == 2 and rel[0] == "src" and rel[1] in ("lib.rs", "main.rs"):
+            return True
+        if len(rel) == 3 and rel[0] == "src" and rel[1] == "bin":
+            return True
+        if len(rel) == 4 and rel[0] == "src" and rel[1] == "bin" and rel[3] == "main.rs":
+            return True
+        if len(rel) == 2 and rel[0] in ("tests", "benches", "examples"):
+            return True
+        if len(rel) == 3 and rel[0] in ("tests", "benches", "examples") and rel[2] == "main.rs":
+            return True
+        return False
+    parent = os.path.dirname(path)
+    if base in ("lib.rs", "main.rs") and os.path.basename(parent) == "src":
+        return True
+    if os.path.basename(parent) == "bin" and os.path.basename(os.path.dirname(parent)) == "src":
+        return True
+    if (
+        base == "main.rs"
+        and os.path.basename(os.path.dirname(parent)) == "bin"
+        and os.path.basename(os.path.dirname(os.path.dirname(parent))) == "src"
+    ):
+        return True
+    return False
+
+
+if _is_root_shape(os.path.abspath(src_path)):
+    standard_child = os.path.join(src_dir, mod_name + ".rs")
+else:
+    standard_child = os.path.join(src_dir, stem, mod_name + ".rs")
 decl = list(attr_lines)
 if os.path.abspath(standard_child) != dest_abs:
     rel = os.path.relpath(dest_abs, src_dir)
