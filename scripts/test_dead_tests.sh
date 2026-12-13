@@ -543,6 +543,44 @@ printf 'pub fn shadow() {}\n' >"$D/crates/fault/src/bin/t/shadow.rs"
 expect_fail_naming "an undeclared file beside the bin entry root is dead" "$D" \
   "crates/fault/src/bin/t/shadow.rs"
 
+# --- 35. a pile of tricky char/byte literals does not desync the scan -------------
+# `'\x41'` has TWO hex digits after the x: consuming only `\x` would leave
+# `41` (and the closing quote) to tokenize as phantom code over whatever
+# declaration follows. Pins the whole-literal consumption for '\\',
+# '\u{1F600}', '\x41', '"' and b'\'' in one file.
+D="$(new_crate char_literals_pile)"
+cat >"$D/crates/fault/src/lib.rs" <<'EOF'
+pub fn f() -> u8 { 0 }
+
+const A: [char; 3] = ['\\', '\u{1F600}', '\x41'];
+const B: char = '"';
+const C: u8 = b'\'';
+
+#[cfg(test)]
+#[path = "real_tests.rs"]
+mod foo_tests;
+EOF
+printf '#[test]\nfn real_one() {}\n' >"$D/crates/fault/src/real_tests.rs"
+printf '#[test]\nfn shadow_orphan() {}\n' >"$D/crates/fault/src/foo_tests.rs"
+expect_fail_naming "mixed char/byte literals do not desync the scan" "$D" \
+  "crates/fault/src/foo_tests.rs"
+
+# --- 36. mirror: without the shadow the same declarations stay live ----------------
+D="$(new_crate char_literals_live)"
+cat >"$D/crates/fault/src/lib.rs" <<'EOF'
+pub fn f() -> u8 { 0 }
+
+const A: [char; 3] = ['\\', '\u{1F600}', '\x41'];
+const B: char = '"';
+const C: u8 = b'\'';
+
+#[cfg(test)]
+#[path = "real_tests.rs"]
+mod foo_tests;
+EOF
+printf '#[test]\nfn real_one() {}\n' >"$D/crates/fault/src/real_tests.rs"
+expect_pass "mixed char/byte literals keep the #[path] mod live" "$D"
+
 echo
 echo "check_dead_tests semantics harness: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

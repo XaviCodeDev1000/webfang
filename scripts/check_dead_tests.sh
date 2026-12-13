@@ -136,8 +136,14 @@ def _tokenize(text):
             # quote to start a phantom token over the code that follows.
             j = i + 1
             if j < n and text[j] == "\\":
+                esc = text[j + 1] if j + 1 < n else ""
                 j += 2
-                if j - 1 < n and text[j - 1] == "u" and j < n and text[j] == "{":
+                if esc == "x":
+                    # \xNN: both hex digits belong to the literal.
+                    for _ in range(2):
+                        if j < n and text[j] in "0123456789abcdefABCDEF":
+                            j += 1
+                elif esc == "u" and j < n and text[j] == "{":
                     while j < n and text[j] != "}":
                         j += 1
                     j += 1
