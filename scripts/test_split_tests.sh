@@ -62,12 +62,27 @@ TSV="$REPO_ROOT/scripts/ci_fast_gate_coverage.tsv"
 CI_YML="$REPO_ROOT/.github/workflows/ci.yml"
 FAST_GATE="$REPO_ROOT/scripts/ci_fast_gate.sh"
 
+usage() {
+  cat <<'EOF'
+Usage: bash scripts/test_split_tests.sh [--negation]
+
+Semantics harness for scripts/split_tests.sh: every scenario runs the
+tool (with its span owner, scripts/file_size_preflight.sh, as a sibling
+copy) in a mktemp sandbox against a synthetic fixture and checks the
+extraction, the partition proof and the named defect causes.
+
+  --negation   flip one expectation so the harness FAILS on a correct
+               tree (a harness that cannot fail proves nothing)
+  -h, --help   print this usage
+EOF
+}
+
 NEGATION=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --negation) NEGATION=1 ;;
     -h | --help)
-      sed -n '2,42p' "$0"
+      usage
       exit 0
       ;;
     *)
@@ -324,6 +339,7 @@ expect_match "4.5 ... with a NAMED cause" "$ERR_ALL" 'header|phantom|partition'
 new_sandbox dedent
 DEST5="$SB/src/lib/tests.rs"
 run_split "$SRC" --mod tests --dest "$DEST5"
+expect_rc "5.0 the dedent extraction itself exits 0" 0 "$RC" "$ERRF"
 if [ "$RC" -eq 0 ]; then
   expect_count "5.1 mod-level items land at column 0" "$DEST5" '^#\[test\]$' 2
   expect_count "5.1b the tokio item lands at column 0 too" "$DEST5" '^#\[tokio::test\]$' 1

@@ -17,7 +17,8 @@
 //! The property that makes the extractor worth its cost — it sees the sites
 //! the old awk scanner could not — is proved by a SYNTHETIC tree below, not by
 //! a real violation in the repository. It used to be proved by a live site
-//! (`domain/ssrf_guard.rs:135`, a `domain` module importing `application`,
+//! (`domain/ssrf_guard.rs` — the `LLM_SSRF_TEST_HATCH_ENV` import, a
+//! `domain` module importing `application`,
 //! which the awk scanner missed because a doc comment mentioning
 //! `#[cfg(test)]` blinded the rest of that file). That site was FIXED — the
 //! constant it named moved to the domain — and a witness that stops existing

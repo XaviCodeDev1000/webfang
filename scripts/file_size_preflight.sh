@@ -667,7 +667,13 @@ case "$MODE" in
     fi
     emit4 "total" "$TOTAL" "lines" "wc -l < '$REL'"
 
-    LEXED="$(lex_span "$ABSPATH")"
+    LEX_RC=0
+    LEXED="$(lex_span "$ABSPATH")" || LEX_RC=$?
+    if [ "$LEX_RC" -ne 0 ]; then
+      # A crashed lexer measured nothing: report indeterminate, never an
+      # invented 0 over an unmeasured file.
+      LEXED="INDETERMINATE	lex_span failed (rc=$LEX_RC): the span is not invented"
+    fi
     LEX_TAG="${LEXED%%$'\t'*}"
     LEX_REST="${LEXED#*$'\t'}"
     PAIRS="${LEX_REST%%$'\t'*}"

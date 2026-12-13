@@ -874,6 +874,30 @@ run_pre --format "crates/webfang_x/src/early.rs"
 expect_rc "22.8 a bare #[test] before the first mod is measured (rc=0)" 0 "$RC" "$ERRF"
 expect_match "22.9 ... and the figure goes indeterminate, never undercounted" "$OUT" "^inline_tests	indeterminate"
 
+# --- 23. a crashing lexer never invents inline_tests=0 ---------------------------
+# NEGATION: --format captured lex_span's stdout without its rc, so a lexer
+# crash read as an empty determinate span set and emitted inline_tests=0
+# (production=total) over a file that was never measured.
+new_sandbox c35
+write_code "$SB/crates/webfang_x/src/crash.rs" 10
+mkdir -p "$SB/fakebin"
+cat > "$SB/fakebin/python3" <<'STUB'
+#!/usr/bin/env bash
+input="$(cat)"
+case "$input" in
+  *row_code*) echo "stub python3: simulated lexer crash" >&2; exit 3 ;;
+esac
+stubdir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export PATH="${PATH//$stubdir:/}"
+printf '%s' "$input" | exec python3 "$@"
+STUB
+chmod +x "$SB/fakebin/python3"
+OUT="$(cd "$SB" && PATH="$SB/fakebin:$PATH" bash scripts/file_size_preflight.sh --format "crates/webfang_x/src/crash.rs" 2>"$WORK/err23")"
+RC=$?
+ERRF="$WORK/err23"
+expect_rc "23.1 a crashing lexer is still reportable (rc=0, indeterminate)" 0 "$RC" "$ERRF"
+expect_eq "23.2 inline_tests is indeterminate, never an invented 0" "$(field "$OUT" inline_tests)" "indeterminate"
+
 # --- summary ------------------------------------------------------------------
 
 echo "----------------------------------------"
