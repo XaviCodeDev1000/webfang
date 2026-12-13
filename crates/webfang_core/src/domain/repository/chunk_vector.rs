@@ -78,7 +78,7 @@ impl VectorRepository for MultiVectorRepository {
         Box::pin(async move {
             if self.repos.is_empty() {
                 return Err(ScraperError::persistence(
-                    "no hay sinks de vectores registrados",
+                    "no vector sinks are registered",
                 ));
             }
             let mut first_url: Option<String> = None;
@@ -122,7 +122,7 @@ impl VectorRepository for MultiVectorRepository {
         Box::pin(async move {
             if self.repos.is_empty() {
                 return Err(ScraperError::persistence(
-                    "no hay sinks de vectores registrados",
+                    "no vector sinks are registered",
                 ));
             }
             let mut any_ok = false;
