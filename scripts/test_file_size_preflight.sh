@@ -755,6 +755,7 @@ expect_eq "20.4 the span starts at the attribute run, not the mod line" "$ATTR_L
 PROD_SPANS="$(printf '%s\n' "$OUT" | grep -c '^SPAN.*	prod$' || true)"
 expect_eq "20.2 --lex-span names ONLY test spans (the production span is not named)" "${PROD_SPANS:-0}" "0"
 expect_eq "20.5 exactly one span is named on this invocation" "$(printf '%s\n' "$OUT" | grep -c '^SPAN' || true)" "1"
+expect_match "20.5b the production span is marked NOTTEST, not silently dropped (prod 1:5)" "$OUT" "^NOTTEST	1:5	prod$"
 
 printf 'pub mod only_decl;\n' > "$SB/crates/webfang_x/src/nodecls.rs"
 run_pre --lex-span "crates/webfang_x/src/nodecls.rs"
@@ -802,6 +803,7 @@ expect_eq "21.3 production includes the prod mod (1+3)" "$(field "$OUT" producti
 run_pre --lex-span "crates/webfang_x/src/prodmod.rs"
 PROD_SPANS="$(printf '%s\n' "$OUT" | grep -c '^SPAN.*	prod$' || true)"
 expect_eq "21.4 --lex-span does not name the production mod" "${PROD_SPANS:-0}" "0"
+expect_match "21.4b ... but marks it NOTTEST so consumers can tell exists-but-not-test" "$OUT" "^NOTTEST	2:4	prod$"
 expect_match "21.5 --lex-span still names the test mod" "$OUT" "^SPAN	5:9	tests$"
 
 new_sandbox c32
@@ -855,6 +857,8 @@ expect_match "22.4 --lex-span names the all(test,…) mod" "$OUT" "^SPAN	2:6	all
 expect_match "22.5 --lex-span names the any(test,…) mod" "$OUT" "^SPAN	7:11	anymod$"
 expect_match "22.6 --lex-span names the plain cfg(test) mod" "$OUT" "^SPAN	20:24	plainmod$"
 expect_eq "22.7 --lex-span names no other span" "$(printf '%s\n' "$OUT" | grep -c '^SPAN' || true)" "3"
+expect_match "22.7b --lex-span marks the not(test) mod NOTTEST" "$OUT" "^NOTTEST	12:15	notmod$"
+expect_match "22.7c --lex-span marks the feature(test) mod NOTTEST" "$OUT" "^NOTTEST	16:19	featuremod$"
 
 new_sandbox c34
 cat > "$SB/crates/webfang_x/src/early.rs" <<'EARLY'

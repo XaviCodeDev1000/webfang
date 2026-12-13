@@ -544,6 +544,17 @@ expect_rc "13.7 src/bin entry extraction exits 0" 0 "$RC" "$ERRF"
 expect_count "13.8 ... standard child is beside the bin root (bare decl)" "$SRC" '^mod tests;$' 1
 expect_count "13.9 ... with no #[path]" "$SRC" '#\[path' 0
 
+# --- 14. exists-but-not-test is told apart from does-not-exist -------------------------
+new_sandbox diffmsg
+run_split "$SRC" --mod prod --dest "$SB/src/prod_tests.rs"
+expect_rc "14.1 a production mod is a defect (rc=4)" 4 "$RC" "$ERRF"
+expect_match "14.2 ... naming that it exists but carries no cfg(test)" "$ERR_ALL" 'carries no #\[cfg\(test\)\] attribute'
+
+run_split "$SRC" --mod nope --dest "$SB/src/nope_tests.rs"
+expect_rc "14.3 an unknown mod is a defect (rc=4)" 4 "$RC" "$ERRF"
+expect_match "14.4 ... naming that no cfg(test) mod has that name" "$ERR_ALL" "no top-level braced cfg\(test\) mod named 'nope'"
+expect_no_match "14.5 ... and not the exists-but-not-test message" "$ERR_ALL" 'carries no'
+
 # --- summary ------------------------------------------------------------------------------
 printf '\n'
 printf '  %s passed, %s failed\n' "$passed" "$failed"

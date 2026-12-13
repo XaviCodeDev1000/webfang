@@ -219,7 +219,9 @@ load_baseline_maps() {
 # second argument "named", prints instead one "SPAN<TAB>start:end<TAB><name>"
 # line per top-level braced TEST mod — the same predicate (the --lex-span
 # mode's contract; split_tests.sh selects by name from these spans and
-# re-verifies with the same rule).
+# re-verifies with the same rule) — plus one "NOTTEST<TAB>start:end<TAB><name>"
+# line per braced non-test mod, so a consumer can tell "exists but carries
+# no cfg(test)" apart from "does not exist".
 lex_span() {
   python3 -I - "$1" "${2:-}" <<'PY'
 import re
@@ -468,18 +470,25 @@ def is_test_cfg_attr(code):
 
 # the aggregate (--format) counts ONLY test-attributed mods as inline tests
 # (#2958): a top-level braced production mod is production lines.
-test_spans = [
-    (a, e, nm)
-    for (a, e, nm, mod_idx) in spans
-    if any(is_test_cfg_attr(row_code[k]) for k in range(a, mod_idx))
-]
+test_spans = []
+nontest_spans = []
+for (a, e, nm, mod_idx) in spans:
+    if any(is_test_cfg_attr(row_code[k]) for k in range(a, mod_idx)):
+        test_spans.append((a, e, nm))
+    else:
+        nontest_spans.append((a, e, nm))
 
 if NAMED:
-    # the --lex-span contract: one line per top-level braced TEST mod, by
-    # the same predicate the aggregate counts with (split_tests.sh selects
-    # by name from these and re-verifies with the same rule).
+    # the --lex-span contract: one SPAN line per top-level braced TEST mod,
+    # by the same predicate the aggregate counts with (split_tests.sh
+    # selects by name from these and re-verifies with the same rule). A
+    # braced mod that is NOT a test mod is still reported, as NOTTEST, so
+    # a consumer can tell "exists but is not cfg(test)" apart from "does
+    # not exist" instead of conflating both into a missing name.
     for (a, e2, name) in test_spans:
         print("SPAN\t%d:%d\t%s" % (a + 1, e2 + 1, name))
+    for (a, e2, name) in nontest_spans:
+        print("NOTTEST\t%d:%d\t%s" % (a + 1, e2 + 1, name))
     sys.exit(0)
 
 # a bare #[test] FUNCTION outside the cfg(test) mod spans (depth 0) means the

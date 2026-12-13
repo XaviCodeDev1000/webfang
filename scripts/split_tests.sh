@@ -168,11 +168,21 @@ if [[ "$SPAN_RAW" == INDETERMINATE* ]]; then
 fi
 
 SPAN_RANGES=()
+NOTTEST_RANGES=()
 while IFS=$'\t' read -r _span_tag span_range span_name; do
-  [ "${span_name:-}" = "$MOD_NAME" ] && SPAN_RANGES+=("${span_range:-}")
+  if [ "${span_name:-}" = "$MOD_NAME" ]; then
+    if [ "${_span_tag:-}" = "NOTTEST" ]; then
+      NOTTEST_RANGES+=("${span_range:-}")
+    else
+      SPAN_RANGES+=("${span_range:-}")
+    fi
+  fi
 done < <(printf '%s\n' "$SPAN_RAW")
 
 if [ "${#SPAN_RANGES[@]}" -eq 0 ]; then
+  if [ "${#NOTTEST_RANGES[@]}" -gt 0 ]; then
+    die_plan "the mod '$MOD_NAME' exists in $SOURCE_PATH but carries no #[cfg(test)] attribute: split_tests.sh extracts test mods only (policy 4.3 step 5)"
+  fi
   die_plan "no top-level braced cfg(test) mod named '$MOD_NAME' in $SOURCE_PATH"
 fi
 if [ "${#SPAN_RANGES[@]}" -gt 1 ]; then
