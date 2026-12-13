@@ -131,16 +131,22 @@ def _tokenize(text):
                 continue
             # not a raw string: fall through to identifier handling
         if c == "'":
-            if i + 2 < n and text[i + 2] == "'" and text[i + 1] != "\\":
-                toks.append(("char", text[i + 1]))
-                i += 3
+            # Consume a char literal WHOLE, escapes included: '\'' must
+            # not end at the escaped quote and leave its real closing
+            # quote to start a phantom token over the code that follows.
+            j = i + 1
+            if j < n and text[j] == "\\":
+                j += 2
+                if j - 1 < n and text[j - 1] == "u" and j < n and text[j] == "{":
+                    while j < n and text[j] != "}":
+                        j += 1
+                    j += 1
+            elif j < n:
+                j += 1
+            if j < n and text[j] == "'":
+                toks.append(("char", text[i:j + 1]))
+                i = j + 1
                 continue
-            if i + 1 < n and text[i + 1] == "\\":
-                k = text.find("'", i + 2)
-                if k != -1 and k - i <= 12:
-                    toks.append(("char", text[i:k + 1]))
-                    i = k + 1
-                    continue
             toks.append(("punct", "'"))
             i += 1
             continue

@@ -482,6 +482,39 @@ printf 'mod helper;\nfn main() { helper::h(); }\n' >"$D/crates/fault/src/main.rs
 printf 'pub fn h() {}\n' >"$D/crates/fault/src/helper.rs"
 expect_pass "src/main.rs bin root and its child are reachable" "$D"
 
+# --- 28. an escaped-quote char literal does not desync the scan -------------------
+# NEGATION: `'\''` consumed halfway left the closing quote to start a
+# phantom literal/lifetime that swallowed the #[path] declaration after
+# it, so the real target read as dead and the shadow as reachable.
+D="$(new_crate char_literal_escape)"
+cat >"$D/crates/fault/src/lib.rs" <<'EOF'
+pub fn f() -> u8 { 0 }
+
+const Q: char = '\'';
+
+#[cfg(test)]
+#[path = "real_tests.rs"]
+mod foo_tests;
+EOF
+printf '#[test]\nfn real_one() {}\n' >"$D/crates/fault/src/real_tests.rs"
+printf '#[test]\nfn shadow_orphan() {}\n' >"$D/crates/fault/src/foo_tests.rs"
+expect_fail_naming "an escaped-quote char literal does not desync the scan" "$D" \
+  "crates/fault/src/foo_tests.rs"
+
+# --- 29. mirror: without the shadow the same declaration is live -------------------
+D="$(new_crate char_literal_live)"
+cat >"$D/crates/fault/src/lib.rs" <<'EOF'
+pub fn f() -> u8 { 0 }
+
+const Q: char = '\'';
+
+#[cfg(test)]
+#[path = "real_tests.rs"]
+mod foo_tests;
+EOF
+printf '#[test]\nfn real_one() {}\n' >"$D/crates/fault/src/real_tests.rs"
+expect_pass "char literal before a #[path] mod keeps it live" "$D"
+
 echo
 echo "check_dead_tests semantics harness: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]
