@@ -366,6 +366,14 @@ async fn reader_over_a_missing_spool_reports_io() {
 /// S12: the watermark is a durability claim, so it may only advance after
 /// the spool file has been fsynced. The counter is the deterministic witness
 /// for that syscall; the file length proves the published offset is exact.
+///
+/// Completion is observed by JOINING the writer (`finish`), never by polling
+/// the watermark against a wall-clock budget (#3118): the previous
+/// 100×5ms sleep-poll expired before `sync_all` returned whenever the fsync
+/// itself was slow (loaded CI disk), failing a correct implementation.
+/// `finish` returns only after the writer task exits, which happens only
+/// after `publish_durable` has run for the captured page — so every
+/// assertion below is evaluated at a quiescent point, at any fsync latency.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn durable_bytes_advances_only_after_fsync() {
     use std::sync::atomic::Ordering;
@@ -374,12 +382,13 @@ async fn durable_bytes_advances_only_after_fsync() {
     let before = super::spool_writer::SPOOL_FSYNC_COUNT.load(Ordering::Relaxed);
 
     sink.capture("https://example.com/a", "<p>durable</p>");
-    for _ in 0..100 {
-        if sink.durable_bytes() > 0 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    // Deterministic join: the writer publishes the watermark inside
+    // `publish_durable` (flush → sync_all → store) before it can exit, so
+    // once `finish` resolves the watermark, the witness counter and the
+    // on-disk length are all final — no sleeps, no budget to outrun.
+    let written = sink.finish().await.expect("flush");
+    assert_eq!(written, 1, "the captured page must be persisted");
+
     let durable = sink.durable_bytes();
     assert!(durable > 0, "the writer must publish a nonzero watermark");
     assert!(
@@ -391,7 +400,6 @@ async fn durable_bytes_advances_only_after_fsync() {
         .expect("spool metadata")
         .len();
     assert_eq!(durable, len, "published bytes must match the fsynced file");
-    sink.finish().await.expect("flush");
 }
 
 /// The watermark is 0 on a fresh sink: no page has been handed to the OS,
