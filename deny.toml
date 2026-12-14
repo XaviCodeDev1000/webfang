@@ -134,15 +134,6 @@ ignore = [
     # Expires: 2027-05-05
     { id = "RUSTSEC-2026-0441", reason = "pin-utils 0.1.0 unmaintained; via chromiumoxide 0.7 -> async-tungstenite -> async-std behind the optional chromium feature of webfang_core; trait-only utility, no parsing or I/O surface, 0.1.0 is the final release" },
 
-    # RUSTSEC-2026-0173 (proc-macro-error2 2.0.1, severity: unmaintained)
-    # Via i18n-embed-fl 0.9.4 <- age 0.11.5 (wizard identity encryption in
-    # webfang_core). Non-optional age dependency; the author confirmed the
-    # crate is unmaintained with no safe upgrade available. Used for
-    # compile-time diagnostics only.
-    # Tracking: https://rustsec.org/advisories/RUSTSEC-2026-0173
-    # Expires: 2027-03-20
-    { id = "RUSTSEC-2026-0173", reason = "proc-macro-error2 2.0.1 unmaintained; via i18n-embed-fl 0.9.4 <- age 0.11.5 non-optional wizard identity encryption, compile-time diagnostics only and no safe upgrade available" },
-
     # RUSTSEC-2026-0374 (basic-toml 0.1.10, severity: unmaintained)
     # Same family as RUSTSEC-2026-0173 above: via i18n-embed-fl 0.9.4 and
     # i18n-embed-impl 0.8.4 (both proc-macro crates) <- i18n-config 0.4.8
@@ -181,6 +172,22 @@ ignore = [
     # Tracking: https://rustsec.org/advisories/RUSTSEC-2026-0620
     # Expires: 2027-05-29
     { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend only, and no build enables avx512 target features; the pin is upstream because x25519-dalek 2.0.1 requires curve25519-dalek ^4 and bumping age to 0.12 was measured not to reach 5.1.0" },
+
+    # RUSTSEC-2026-0387 (crypto-bigint 0.5.5, severity: vulnerability)
+    # Timing variability in operations intended to be constant-time. Via
+    # elliptic-curve 0.13 <- p256 0.13 <- age 0.12.1 (tag/hpke paths).
+    # WebFang only uses age x25519 identities/recipients (auth_source,
+    # wizard); those p256 operations are never exercised, so no secret
+    # integer arithmetic runs on this path. No fixed release is reachable
+    # within age 0.12 (measured: cargo update -p crypto-bigint/-p p256
+    # lock 0 packages); the fix (>= 0.7.9) exists only on the age 0.13
+    # line (p256 0.14 -> elliptic-curve 0.14 -> crypto-bigint ^0.7.8),
+    # which gates and deprecates the legacy x25519 APIs this repo uses
+    # and was deferred when the 0.12 bump was chosen. Remove this entry
+    # when the repo moves to an age line on crypto-bigint >= 0.7.9.
+    # Tracking: https://rustsec.org/advisories/RUSTSEC-2026-0387
+    # Expires: 2027-06-14
+    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5.5 timing variability; via elliptic-curve 0.13 <- p256 0.13 <- age 0.12.1 tag/hpke paths that webfang never exercises (x25519 only); no fixed release reachable within age 0.12 (cargo update locks 0 packages), fix requires the deferred age 0.13 line" },
 ]
 
 [licenses]
