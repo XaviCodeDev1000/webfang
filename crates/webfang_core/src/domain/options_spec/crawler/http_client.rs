@@ -11,13 +11,12 @@ use crate::domain::options_spec::{DefaultValue, NumericPolicy, OptionSpec, Value
 /// `NetworkOptions::max_retries` into the downloader retry bound
 /// (`0..=max_retries`).
 ///
-/// #3434: capped at the upper bound the legacy `Config::validate`
-/// already states (`max retries must be <= 10`, `crate::config`) — the
-/// one existing downstream limit for this knob. Zero stays valid (a
-/// single attempt, the preview path). The width itself (`u32`) and the
+/// #3434: capped at the documented upper bound of 10 (`max retries must
+/// be <= 10`) — the one downstream limit for this knob. Zero stays valid
+/// (a single attempt, the preview path). The width itself (`u32`) and the
 /// saturating retry-budget arithmetic would tolerate more, but no other
-/// code in the repo sanctions a larger ladder, so the spec now states
-/// the bound that exists instead of accepting any unsigned value.
+/// code in the repo sanctions a larger ladder, so the spec states the
+/// bound that exists instead of accepting any unsigned value.
 pub const MAX_RETRIES: OptionSpec = OptionSpec {
     id: "max_retries",
     value_name: "MAX_RETRIES",

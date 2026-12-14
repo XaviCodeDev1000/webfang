@@ -1,7 +1,6 @@
-//! Centralized configuration with validation
+//! Centralized configuration.
 //!
-//! Provides a single entry point for all application configuration,
-//! with validation and feature gating.
+//! Provides a single entry point for all application configuration.
 
 use crate::domain::config::HttpClientConfig;
 use crate::domain::config::ScraperConfig;
@@ -10,7 +9,7 @@ use crate::infrastructure::output::file_saver::ObsidianOptions;
 
 /// Central application configuration
 ///
-/// Combines all configuration types into a single validated structure.
+/// Combines all configuration types into a single structure.
 /// Following Clean Architecture: configuration is infrastructure concern.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -62,46 +61,10 @@ impl Config {
             },
         }
     }
-
-    /// Validate the configuration
-    ///
-    /// Returns an error if any configuration is invalid.
-    pub fn validate(&self) -> Result<(), ConfigError> {
-        // Validate scraper config
-        if self.scraper.scraper_concurrency == 0 {
-            return Err(ConfigError::InvalidConcurrency);
-        }
-
-        // Validate crawler config
-        if self.crawler.max_pages == 0 {
-            return Err(ConfigError::InvalidMaxPages);
-        }
-
-        // Validate HTTP config
-        if self.http.max_retries > 10 {
-            return Err(ConfigError::InvalidRetries);
-        }
-
-        Ok(())
-    }
 }
 
 impl Default for Config {
     fn default() -> Self {
         Self::new()
     }
-}
-
-/// Configuration validation errors
-#[derive(Debug, thiserror::Error)]
-pub enum ConfigError {
-    /// Concurrency value must be greater than zero
-    #[error("scraper concurrency must be > 0")]
-    InvalidConcurrency,
-    /// Max pages value must be greater than zero
-    #[error("max pages must be > 0")]
-    InvalidMaxPages,
-    /// Max retries cannot exceed 10
-    #[error("max retries must be <= 10")]
-    InvalidRetries,
 }
