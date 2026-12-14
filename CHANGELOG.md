@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [13.0.0] - 2026-12-14
+
+
+### ⚠️ Breaking Changes
+
+- Derive the config surface from OptionSpec ([#3130](https://github.com/XaviCodeDev1000/webfang/pull/3130)) ([#3493](https://github.com/XaviCodeDev1000/webfang/pull/3493))
+
+### 🏗️ Architecture Improvements
+
+- Share the bounded-read tail between the four compression decoders ([#3485](https://github.com/XaviCodeDev1000/webfang/pull/3485))
+- Read CPU cores straight from the detector seam ([#3512](https://github.com/XaviCodeDev1000/webfang/pull/3512))
+- Derive resume identity from the store and delete dead or duplicated surface ([#3499](https://github.com/XaviCodeDev1000/webfang/pull/3499))
+- Drop dead Config::validate and its retry-cap duplicate ([#3585](https://github.com/XaviCodeDev1000/webfang/pull/3585))
+- Derive stage_defaults from OptionSpec and fail loud on drift ([#3594](https://github.com/XaviCodeDev1000/webfang/pull/3594))
+
+### 🔧 Fixed
+
+- Persist backup refusals on disk and preserve rejected checkpoint bytes ([#3495](https://github.com/XaviCodeDev1000/webfang/pull/3495))
+- Cancelled retry backoff no longer teaches the gate or spends transient attempts ([#3496](https://github.com/XaviCodeDev1000/webfang/pull/3496))
+- Bound shared-state waits and close the cookie-jar trim window ([#3494](https://github.com/XaviCodeDev1000/webfang/pull/3494))
+- Make user-facing text state the real contract, in English ([#3500](https://github.com/XaviCodeDev1000/webfang/pull/3500))
+- Resolve Rust module paths correctly in the tree-measuring tooling ([#3498](https://github.com/XaviCodeDev1000/webfang/pull/3498))
+- Translate MCP and core runtime messages to English ([#3590](https://github.com/XaviCodeDev1000/webfang/pull/3590))
+- Translate remaining core runtime messages to English ([#3599](https://github.com/XaviCodeDev1000/webfang/pull/3599))
+- Make CLI setup messages and SSRF docs English-only ([#3595](https://github.com/XaviCodeDev1000/webfang/pull/3595))
+
+### 🔧 Other
+
+- Remove dead parse_gzip_sitemap and correct the deflate reachability doc ([#3492](https://github.com/XaviCodeDev1000/webfang/pull/3492))
+- Warn when bounded decompression hits the size limit ([#3602](https://github.com/XaviCodeDev1000/webfang/pull/3602))
+
+### 🧪 Testing
+
+- Make the tail-window memory probe self-calibrating ([#3501](https://github.com/XaviCodeDev1000/webfang/pull/3501))
+- Verify SSRF hatches in release by execution, de-flake the fsync watermark test ([#3504](https://github.com/XaviCodeDev1000/webfang/pull/3504))
 ## [12.2.0] - 2026-12-11
 
 
