@@ -23,14 +23,14 @@ pub struct ForbiddenResolutionError {
 /// Distinct from [`ForbiddenResolutionError`] on purpose: the address WAS
 /// allowlisted, and what is missing is the declared hostname — a config
 /// omission with an obvious fix, not an SSRF attempt. It therefore names the
-/// field that closes it (`allow_hosts`), in Spanish, because it surfaces
+/// field that closes it (`allow_hosts`), because it surfaces
 /// verbatim in the operator's terminal through the transport error chain.
 ///
 /// Reported only when the AND decision is what denied the dial: the resolved
 /// IP is inside an allowlisted CIDR and the hostname is not declared, so
 /// both facts are actionable.
 #[derive(Debug, thiserror::Error)]
-#[error("el host '{host}' resolvió a {ip}, una red privada: declaralo también en `allow_hosts` del provider (en `network_policy`) para permitir ese endpoint; `allow_cidrs` por sí solo es la precondición, no el permiso")]
+#[error("host '{host}' resolved to {ip}, a private network: also declare it in the provider's `allow_hosts` (in `network_policy`) to allow that endpoint; `allow_cidrs` alone is the precondition, not the permission")]
 pub struct ForbiddenHostNotAllowlistedError {
     /// Hostname dialed (never an IP literal: literals skip this check).
     pub host: String,

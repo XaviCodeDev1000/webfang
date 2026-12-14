@@ -136,7 +136,7 @@ impl Default for ServerOptions {
 ///
 /// # Errors
 ///
-/// Returns a user-facing Spanish error naming the bind address when `bind`
+/// Returns a user-facing English error naming the bind address when `bind`
 /// is non-loopback and no auth token is present, pointing the operator at
 /// `--auth-token` / `WEBFANG_MCP_AUTH_TOKEN`.
 ///
@@ -147,7 +147,7 @@ impl Default for ServerOptions {
 pub fn require_auth_for_external_bind(bind: SocketAddr, token_present: bool) -> anyhow::Result<()> {
     if !bind.ip().is_loopback() && !token_present {
         return Err(anyhow::anyhow!(
-            "No se puede iniciar el servidor MCP en {bind} sin token de autenticación. Defina --auth-token o WEBFANG_MCP_AUTH_TOKEN."
+            "Cannot start the MCP server on {bind} without an authentication token. Set --auth-token or WEBFANG_MCP_AUTH_TOKEN."
         ));
     }
     Ok(())
@@ -161,7 +161,7 @@ pub fn require_auth_for_external_bind(bind: SocketAddr, token_present: bool) -> 
 /// - no token, but the operator explicitly accepted anonymous operation on a
 ///   LOOPBACK bind — the development mode;
 /// - no token and no opt-in, or anonymous operation on a routable bind —
-///   refused before the container exists, in Spanish, naming both fixes.
+///   refused before the container exists, in English, naming both fixes.
 ///
 /// Failing here rather than at request time is the point: a server that starts
 /// and then answers `401` to everything looks like a broken deployment, while
@@ -169,7 +169,7 @@ pub fn require_auth_for_external_bind(bind: SocketAddr, token_present: bool) -> 
 ///
 /// # Errors
 ///
-/// Returns a user-facing Spanish error naming the bind address and the two
+/// Returns a user-facing English error naming the bind address and the two
 /// ways to start a token-bearing server.
 pub fn require_auth_or_explicit_anonymous(
     bind: SocketAddr,
@@ -185,13 +185,13 @@ pub fn require_auth_or_explicit_anonymous(
         return require_auth_for_external_bind(bind, false);
     }
     Err(anyhow::anyhow!(
-        "No se puede iniciar el servidor MCP en {bind} sin token de autenticación ni con --allow-anonymous. \
-         Defina --auth-token o WEBFANG_MCP_AUTH_TOKEN, o use --allow-anonymous (o WEBFANG_MCP_ALLOW_ANONYMOUS) \
-         solo en loopback."
+        "Cannot start the MCP server on {bind} without an authentication token or --allow-anonymous. \
+         Set --auth-token or WEBFANG_MCP_AUTH_TOKEN, or use --allow-anonymous (or WEBFANG_MCP_ALLOW_ANONYMOUS) \
+         on loopback only."
     ))
 }
 
-/// Spanish warning for a routable bind over a plaintext transport (#1611,
+/// English warning for a routable bind over a plaintext transport (#1611,
 /// G-21).
 ///
 /// The transport is plain HTTP with no TLS in this crate, so a non-loopback
@@ -204,7 +204,7 @@ pub fn require_auth_or_explicit_anonymous(
 ///
 /// Loopback binds are not warned about: the traffic never leaves the host.
 pub const PLAINTEXT_BIND_WARNING: &str =
-    "El transporte MCP es HTTP sin TLS: el token Bearer viaja en claro por la red. Termine TLS delante del servidor (proxy inverso o túnel) antes de exponerlo fuera de localhost.";
+    "The MCP transport is plain HTTP without TLS: the Bearer token travels in cleartext over the network. Terminate TLS in front of the server (reverse proxy or tunnel) before exposing it beyond localhost.";
 
 /// The plaintext-transport warning for `bind`, or `None` when the bind is
 /// loopback and the traffic never leaves the host.

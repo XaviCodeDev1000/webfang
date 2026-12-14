@@ -71,7 +71,7 @@ fn warn_invalid_disable_value(value: Option<&str>) {
 /// `code` and the `data.reason` slug (EC-03, issue #1613). Before this split
 /// every branch returned `-32602` with `data: None`, so a transient DNS outage
 /// was indistinguishable from a caller aiming at internal infrastructure and
-/// could only be told apart by parsing Spanish message text.
+/// could only be told apart by parsing English message text.
 ///
 /// | class | branch | code | `data.reason` |
 /// | :--- | :--- | :--- | :--- |
@@ -119,7 +119,7 @@ pub async fn validate_url_no_ssrf(url: &url::Url) -> Result<(), McpError> {
     // infrastructure is involved. Unchanged `-32602`; the slug keeps it apart
     // from the policy refusals below.
     let host = url.host_str().ok_or_else(|| {
-        McpError::invalid_params("URL sin host".to_string(), Some(reason(NO_HOST)))
+        McpError::invalid_params("URL has no host".to_string(), Some(reason(NO_HOST)))
     })?;
 
     // Shared literal-IP entry fast path (F-06 + F-32, #1217): the same
@@ -128,7 +128,7 @@ pub async fn validate_url_no_ssrf(url: &url::Url) -> Result<(), McpError> {
     // (`forbidden_ip_literal`, #3438) — this layer's own kill-switch above
     // stays the only disarmer, per the knob matrix. Message and code are
     // unchanged from the DNS path below so existing `-32602` /
-    // `SSRF detectado` probes keep passing; hostnames and public literals
+    // `SSRF detected` probes keep passing; hostnames and public literals
     // fall through to the resolving validator.
     if let Some(ip) = forbidden_ip_literal(host) {
         // CLASS: policy — the caller aimed at internal infrastructure. Stays
@@ -136,7 +136,7 @@ pub async fn validate_url_no_ssrf(url: &url::Url) -> Result<(), McpError> {
         // distinguishes it from `no_host` and from the resolved case below.
         return Err(McpError::invalid_params(
             format!(
-                "SSRF detectado: IP {ip} prohibida (acceso a red interna/cloud metadata bloqueado)"
+                "SSRF detected: IP {ip} forbidden (internal network/cloud metadata access blocked)"
             ),
             Some(reason(FORBIDDEN_IP_LITERAL)),
         ));
@@ -153,7 +153,7 @@ pub async fn validate_url_no_ssrf(url: &url::Url) -> Result<(), McpError> {
         // server's fault: `-32603`.
         .map_err(|e| {
             McpError::internal_error(
-                format!("error de resolución DNS para '{host}': {e}"),
+                format!("DNS resolution error for '{host}': {e}"),
                 Some(reason(DNS_RESOLUTION_FAILED)),
             )
         })?
@@ -165,7 +165,7 @@ pub async fn validate_url_no_ssrf(url: &url::Url) -> Result<(), McpError> {
         // so an operator can tell "the query failed" from "the name has no
         // addresses", but both are server-side, so both are `-32603`.
         return Err(McpError::internal_error(
-            format!("no se pudo resolver la IP para '{host}'"),
+            format!("could not resolve the IP for '{host}'"),
             Some(reason(DNS_NO_ADDRESSES)),
         ));
     }
@@ -178,7 +178,7 @@ pub async fn validate_url_no_ssrf(url: &url::Url) -> Result<(), McpError> {
         if is_forbidden_ip(&ip) {
             return Err(McpError::invalid_params(
                 format!(
-                    "SSRF detectado: IP {ip} prohibida (acceso a red interna/cloud metadata bloqueado)"
+                    "SSRF detected: IP {ip} forbidden (internal network/cloud metadata access blocked)"
                 ),
                 Some(reason(FORBIDDEN_IP_RESOLVED)),
             ));
@@ -209,7 +209,7 @@ const FORBIDDEN_IP_RESOLVED: &str = "forbidden_ip_resolved";
 
 /// Wrap a reason slug into the `data` payload every branch of
 /// `validate_url_no_ssrf` attaches, so a caller can classify the failure
-/// without parsing the (Spanish, human-facing) message text.
+/// without parsing the human-facing message text.
 fn reason(slug: &str) -> Value {
     serde_json::json!({ "reason": slug })
 }
@@ -372,7 +372,7 @@ mod tests {
     // `validate_url_no_ssrf` (the public MCP entry) and the core literal
     // guard in `webfang_core::domain::ssrf_guard` must give the same verdict
     // on every literal: forbidden literals are refused at the literal branch
-    // (`-32602`, `forbidden_ip_literal`, pinned Spanish message naming the
+    // (`-32602`, `forbidden_ip_literal`, pinned English message naming the
     // parsed IP) before any DNS round-trip, and public literals fall
     // through and pass. The table goes through the public entry, never the
     // deny-list predicate directly.
@@ -412,8 +412,8 @@ mod tests {
             assert_eq!(
                 err.message,
                 format!(
-                    "SSRF detectado: IP {expected_ip} prohibida \
-                     (acceso a red interna/cloud metadata bloqueado)"
+                    "SSRF detected: IP {expected_ip} forbidden \
+                     (internal network/cloud metadata access blocked)"
                 ),
                 "{raw_url}: message must name the parsed IP exactly as before"
             );

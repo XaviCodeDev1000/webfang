@@ -69,10 +69,9 @@ impl SqliteVectorRepository {
     /// `PRAGMA integrity_check` fails (surfaced by the first `pool.get()`),
     /// the schema marker belongs to another version, or the DDL batch fails.
     pub async fn setup_schema(pool: &Pool) -> Result<(), ScraperError> {
-        let conn = pool
-            .get()
-            .await
-            .map_err(|e| ScraperError::persistence(format!("obtener conexión del pool: {e}")))?;
+        let conn = pool.get().await.map_err(|e| {
+            ScraperError::persistence(format!("could not get a connection from the pool: {e}"))
+        })?;
         conn.interact(|c| {
             // Gate before DDL: refusing after the tables were created would
             // mean this build had already written to a file it cannot read.
@@ -160,7 +159,7 @@ impl VectorRepository for SqliteVectorRepository {
                 tracing::debug!(
                     content_hash,
                     existing_url = %existing,
-                    "dedup: recurso ya persistido, omitiendo inserción"
+                    "dedup: resource already persisted, skipping insert"
                 );
                 return Ok(existing);
             }
@@ -173,7 +172,7 @@ impl VectorRepository for SqliteVectorRepository {
             let url_for_row = url_owned.clone();
 
             let conn = self.pool.get().await.map_err(|e| {
-                ScraperError::persistence(format!("obtener conexión del pool: {e}"))
+                ScraperError::persistence(format!("could not get a connection from the pool: {e}"))
             })?;
             conn.interact(move |c| {
                 upsert_resource_and_drop_stale_chunks(
@@ -209,7 +208,7 @@ impl VectorRepository for SqliteVectorRepository {
             let content = content.to_string();
 
             let conn = self.pool.get().await.map_err(|e| {
-                ScraperError::persistence(format!("obtener conexión del pool: {e}"))
+                ScraperError::persistence(format!("could not get a connection from the pool: {e}"))
             })?;
             conn.interact(move |c| {
                 // INSERT OR IGNORE: the chunks table enforces uniqueness via
@@ -237,7 +236,7 @@ impl VectorRepository for SqliteVectorRepository {
         Box::pin(async move {
             let hash = content_hash.to_string();
             let conn = self.pool.get().await.map_err(|e| {
-                ScraperError::persistence(format!("obtener conexión del pool: {e}"))
+                ScraperError::persistence(format!("could not get a connection from the pool: {e}"))
             })?;
             let row: rusqlite::Result<String> = conn
                 .interact(move |c| {
@@ -268,7 +267,7 @@ impl VectorRepository for SqliteVectorRepository {
         Box::pin(async move {
             let id = chunk_id.to_string();
             let conn = self.pool.get().await.map_err(|e| {
-                ScraperError::persistence(format!("obtener conexión del pool: {e}"))
+                ScraperError::persistence(format!("could not get a connection from the pool: {e}"))
             })?;
             let row: rusqlite::Result<Option<Vec<u8>>> = conn
                 .interact(move |c| {
@@ -303,7 +302,7 @@ impl VectorRepository for SqliteVectorRepository {
             // Own the filter before `interact`: its closure must be `Send + 'static`.
             let url = resource_url.map(str::to_owned);
             let conn = self.pool.get().await.map_err(|e| {
-                ScraperError::persistence(format!("obtener conexión del pool: {e}"))
+                ScraperError::persistence(format!("could not get a connection from the pool: {e}"))
             })?;
             let rows: Vec<LoadedChunkRow> = conn
                 .interact(move |c| {

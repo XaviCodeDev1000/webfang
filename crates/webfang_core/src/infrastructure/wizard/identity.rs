@@ -9,17 +9,17 @@ use std::path::{Path, PathBuf};
 
 use crate::domain::auth_source::default_identity_path;
 
-/// Error de setup del wizard (mensajes user-facing en español).
+/// Wizard setup error (user-facing messages in English).
 #[derive(Debug, thiserror::Error)]
 pub enum WizardError {
     /// El archivo de identity ya existe: el wizard nunca sobrescribe en
     /// silencio — rotate es el camino explícito ([`crate::infrastructure::wizard::RotationPlan`]).
-    #[error("la identity ya existe en {}: usa rotate, no se sobrescribe", .0.display())]
+    #[error("identity already exists at {}: use rotate, do not overwrite", .0.display())]
     IdentityAlreadyExists(PathBuf),
     /// Fallo de I/O con la ruta afectada (p. ej. `~/.config/webfang/` no
     /// escribible: el wizard falla con el error original, sin fallback
     /// silencioso).
-    #[error("no se pudo escribir la identity en {}: {source}", .path.display())]
+    #[error("could not write identity to {}: {source}", .path.display())]
     Io {
         /// Ruta que se intentaba escribir.
         path: PathBuf,
@@ -86,7 +86,7 @@ fn write_0600_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     if mode != 0o600 {
         std::fs::remove_file(path)?;
         return Err(std::io::Error::other(format!(
-            "el filesystem no respeta modo 0600 (obtenido {mode:o}): mueve el config a un FS POSIX"
+            "the filesystem does not honor mode 0600 (got {mode:o}): move the config to a POSIX FS"
         )));
     }
     Ok(())
@@ -110,7 +110,7 @@ fn write_0600_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
 
     let file_name = path.file_name().ok_or_else(|| {
         std::io::Error::other(format!(
-            "la ruta de la identity no tiene nombre de archivo: {}",
+            "identity path has no file name: {}",
             path.display()
         ))
     })?;
@@ -144,7 +144,7 @@ fn write_0600_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
 fn write_0600_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     std::fs::remove_file(path).ok();
     Err(std::io::Error::other(format!(
-        "sin permisos POSIX no se puede proteger {}: usa un FS POSIX o el override {}",
+        "without POSIX permissions, {} cannot be protected: use a POSIX FS or the {} override",
         path.display(),
         "WEBFANG_AGE_IDENTITY"
     )))
@@ -171,7 +171,7 @@ mod tests {
         // Dirs padre no existen: generate los crea.
         let identity = match generate_identity_file(&path) {
             Ok(i) => i,
-            Err(e) => panic!("genera: {e}"),
+            Err(e) => panic!("generates: {e}"),
         };
         let on_disk = std::fs::read_to_string(&path).expect("legible");
         assert_eq!(on_disk.trim(), identity.to_string().expose_secret().trim());
@@ -194,7 +194,7 @@ mod tests {
             // de la escritura atómica fue limpiado por el rename.
             assert!(
                 !path.with_file_name(".identity.key.tmp").exists(),
-                "el temporal de la escritura atómica debe desaparecer tras el rename"
+                "the atomic-write temporary file must disappear after the rename"
             );
         }
     }
@@ -206,11 +206,11 @@ mod tests {
         let before = std::fs::read(&path).expect("contenido previo");
         let err = match generate_identity_file(&path) {
             Err(e) => e,
-            Ok(_) => panic!("segunda debe fallar"),
+            Ok(_) => panic!("second call must fail"),
         };
         assert!(
             matches!(err, WizardError::IdentityAlreadyExists(_)),
-            "debe ser AlreadyExists, got: {err}"
+            "must be AlreadyExists, got: {err}"
         );
         let after = std::fs::read(&path).expect("contenido posterior");
         assert_eq!(before, after, "el archivo existente queda intacto");
@@ -228,7 +228,7 @@ mod tests {
                 .permissions()
                 .mode()
                 & 0o077;
-            assert_eq!(mode, 0o000, "sin bits para grupo/otros: {mode:o}");
+            assert_eq!(mode, 0o000, "no bits for group/other: {mode:o}");
         }
         #[cfg(windows)]
         {
@@ -236,14 +236,14 @@ mod tests {
             // por defecto del perfil son el equivalente de confidencialidad.
             // Lo verificable desde std: el archivo existe, es no vacío, y no
             // quedó ningún temporal con el secreto a medio escribir.
-            assert!(path.exists(), "la identity debe existir");
+            assert!(path.exists(), "identity must exist");
             assert!(
                 !std::fs::read(&path).expect("legible").is_empty(),
-                "la identity no debe estar vacía"
+                "identity must not be empty"
             );
             assert!(
                 !path.with_file_name(".identity.key.tmp").exists(),
-                "ningún temporal debe sobrevivir a la escritura atómica"
+                "no temporary file must survive the atomic write"
             );
         }
     }
@@ -261,7 +261,7 @@ mod tests {
             let path = blocked.join("sub").join("identity.key");
             match generate_identity_file(&path) {
                 Err(WizardError::Io { .. }) => {},
-                Err(other) => panic!("debe ser Io con el error original, got: {other}"),
+                Err(other) => panic!("must be Io with the original error, got: {other}"),
                 // Entorno privilegiado (root/CI): los bits 0500 no bloquean y
                 // el test no aplica. Se documenta, no se fuerza el fallo.
                 Ok(_) => eprintln!("skip: entorno privilegiado ignora 0500"),

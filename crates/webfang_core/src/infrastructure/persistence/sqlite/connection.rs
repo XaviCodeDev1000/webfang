@@ -67,7 +67,7 @@ pub fn create_pool(db_path: &Path, pool_size: usize) -> Result<Pool, ScraperErro
     if let Some(parent) = db_path.parent() {
         if !parent.as_os_str().is_empty() && !parent.exists() {
             std::fs::create_dir_all(parent).map_err(|e| {
-                ScraperError::persistence(format!("crear directorio {parent:?}: {e}"))
+                ScraperError::persistence(format!("failed to create directory {parent:?}: {e}"))
             })?;
         }
     }
@@ -80,7 +80,7 @@ pub fn create_pool(db_path: &Path, pool_size: usize) -> Result<Pool, ScraperErro
         .runtime(Runtime::Tokio1)
         .post_create(pragma_hook())
         .build()
-        .map_err(|e| ScraperError::persistence(format!("construir pool SQLite: {e}")))?;
+        .map_err(|e| ScraperError::persistence(format!("failed to build SQLite pool: {e}")))?;
     Ok(pool)
 }
 
@@ -99,7 +99,9 @@ pub fn create_memory_pool() -> Result<Pool, ScraperError> {
         .runtime(Runtime::Tokio1)
         // No post_create hook: in-memory databases don't support WAL mode.
         .build()
-        .map_err(|e| ScraperError::persistence(format!("construir pool SQLite en memoria: {e}")))?;
+        .map_err(|e| {
+            ScraperError::persistence(format!("failed to build in-memory SQLite pool: {e}"))
+        })?;
     Ok(pool)
 }
 

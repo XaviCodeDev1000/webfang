@@ -218,22 +218,20 @@ fn verify_waf_verdict(
 
 /// Render a metrics snapshot as the `get_scrape_metrics` tool result.
 ///
-/// Empty accumulator (`total_events == 0`, DD-12) → honest Spanish
+/// Empty accumulator (`total_events == 0`, DD-12) → honest English
 /// pre-condition error (`isError:true`, REQ-05). Populated → the snapshot as
 /// pretty JSON via `provenance::local_text` (REQ-04). A serialization failure
-/// maps to an honest Spanish error, never a panic (REQ-10). Mirrors the
+/// maps to an honest English error, never a panic (REQ-10). Mirrors the
 /// `load_session_results` honest-error pattern in `export.rs`.
 fn render_metrics(snapshot: &MetricsSnapshot) -> CallToolResult {
     if snapshot.total_events == 0 {
         return provenance::neutralized_error(
-            "no hay métricas disponibles: todavía no se registró ninguna operación de scraping",
+            "no metrics available: no scraping operation has been recorded yet",
         );
     }
     match serde_json::to_string_pretty(snapshot) {
         Ok(json) => provenance::local_text(&json),
-        Err(e) => {
-            provenance::neutralized_error(&format!("no se pudieron serializar las métricas: {e}"))
-        },
+        Err(e) => provenance::neutralized_error(&format!("could not serialize the metrics: {e}")),
     }
 }
 
@@ -508,10 +506,10 @@ mod tests {
     // get_scrape_metrics — render_metrics honest rendering (REQ-04/05/10)
     // ========================================================================
 
-    /// REQ-05/REQ-10: an empty accumulator renders an honest Spanish
+    /// REQ-05/REQ-10: an empty accumulator renders an honest English
     /// pre-condition error (isError:true) — NOT the legacy canned success JSON.
     #[test]
-    fn render_metrics_empty_is_honest_spanish_error() {
+    fn render_metrics_empty_is_honest_english_error() {
         use crate::mcp_server::metrics::ScrapeMetrics;
 
         let snapshot = ScrapeMetrics::default().snapshot();
@@ -534,8 +532,8 @@ mod tests {
             .and_then(|t| t.as_str())
             .unwrap_or_default();
         assert!(
-            text.contains("no hay métricas disponibles"),
-            "honest Spanish empty-state error expected, got: {text}"
+            text.contains("no metrics available"),
+            "honest English empty-state error expected, got: {text}"
         );
         assert!(
             !text.contains("Metrics collection requires active scraping session"),

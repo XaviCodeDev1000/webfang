@@ -61,7 +61,7 @@ impl McpHandler {
             .map_err(|e: String| {
                 invalid_params_with_reason(
                     "js_strategy",
-                    format!("estrategia JS no soportada: {e}"),
+                    format!("unsupported JS strategy: {e}"),
                     REASON_NOT_IN_ALLOWED_SET,
                 )
             })?
@@ -220,7 +220,7 @@ impl McpHandler {
                     // collapse has to use.
                     invalid_params_with_reason(
                         "sitemap_url",
-                        format!("URL de sitemap no soportada '{}': {e}", s.as_str()),
+                        format!("unsupported sitemap URL '{}': {e}", s.as_str()),
                         REASON_UNSUPPORTED_SCHEME,
                     )
                 })

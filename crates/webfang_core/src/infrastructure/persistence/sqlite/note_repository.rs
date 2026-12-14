@@ -26,7 +26,7 @@ impl NoteRepository for SqliteVectorRepository {
             let hash_owned = content_hash.to_string();
 
             let conn = self.pool.get().await.map_err(|e| {
-                ScraperError::persistence(format!("obtener conexión del pool: {e}"))
+                ScraperError::persistence(format!("could not get a connection from the pool: {e}"))
             })?;
             conn.interact(move |c| {
                 // UPSERT: insert or update on path conflict, return the row id.
@@ -63,11 +63,12 @@ impl NoteRepository for SqliteVectorRepository {
         Box::pin(async move {
             let blob: Option<Vec<u8>> = embedding.map(f32_slice_to_bytes);
             let content = content.to_string();
-            let spans_json = serde_json::to_string(spans)
-                .map_err(|e| ScraperError::persistence(format!("serializar spans: {e}")))?;
+            let spans_json = serde_json::to_string(spans).map_err(|e| {
+                ScraperError::persistence(format!("failed to serialize spans: {e}"))
+            })?;
 
             let conn = self.pool.get().await.map_err(|e| {
-                ScraperError::persistence(format!("obtener conexión del pool: {e}"))
+                ScraperError::persistence(format!("could not get a connection from the pool: {e}"))
             })?;
             conn.interact(move |c| {
                 c.execute(
@@ -96,14 +97,15 @@ impl NoteRepository for SqliteVectorRepository {
             let chunks_owned: Vec<(String, String, Option<Vec<u8>>)> = chunks
                 .iter()
                 .map(|(text, spans, emb)| {
-                    let spans_json = serde_json::to_string(*spans)
-                        .map_err(|e| ScraperError::persistence(format!("serializar spans: {e}")))?;
+                    let spans_json = serde_json::to_string(*spans).map_err(|e| {
+                        ScraperError::persistence(format!("failed to serialize spans: {e}"))
+                    })?;
                     Ok(((*text).to_string(), spans_json, emb.map(f32_slice_to_bytes)))
                 })
                 .collect::<Result<Vec<_>, ScraperError>>()?;
 
             let conn = self.pool.get().await.map_err(|e| {
-                ScraperError::persistence(format!("obtener conexión del pool: {e}"))
+                ScraperError::persistence(format!("could not get a connection from the pool: {e}"))
             })?;
             conn.interact(move |c| {
                 let tx = c.transaction()?;
@@ -145,7 +147,7 @@ impl NoteRepository for SqliteVectorRepository {
         Box::pin(async move {
             type LoadedVectorRow = (String, String, i64, Option<String>, Vec<u8>);
             let conn = self.pool.get().await.map_err(|e| {
-                ScraperError::persistence(format!("obtener conexión del pool: {e}"))
+                ScraperError::persistence(format!("could not get a connection from the pool: {e}"))
             })?;
             let rows: Vec<LoadedVectorRow> = conn
                 .interact(|c| {
@@ -180,7 +182,7 @@ impl NoteRepository for SqliteVectorRepository {
                 // rows) means "no locators", not corruption.
                 let spans = match spans_json {
                     Some(json) => serde_json::from_str::<Vec<ByteSpan>>(&json).map_err(|e| {
-                        ScraperError::persistence(format!("spans_json corrupto para {path}: {e}"))
+                        ScraperError::persistence(format!("corrupt spans_json for {path}: {e}"))
                     })?,
                     None => Vec::new(),
                 };
@@ -206,7 +208,7 @@ impl NoteRepository for SqliteVectorRepository {
             let hash_owned = content_hash.to_string();
 
             let conn = self.pool.get().await.map_err(|e| {
-                ScraperError::persistence(format!("obtener conexión del pool: {e}"))
+                ScraperError::persistence(format!("could not get a connection from the pool: {e}"))
             })?;
             let row: rusqlite::Result<String> = conn
                 .interact(move |c| {
@@ -238,7 +240,7 @@ impl NoteRepository for SqliteVectorRepository {
             let path_owned = path.to_string();
 
             let conn = self.pool.get().await.map_err(|e| {
-                ScraperError::persistence(format!("obtener conexión del pool: {e}"))
+                ScraperError::persistence(format!("could not get a connection from the pool: {e}"))
             })?;
             conn.interact(move |c| {
                 // Enable FK cascades for this connection, then delete.
@@ -260,7 +262,7 @@ impl NoteRepository for SqliteVectorRepository {
     ) -> Pin<Box<dyn Future<Output = Result<Vec<IndexedNoteMeta>, ScraperError>> + Send + '_>> {
         Box::pin(async move {
             let conn = self.pool.get().await.map_err(|e| {
-                ScraperError::persistence(format!("obtener conexión del pool: {e}"))
+                ScraperError::persistence(format!("could not get a connection from the pool: {e}"))
             })?;
             let rows: Vec<(String, String, i64)> = conn
                 .interact(|c| {
@@ -291,9 +293,7 @@ impl NoteRepository for SqliteVectorRepository {
                             mtime_secs,
                         })
                         .map_err(|e| {
-                            ScraperError::persistence(format!(
-                                "content_hash almacenado inválido: {e}"
-                            ))
+                            ScraperError::persistence(format!("invalid stored content_hash: {e}"))
                         })
                 })
                 .collect()

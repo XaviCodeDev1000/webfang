@@ -522,7 +522,7 @@ impl CrawlSiteParams {
             s.parse::<webfang_core::domain::JsStrategy>().map_err(|e| {
                 invalid_params_with_reason(
                     "js_strategy",
-                    format!("estrategia JS no soportada '{s}': {e}"),
+                    format!("unsupported JS strategy '{s}': {e}"),
                     REASON_NOT_IN_ALLOWED_SET,
                 )
             })?;
@@ -531,7 +531,7 @@ impl CrawlSiteParams {
             if d.trim().is_empty() {
                 return Err(invalid_params_with_reason(
                     "checkpoint_dir",
-                    "checkpoint_dir no puede estar vacío".to_string(),
+                    "checkpoint_dir must not be empty".to_string(),
                     REASON_EMPTY,
                 ));
             }

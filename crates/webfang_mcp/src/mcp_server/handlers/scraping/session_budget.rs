@@ -45,7 +45,7 @@ pub(crate) struct SessionResultOverflow {
     pub total_bytes: usize,
 }
 
-/// Spanish operator-facing sentence for an over-budget run.
+/// English operator-facing sentence for an over-budget run.
 ///
 /// Channel B, so it is what an agent reads verbatim (see
 /// `docs/src/mcp-error-contract.md`, row B3.11): it names the budget, says
@@ -53,8 +53,8 @@ pub(crate) struct SessionResultOverflow {
 /// actually works — a smaller `max_pages`, or a `crawl_site` per section.
 pub(super) fn session_budget_message(overflow: &SessionResultOverflow) -> String {
     format!(
-        "El crawl produjo {} registros ({:.1} MiB) y supera el presupuesto de resultados de sesión de {} bytes: no se retuvo ninguno. \
-         Repita el rastreo con menos páginas (`max_pages`) o exporte por secciones.",
+        "The crawl produced {} records ({:.1} MiB) and exceeds the session result budget of {} bytes: none were retained. \
+         Re-run the crawl with fewer pages (`max_pages`) or export in sections.",
         overflow.kept + overflow.dropped,
         overflow.total_bytes as f64 / (1024.0 * 1024.0),
         overflow.budget_bytes,

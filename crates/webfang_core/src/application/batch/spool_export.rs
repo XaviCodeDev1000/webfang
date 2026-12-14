@@ -77,7 +77,7 @@ pub enum SpoolExportError {
     /// A read failed mid-spool. `partial` carries the pages converted
     /// before the failure (NOT saved yet); `partial.consumed_bytes` is the
     /// last line boundary the reader vouches for.
-    #[error("no se pudo leer el spool de captura: {source}")]
+    #[error("could not read the capture spool: {source}")]
     SpoolRead {
         /// Underlying I/O error.
         source: std::io::Error,
@@ -87,7 +87,7 @@ pub enum SpoolExportError {
 
     /// Writing the converted pages failed. The watermark is unaffected:
     /// the failure is output-side, not capture-side.
-    #[error("no se pudieron escribir los archivos de salida: {0}")]
+    #[error("could not write the output files: {0}")]
     OutputIo(#[from] ScraperError),
 }
 

@@ -71,8 +71,8 @@ const CORE_ENTRY_GUARD_ENV: &str = webfang_core::domain::ssrf_guard::DISABLE_ENT
 /// JSON-RPC "Invalid params" — the channel both SSRF layers surface through.
 const JSONRPC_INVALID_PARAMS: i64 = -32602;
 
-/// Shared Spanish marker of an SSRF rejection (both layers say `SSRF detectado`).
-const SSRF_MARKER: &str = "SSRF detectado";
+/// Shared English marker of an SSRF rejection (both layers say `SSRF detected`).
+const SSRF_MARKER: &str = "SSRF detected";
 
 /// Forbidden literals the deny list must cover, plus a public control.
 const FORBIDDEN_LITERALS: &[&str] = &[
@@ -254,7 +254,7 @@ async fn core_entry_guard_env_does_not_lift_the_mcp_precheck() {
 // Assertions
 // ============================================================================
 
-/// Whether a JSON-RPC envelope carries the Spanish SSRF marker anywhere in it.
+/// Whether a JSON-RPC envelope carries the English SSRF marker anywhere in it.
 fn carries_ssrf_marker(resp: &Value) -> bool {
     resp.to_string().contains(SSRF_MARKER)
 }
@@ -272,7 +272,7 @@ fn is_failure(resp: &Value) -> bool {
 }
 
 /// Assert the envelope is the protocol-level SSRF refusal: JSON-RPC `-32602`
-/// carrying `SSRF detectado`.
+/// carrying `SSRF detected`.
 ///
 /// The MCP pre-check surfaces through this channel — which is exactly the
 /// property under test: an IP literal must never reach the socket while the

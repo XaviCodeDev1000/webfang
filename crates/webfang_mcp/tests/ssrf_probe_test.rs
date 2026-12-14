@@ -29,9 +29,9 @@ use wreq::Client;
 /// the protocol-level code `McpError::invalid_params` maps to.
 const JSONRPC_INVALID_PARAMS: i64 = -32602;
 
-/// Exact Spanish prefix of the SSRF rejection message built in
-/// `src/mcp_server/ssrf.rs` ("SSRF detectado: IP {ip} prohibida ...").
-const SSRF_ERROR_PREFIX: &str = "SSRF detectado";
+/// Exact English prefix of the SSRF rejection message built in
+/// `src/mcp_server/ssrf.rs` ("SSRF detected: IP {ip} prohibida ...").
+const SSRF_ERROR_PREFIX: &str = "SSRF detected";
 
 /// Assert that `resp` is a JSON-RPC protocol error with code -32602 whose
 /// message carries the SSRF rejection text (same assertion style as

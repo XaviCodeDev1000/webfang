@@ -60,8 +60,7 @@ pub const REASON_NOT_IN_ALLOWED_SET: &str = "not_in_allowed_set";
 /// do not rename one, add an eighth, or change a mapping to a different slug
 /// without a matching change to the documented contract in
 /// `docs/src/mcp-error-contract.md`. Message text remains the human-readable
-/// half and is NOT part of this contract (the module mixes English and one
-/// Spanish island by design, #1613).
+/// half and is NOT part of this contract.
 ///
 /// There is deliberately no reason-less variant: a caller that cannot name a
 /// slug should pick the closest one rather than ship an absent reason, because

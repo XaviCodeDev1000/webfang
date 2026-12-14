@@ -12,7 +12,9 @@ use crate::infrastructure::persistence::pool::Pool;
 pub async fn prune_older_than(pool: &Pool, cutoff_iso: &str) -> Result<u64, ScraperError> {
     let cutoff = cutoff_iso.to_owned();
     let conn = pool.get().await.map_err(|e| {
-        ScraperError::persistence(format!("retention: obtener conexión del pool: {e}"))
+        ScraperError::persistence(format!(
+            "retention: could not get a connection from the pool: {e}"
+        ))
     })?;
     conn.interact(move |c| -> Result<u64, rusqlite::Error> {
         c.execute_batch("PRAGMA foreign_keys = ON;")?;

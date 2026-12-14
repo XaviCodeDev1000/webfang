@@ -12,15 +12,15 @@ use serial_test::serial;
 use tempfile::TempDir;
 
 /// REQ-02/04 contract: `provenance::neutralized_error` produces a `CallToolResult` that
-/// serializes with `isError:true` and carries the exact Spanish text —
+/// serializes with `isError:true` and carries the exact English text —
 /// never a protocol error, never a false success. Mirrors the slice-1
 /// export-handler test (export.rs).
 #[test]
-fn honest_error_sets_is_error_and_spanish_text() {
-    let result = provenance::neutralized_error("funcionalidad no disponible: prueba");
+fn honest_error_sets_is_error_and_english_text() {
+    let result = provenance::neutralized_error("feature unavailable: test");
 
     // Serialize exactly as the MCP transport would, then assert the honest
-    // error contract: isError:true plus the Spanish message.
+    // error contract: isError:true plus the English message.
     let json = serde_json::to_value(&result).expect("CallToolResult must serialize");
     assert_eq!(
         json.get("isError").and_then(|v| v.as_bool()),
@@ -35,8 +35,8 @@ fn honest_error_sets_is_error_and_spanish_text() {
         .and_then(|t| t.as_str())
         .unwrap_or_default();
     assert!(
-        text.contains("funcionalidad no disponible"),
-        "honest Spanish error text expected, got: {text}"
+        text.contains("feature unavailable"),
+        "honest English error text expected, got: {text}"
     );
 }
 
@@ -83,7 +83,7 @@ fn semantic_cleaner_invalid_url_is_unrepresentable() {
 }
 
 /// REQ-02: a valid URL with no cleaner injected (no provider configured)
-/// maps to an honest Spanish `isError:true` envelope — never a false
+/// maps to an honest English `isError:true` envelope — never a false
 /// success.
 #[tokio::test]
 #[serial] // WEBFANG_MCP_DISABLE_SSRF is process-global — see scraping.rs
@@ -112,10 +112,10 @@ async fn semantic_cleaner_no_cleaner_is_honest_feature_error() {
     );
     let text = result_text(&res);
     assert!(
-        text.contains("limpieza semántica")
+        text.contains("AI semantic cleaning")
             && text.contains("--embedding-provider")
             && text.contains("WEBFANG_EMBEDDING_PROVIDER"),
-        "Spanish provider-configuration message expected, got: {text}"
+        "English provider-configuration message expected, got: {text}"
     );
 }
 
@@ -177,7 +177,7 @@ async fn semantic_cleaner_robots_disallowed_errors_before_fetch_and_cleaner_chec
 }
 
 /// `search_obsidian` with no embedding port injected maps to an honest
-/// Spanish `isError:true` envelope (provider-configuration path).
+/// English `isError:true` envelope (provider-configuration path).
 #[tokio::test]
 async fn search_obsidian_no_embedding_is_honest_feature_error() {
     let (handler, _tmp) = test_handler().await;
@@ -197,10 +197,10 @@ async fn search_obsidian_no_embedding_is_honest_feature_error() {
     );
     let text = result_text(&res);
     assert!(
-        text.contains("búsqueda semántica")
+        text.contains("semantic search")
             && text.contains("--embedding-provider")
             && text.contains("WEBFANG_EMBEDDING_PROVIDER"),
-        "Spanish provider-configuration message expected, got: {text}"
+        "English provider-configuration message expected, got: {text}"
     );
 }
 

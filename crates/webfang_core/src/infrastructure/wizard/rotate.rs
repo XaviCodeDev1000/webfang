@@ -18,9 +18,9 @@ pub struct RotationPlan {
     pub identity_path: PathBuf,
     /// Todos los archivos `.age` cifrados con la identity perdida.
     pub affected_files: Vec<PathBuf>,
-    /// Nota en español: los `.age` viejos quedan huérfanos y deben borrarse
-    /// tras re-cifrar (el anti-patrón "re-configurar" los deja tirados
-    /// pareciendo en uso).
+    /// Note: old `.age` files are orphaned and must be deleted after
+    /// re-encrypting (the "just reconfigure" anti-pattern leaves them lying
+    /// around looking in use).
     pub orphan_note: String,
 }
 
@@ -32,10 +32,11 @@ pub fn plan_rotation(
 ) -> RotationPlan {
     let affected_files = credential_files.to_vec();
     let orphan_note = if affected_files.is_empty() {
-        "no hay archivos .age conocidos: genera la nueva identity y configura los providers desde cero".to_string()
+        "no known .age files: generate the new identity and configure providers from scratch"
+            .to_string()
     } else {
         format!(
-            "{} archivo(s) .age quedan huérfanos (indescifrables con la nueva identity): re-cifra cada provider con su API key y borra los viejos",
+            "{} .age file(s) are orphaned (undecryptable with the new identity): re-encrypt each provider with its API key and delete the old ones",
             affected_files.len()
         )
     };
@@ -61,13 +62,13 @@ mod tests {
         assert_eq!(plan.affected_files, files);
         assert_eq!(plan.identity_path, PathBuf::from("/c/identity.key"));
         assert!(
-            plan.orphan_note.contains("3 archivo(s)"),
-            "la nota cuenta los afectados: {}",
+            plan.orphan_note.contains("3 .age file(s)"),
+            "the note counts the affected files: {}",
             plan.orphan_note
         );
         assert!(
-            plan.orphan_note.contains("borra"),
-            "la nota ordena borrar los huérfanos: {}",
+            plan.orphan_note.contains("delete the old ones"),
+            "the note orders deleting the orphans: {}",
             plan.orphan_note
         );
     }
@@ -77,8 +78,8 @@ mod tests {
         let plan = plan_rotation(std::path::Path::new("/c/identity.key"), &[]);
         assert!(plan.affected_files.is_empty());
         assert!(
-            plan.orphan_note.contains("desde cero"),
-            "sin archivos, el plan lo dice: {}",
+            plan.orphan_note.contains("from scratch"),
+            "with no files, the plan says so: {}",
             plan.orphan_note
         );
     }

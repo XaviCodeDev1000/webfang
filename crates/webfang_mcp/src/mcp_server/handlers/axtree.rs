@@ -85,7 +85,7 @@ impl McpHandler {
 }
 
 /// Chromium-enabled path: run the core engine and surface failures as honest
-/// Spanish errors (spec R5). Refs in the returned `ContentBlock::text` are
+/// English errors (spec R5). Refs in the returned `ContentBlock::text` are
 /// snapshot-scoped; callers MUST re-snapshot after any page mutation or
 /// selector change before reusing a prior `eN` (R7 stale-ref contract).
 #[cfg(feature = "chromium")]
@@ -127,7 +127,7 @@ async fn fetch_snapshot(
                                 "compact snapshot serialization failed",
                             );
                             Ok(provenance::neutralized_error(&format!(
-                                "error al serializar la respuesta: {e}"
+                                "error serializing the response: {e}"
                             )))
                         },
                     }
@@ -141,7 +141,7 @@ async fn fetch_snapshot(
                         "compact snapshot fetch failed",
                     );
                     Ok(provenance::neutralized_error(&format!(
-                        "no se pudo obtener el árbol de accesibilidad: {e}"
+                        "could not fetch the accessibility tree: {e}"
                     )))
                 },
             }
@@ -173,7 +173,7 @@ async fn fetch_snapshot(
                         "playwright snapshot fetch failed",
                     );
                     Ok(provenance::neutralized_error(&format!(
-                        "no se pudo obtener el árbol de accesibilidad: {e}"
+                        "could not fetch the accessibility tree: {e}"
                     )))
                 },
             }
@@ -298,11 +298,11 @@ mod tests {
         );
     }
 
-    /// The honest-error contract: `isError:true` + Spanish text.
+    /// The honest-error contract: `isError:true` + English text.
     /// (Exercises `provenance::neutralized_error`, the constructor the handlers call directly since #3424.)
     #[test]
-    fn honest_error_sets_is_error_and_spanish_text() {
-        let result = provenance::neutralized_error("funcionalidad no disponible: prueba");
+    fn honest_error_sets_is_error_and_english_text() {
+        let result = provenance::neutralized_error("feature unavailable: test");
         let json = serde_json::to_value(&result).expect("CallToolResult must serialize");
         assert_eq!(json.get("isError").and_then(|v| v.as_bool()), Some(true));
     }

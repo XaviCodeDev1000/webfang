@@ -58,7 +58,7 @@ impl McpHandler {
             );
         Ok(json_tool_result(
             "convert_html_to_markdown",
-            "no se pudo serializar el markdown anotado",
+            "could not serialize the annotated markdown",
             serde_json::to_string_pretty(&annotated),
         ))
     }
@@ -270,7 +270,7 @@ fn json_tool_result(
 }
 
 fn links_tool_result(via: &'static str, json: Result<String, serde_json::Error>) -> CallToolResult {
-    json_tool_result(via, "no se pudo serializar la lista de enlaces", json)
+    json_tool_result(via, "could not serialize the link list", json)
 }
 
 #[cfg(test)]
@@ -606,8 +606,8 @@ mod tests {
         );
         let text = result_text(&res);
         assert!(
-            text.contains("no se pudo serializar la lista de enlaces"),
-            "the honest Spanish reason must reach the agent, got: {text}"
+            text.contains("could not serialize the link list"),
+            "the honest English reason must reach the agent, got: {text}"
         );
     }
 

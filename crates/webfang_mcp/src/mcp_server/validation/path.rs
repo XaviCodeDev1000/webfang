@@ -126,7 +126,7 @@ fn has_windows_drive_prefix(value: &str) -> bool {
 /// the message carries the specific rule that fired.
 ///
 /// Checks one path component (no separators can occur inside a
-/// `Component::Normal`) and returns the Spanish rejection reason for the
+/// `Component::Normal`) and returns the English rejection reason for the
 /// first violated rule, or `None` when the component is safe:
 ///
 /// * control characters (Unicode `Cc`: NUL, C0, DEL, C1) — rejected;
@@ -147,7 +147,7 @@ fn has_windows_drive_prefix(value: &str) -> bool {
 /// filename can never be a drive, and a relative path must never contain one.
 fn filename_component_error(component: &str, allow_drive_prefix: bool) -> Option<String> {
     if component.chars().any(char::is_control) {
-        return Some("contiene caracteres de control no válidos".to_string());
+        return Some("contains invalid control characters".to_string());
     }
     let probe = if allow_drive_prefix && has_windows_drive_prefix(component) {
         &component[2..]
@@ -155,25 +155,25 @@ fn filename_component_error(component: &str, allow_drive_prefix: bool) -> Option
         component
     };
     if probe.contains(':') {
-        return Some("no debe contener ':' (riesgo de flujos alternativos NTFS)".to_string());
+        return Some("must not contain ':' (NTFS alternate stream risk)".to_string());
     }
     if component
         .chars()
         .any(|c| matches!(c, '<' | '>' | '"' | '|' | '?' | '*'))
     {
-        return Some("contiene caracteres no permitidos en Windows: < > \" | ? *".to_string());
+        return Some("contains characters not allowed on Windows: < > \" | ? *".to_string());
     }
     if is_windows_reserved(component) {
         return Some(
-            "usa un nombre reservado de Windows (CON, PRN, AUX, NUL, COM1-9, LPT1-9)".to_string(),
+            "uses a reserved Windows name (CON, PRN, AUX, NUL, COM1-9, LPT1-9)".to_string(),
         );
     }
     if component.ends_with('.') || component.ends_with(' ') {
-        return Some("no debe terminar en '.' ni en espacio".to_string());
+        return Some("must not end with '.' or a space".to_string());
     }
     if component.len() > MAX_COMPONENT_BYTES {
         return Some(format!(
-            "supera el límite de {MAX_COMPONENT_BYTES} bytes por componente"
+            "exceeds the {MAX_COMPONENT_BYTES} byte limit per component"
         ));
     }
     None

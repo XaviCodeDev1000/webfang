@@ -156,17 +156,14 @@ impl StreamRepository {
                     std::fs::create_dir_all(parent).map_err(|e| {
                         ScraperError::Io(std::io::Error::new(
                             e.kind(),
-                            format!("no se pudo crear el directorio '{}': {e}", parent.display()),
+                            format!("could not create directory '{}': {e}", parent.display()),
                         ))
                     })?;
                 }
                 Box::new(std::fs::File::create(&file).map_err(|e| {
                     ScraperError::Io(std::io::Error::new(
                         e.kind(),
-                        format!(
-                            "no se pudo crear el archivo de vectores '{}': {e}",
-                            file.display()
-                        ),
+                        format!("could not create vector file '{}': {e}", file.display()),
                     ))
                 })?)
             },
@@ -269,8 +266,8 @@ impl VectorRepository for StreamRepository {
             if embedding.len() != provenance.embedding_dim {
                 return Box::pin(async move {
                     Err(ScraperError::Ingestion(format!(
-                        "el chunk {chunk_index} de '{resource_url}' tiene un vector de {} dimensiones \
-                         pero el modelo '{}' declara {}",
+                        "chunk {chunk_index} of '{resource_url}' has a vector of {} dimensions \
+                         but model '{}' declares {}",
                         embedding.len(),
                         provenance.model_id,
                         provenance.embedding_dim

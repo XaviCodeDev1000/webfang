@@ -60,14 +60,12 @@ pub fn build_obsidian_uri(vault_name: &str, file_path: &str) -> String {
 /// of malformed or hostile input.
 ///
 /// # Errors
-/// Returns `Err` with a user-facing (Spanish) message if either input contains an
+/// Returns `Err` with a user-facing (English) message if either input contains an
 /// ASCII control character.
 pub fn validate_obsidian_input(vault_name: &str, file_path: &str) -> Result<(), String> {
     for (label, value) in [("vault_name", vault_name), ("file_path", file_path)] {
         if value.chars().any(|c| c.is_ascii_control()) {
-            return Err(format!(
-                "{label} contiene caracteres de control no permitidos"
-            ));
+            return Err(format!("{label} contains disallowed control characters"));
         }
     }
     Ok(())

@@ -364,7 +364,7 @@ impl ObscuraDownloader {
         // LCOV_EXCL_START defensive: defense-in-depth — a typed Url always carries a scheme, never a leading '-'
         if url_string.starts_with('-') {
             return Err(DownloadError::Internal(
-                "URL inválida: no puede comenzar con '-'".to_string(),
+                "invalid URL: must not start with '-'".to_string(),
             ));
         }
         // LCOV_EXCL_STOP

@@ -11,7 +11,7 @@ use thiserror::Error;
 #[derive(Error, Debug)]
 pub enum InfraError {
     /// HTTP request failed with a status code
-    #[error("http error {status} al acceder a {url}")]
+    #[error("http error {status} accessing {url}")]
     Http {
         /// The HTTP status code
         status: u16,
@@ -20,15 +20,15 @@ pub enum InfraError {
     },
 
     /// Network error (connection failed, timeout, etc.)
-    #[error("error de red: {0}")]
+    #[error("network error: {0}")]
     Network(#[source] Box<dyn std::error::Error + Send + Sync>),
 
     /// Middleware error reported by the HTTP stack (e.g., retry failures)
-    #[error("error de middleware: {0}")]
+    #[error("middleware error: {0}")]
     Middleware(String),
 
     /// WAF/CAPTCHA challenge detected in HTTP 200 response
-    #[error("WAF/CAPTCHA detectado en {url}: {provider}")]
+    #[error("WAF/CAPTCHA detected in {url}: {provider}")]
     WafBlocked {
         /// URL that was blocked
         url: String,
@@ -37,47 +37,47 @@ pub enum InfraError {
     },
 
     /// Asset download failed
-    #[error("Error de descarga: {0}")]
+    #[error("Download error: {0}")]
     Download(#[source] Box<dyn std::error::Error + Send + Sync>),
 
     /// Global download timeout (30s)
-    #[error("descarga superó tiempo global de 30 segundos")]
+    #[error("download exceeded the global time limit of 30 seconds")]
     GlobalTimeout,
 
     /// Slowloris attack detected (per-chunk timeout)
-    #[error("descarga superó timeout de inactividad de 5 segundos por chunk")]
+    #[error("download exceeded inactivity timeout of 5 seconds per chunk")]
     SlowlorisTimeout,
 
     /// Payload exceeded 25MB limit
-    #[error("recurso superó límite de 25 MB")]
+    #[error("resource exceeded size limit of 25 MB")]
     PayloadTooLarge,
 
     /// Semaphore exhausted (backpressure)
-    #[error("semáforo agotado: no hay permisos disponibles")]
+    #[error("semaphore exhausted: no permits available")]
     SemaphoreInanition,
 
     /// Persistence error (SQLite storage layer)
-    #[error("Error de persistencia: {0}")]
+    #[error("Persistence error: {0}")]
     Persistence(String),
 
     /// Elastic ingestion pipeline error
-    #[error("Error de ingestión: {0}")]
+    #[error("Ingestion error: {0}")]
     Ingestion(String),
 
     /// HTTP/2 configuration error (ALPN, settings, or handshake failure)
-    #[error("Error de configuración HTTP/2: {0}")]
+    #[error("HTTP/2 configuration error: {0}")]
     H2Config(String),
 
     /// URL parse error
-    #[error("Error de parseo de URL: {0}")]
+    #[error("URL parse error: {0}")]
     UrlParse(#[from] url::ParseError),
 
     /// I/O error (file system, etc.)
-    #[error("Error de I/O: {0}")]
+    #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
-    /// Feature not compiled in (e.g. chromium disabled) — typed Spanish Display.
-    #[error("funcionalidad no disponible: {0}")]
+    /// Feature not compiled in (e.g. chromium disabled) — typed Display.
+    #[error("feature unavailable: {0}")]
     FeatureGated(String),
 }
 
@@ -114,7 +114,7 @@ mod tests {
             "connection refused",
         )));
         assert!(err.to_string().contains("connection refused"));
-        assert!(err.to_string().contains("red"));
+        assert!(err.to_string().contains("network error"));
     }
 
     #[test]
@@ -130,7 +130,7 @@ mod tests {
     #[test]
     fn test_infra_error_global_timeout() {
         let err = InfraError::GlobalTimeout;
-        assert!(err.to_string().contains("30 segundos"));
+        assert!(err.to_string().contains("30 seconds"));
     }
 
     #[test]

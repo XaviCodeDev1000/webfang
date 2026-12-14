@@ -49,12 +49,12 @@ pub struct AuthState {
     pub allow_anonymous: bool,
 }
 
-/// Spanish sentence an operator needs when a request is refused because no
+/// English sentence an operator needs when a request is refused because no
 /// token is configured: the refusal is correct and useless without the two
 /// ways out, so both are named. Tracing field names and event text stay
 /// English.
 const NO_TOKEN_CONFIGURED_MESSAGE: &str =
-    "Servidor MCP sin token de autenticación configurado. Defina --auth-token (o WEBFANG_MCP_AUTH_TOKEN), o --allow-anonymous para operar sin token en loopback.";
+    "MCP server without a configured authentication token. Set --auth-token (or WEBFANG_MCP_AUTH_TOKEN), or --allow-anonymous to operate without a token on loopback.";
 
 /// Axum middleware that validates the `Authorization: Bearer` header.
 ///

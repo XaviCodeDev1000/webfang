@@ -73,7 +73,7 @@ fn require_auth_loopback_v6_no_token_is_ok() {
     assert!(require_auth_for_external_bind(bind, false).is_ok());
 }
 
-/// REQ-06: tokenless non-loopback binds fail fast with a Spanish message
+/// REQ-06: tokenless non-loopback binds fail fast with a English message
 /// that names the bind address and the token options.
 #[test]
 fn require_auth_non_loopback_no_token_is_err() {

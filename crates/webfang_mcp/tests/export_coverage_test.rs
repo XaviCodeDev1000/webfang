@@ -3,7 +3,7 @@
 //! Export tools behavioral coverage — error paths (issue #450).
 //!
 //! End-to-end tests for the export tools that were only partially covered:
-//! - `export_vector`: empty-session honest error (isError:true, Spanish)
+//! - `export_vector`: empty-session honest error (isError:true, English)
 //! - `process_export_pipeline`: empty-session honest error + invalid-format
 //!   JSON-RPC invalid-params (-32602)
 //!
@@ -25,7 +25,7 @@ use common::{call_tool, init_session, is_tool_error, start_seeded_server, tool_t
 // ============================================================================
 
 /// REQ-MCP-EXPORT-05: `export_vector` on an empty session returns an honest
-/// `CallToolResult::error` (isError:true, Spanish) and writes no file.
+/// `CallToolResult::error` (isError:true, English) and writes no file.
 #[tokio::test]
 async fn test_export_vector_empty_session_honest_error() {
     let (base_url, _handle, _container_tmp) = start_seeded_server(0).await;
@@ -63,7 +63,7 @@ async fn test_export_vector_empty_session_honest_error() {
 // ============================================================================
 
 /// REQ-MCP-EXPORT-05: `process_export_pipeline` on an empty session returns
-/// an honest `CallToolResult::error` (isError:true, Spanish) — never a queued
+/// an honest `CallToolResult::error` (isError:true, English) — never a queued
 /// or fake success.
 #[tokio::test]
 async fn test_process_export_pipeline_empty_session_honest_error() {

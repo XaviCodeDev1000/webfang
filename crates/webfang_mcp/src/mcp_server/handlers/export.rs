@@ -7,7 +7,7 @@
 //! `export_factory` surface (jsonl/vector/auto) and reports honest
 //! success/error. Operational failures (no session results, missing
 //! content, I/O errors) map to `CallToolResult::error` (isError:true,
-//! Spanish). Invalid parameters (bad format) map to a protocol-level
+//! English). Invalid parameters (bad format) map to a protocol-level
 //! `McpError::invalid_params` — never a silent fallback.
 //!
 //! Result source (#1290, P6-2/F-16): the session-owned results of the last
@@ -61,7 +61,7 @@ use self::sidecar::{sidecar_path_for, SIDECAR_NOTICE};
 
 /// Resolve the crawl results the current session owns, mapping every
 /// operational failure to an honest `CallToolResult::error` (isError:true,
-/// Spanish).
+/// English).
 ///
 /// The session buffer lives in [`McpState::session_results`](crate::mcp_server::McpState::session_results): `crawl_site`
 /// replaces it with the enriched DTOs of its just-finished run (pages
@@ -86,7 +86,7 @@ fn load_session_results(
     };
     if results.is_empty() {
         return Err(provenance::neutralized_error(
-            "no hay resultados disponibles para exportar",
+            "no results available to export",
         ));
     }
     Ok(results)
@@ -94,7 +94,7 @@ fn load_session_results(
 
 impl McpHandler {
     /// Load the session-owned crawl results, mapping operational failures to
-    /// an honest `CallToolResult::error` (isError:true, Spanish).
+    /// an honest `CallToolResult::error` (isError:true, English).
     ///
     /// Returns `Err(CallToolResult)` when no crawl has run (or its extraction
     /// produced nothing); callers propagate this directly. The snapshot copy
@@ -107,7 +107,7 @@ impl McpHandler {
             .await
             .map_err(|e| {
                 tracing::warn!(error = %e, "export_load_session_results_join_failed");
-                provenance::neutralized_error(&format!("no se pudieron cargar los resultados: {e}"))
+                provenance::neutralized_error(&format!("could not load the results: {e}"))
             })?
     }
 
@@ -155,9 +155,7 @@ impl McpHandler {
 
         // Honest error on empty content (REQ-MCP-EXPORT-05).
         if params.content.trim().is_empty() {
-            return Ok(provenance::neutralized_error(
-                "el contenido no puede estar vacío",
-            ));
+            return Ok(provenance::neutralized_error("content must not be empty"));
         }
 
         // Invalid format is a protocol-level invalid-params error, never a
@@ -165,7 +163,7 @@ impl McpHandler {
         let format = ExportFormat::parse_str(&params.content_format).map_err(|e| {
             invalid_params_with_reason(
                 "content_format",
-                format!("formato inválido: {e}"),
+                format!("invalid format: {e}"),
                 REASON_NOT_IN_ALLOWED_SET,
             )
         })?;
@@ -176,11 +174,7 @@ impl McpHandler {
         // still used for the synthetic URL / title below.
         let filename = params.filename.clone();
         let safe_filename = SanitizedFilename::try_from(filename.as_str()).map_err(|_| {
-            invalid_params_with_reason(
-                "filename",
-                "nombre de archivo inválido",
-                REASON_PATH_NOT_ALLOWED,
-            )
+            invalid_params_with_reason("filename", "invalid file name", REASON_PATH_NOT_ALLOWED)
         })?;
 
         // Build a validated document chunk from the caller content. The chunk
@@ -203,7 +197,7 @@ impl McpHandler {
         let url = url::Url::parse(&format!("https://webfang.local/{filename}")).map_err(|e| {
             invalid_params_with_reason(
                 "filename",
-                format!("nombre de archivo inválido: {e}"),
+                format!("invalid file name: {e}"),
                 REASON_PATH_NOT_ALLOWED,
             )
         })?;
@@ -220,7 +214,7 @@ impl McpHandler {
             // makes the derived URL unacceptable.
             invalid_params_with_reason(
                 "filename",
-                format!("URL no soportada para el nombre de archivo '{url}': {e}"),
+                format!("unsupported URL for the file name '{url}': {e}"),
                 REASON_MALFORMED,
             )
         })?;
@@ -240,7 +234,7 @@ impl McpHandler {
             Ok(v) => v,
             Err(e) => {
                 return Ok(provenance::neutralized_error(&format!(
-                    "contenido inválido: {e}"
+                    "invalid content: {e}"
                 )))
             },
         };
@@ -249,7 +243,7 @@ impl McpHandler {
             Ok(exporter) => exporter,
             Err(e) => {
                 return Ok(provenance::neutralized_error(&format!(
-                    "no se pudo crear el exportador: {e}"
+                    "could not create the exporter: {e}"
                 )))
             },
         };
@@ -275,7 +269,7 @@ impl McpHandler {
                 Ok(export_success_result(1, &path, skipped_non_utf8))
             },
             Err(e) => Ok(provenance::neutralized_error(&format!(
-                "error al exportar: {e}"
+                "error exporting: {e}"
             ))),
         }
     }
@@ -303,11 +297,7 @@ impl McpHandler {
         // `output_dir`.
         let filename = SanitizedFilename::try_from(params.filename.as_deref().unwrap_or("export"))
             .map_err(|_| {
-                invalid_params_with_reason(
-                    "filename",
-                    "nombre de archivo inválido",
-                    REASON_PATH_NOT_ALLOWED,
-                )
+                invalid_params_with_reason("filename", "invalid file name", REASON_PATH_NOT_ALLOWED)
             })?;
 
         let results = match self.session_results().await {
@@ -341,11 +331,7 @@ impl McpHandler {
         // Validated flat filename (issue #601): see `export_jsonl` above.
         let filename = SanitizedFilename::try_from(params.filename.as_deref().unwrap_or("export"))
             .map_err(|_| {
-                invalid_params_with_reason(
-                    "filename",
-                    "nombre de archivo inválido",
-                    REASON_PATH_NOT_ALLOWED,
-                )
+                invalid_params_with_reason("filename", "invalid file name", REASON_PATH_NOT_ALLOWED)
             })?;
 
         let results = match self.session_results().await {
@@ -389,7 +375,7 @@ impl McpHandler {
         let format = ExportFormat::parse_str(format_str).map_err(|e| {
             invalid_params_with_reason(
                 "pipeline_format",
-                format!("formato inválido: {e}"),
+                format!("invalid format: {e}"),
                 REASON_NOT_IN_ALLOWED_SET,
             )
         })?;
@@ -411,7 +397,7 @@ impl McpHandler {
                 // branch's error wrapper below.
                 if let Some(err) = self.state.robots_denied_for(url).await {
                     return Ok(provenance::neutralized_error(&format!(
-                        "error al rastrear {url}: {err}"
+                        "error crawling {url}: {err}"
                     )));
                 }
                 let port = self.http_client();
@@ -427,7 +413,7 @@ impl McpHandler {
                     },
                     Err(e) => {
                         return Ok(provenance::neutralized_error(&format!(
-                            "error al rastrear {url}: {e}"
+                            "error crawling {url}: {e}"
                         )))
                     },
                 }
@@ -450,7 +436,7 @@ impl McpHandler {
         let filename = SanitizedFilename::try_from("export").map_err(|_| {
             invalid_params_with_reason(
                 "filename",
-                "nombre de archivo interno inválido",
+                "invalid internal file name",
                 REASON_PATH_NOT_ALLOWED,
             )
         })?;

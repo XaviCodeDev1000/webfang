@@ -360,13 +360,13 @@ fn data_carries_the_offending_field_beside_the_slug() {
 
 #[test]
 fn filename_component_messages_are_unchanged_and_tagged_path_not_allowed() {
-    // The Spanish island stays byte-for-byte what it was (no reword, no
-    // translate — #1613 documents the language contract, it does not unify
+    // The messages are pinned byte-for-byte here (English since the #3581 sweep; no
+    // reword beyond translation — #1613 documents the language contract, it does not unify
     // it); only the machine-readable half is added.
     let err = require_safe_filename("filename", "CON").unwrap_err();
     assert_eq!(
         err.message,
-        "usa un nombre reservado de Windows (CON, PRN, AUX, NUL, COM1-9, LPT1-9)"
+        "uses a reserved Windows name (CON, PRN, AUX, NUL, COM1-9, LPT1-9)"
     );
     assert_eq!(tag(&err).1.as_deref(), Some(REASON_PATH_NOT_ALLOWED));
 
@@ -377,7 +377,7 @@ fn filename_component_messages_are_unchanged_and_tagged_path_not_allowed() {
     let err = require_safe_filename("filename", "stream.txt:ads").unwrap_err();
     assert_eq!(
         err.message,
-        "no debe contener ':' (riesgo de flujos alternativos NTFS)"
+        "must not contain ':' (NTFS alternate stream risk)"
     );
     assert_eq!(tag(&err).1.as_deref(), Some(REASON_PATH_NOT_ALLOWED));
 }

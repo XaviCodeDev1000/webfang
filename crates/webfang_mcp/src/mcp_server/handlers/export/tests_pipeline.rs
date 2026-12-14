@@ -60,7 +60,7 @@ async fn process_export_pipeline_rejects_output_dir_outside_roots() {
 /// Issue #605 regression: when `url` is provided, the pipeline must scrape
 /// it live instead of reading persisted results. With no network/seed this
 /// surfaces as a scrape (network) error — never the persisted-only
-/// "no hay resultados disponibles para exportar" message, which would
+/// "no results available to export" message, which would
 /// prove the `url` argument was ignored.
 #[tokio::test]
 async fn process_export_pipeline_with_url_invokes_scrape() {
@@ -74,11 +74,11 @@ async fn process_export_pipeline_with_url_invokes_scrape() {
         .expect("process_export_pipeline returns Ok on scrape failure");
     let text = result_text(&res);
     assert!(
-        !text.contains("no hay resultados disponibles para exportar"),
+        !text.contains("no results available to export"),
         "url branch must not fall back to persisted 'no results': {text}"
     );
     assert!(
-        text.contains("error al rastrear") || text.contains("Export completed"),
+        text.contains("error crawling") || text.contains("Export completed"),
         "url branch must attempt a live scrape: {text}"
     );
 }
@@ -128,7 +128,7 @@ async fn process_export_pipeline_url_robots_disallowed_errors_before_scrape() {
     );
     let text = result_text(&res);
     assert!(
-        text.contains("error al rastrear") && text.contains("robots.txt"),
+        text.contains("error crawling") && text.contains("robots.txt"),
         "url branch must wrap the robots denial: {text}"
     );
     let requests = server

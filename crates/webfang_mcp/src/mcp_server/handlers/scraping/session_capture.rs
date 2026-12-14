@@ -14,7 +14,7 @@ impl McpHandler {
     ///
     /// The buffer is REPLACED wholesale per run: an export after a second
     /// crawl mirrors the second crawl, and an empty extraction result
-    /// honestly reads as "no hay resultados disponibles para exportar".
+    /// honestly reads as "no results available to export".
     /// Lock discipline follows `metrics` (REQ-07): the synchronous lock is
     /// taken only to swap the vector, never across an `.await`.
     ///

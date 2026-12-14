@@ -108,9 +108,7 @@ pub(super) fn discovered_urls_tool_result(
             },
             &content,
         ),
-        Err(e) => {
-            provenance::neutralized_error(&format!("no se pudo serializar la lista de URLs: {e}"))
-        },
+        Err(e) => provenance::neutralized_error(&format!("could not serialize the URL list: {e}")),
     }
 }
 

@@ -321,7 +321,7 @@ async fn test_save_after_shutdown_fails_explicitly() {
         .save(&make_content("https://late.example.com", "Late"))
         .expect_err("save after shutdown must fail");
     assert!(
-        err.to_string().contains("writer caído"),
+        err.to_string().contains("writer crashed"),
         "late save must name the dead writer, got: {err}"
     );
 }

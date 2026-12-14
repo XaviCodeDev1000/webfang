@@ -228,7 +228,7 @@ fn export_protocol_rejection_cases() -> Vec<ProtocolRejectionCase> {
         // #756 runtime probe on `export_jsonl`: the root-of-trust gate runs
         // BEFORE `load_results`, so an absolute `output_dir` on a server
         // without seeds/export roots yields the gate's `-32602`, not the
-        // operational "no hay resultados disponibles" error.
+        // operational "no results available to export" error.
         ProtocolRejectionCase {
             name: "export_jsonl absolute output_dir without roots",
             tool: "export_jsonl",
