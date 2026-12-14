@@ -38,28 +38,21 @@
 #
 # MEASURED (shellcheck 0.11.0, -x, scripts/*.sh scripts/tests/*.sh scripts/githooks/*)
 #   30 findings: SC2034 18, SC2046 4, SC2012 4, SC2010 4.
-#   On the tree this file now guards, the accepted set below is the live remainder of that measurement. Not one is a false positive: SC2046 and SC2010 are real defects and
-#   SC2034 is mostly dead code (see the per-entry reasons).
+#   On the tree this file now guards, the accepted set below is the live remainder of that measurement. Not one is a false positive (see the per-entry reasons).
 #
 #
 # NOT A REASON, EVER: an entry that only restates the message ("appears unused", "use find instead
 # of ls"). The message is already printed next to the finding; the reason here is the part a reader
 # cannot derive from it.
 
-# ── SC2034 — variable assigned but never read (18) ───────────────────────────────────────────────
-#
-# Ten are read INDIRECTLY (a sourced sibling, an eval'd helper) and are correct as written. Eight
-# are genuinely dead. Four of those eight are one-line deletions in files this leg cannot edit; the
-# other four are in scripts/ci_fast_gate.sh and are three-line deletions that PR #3205 already
-# carries.
 # ── SC2034 — variable assigned but never read (10) ───────────────────────────────────────────────
 #
-# Four of these are in files this leg was not allowed to edit. Their finding is CORRECT: the
-# variable is dead. Each reason names the removal, which is a one-line edit in that file.
-scripts/breaking_surface_lib.sh:SC2034:subject          # Dead: subject_kind derives its header from $1 itself (${1%% *}) and never reads $subject. Removal: drop `subject` from the `local` line in subject_kind. File outside this leg's edit surfaces.
-scripts/check_miri_lane_invariants.sh:SC2034:end       # Dead: the `while IFS='|' read -r start end has_str has_comment has_form` loop reads start and the three flags; end is parsed to keep the field positions. Removal: read it into `_`. File outside this leg's edit surfaces.
-scripts/seed_recover.sh:SC2034:SCRIPT_DIR              # Dead: every path comes from SEEDS_ROOT and the usage text is read from $0, so the resolved script dir is never used. Removal: delete the SCRIPT_DIR= line. File outside this leg's edit surfaces.
-scripts/test_artifact_llm_bundle.sh:SC2034:out         # Dead: the B21 case asserts on the exit code and on the output directory, never on the captured output. Removal: drop `out=` and keep the redirection. File outside this leg's edit surfaces.
+# Four of these are genuinely dead variables their files never read. Each reason names the
+# removal, which is a one-line edit in that file.
+scripts/breaking_surface_lib.sh:SC2034:subject          # Dead: subject_kind derives its header from $1 itself (${1%% *}) and never reads $subject. Removal: drop `subject` from the `local` line in subject_kind.
+scripts/check_miri_lane_invariants.sh:SC2034:end       # Dead: the `while IFS='|' read -r start end has_str has_comment has_form` loop reads start and the three flags; end is parsed to keep the field positions. Removal: read it into `_`.
+scripts/seed_recover.sh:SC2034:SCRIPT_DIR              # Dead: every path comes from SEEDS_ROOT and the usage text is read from $0, so the resolved script dir is never used. Removal: delete the SCRIPT_DIR= line.
+scripts/test_artifact_llm_bundle.sh:SC2034:out         # Dead: the B21 case asserts on the exit code and on the output directory, never on the captured output. Removal: drop `out=` and keep the redirection.
 scripts/seed_recipe.sh:SC2034:SEED_RECIPE_SEEDS_ROOT   # Consumed indirectly: parsed here, read as SEEDS_ROOT by seed_publish.sh and seed_target.sh, which source this file — `shellcheck -x` does not follow a consumer's `.`. Deleting it silently breaks `--seeds-root`. NOT exported on purpose: the value must not leak into the build environment.
 scripts/seed_recipe.sh:SC2034:SEED_RECIPE_FORCE        # Consumed indirectly: read by seed_publish.sh (FORCE=) to decide whether an existing key may be replaced. Deleting it turns `--force` into a silent no-op.
 scripts/seed_recipe.sh:SC2034:SEED_RECIPE_TEST_TX      # Consumed indirectly: read by seed_publish.sh (TEST_TX_DIR=, and the `-n` test that sets TEST_TX=1). It is the seam the atomicity harness drives the real transaction through.
@@ -74,7 +67,7 @@ scripts/test_support_drift.sh:SC2034:SUPPORT_JSON      # Consumed indirectly: re
 # fixture whose names the test itself created.
 scripts/seed_target.sh:SC2012:SEED_TOP                 # The seed's top level, captured as `ls -A | LC_ALL=C sort` to compare it against the clone's: both sides are sort-normalised, so no ordering is at stake, and the only find form that yields bare names is GNU's `find -printf '%f\n'` (BSD/macOS find has no -printf). Replacing it would make the seeder less portable, not more.
 scripts/seed_target.sh:SC2012:CLONE_TOP                # The other half of that same comparison, for the same reason: the shape check is `SEED_TOP == CLONE_TOP`, and a partial rewrite that fixed only one side would compare unlike forms.
-scripts/test_artifact_llm_bundle.sh:SC2012:leftovers   # A fixture sandbox under the test's own workdir: `ls -A | tr` turns the leftovers into one diagnostic string for a failure message. No ordering, no globbing, no external input. File outside this leg's edit surfaces.
+scripts/test_artifact_llm_bundle.sh:SC2012:leftovers   # A fixture sandbox under the test's own workdir: `ls -A | tr` turns the leftovers into one diagnostic string for a failure message. No ordering, no globbing, no external input.
 # ── SC2086 — deliberate display split (2) ─────────────────────────────────────────────────────────
 #
 # EXPECTED_TAGS is a newline-joined scalar (one expected tag per line, built at the top of

@@ -71,8 +71,10 @@
 # Binary resolution, first hit wins:
 #   $SHELLCHECK_BIN / $ACTIONLINT_BIN, then the linter on PATH.
 # In CI the `repo-guards` job exports the paths of the pinned, checksum-verified
-# binaries it already downloads, so this gate never downloads a second copy and
-# there is exactly ONE pinned version in the tree.
+# binaries it already downloads, so this gate never downloads a second copy.
+# The pin is declared twice — in the CI download step and in mise.toml for
+# local runs — and the two declarations are kept equal by hand; nothing
+# compares them yet, so a local version drift surfaces as finding drift.
 #
 # Environment, for the fixture harness (scripts/tests/test_check_shellcheck_baseline.sh):
 #   SC_BASELINE_ROOT          the tree to lint (default: this script's parent)
@@ -282,7 +284,7 @@ report() { # <tool> <baseline> <findings-count> <baselined-count> <new.tsv> <sta
   done < "$stale_file"
 
   if [[ "$new_count" != "0" ]]; then
-    echo "::error::$tool gate: RED ($new_count new finding(s), $baselined baselined, $findings total)."
+    echo "::error::$tool gate: RED ($new_count new finding(s), $baselined matched, $findings total)."
     rc=1
   fi
   if [[ "$stale_count" != "0" ]]; then
@@ -380,7 +382,10 @@ run_shellcheck() {
 
   local total baselined rc=0
   total="$(wc -l < "$findings" | tr -d ' ')"
-  baselined="$(wc -l < "$entries" | tr -d ' ')"
+  # "Baselined" in the report means entries that actually matched a finding:
+  # total entries minus the stale ones. Counting raw entries made RED lines
+  # read "30 baselined, 16 total" when 17 of the 30 matched nothing.
+  baselined=$(( $(wc -l < "$entries") - $(wc -l < "$stale_file") ))
   report "shellcheck" "$baseline" "$total" "$baselined" "$new_file" "$stale_file" \
     "$SHELLCHECK_ENTRY_HINT" || rc=$?
   return "$rc"
@@ -465,7 +470,7 @@ run_actionlint() {
 
   local total baselined rc=0
   total="$(wc -l < "$findings" | tr -d ' ')"
-  baselined="$(wc -l < "$entries" | tr -d ' ')"
+  baselined=$(( $(wc -l < "$entries") - $(wc -l < "$stale_file") ))
   report "actionlint" "$baseline" "$total" "$baselined" "$new_file" "$stale_file" \
     "$ACTIONLINT_ENTRY_HINT" || rc=$?
   return "$rc"
