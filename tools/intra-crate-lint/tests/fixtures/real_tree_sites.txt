@@ -768,6 +768,7 @@ application/http_client/factory.rs	17	use	crate::domain::user_agent::fallback_ag
 application/http_client/factory.rs	18	use	crate::error::ScraperError
 application/http_client/factory.rs	52	inline	crate::domain::budget::detector::system_parallelism
 application/http_client/factory.rs	107	inline	crate::domain::ssrf_guard::ssrf_guard
+application/http_client/factory.rs	167	use	crate::domain::user_agent::get_random_user_agent_from_pool
 application/http_client/mod.rs	47	use	crate::domain::http_config::HttpClientConfig
 application/http_client/mod.rs	48	use	crate::domain::http_error::HttpError
 application/http_client/mod.rs	48	use	crate::domain::http_error::HttpResult
@@ -1569,10 +1570,10 @@ cli/url_discovery.rs	57	inline	crate::error::ScraperError::SitemapEmpty
 cli/url_discovery.rs	101	inline	crate::domain::result::ResumeStats
 cli/url_discovery.rs	195	inline	crate::domain::CrawlError::PartialRun
 cli/url_discovery.rs	271	inline	crate::application::container::Container::downloader_factory
-config.rs	6	use	crate::domain::config::HttpClientConfig
-config.rs	7	use	crate::domain::config::ScraperConfig
-config.rs	8	use	crate::domain::site::CrawlerConfig
-config.rs	9	use	crate::infrastructure::output::file_saver::ObsidianOptions
+config.rs	5	use	crate::domain::config::HttpClientConfig
+config.rs	6	use	crate::domain::config::ScraperConfig
+config.rs	7	use	crate::domain::site::CrawlerConfig
+config.rs	8	use	crate::infrastructure::output::file_saver::ObsidianOptions
 di.rs	9	use	crate::config::Config
 di.rs	14	inline	crate::application::container::Container
 domain/asset_downloader_factory.rs	57	use	crate::domain::config::ScraperConfig
@@ -2171,7 +2172,7 @@ infrastructure/llm/client.rs	46	inline	crate::domain::providers::ExtraBody
 infrastructure/llm/client.rs	158	inline	crate::domain::providers::ExtraBody
 infrastructure/llm/client.rs	200	inline	crate::domain::providers::ExtraBody
 infrastructure/llm/client.rs	308	inline	crate::domain::body_cap::read_body_capped
-infrastructure/llm/client.rs	386	inline	crate::domain::providers::RedactedUrl::from_url
+infrastructure/llm/client.rs	385	inline	crate::domain::providers::RedactedUrl::from_url
 infrastructure/llm/http_client.rs	25	use	crate::domain::auth_source::AuthError
 infrastructure/llm/http_client.rs	26	use	crate::domain::network_policy::NetworkPolicy
 infrastructure/llm/http_client.rs	27	use	crate::domain::providers::ProviderConfig
@@ -2352,7 +2353,7 @@ infrastructure/stream/mod.rs	63	use	crate::domain::text_chunker::ByteSpan
 infrastructure/stream/mod.rs	64	use	crate::domain::Sha256Hex
 infrastructure/stream/mod.rs	64	use	crate::domain::ValidUrl
 infrastructure/stream/mod.rs	65	use	crate::error::ScraperError
-infrastructure/stream/mod.rs	326	inline	crate::domain::timestamp::rfc3339_offset
+infrastructure/stream/mod.rs	323	inline	crate::domain::timestamp::rfc3339_offset
 infrastructure/stream/record.rs	11	use	crate::domain::Sha256Hex
 infrastructure/stream/record.rs	11	use	crate::domain::ValidUrl
 infrastructure/stream/record.rs	12	use	crate::error::ScraperError
@@ -2360,9 +2361,11 @@ infrastructure/text_chunker.rs	14	use	crate::domain::text_chunker::ByteSpan
 infrastructure/text_chunker.rs	14	use	crate::domain::text_chunker::TextChunk
 infrastructure/text_chunker.rs	14	use	crate::domain::text_chunker::TextChunker
 infrastructure/text_chunker.rs	15	use	crate::error::SemanticError
-infrastructure/user_agent.rs	82	use	crate::domain::user_agent::UserAgentPool
-infrastructure/user_agent.rs	82	use	crate::domain::user_agent::UserAgentProvider
-infrastructure/user_agent.rs	82	use	crate::domain::user_agent::fallback_agents
-infrastructure/user_agent.rs	82	use	crate::domain::user_agent::get_random_user_agent_from_pool
-infrastructure/user_agent.rs	87	inline	crate::domain::user_agent::UserAgentProvider
+infrastructure/user_agent.rs	40	inline	crate::domain::user_agent::fallback_agents
+infrastructure/user_agent.rs	66	use	crate::domain::user_agent::get_random_user_agent_from_pool
+infrastructure/user_agent.rs	69	use	crate::domain::user_agent::UserAgentPool
+infrastructure/user_agent.rs	69	use	crate::domain::user_agent::UserAgentProvider
+infrastructure/user_agent.rs	69	use	crate::domain::user_agent::fallback_agents
+infrastructure/user_agent.rs	69	use	crate::domain::user_agent::get_random_user_agent_from_pool
+infrastructure/user_agent.rs	74	inline	crate::domain::user_agent::UserAgentProvider
 infrastructure/wizard/identity.rs	10	use	crate::domain::auth_source::default_identity_path
