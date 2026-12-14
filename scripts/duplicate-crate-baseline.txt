@@ -46,6 +46,10 @@
 # left the graph and legible's copy converged onto scraper's 0.39.0 —
 # html5ever remains duplicated via htmd 0.38 / legible+scraper 0.39; tendril
 # converged on 0.5 (dom_query 0.28 asks for tendril ^0.5 like htmd).
+# 2026-12-14 (PR #3604): age 0.11 -> 0.12 pulls the p256/elliptic-curve
+# stack (const-oid 0.10 next to 0.9, hybrid-array 0.4 next to 0.2) and
+# age-core's nom 8 next to the existing nom 7 consumers. Upstream pins,
+# not unifiable from this repo without patching age.
 alloc-no-stdlib
 alloc-stdlib
 base64
@@ -53,6 +57,7 @@ block-buffer
 brotli
 brotli-decompressor
 chacha20
+const-oid
 cpufeatures
 crypto-common
 cssparser
@@ -63,12 +68,13 @@ foldhash
 getrandom
 hashbrown
 html5ever
+hybrid-array
 markup5ever
+nom
 r-efi
 rand
 rand_chacha
 rand_core
-rustc-hash
 secrecy
 selectors
 sha2
@@ -80,7 +86,6 @@ syn
 thiserror
 thiserror-impl
 toml
-windows-core
 windows-sys
 windows-targets
 windows_aarch64_gnullvm
