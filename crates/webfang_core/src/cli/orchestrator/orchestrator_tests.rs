@@ -285,7 +285,7 @@ async fn export_phase_reports_inbox_creation_failure() {
     match exit {
         CliExit::ConfigError(msg) => {
             assert!(
-                msg.contains("no se pudo crear el inbox"),
+                msg.contains("could not create the inbox"),
                 "error must name the failed inbox creation, got: {msg}"
             );
         },

@@ -17,12 +17,11 @@ use std::path::{Path, PathBuf};
 
 use tracing::warn;
 
+use crate::domain::budget::detector::system_parallelism;
+
 // ============================================================================
 // Constants (frozen design decisions #6, #11; spec hardware-autotuning §Fallback)
 // ============================================================================
-
-/// Fallback CPU core count when detection fails or returns 0.
-pub const FALLBACK_CPU_CORES: usize = 4;
 
 /// Fallback RAM budget (2 GiB in bytes) when the RAM reading fails.
 ///
@@ -52,22 +51,6 @@ pub(crate) const ENV_DB_PATH: &str = "WEBFANG_DB_PATH";
 // ============================================================================
 // Hardware detection primitives
 // ============================================================================
-
-/// Detect the number of available CPU cores via the canonical detector seam
-/// (Q2 UNIFY NOW — identical source to every other subsystem's "auto").
-///
-/// Falls back to [`FALLBACK_CPU_CORES`] when the platform reports 0.
-#[must_use]
-pub fn detect_cpu_cores() -> usize {
-    // Canonical detector seam (Q2 UNIFY NOW): one hardware source process-
-    // wide, identical to every other subsystem's "auto".
-    let n = crate::domain::budget::detector::system_parallelism().get();
-    if n == 0 {
-        FALLBACK_CPU_CORES
-    } else {
-        n
-    }
-}
 
 /// Compute the RAM budget (bytes) from an optional total-RAM reading in BYTES.
 ///
@@ -142,9 +125,13 @@ pub fn detect_ram_budget() -> u64 {
 // ============================================================================
 
 /// Resolve CPU cores: `cli` wins, then `env`, then auto-detect.
+///
+/// Auto-detect reads the canonical detector seam directly (Q2 UNIFY NOW): one
+/// hardware source process-wide, identical to every other subsystem's "auto".
+/// The seam answers a `NonZeroUsize`, so no zero-fallback is reachable here.
 #[must_use]
 pub fn resolve_cpu_cores(cli: Option<usize>, env: Option<usize>) -> usize {
-    cli.or(env).unwrap_or_else(detect_cpu_cores)
+    cli.or(env).unwrap_or_else(|| system_parallelism().get())
 }
 
 /// Resolve RAM budget (bytes): `cli` wins, then `env`, then auto-detect.
@@ -333,24 +320,6 @@ mod tests {
 
     // ---- detection primitives ----
 
-    /// `detect_cpu_cores` must agree with the canonical seam it wraps
-    /// (`system_parallelism`, backed by `available_parallelism`) — NOT with
-    /// `num_cpus::get()`, a different detector (#3409): `num_cpus` reads the
-    /// host (affinity) count while `available_parallelism` also honors
-    /// cgroup CPU quotas, so under a quota the two legitimately disagree
-    /// (observed 8 vs 16) and the old cross-check failed on a correct
-    /// implementation. Same-detector comparison holds under any constraint;
-    /// `system_parallelism` is `NonZeroUsize`, so the fallback arm stays
-    /// unreachable here and is kept only for shape parity with the fallback
-    /// branch in `detect_cpu_cores`.
-    #[test]
-    fn test_detect_cpu_cores_matches_system_parallelism() {
-        let detected = detect_cpu_cores();
-        let n = crate::domain::budget::detector::system_parallelism().get();
-        let expected = if n == 0 { FALLBACK_CPU_CORES } else { n };
-        assert_eq!(detected, expected);
-    }
-
     #[test]
     fn test_ram_budget_from_none_falls_back_to_2gib() {
         assert_eq!(ram_budget_from_bytes(None), FALLBACK_RAM_BUDGET_BYTES);
@@ -429,7 +398,7 @@ mod tests {
 
     #[test]
     fn test_resolve_cpu_cores_autodetect_when_no_overrides() {
-        assert_eq!(resolve_cpu_cores(None, None), detect_cpu_cores());
+        assert_eq!(resolve_cpu_cores(None, None), system_parallelism().get());
     }
 
     #[test]

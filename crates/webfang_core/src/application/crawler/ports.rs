@@ -134,6 +134,7 @@ impl PageFetcher for ProductionPageFetcher {
                         cookies: page.cookies,
                         status: page.status,
                     }),
+                    Err(DownloadError::Cancelled) => Err(CrawlError::Cancelled), // #3467
                     Err(e) => Err(e.into()),
                 }
             } else {

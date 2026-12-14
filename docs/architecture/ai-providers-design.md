@@ -63,8 +63,8 @@ pub enum AuthSource {
 }
 ```
 
-Implemented in `crates/webfang_core/src/domain/auth_source.rs:58`; the `None` variant
-is at `:102`.
+Implemented in `AuthSource` (`crates/webfang_core/src/domain/auth_source.rs`); the `None` variant
+lives in that enum.
 
 **Design decisions:**
 
@@ -75,7 +75,7 @@ is at `:102`.
   construction.
 - **No `Inline` in v1** — writing the key literally in a config file (even an age-encrypted TOML) is a security risk we have no real mitigation for (a log warning is absolution, not mitigation; someone in a hurry will ignore it). If it is justified in the future, it will arrive with `SecretString` and its own discussion.
 - **No implicit fallback** — a failing `AuthSource::Keyring` does NOT try `EncryptedFile` or `Env`. The user must explicitly configure which source to use, and if that source fails, it fails explicitly with that source's error. This is intentional: a silent `Keyring → EncryptedFile → Env` fallback would mean a user believes they are using the keyring and ends up on an env var without knowing, inheriting a vulnerability.
-- **No `Default` implemented** — `AuthSource` does not implement `Default`: the config file requires an explicit `auth` block. What exists is a setup *recommendation* (`DetectedStore::recommendation`, `crates/webfang_core/src/domain/local_secret_store.rs:37`): `EncryptedFile` (age) on Linux always —the kernel keyring is memory-only and is lost on reboot— and `Keyring` on macOS/Windows when the store is available. The environment variable is never the recommendation, precisely so as not to install the habit of "putting the key in an environment variable" as a canonical practice.
+- **No `Default` implemented** — `AuthSource` does not implement `Default`: the config file requires an explicit `auth` block. What exists is a setup *recommendation* (`DetectedStore::recommendation`, `crates/webfang_core/src/domain/local_secret_store.rs`): `EncryptedFile` (age) on Linux always —the kernel keyring is memory-only and is lost on reboot— and `Keyring` on macOS/Windows when the store is available. The environment variable is never the recommendation, precisely so as not to install the habit of "putting the key in an environment variable" as a canonical practice.
 
 ### 2. `AuthError` — credential resolution errors
 
@@ -124,7 +124,7 @@ impl AuthSource {
 ```
 
 Real signature: `pub fn resolve(&self) -> Result<Option<ApiKey>, AuthError>`
-(`crates/webfang_core/src/domain/auth_source.rs:118`). The `Option` in the return is
+(`AuthSource::resolve` in `crates/webfang_core/src/domain/auth_source.rs`). The `Option` in the return is
 load-bearing: `Ok(None)` means **"this endpoint is anonymous"** and only the
 `None` variant produces it; `Err` means there was a configured credential and it could not
 be resolved. An empty `Authorization` header is never synthesized —the absence of a
@@ -171,7 +171,7 @@ pub struct ProviderConfig {
 }
 ```
 
-Implemented in `crates/webfang_core/src/domain/providers.rs:186`. The `#[serde(default)]` are
+Implemented in `ProviderConfig` in `crates/webfang_core/src/domain/providers.rs`. The `#[serde(default)]` are
 not decorative: `allow_loopback` and `network_policy` are optional in the file, so absent
 means `false` and the default policy (`NetworkPolicyMode::Restricted`: only public
 endpoints, with loopback governed solely by `allow_loopback`), and an explicit `null` is a
@@ -188,7 +188,7 @@ requests; WebFang writes its own fields last, so an operator map can never repla
 is an overlay applied by vault search: base keys stay, overlay keys win, so an
 asymmetric model indexes with `passage` and queries with `query`.
 
-`RESERVED_REQUEST_KEYS` (`crates/webfang_core/src/domain/providers.rs:98`) are
+`RESERVED_REQUEST_KEYS` (in `crates/webfang_core/src/domain/providers.rs`) are
 rejected at deserialize time: `model`, `input`, `messages`, `temperature`, `auth`,
 `response_format`, `max_tokens`, `max_completion_tokens` and `encoding_format`.
 Reserved keys are protocol-critical at the body root; a nested object may reuse
@@ -251,13 +251,13 @@ impl ProviderRegistry {
 }
 ```
 
-Verified in `crates/webfang_core/src/domain/providers.rs:373` (companions at `:427` and `:445`), with `RegistryError::ProviderNotFound` at `:67` and `RegistryError::CapabilityMismatch` at `:73`.
+Verified in `ProviderRegistry::resolve` (`crates/webfang_core/src/domain/providers.rs`; companions `resolve_default_completion` and `resolve_default_embedding`), with variants `RegistryError::ProviderNotFound` and `RegistryError::CapabilityMismatch` in `RegistryError`.
 
 **The registry returns a reference to the config, not a port.** The adapter construction —and therefore the `Arc<dyn EmbeddingPort>` / `Arc<dyn LlmPort>`— happens in the binary layer, not here: `build_llm_provider` / `build_embedding_provider` in `crates/webfang_core/src/cli/llm_wire.rs`. That separation is deliberate: the domain does not know which concrete adapter implements each `ProviderKind`.
 
-Capabilities do not need their own method: they are read from `ProviderConfig.capabilities` (`Vec<Capability>`, `providers.rs:199`), and `resolve()` validates against that list before returning the config. The design does not include a separate capability accessor.
+Capabilities do not need their own method: they are read from `ProviderConfig.capabilities` (`Vec<Capability>`, `providers.rs`), and `resolve()` validates against that list before returning the config. The design does not include a separate capability accessor.
 
-This allows a caller to resolve a provider by slot (capability) without going through a generic handle. The real consumers of the registry are the embeddings config resolution (`crates/webfang_core/src/cli/llm_wire.rs:74` and `:80`) and the `webfang doctor` diagnosis (`crates/webfang_core/src/cli/commands/doctor.rs:63` and `:78`). `VaultSearchService` **is not** one of them: it receives its `Arc<dyn EmbeddingPort>` by injection at construction (`crates/webfang_core/src/application/vault_search.rs:70`) and never consults the registry — citing it as a registry consumer would be false.
+This allows a caller to resolve a provider by slot (capability) without going through a generic handle. The real consumers of the registry are the embeddings config resolution (`registry.resolve(id, Capability::Embedding)` and `registry.resolve_default_embedding()` in `crates/webfang_core/src/cli/llm_wire.rs`) and the `webfang doctor` diagnosis (`registry.resolve(id, Capability::Embedding)` and `registry.resolve_default_embedding()` in `crates/webfang_core/src/cli/commands/doctor.rs`). `VaultSearchService` **is not** one of them: it receives its `Arc<dyn EmbeddingPort>` by injection at construction (`embedding: Arc<dyn EmbeddingPort>` in `crates/webfang_core/src/application/vault_search.rs`) and never consults the registry — citing it as a registry consumer would be false.
 
 ### 6. `TenantAiContext` — multi-tenant context (retired contract)
 
@@ -267,7 +267,7 @@ The `wreq::Client` scalability note that accompanied this contract lives in the 
 
 ### 7. `DetectedStore` — setup helper, not a runtime resolver
 
-> **Renamed in the implementation.** This design called the type `LocalSecretStore`; what was implemented is `DetectedStore`, in `crates/webfang_core/src/domain/local_secret_store.rs:16` (`detect()` at `:48`). `LocalSecretStore` remained only as a module name.
+> **Renamed in the implementation.** This design called the type `LocalSecretStore`; what was implemented is `DetectedStore` in `crates/webfang_core/src/domain/local_secret_store.rs`, with its `detect()`. `LocalSecretStore` remained only as a module name.
 
 `DetectedStore::detect()` is a setup helper that suggests to the user which credential sources are available on their system during initial configuration:
 
@@ -280,7 +280,7 @@ pub struct DetectedStore {
 }
 ```
 
-`recommendation` (`crates/webfang_core/src/domain/local_secret_store.rs:37`) is the source
+`recommendation` (`crates/webfang_core/src/domain/local_secret_store.rs`) is the source
 the setup suggests to the user: `EncryptedFile` (age) on Linux always —the kernel keyring
 is memory-only and is lost on reboot— and `Keyring` on macOS/Windows when the system
 store is available.
@@ -326,7 +326,7 @@ The product decisions of the wizard, fixed in review before writing it:
 ### Phase 0: Support infrastructure (no visible features)
 
 1. **`AuthSource` + `AuthError` + `resolve()`** with unit tests per variant (keyring, encrypted_file, env), including error cases.
-2. **`DetectedStore::detect()`** → informative diagnosis (`domain/local_secret_store.rs:48`).
+2. **`DetectedStore::detect()`** → informative diagnosis (in `domain/local_secret_store.rs`).
 3. **`build_default_http_client()`** extracted and reusable.
 4. **`OpenAiLlmClient::with_http(http, base_url, api_key)`** — additive, `new()` intact.
 5. **`ProvidersConfig`** parsing + `ProviderRegistry` with resolution by ID and by capability.
@@ -350,22 +350,22 @@ The product decisions of the wizard, fixed in review before writing it:
 
 ### Security criteria
 
-- `[x]` `AuthSource::resolve()` does not do implicit fallback between sources — a single-source `match` per variant (`domain/auth_source.rs:118-125`), no orchestrator.
-- `[x]` `AuthSource::Keyring` fails with `AuthError::KeyringUnavailable` if the keyring is unavailable, does not try another source (`resolve_keyring`, `auth_source.rs:151`).
-- `[x]` `AuthSource::Env` is supported but documented as "legacy/CI-only", not as the default (`auth_source.rs:72`: "Credential in an environment variable (legacy, CI or development only)").
-- `[x]` `Inline` is not available in v1 (absent from the enum) — explicitly declared in `auth_source.rs:6`.
+- `[x]` `AuthSource::resolve()` does not do implicit fallback between sources — a single-source `match` per variant (`AuthSource::resolve` in `domain/auth_source.rs`), no orchestrator.
+- `[x]` `AuthSource::Keyring` fails with `AuthError::KeyringUnavailable` if the keyring is unavailable, does not try another source (`resolve_keyring`, `auth_source.rs`).
+- `[x]` `AuthSource::Env` is supported but documented as "legacy/CI-only", not as the default (in `auth_source.rs`: "Credential in an environment variable (legacy, CI or development only)").
+- `[x]` `Inline` is not available in v1 (absent from the enum) — explicitly declared in `auth_source.rs`.
 - `[ ]` The API key never appears in logs, traces, or error messages (redacted `Debug` in `ApiKey`, `SecretString`).
-- `[x]` `DetectedStore::detect()` is not used as a runtime credential resolver (`domain/local_secret_store.rs:48`; the one that resolves is `AuthSource::resolve()`).
+- `[x]` `DetectedStore::detect()` is not used as a runtime credential resolver (in `domain/local_secret_store.rs`; the one that resolves is `AuthSource::resolve()`).
 - `[ ]` Credentials persisted to disk (if `EncryptedFile` is implemented in v1) use age encryption, not plain text.
 
 ### Correctness criteria
 
-- `[x]` `ProvidersConfig` parsing fails with a clear error if `base_url` is not valid (not a valid URL) — `base_url` is typed as `Url`, not as `String` (`domain/providers.rs:195`), so parsing fails before a `ProviderConfig` exists.
-- `[x]` `ProviderRegistry::resolve(provider_id, Capability)` fails with `RegistryError::ProviderNotFound` if the ID does not exist (`domain/providers.rs:373`, test at `crates/webfang_core/src/domain/providers/tests.rs:139`).
-- `[x]` `ProviderRegistry::resolve(provider_id, Capability::Embedding)` fails with `RegistryError::CapabilityMismatch` if the provider does not declare `Embedding` (`providers.rs:385`, test at `crates/webfang_core/src/domain/providers/tests.rs:148`).
+- `[x]` `ProvidersConfig` parsing fails with a clear error if `base_url` is not valid (not a valid URL) — `base_url` is typed as `Url`, not as `String` (in `domain/providers.rs`), so parsing fails before a `ProviderConfig` exists.
+- `[x]` `ProviderRegistry::resolve(provider_id, Capability)` fails with `RegistryError::ProviderNotFound` if the ID does not exist (`ProviderRegistry::resolve` in `domain/providers.rs`, test `resolve_unknown_id_is_provider_not_found` in `crates/webfang_core/src/domain/providers/tests.rs`).
+- `[x]` `ProviderRegistry::resolve(provider_id, Capability::Embedding)` fails with `RegistryError::CapabilityMismatch` if the provider does not declare `Embedding` (`RegistryError::CapabilityMismatch` in `providers.rs`, test `resolve_missing_capability_is_mismatch` in `crates/webfang_core/src/domain/providers/tests.rs`).
 - `[x]` `ProviderRegistry::resolve(provider_id, Capability::Completion)` fails with `RegistryError::CapabilityMismatch` if the provider does not declare `Completion` (same capability path).
-- `[x]` `OpenAiCompatibleProvider` wraps `OpenAiLlmClient` and resolves the credential once at startup (`infrastructure/llm/provider.rs:107`, `new()` at `:126`).
-- `[x]` `build_default_http_client()` produces the canonical config (Chrome145, 60s timeout, 10s connect, SSRF guard armed) — `infrastructure/llm/provider.rs:87-89` via the shared constructor `infrastructure/llm/http_client.rs`.
+- `[x]` `OpenAiCompatibleProvider` wraps `OpenAiLlmClient` and resolves the credential once at startup (`OpenAiCompatibleProvider` struct and `OpenAiCompatibleProvider::new` in `infrastructure/llm/provider.rs`).
+- `[x]` `build_default_http_client()` produces the canonical config (Chrome145, 60s timeout, 10s connect, SSRF guard armed) — `build_default_http_client` in `infrastructure/llm/provider.rs`, via the shared constructor `infrastructure/llm/http_client.rs`.
 
 > `resolve()` returns `&ProviderConfig`, not a port: the adapter construction belongs to the binary layer (`crates/webfang_core/src/cli/llm_wire.rs`). See §5.
 
@@ -399,14 +399,14 @@ Document 8's critique was correct: `AuthSource` is upstream of `ProvidersConfig`
 
 Real state of each point of the design, verified against the tree.
 
-1. [x] **`AuthSource` + `AuthError` + `resolve()`** — `crates/webfang_core/src/domain/auth_source.rs` (`AuthError` `:20`, `AuthSource` `:58`, `resolve()` `:118`).
-2. [x] **`DetectedStore::detect()`** — `crates/webfang_core/src/domain/local_secret_store.rs` (`DetectedStore` `:16`, `detect()` `:48`). The type this design called `LocalSecretStore` was implemented as `DetectedStore`; the old name remained only as a module name (see §7).
-3. [x] **`build_default_http_client()`** extracted from `OpenAiLlmClient` — `crates/webfang_core/src/infrastructure/llm/provider.rs:87` (not in `infrastructure/http/`).
-4. [x] **`OpenAiLlmClient::with_http(http, base_url, api_key)`** — `crates/webfang_core/src/infrastructure/llm/client.rs:188`.
-5. [x] **`ProvidersConfig` + `ProviderRegistry`** — `crates/webfang_core/src/domain/providers.rs` (`ProvidersConfig` `:319`, `ProviderRegistry` `:350`); they live in `domain/`, not in `application/`.
-6. [x] **`OpenAiCompatibleProvider`** — `crates/webfang_core/src/infrastructure/llm/provider.rs:107`.
-7. [x] **Container integration** — the real wiring is in `crates/webfang_core/src/cli/llm_wire.rs:46` (`build_llm_provider`) and `:107` (`build_embedding_provider`), not in `container.rs`.
-8. [x] **Integration tests** — `crates/webfang_core/tests/auth_source_none_test.rs` (`:35`, `:457`).
+1. [x] **`AuthSource` + `AuthError` + `resolve()`** — `crates/webfang_core/src/domain/auth_source.rs` (`AuthError`, `AuthSource` and `resolve()` in that file).
+2. [x] **`DetectedStore::detect()`** — `crates/webfang_core/src/domain/local_secret_store.rs` (`DetectedStore` and `detect()`). The type this design called `LocalSecretStore` was implemented as `DetectedStore`; the old name remained only as a module name (see §7).
+3. [x] **`build_default_http_client()`** extracted from `OpenAiLlmClient` — `crates/webfang_core/src/infrastructure/llm/provider.rs` (not in `infrastructure/http/`).
+4. [x] **`OpenAiLlmClient::with_http(http, base_url, api_key)`** — `crates/webfang_core/src/infrastructure/llm/client.rs`.
+5. [x] **`ProvidersConfig` + `ProviderRegistry`** — `crates/webfang_core/src/domain/providers.rs` (`ProvidersConfig` and `ProviderRegistry`); they live in `domain/`, not in `application/`.
+6. [x] **`OpenAiCompatibleProvider`** — `crates/webfang_core/src/infrastructure/llm/provider.rs`.
+7. [x] **Container integration** — the real wiring is `build_llm_provider` and `build_embedding_provider` in `crates/webfang_core/src/cli/llm_wire.rs`, not in `container.rs`.
+8. [x] **Integration tests** — `crates/webfang_core/tests/auth_source_none_test.rs` (`OpenAiCompatibleProvider` import and `OpenAiCompatibleProvider::new(config)` call).
 9. [ ] **Contract fixtures** (`crates/webfang_core/tests/fixtures/{openai,openrouter,freellm,groq}.json`) — kept by owner decision: cross-provider coverage remains necessary.
 
 ---
@@ -501,69 +501,71 @@ Real state of each point of the design, verified against the tree.
 
 This doc is a **normative** spec: 13 code files cite it. Since it lives outside the mdBook book, no gate read it, and a signature that did not compile (`AuthSource::resolve()` documented as `Result<ApiKey, AuthError>` when the real one is `Result<Option<ApiKey>, AuthError>`) survived for months (#2136).
 
-The block below is the **manifest**: each normative claim this doc makes about the code, with the exact line that backs it. It is verified by `scripts/check_ai_providers_doc.sh`, which fails closed on any drift.
+The block below is the **manifest**: each normative claim this doc makes about the code, with the stable symbol anchor that backs it. It is verified by `scripts/check_ai_providers_doc.sh`, which fails closed on any drift.
 
 Entry types:
 
-- `claim` — the cited line contains the expected substring (literal match).
-- `shape` — the type declared on that line has **exactly** the expected members (variants for `enum`, fields for `struct`), in both directions.
-- `impl` — the doc fence containing that declaration is contained in the cited file.
+- `claim` — the anchored line contains the expected substring (literal match).
+- `shape` — the type declared on the anchored line has **exactly** the expected members (variants for `enum`, fields for `struct`), in both directions.
+- `impl` — the anchored line contains the declaration, and the doc fence containing it is contained in the cited file.
 - `absent` — the symbol **does not** appear in the file (or in all of `crates/`, if the file is `*`).
+
+Anchors are literal symbol text, never line numbers (#3115): each anchor must match exactly one line in its file, or the guard fails closed. Where a line repeats (a struct field and a constructor parameter with identical text), append `@@<context line>` to confine the search to the block that context opens. Two former brace-only claims (`}`) now anchor the unique body line of the declaration they evidenced, because a bare brace is ambiguous by construction.
 
 <!-- claims:begin -->
 ```claims
 # --- §1 AuthSource · §2 AuthError · §3 resolve() -----------------------------
-shape  | crates/webfang_core/src/domain/auth_source.rs | 58 | pub enum AuthSource { | Keyring,EncryptedFile,Env,None
-claim  | crates/webfang_core/src/domain/auth_source.rs | 102 | None,
-shape  | crates/webfang_core/src/domain/auth_source.rs | 20 | pub enum AuthError { | KeyringUnavailable,CredentialNotFound,KeyringFailure,FileNotFound,FileRead,Decrypt,FileFormat,EnvNotSet,Invalid
-impl   | crates/webfang_core/src/domain/auth_source.rs | 118 | pub fn resolve(&self) -> Result<Option<ApiKey>, AuthError> {
-claim  | crates/webfang_core/src/domain/auth_source.rs | 151 | fn resolve_keyring(service: &str, account: &str) -> Result<ApiKey, AuthError> {
-claim  | crates/webfang_core/src/domain/auth_source.rs | 72 | Credencial en variable de entorno (legacy, solo CI o desarrollo)
-claim  | crates/webfang_core/src/domain/auth_source.rs | 6 | Sin variante `Inline` en v1
-claim  | crates/webfang_core/src/domain/auth_source.rs | 125 | }
+shape  | crates/webfang_core/src/domain/auth_source.rs | pub enum AuthSource { | pub enum AuthSource { | Keyring,EncryptedFile,Env,None
+claim  | crates/webfang_core/src/domain/auth_source.rs | None, | None,
+shape  | crates/webfang_core/src/domain/auth_source.rs | pub enum AuthError { | pub enum AuthError { | KeyringUnavailable,CredentialNotFound,KeyringFailure,FileNotFound,FileRead,Decrypt,FileFormat,EnvNotSet,Invalid
+impl   | crates/webfang_core/src/domain/auth_source.rs | pub fn resolve(&self) -> Result<Option<ApiKey>, AuthError> { | pub fn resolve(&self) -> Result<Option<ApiKey>, AuthError> {
+claim  | crates/webfang_core/src/domain/auth_source.rs | fn resolve_keyring(service: &str, account: &str) -> Result<ApiKey, AuthError> { | fn resolve_keyring(service: &str, account: &str) -> Result<ApiKey, AuthError> {
+claim  | crates/webfang_core/src/domain/auth_source.rs | Credencial en variable de entorno (legacy, solo CI o desarrollo) | Credencial en variable de entorno (legacy, solo CI o desarrollo)
+claim  | crates/webfang_core/src/domain/auth_source.rs | Sin variante `Inline` en v1 | Sin variante `Inline` en v1
+claim  | crates/webfang_core/src/domain/auth_source.rs | Self::Env { var } => resolve_env(var).map(Some), | Self::Env { var } => resolve_env(var).map(Some),
 # --- §4 ProvidersConfig / ProviderConfig / ProviderKind / Capability ----------
-shape  | crates/webfang_core/src/domain/providers.rs | 186 | pub struct ProviderConfig { | id,display_name,kind,base_url,auth,capabilities,model,embedding_dim,allow_loopback,network_policy,proxy,extra_body,query_extra_body,send_encoding_format,response_format_mode,max_tokens_parameter
-impl   | crates/webfang_core/src/domain/providers.rs | 186 | pub struct ProviderConfig {
-shape  | crates/webfang_core/src/domain/providers.rs | 319 | pub struct ProvidersConfig { | providers
-shape  | crates/webfang_core/src/domain/providers.rs | 43 | pub enum ProviderKind { | OpenAiCompatible
-shape  | crates/webfang_core/src/domain/providers.rs | 55 | pub enum Capability { | Embedding,Completion
-claim  | crates/webfang_core/src/domain/providers.rs | 195 | pub base_url: Url,
-claim  | crates/webfang_core/src/domain/providers.rs | 199 | pub capabilities: Vec<Capability>,
-claim  | crates/webfang_core/src/domain/providers.rs | 98 | "encoding_format",
+shape  | crates/webfang_core/src/domain/providers.rs | pub struct ProviderConfig { | pub struct ProviderConfig { | id,display_name,kind,base_url,auth,capabilities,model,embedding_dim,allow_loopback,network_policy,proxy,extra_body,query_extra_body,send_encoding_format,response_format_mode,max_tokens_parameter
+impl   | crates/webfang_core/src/domain/providers.rs | pub struct ProviderConfig { | pub struct ProviderConfig {
+shape  | crates/webfang_core/src/domain/providers.rs | pub struct ProvidersConfig { | pub struct ProvidersConfig { | providers
+shape  | crates/webfang_core/src/domain/providers.rs | pub enum ProviderKind { | pub enum ProviderKind { | OpenAiCompatible
+shape  | crates/webfang_core/src/domain/providers.rs | pub enum Capability { | pub enum Capability { | Embedding,Completion
+claim  | crates/webfang_core/src/domain/providers.rs | pub base_url: Url, | pub base_url: Url,
+claim  | crates/webfang_core/src/domain/providers.rs | pub capabilities: Vec<Capability>, | pub capabilities: Vec<Capability>,
+claim  | crates/webfang_core/src/domain/providers.rs | "encoding_format", | "encoding_format",
 # --- §5 ProviderRegistry ------------------------------------------------------
-shape  | crates/webfang_core/src/domain/providers.rs | 350 | pub struct ProviderRegistry { | config
-impl   | crates/webfang_core/src/domain/providers.rs | 350 | pub struct ProviderRegistry {
-impl   | crates/webfang_core/src/domain/providers.rs | 373 | pub fn resolve(
-claim  | crates/webfang_core/src/domain/providers.rs | 427 | pub fn resolve_default_completion(&self) -> Result<&ProviderConfig, RegistryError> {
-claim  | crates/webfang_core/src/domain/providers.rs | 445 | pub fn resolve_default_embedding(&self) -> Result<&ProviderConfig, RegistryError> {
-claim  | crates/webfang_core/src/domain/providers.rs | 67 | ProviderNotFound {
-claim  | crates/webfang_core/src/domain/providers.rs | 73 | CapabilityMismatch {
-claim  | crates/webfang_core/src/domain/providers.rs | 385 | RegistryError::CapabilityMismatch {
-claim  | crates/webfang_core/src/domain/providers/tests.rs | 139 | fn resolve_unknown_id_is_provider_not_found() {
-claim  | crates/webfang_core/src/domain/providers/tests.rs | 148 | fn resolve_missing_capability_is_mismatch() {
+shape  | crates/webfang_core/src/domain/providers.rs | pub struct ProviderRegistry { | pub struct ProviderRegistry { | config
+impl   | crates/webfang_core/src/domain/providers.rs | pub struct ProviderRegistry { | pub struct ProviderRegistry {
+impl   | crates/webfang_core/src/domain/providers.rs | pub fn resolve( | pub fn resolve(
+claim  | crates/webfang_core/src/domain/providers.rs | pub fn resolve_default_completion(&self) -> Result<&ProviderConfig, RegistryError> { | pub fn resolve_default_completion(&self) -> Result<&ProviderConfig, RegistryError> {
+claim  | crates/webfang_core/src/domain/providers.rs | pub fn resolve_default_embedding(&self) -> Result<&ProviderConfig, RegistryError> { | pub fn resolve_default_embedding(&self) -> Result<&ProviderConfig, RegistryError> {
+claim  | crates/webfang_core/src/domain/providers.rs | ProviderNotFound {@@pub enum RegistryError { | ProviderNotFound {
+claim  | crates/webfang_core/src/domain/providers.rs | CapabilityMismatch {@@pub enum RegistryError { | CapabilityMismatch {
+claim  | crates/webfang_core/src/domain/providers.rs | RegistryError::CapabilityMismatch { | RegistryError::CapabilityMismatch {
+claim  | crates/webfang_core/src/domain/providers/tests.rs | fn resolve_unknown_id_is_provider_not_found() { | fn resolve_unknown_id_is_provider_not_found() {
+claim  | crates/webfang_core/src/domain/providers/tests.rs | fn resolve_missing_capability_is_mismatch() { | fn resolve_missing_capability_is_mismatch() {
 # --- §6 TenantAiContext (no implementado) -------------------------------------
 absent | * | - | TenantAiContext
 # --- §7 DetectedStore ---------------------------------------------------------
-shape  | crates/webfang_core/src/domain/local_secret_store.rs | 16 | pub struct DetectedStore { | keyring_available,encrypted_file_path,env_vars_detected,recommendation
-impl   | crates/webfang_core/src/domain/local_secret_store.rs | 16 | pub struct DetectedStore {
-claim  | crates/webfang_core/src/domain/local_secret_store.rs | 37 | pub recommendation: AuthSource,
-claim  | crates/webfang_core/src/domain/local_secret_store.rs | 48 | pub fn detect() -> Self {
+shape  | crates/webfang_core/src/domain/local_secret_store.rs | pub struct DetectedStore { | pub struct DetectedStore { | keyring_available,encrypted_file_path,env_vars_detected,recommendation
+impl   | crates/webfang_core/src/domain/local_secret_store.rs | pub struct DetectedStore { | pub struct DetectedStore {
+claim  | crates/webfang_core/src/domain/local_secret_store.rs | pub recommendation: AuthSource, | pub recommendation: AuthSource,
+claim  | crates/webfang_core/src/domain/local_secret_store.rs | pub fn detect() -> Self { | pub fn detect() -> Self {
 # --- wiring binario ----------------------------------------------------------
-claim  | crates/webfang_core/src/cli/llm_wire.rs | 46 | pub fn build_llm_provider(
-claim  | crates/webfang_core/src/cli/llm_wire.rs | 107 | pub async fn build_embedding_provider(
-claim  | crates/webfang_core/src/cli/llm_wire.rs | 74 | registry.resolve(id, Capability::Embedding)
-claim  | crates/webfang_core/src/cli/llm_wire.rs | 80 | registry.resolve_default_embedding()
-claim  | crates/webfang_core/src/cli/commands/doctor.rs | 63 | registry.resolve(id, Capability::Embedding)
-claim  | crates/webfang_core/src/cli/commands/doctor.rs | 78 | registry.resolve_default_embedding()
-claim  | crates/webfang_core/src/application/vault_search.rs | 70 | embedding: Arc<dyn EmbeddingPort>,
+claim  | crates/webfang_core/src/cli/llm_wire.rs | pub fn build_llm_provider( | pub fn build_llm_provider(
+claim  | crates/webfang_core/src/cli/llm_wire.rs | pub async fn build_embedding_provider( | pub async fn build_embedding_provider(
+claim  | crates/webfang_core/src/cli/llm_wire.rs | registry.resolve(id, Capability::Embedding) | registry.resolve(id, Capability::Embedding)
+claim  | crates/webfang_core/src/cli/llm_wire.rs | registry.resolve_default_embedding() | registry.resolve_default_embedding()
+claim  | crates/webfang_core/src/cli/commands/doctor.rs | registry.resolve(id, Capability::Embedding) | registry.resolve(id, Capability::Embedding)
+claim  | crates/webfang_core/src/cli/commands/doctor.rs | registry.resolve_default_embedding() | registry.resolve_default_embedding()
+claim  | crates/webfang_core/src/application/vault_search.rs | embedding: Arc<dyn EmbeddingPort>,@@pub struct VaultSearchService { | embedding: Arc<dyn EmbeddingPort>,
 # --- infraestructura LLM -----------------------------------------------------
-claim  | crates/webfang_core/src/infrastructure/llm/provider.rs | 107 | pub struct OpenAiCompatibleProvider {
-claim  | crates/webfang_core/src/infrastructure/llm/provider.rs | 126 | pub fn new(config: ProviderConfig) -> Result<Self, ProviderInitError> {
-claim  | crates/webfang_core/src/infrastructure/llm/provider.rs | 87 | pub fn build_default_http_client() -> Result<wreq::Client, ProviderInitError> {
-claim  | crates/webfang_core/src/infrastructure/llm/provider.rs | 89 | }
-claim  | crates/webfang_core/src/infrastructure/llm/client.rs | 188 | pub fn with_http(client: wreq::Client, base_url: Url, api_key: ApiKey) -> Self {
+claim  | crates/webfang_core/src/infrastructure/llm/provider.rs | pub struct OpenAiCompatibleProvider { | pub struct OpenAiCompatibleProvider {
+claim  | crates/webfang_core/src/infrastructure/llm/provider.rs | pub fn new(config: ProviderConfig) -> Result<Self, ProviderInitError> { | pub fn new(config: ProviderConfig) -> Result<Self, ProviderInitError> {
+claim  | crates/webfang_core/src/infrastructure/llm/provider.rs | pub fn build_default_http_client() -> Result<wreq::Client, ProviderInitError> { | pub fn build_default_http_client() -> Result<wreq::Client, ProviderInitError> {
+claim  | crates/webfang_core/src/infrastructure/llm/provider.rs | build_guarded_http_client(false, None) | build_guarded_http_client(false, None)
+claim  | crates/webfang_core/src/infrastructure/llm/client.rs | pub fn with_http(client: wreq::Client, base_url: Url, api_key: ApiKey) -> Self { | pub fn with_http(client: wreq::Client, base_url: Url, api_key: ApiKey) -> Self {
 # --- tests de integración -----------------------------------------------------
-claim  | crates/webfang_core/tests/auth_source_none_test.rs | 35 | OpenAiCompatibleProvider
-claim  | crates/webfang_core/tests/auth_source_none_test.rs | 457 | OpenAiCompatibleProvider::new(config)
+claim  | crates/webfang_core/tests/auth_source_none_test.rs | provider::{OpenAiCompatibleProvider, ProviderInitError} | OpenAiCompatibleProvider
+claim  | crates/webfang_core/tests/auth_source_none_test.rs | OpenAiCompatibleProvider::new(config) | OpenAiCompatibleProvider::new(config)
 ```
 <!-- claims:end -->

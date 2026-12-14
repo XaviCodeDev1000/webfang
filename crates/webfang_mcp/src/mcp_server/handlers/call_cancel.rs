@@ -59,9 +59,11 @@
 //! observation points are explicit rather than ambient magic.
 
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
 use rmcp::ErrorData as McpError;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 tokio::task_local! {
@@ -262,4 +264,187 @@ fn describe(deadline: Duration) -> String {
 #[must_use]
 pub(crate) fn current_call_cancel_token() -> Option<CancellationToken> {
     CALL_CANCEL.try_with(|token| token.clone()).ok()
+}
+
+/// `data.reason` slug when a semaphore wait ends because the call ended
+/// (#3294): the deadline fired the call token, or the client cancelled. The
+/// deadline case never reaches a caller verbatim — `scope_dispatch` answers
+/// `deadline_exceeded_error` for it — so this slug only surfaces on the
+/// client-cancelled and direct-call paths.
+pub(crate) const CALL_CANCELLED: &str = "call_cancelled";
+
+/// Acquire one permit from a category semaphore, bounded by the current
+/// call's cancellation token (#3294).
+///
+/// The deadline this module enforces is cooperative: when it expires,
+/// `with_deadline` cancels the call token and drains the dispatch. A plain
+/// `Semaphore::acquire_owned().await` never observes that token, so a call
+/// queued behind saturated permits (the 9th caller against the scraping
+/// category's 8) waited forever — past its deadline, past a client
+/// cancellation, with no structured error ever answered.
+///
+/// Racing the acquire against the ambient token closes that: on deadline
+/// expiry the wait aborts, the handler propagates this error, the drain
+/// completes, and `scope_dispatch` answers the structured deadline error.
+/// Ordinary contention is untouched — the token fires only when the call
+/// itself is over, so a queued caller whose permit frees first still waits
+/// and proceeds. Outside a dispatch (no token installed) this is exactly
+/// the previous unbounded acquire.
+pub(crate) async fn acquire_permit(
+    semaphore: &Arc<Semaphore>,
+) -> Result<OwnedSemaphorePermit, McpError> {
+    let arc = semaphore.clone();
+    let closed = |e: tokio::sync::AcquireError| {
+        McpError::internal_error(format!("semaphore error: {e}"), None)
+    };
+    match current_call_cancel_token() {
+        // `biased`: a permit that is available NOW wins over a token that
+        // fired at the same instant — the work can proceed without error.
+        Some(token) => tokio::select! {
+            biased;
+            permit = arc.acquire_owned() => permit.map_err(closed),
+            () = token.cancelled() => Err(McpError::internal_error(
+                "semaphore acquire cancelled: the tool call was cancelled or \
+                 exceeded its deadline",
+                Some(serde_json::json!({ "reason": CALL_CANCELLED })),
+            )),
+        },
+        None => arc.acquire_owned().await.map_err(closed),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Outer bound for every wait below: a regression hangs the acquire, and
+    /// the test must FAIL on that hang (timeout), never pass by it.
+    const ACQUIRE_BOUND: Duration = Duration::from_secs(5);
+
+    /// A semaphore with every permit held by the test itself: the scraping
+    /// category's shape (#3294) — 8 permits, all taken, so the next caller
+    /// can only wait.
+    async fn saturated_async(permits: usize) -> (Arc<Semaphore>, Vec<OwnedSemaphorePermit>) {
+        let semaphore = Arc::new(Semaphore::new(permits));
+        let mut held = Vec::with_capacity(permits);
+        for _ in 0..permits {
+            held.push(
+                semaphore
+                    .clone()
+                    .acquire_owned()
+                    .await
+                    .expect("permits are free while the test arranges saturation"),
+            );
+        }
+        (semaphore, held)
+    }
+
+    /// #3294: a caller queued behind saturated permits must NOT wait past
+    /// its call's end. The token is already cancelled (deadline fired or
+    /// client gone) and no permit will ever free inside the bound, so the
+    /// only acceptable outcomes are a prompt error — a hang is the defect.
+    #[tokio::test]
+    async fn acquire_aborts_when_call_token_already_cancelled() {
+        let (semaphore, _held) = saturated_async(8).await;
+        let token = CancellationToken::new();
+        token.cancel();
+
+        let outcome = tokio::time::timeout(
+            ACQUIRE_BOUND,
+            CALL_CANCEL.scope(token, acquire_permit(&semaphore)),
+        )
+        .await
+        .expect("acquire must answer after cancellation, not hang past the call");
+
+        let error = outcome.expect_err("a cancelled call must not acquire a permit");
+        assert_eq!(
+            error
+                .data
+                .as_ref()
+                .and_then(|data| data.get("reason"))
+                .and_then(serde_json::Value::as_str),
+            Some(CALL_CANCELLED),
+            "the cancelled wait names its cause machine-readably: {error:?}"
+        );
+    }
+
+    /// #3294 acceptance, distinguishing waiting from being stuck: under a
+    /// live deadline, ordinary contention stays a wait. The permit frees
+    /// shortly after the acquire starts; the caller must still be waiting
+    /// when it frees (elapsed ≈ the hold) and then proceed — not error.
+    #[tokio::test]
+    async fn acquire_waits_under_a_live_deadline_until_a_permit_frees() {
+        let semaphore = Arc::new(Semaphore::new(1));
+        let held = semaphore
+            .clone()
+            .acquire_owned()
+            .await
+            .expect("the single permit starts free");
+        let releaser = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            drop(held);
+        });
+
+        let started = std::time::Instant::now();
+        let outcome = tokio::time::timeout(
+            ACQUIRE_BOUND,
+            CALL_CANCEL.scope(CancellationToken::new(), acquire_permit(&semaphore)),
+        )
+        .await
+        .expect("contention under a live deadline must wait, not hang");
+        releaser.await.expect("releaser task must not panic");
+
+        assert!(
+            outcome.is_ok(),
+            "a permit freed under a live deadline must be granted: {outcome:?}"
+        );
+        assert!(
+            started.elapsed() >= Duration::from_millis(150),
+            "the caller must have WAITING behind the held permit, not \
+             acquired instantly: elapsed {:?}",
+            started.elapsed()
+        );
+    }
+
+    /// #3294 end to end at the dispatch choke point: a deadline fires while
+    /// the dispatch is queued on the semaphore. The token cancellation must
+    /// abort the wait so `scope_dispatch` can drain and report
+    /// `DeadlineExceeded` (which `call_tool` answers as the structured
+    /// deadline error) instead of draining forever.
+    #[tokio::test]
+    async fn deadline_expires_a_dispatch_blocked_on_a_saturated_semaphore() {
+        let (semaphore, _held) = saturated_async(8).await;
+
+        let outcome = tokio::time::timeout(
+            ACQUIRE_BOUND,
+            scope_dispatch(
+                CancellationToken::new(),
+                "scrape_url",
+                Some(Duration::from_millis(200)),
+                acquire_permit(&semaphore),
+            ),
+        )
+        .await
+        .expect("the deadline must end a semaphore-blocked dispatch, not hang");
+
+        assert!(
+            matches!(outcome, Supervised::DeadlineExceeded { .. }),
+            "expiry while queued must report the deadline, got: {outcome:?}"
+        );
+    }
+
+    /// PRESERVE: outside a dispatch (direct handler calls, unit tests) there
+    /// is no token, and a free permit is still granted immediately — the
+    /// pre-#3294 behaviour.
+    #[tokio::test]
+    async fn acquire_without_a_dispatch_grants_a_free_permit() {
+        let semaphore = Arc::new(Semaphore::new(1));
+        let permit = tokio::time::timeout(ACQUIRE_BOUND, acquire_permit(&semaphore))
+            .await
+            .expect("a free permit must not wait");
+        assert!(
+            permit.is_ok(),
+            "outside a dispatch the acquire is the previous plain acquire"
+        );
+    }
 }

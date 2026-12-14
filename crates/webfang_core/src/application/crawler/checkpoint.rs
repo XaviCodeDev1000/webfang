@@ -306,6 +306,12 @@ impl CheckpointStore for BincodeCheckpoint {
         if let Some(refusal) = crate::application::abandoned_bytes::backup_failed_bytes(path) {
             return Err(refusal.to_string());
         }
+        // #3444: the same refusals persisted on disk (.bak-failed marker), so
+        // a process restart cannot forget them and overwrite the only copy.
+        if let Some(refusal) = crate::application::backup_policy::persistent_overwrite_refusal(path)
+        {
+            return Err(refusal);
+        }
         let payload = serde_json::to_string(state)
             .map_err(|e| format!("checkpoint serialization failed: {e}"))?
             .into_bytes();

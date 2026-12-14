@@ -29,9 +29,11 @@ pub(crate) enum BackoffWait {
     /// The full delay elapsed — the next attempt runs as usual.
     Elapsed,
     /// The run's cancellation token fired first (T7A, #3140): the caller
-    /// breaks the ladder, the item concludes with the last observed status,
-    /// and no further request is started. Same semantics as a cancelled
-    /// pacing wait: the wait is abandoned, the work is not begun.
+    /// breaks the ladder and no further request is started. Since #3467 the
+    /// item concludes with [`DownloadError::Cancelled`] — never the last
+    /// observed status — so a wait nobody waited out can neither teach the
+    /// per-host gate nor spend a transient attempt. Same semantics as a
+    /// cancelled pacing wait: the wait is abandoned, the work is not begun.
     Cancelled,
 }
 impl WreqDownloader {
@@ -262,7 +264,8 @@ impl WreqDownloader {
     /// `retries_exhausted` ending on a status, and PR-1a's completions so
     /// every request is classified exactly once: `transport_error`,
     /// `permanent_error`, `resolution_error`, `waf_blocked`, `cancelled`
-    /// (a LABEL only — the returned error is unchanged). `status` is
+    /// (since #3467 the returned error is [`DownloadError::Cancelled`] too,
+    /// not a label over the last Http/transport error). `status` is
     /// `Option`: absent means no response (the `0` sentinel broke grouping
     /// by status). `ua_rotated`: see `log_retry`.
     pub(super) fn log_attempt_outcome(
@@ -330,12 +333,14 @@ impl WreqDownloader {
 
     /// The concluding outcome label and honest status for a ladder that
     /// ends without recovery (#3313 PR-1a): `cancelled` when the final wait
-    /// was cut by the run token (a LABEL only — `exhausted_error` still
-    /// surfaces the last error, so transient accounting and the gate teach
-    /// are untouched); `transport_error` with no status when the ladder
-    /// ends on a transport failure; `retries_exhausted` with the last
-    /// observed status otherwise. A pure decision, split out so
-    /// `fetch_inner` gains no branch.
+    /// was cut by the run token — and, since #3467, the returned error is
+    /// the cancellation itself, so neither the gate teach nor transient
+    /// accounting can spend on a wait nobody waited out (a REAL expiry
+    /// still surfaces the last error via [`Self::exhausted_error`]);
+    /// `transport_error` with no status when the ladder ends on a
+    /// transport failure; `retries_exhausted` with the last observed
+    /// status otherwise. A pure decision, split out so `fetch_inner`
+    /// gains no branch.
     pub(super) fn exhausted_outcome(
         cancelled_in_backoff: bool,
         ended_in_transport: bool,

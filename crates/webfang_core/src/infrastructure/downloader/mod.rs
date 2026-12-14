@@ -310,8 +310,8 @@ mod tests {
         assert_eq!(cloned.classify(), crate::error::ErrorClass::PermanentFatal,);
         assert!(cloned.to_string().contains("chromium disabled"));
         assert!(
-            cloned.to_string().contains("funcionalidad no disponible"),
-            "FeatureGated Display must be Spanish, got: {cloned}"
+            cloned.to_string().contains("feature not available"),
+            "FeatureGated Display must be English, got: {cloned}"
         );
     }
 }

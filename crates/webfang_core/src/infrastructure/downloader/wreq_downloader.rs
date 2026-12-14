@@ -472,7 +472,9 @@ impl WreqDownloader {
                     // pay a body read for a verdict that cannot change; a 404 serving
                     // challenge prose stays unclassified by design, and is reported as the
                     // HTTP error it is.
-                    let snippet = self.read_body_snippet(response).await?;
+                    let snippet = self
+                        .read_waf_snippet(response, url, attempt, last_status)
+                        .await?;
                     waf_inspector().inspect(&snippet, &ctx)
                 };
 
@@ -557,13 +559,14 @@ impl WreqDownloader {
                     },
                 );
                 // The wait is cut when the run is shutting down (T7A, #3140):
-                // break the ladder and conclude with the last observed status
-                // (`last_error` is None here, so the post-loop mapping reports
-                // `Http{last_status}`). The warn sits INSIDE the retry gate and
-                // after the wait, so it never claims a retry that will not run:
-                // the final attempt has no next request, and a cancelled wait
-                // has no next attempt either (AGENTS.md: "WARN only when a retry
-                // actually happened").
+                // break the ladder and conclude with `Cancelled` (#3467) — the
+                // post-loop mapping reports the cancellation, never
+                // `Http{last_status}`, so the gate is not taught and no
+                // transient attempt is spent. The warn sits INSIDE the retry
+                // gate and after the wait, so it never claims a retry that
+                // will not run: the final attempt has no next request, and a
+                // cancelled wait has no next attempt either (AGENTS.md: "WARN
+                // only when a retry actually happened").
                 if attempt < self.max_retries {
                     if matches!(
                         self.sleep_before_retry(attempt, delay_ms).await,
@@ -602,6 +605,18 @@ impl WreqDownloader {
         let (outcome, status) =
             Self::exhausted_outcome(cancelled_in_backoff, last_error.is_some(), last_status);
         self.log_attempt_outcome(url, last_attempt, status, outcome, ua_rotated);
+        // #3467: a wait cut by the run's cancellation token is NOT an
+        // exhaustion — the server's instruction was never waited out
+        // and no attempt concluded. Surfacing the last Http/transport
+        // error here taught the per-host gate the honored wait and
+        // spent a crawl `transient_attempts` count for an operator
+        // cancellation (owner semantics, #3467). The cancelled wait
+        // returns [`DownloadError::Cancelled`]; only a REAL expiry of
+        // the ladder (the wait elapsed, every attempt spent) reaches
+        // `exhausted_error` below.
+        if cancelled_in_backoff {
+            return Err(DownloadError::Cancelled);
+        }
         Err(self.exhausted_error(last_error, last_status, signal))
     }
 }

@@ -74,7 +74,7 @@ fn budget_overrides_default_is_none() {
 }
 
 #[test]
-fn burst_zero_rejected_with_spanish_error() {
+fn burst_zero_rejected_with_english_error() {
     let mut book = stage_defaults();
     let mut args = dummy_args();
     args.crawler.rate_limit_burst = Some("0".to_string()); // bypasses clap parser (programmatic)
@@ -98,7 +98,7 @@ fn burst_zero_rejected_with_spanish_error() {
 // `--rate-limit-burst`, and `From<Args>` no longer parses it a second time.
 // ========================================================================
 
-/// `burst_non_numeric_rejected_with_spanish_error` — the last fail-open
+/// `burst_non_numeric_rejected_with_english_error` — the last fail-open
 /// arm, at the layer that actually owns the decision.
 ///
 /// `auto` is deliberately NOT in the list: it is a keyword the sibling
@@ -106,7 +106,7 @@ fn burst_zero_rejected_with_spanish_error() {
 /// broke a spelling that worked on the base. See
 /// `burst_auto_keyword_stages_as_not_set`.
 #[test]
-fn burst_non_numeric_rejected_with_spanish_error() {
+fn burst_non_numeric_rejected_with_english_error() {
     for raw in ["banana", "1_0", "12x"] {
         let mut book = stage_defaults();
         let mut args = dummy_args();
