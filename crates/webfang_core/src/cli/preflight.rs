@@ -16,6 +16,7 @@ mod field_book;
 pub use field_book::{ArgSources, NormalizedConfig};
 
 mod config_stages;
+mod defaults;
 mod env_cli_stages;
 mod js_strategy;
 mod normalization;
@@ -312,3 +313,6 @@ mod normalization_budget_tests;
 
 #[cfg(test)]
 mod normalization_tests_support;
+
+#[cfg(test)]
+mod defaults_tests;

@@ -135,7 +135,7 @@ async fn search_wholesale_dim_mismatch_fails_closed_with_reindex_guidance() {
         other => panic!("wholesale mismatch must be Config, got: {other:?}"),
     };
     assert!(
-        rendered.contains("re-indexe"),
+        rendered.contains("re-index"),
         "mismatch must guide to re-index, got: {rendered}"
     );
     assert!(

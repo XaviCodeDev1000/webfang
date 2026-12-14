@@ -3,8 +3,6 @@
 use super::*;
 use crate::domain::budget::BudgetOverrides;
 
-use super::normalization::stage_defaults;
-
 // ============================================================================
 // Normalization pipeline (stabilization-config-normalization, Phase 3 — D3/D4)
 // Private FieldBook + rank-guarded stages. Legacy merge functions stay below
@@ -133,12 +131,6 @@ pub(crate) struct FieldBook {
     pub(super) adaptive_selectors: ConfigValue<bool>,
     // budget model overrides (additive; Q1 burst knob — design D4)
     pub(super) budget_overrides: ConfigValue<BudgetOverrides>,
-}
-
-impl Default for FieldBook {
-    fn default() -> Self {
-        stage_defaults()
-    }
 }
 
 /// Pipeline output — `ConfigValue<T>` slots + projection to downstream type.

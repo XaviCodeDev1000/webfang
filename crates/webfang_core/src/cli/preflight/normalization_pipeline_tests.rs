@@ -2,6 +2,7 @@
 // Phase 3: normalization-pipeline pins (rank-guard pipeline, design D3/D4)
 // ============================================================================
 use super::config_stages::*;
+use super::defaults::stage_defaults;
 use super::env_cli_stages::*;
 use super::normalization::*;
 use super::normalization_tests_support::*;
@@ -12,7 +13,8 @@ use crate::domain::config_value::ConfigSource;
 
 #[test]
 fn stage_defaults_seeds_default_sources() {
-    let book = stage_defaults();
+    let book = stage_defaults()
+        .expect("every spec-backed seed resolves against its declared spec default");
     assert_eq!(book.max_pages.source, ConfigSource::Default);
     assert_eq!(book.max_pages.value, 10);
     assert_eq!(book.delay_ms.source, ConfigSource::Default);
@@ -20,12 +22,13 @@ fn stage_defaults_seeds_default_sources() {
 
 #[test]
 fn stage_config_file_writes_config_file_source() {
-    let mut book = stage_defaults();
+    let mut book = stage_defaults()
+        .expect("every spec-backed seed resolves against its declared spec default");
     let config = ConfigDefaults {
         max_pages: Some(25),
         ..dummy_config()
     };
-    let written = stage_config_file(&mut book, &config);
+    let written = stage_config_file(&mut book, &config).expect("valid config-file values stage");
     assert!(written >= 1);
     assert_eq!(book.max_pages.value, 25);
     assert_eq!(book.max_pages.source, ConfigSource::ConfigFile);
@@ -33,13 +36,14 @@ fn stage_config_file_writes_config_file_source() {
 
 #[test]
 fn rank_guard_config_file_rejected_over_cli() {
-    let mut book = stage_defaults();
+    let mut book = stage_defaults()
+        .expect("every spec-backed seed resolves against its declared spec default");
     book.max_pages = crate::domain::config_value::ConfigValue::new(10, ConfigSource::Cli);
     let config = ConfigDefaults {
         max_pages: Some(25),
         ..dummy_config()
     };
-    let written = stage_config_file(&mut book, &config);
+    let written = stage_config_file(&mut book, &config).expect("valid config-file values stage");
     assert_eq!(written, 0);
     assert_eq!(book.max_pages.value, 10);
     assert_eq!(book.max_pages.source, ConfigSource::Cli);
@@ -147,7 +151,8 @@ fn normalize_reports_field_errors_before_the_capability_gate() {
 
 #[test]
 fn stage_env_cli_writes_cli_obsidian_tags() {
-    let mut book = stage_defaults();
+    let mut book = stage_defaults()
+        .expect("every spec-backed seed resolves against its declared spec default");
     let mut args = dummy_args();
     args.obsidian.obsidian_tags = Some(vec!["scraped".into(), "web-dev".into(), "rust".into()]);
     let mut sources = ArgSources::default();
@@ -160,7 +165,8 @@ fn stage_env_cli_writes_cli_obsidian_tags() {
 
 #[test]
 fn stage_env_cli_environment_then_cli() {
-    let mut book = stage_defaults();
+    let mut book = stage_defaults()
+        .expect("every spec-backed seed resolves against its declared spec default");
     let mut args = dummy_args();
     args.crawler.max_pages = 7;
     let mut sources = ArgSources::default();
@@ -182,7 +188,8 @@ fn stage_env_cli_environment_then_cli() {
 #[test]
 fn cross_field_sitemap_url_implies_use_sitemap_from_any_source() {
     // Via config file
-    let mut book = stage_defaults();
+    let mut book = stage_defaults()
+        .expect("every spec-backed seed resolves against its declared spec default");
     let _config = ConfigDefaults { ..dummy_config() };
     // Simulate sitemap_url coming from config stage then cross-field rule
     book.sitemap_url = crate::domain::config_value::ConfigValue::new(
@@ -195,7 +202,8 @@ fn cross_field_sitemap_url_implies_use_sitemap_from_any_source() {
         "sitemap_url via ConfigFile must imply use_sitemap"
     );
     // Via CLI
-    let mut book2 = stage_defaults();
+    let mut book2 = stage_defaults()
+        .expect("every spec-backed seed resolves against its declared spec default");
     book2.sitemap_url = crate::domain::config_value::ConfigValue::new(
         Some("https://example.com/sitemap.xml".to_string()),
         ConfigSource::Cli,
@@ -203,7 +211,8 @@ fn cross_field_sitemap_url_implies_use_sitemap_from_any_source() {
     let _ = apply_cross_field_rules(&mut book2);
     assert!(book2.use_sitemap.value);
     // Via Environment (third covered source)
-    let mut book3 = stage_defaults();
+    let mut book3 = stage_defaults()
+        .expect("every spec-backed seed resolves against its declared spec default");
     book3.sitemap_url = crate::domain::config_value::ConfigValue::new(
         Some("https://example.com/sitemap.xml".to_string()),
         ConfigSource::Environment,
@@ -214,7 +223,8 @@ fn cross_field_sitemap_url_implies_use_sitemap_from_any_source() {
 
 #[test]
 fn obsidian_tag_trim_dedup_byte_parity() {
-    let mut book = stage_defaults();
+    let mut book = stage_defaults()
+        .expect("every spec-backed seed resolves against its declared spec default");
     book.obsidian_tags = crate::domain::config_value::ConfigValue::new(
         vec![
             " rust ".to_string(),
@@ -233,7 +243,8 @@ fn obsidian_tag_trim_dedup_byte_parity() {
 
 #[test]
 fn validate_stage_blocks_invalid_max_pages() {
-    let mut book = stage_defaults();
+    let mut book = stage_defaults()
+        .expect("every spec-backed seed resolves against its declared spec default");
     book.max_pages = crate::domain::config_value::ConfigValue::new(0, ConfigSource::Cli);
     let err = validate_stage(&book).expect_err("max_pages 0 must fail validation");
     match err {
@@ -247,7 +258,8 @@ fn validate_stage_blocks_invalid_max_pages() {
 
 #[test]
 fn into_crawl_options_projection_parity() {
-    let book = stage_defaults();
+    let book = stage_defaults()
+        .expect("every spec-backed seed resolves against its declared spec default");
     let normalized = NormalizedConfig::from_book(book);
     let opts = normalized.into_crawl_options();
     let expected = CrawlOptions::default();
@@ -263,7 +275,8 @@ fn into_crawl_options_projection_parity() {
 /// tier. Expected outcome: verification-only, zero CLI diff.
 #[test]
 fn into_crawl_options_explicit_concurrency_feeds_budget_override() {
-    let mut book = stage_defaults();
+    let mut book = stage_defaults()
+        .expect("every spec-backed seed resolves against its declared spec default");
     book.concurrency = ConfigValue::new(ConcurrencyConfig::new(2), ConfigSource::Cli);
     let opts = NormalizedConfig::from_book(book).into_crawl_options();
     assert_eq!(
@@ -280,7 +293,8 @@ fn into_crawl_options_explicit_concurrency_feeds_budget_override() {
 /// detector-derived behavior exactly.
 #[test]
 fn into_crawl_options_auto_concurrency_preserves_derived_behavior() {
-    let book = stage_defaults();
+    let book = stage_defaults()
+        .expect("every spec-backed seed resolves against its declared spec default");
     let opts = NormalizedConfig::from_book(book).into_crawl_options();
     assert_eq!(
         opts.budget_overrides.crawl, None,
@@ -290,7 +304,8 @@ fn into_crawl_options_auto_concurrency_preserves_derived_behavior() {
 
 #[test]
 fn stage_budget_overrides_writes_cli_burst() {
-    let mut book = stage_defaults();
+    let mut book = stage_defaults()
+        .expect("every spec-backed seed resolves against its declared spec default");
     let mut args = dummy_args();
     args.crawler.rate_limit_burst = Some("7".to_string());
     let mut sources = ArgSources::default();
@@ -307,7 +322,8 @@ fn stage_budget_overrides_writes_cli_burst() {
 
 #[test]
 fn stage_budget_overrides_toml_staged_at_config_file_rank_and_cli_outranks() {
-    let mut book = stage_defaults();
+    let mut book = stage_defaults()
+        .expect("every spec-backed seed resolves against its declared spec default");
     let config = ConfigDefaults {
         rate_limit_burst: Some(4),
         ..dummy_config()
@@ -330,4 +346,148 @@ fn stage_budget_overrides_toml_staged_at_config_file_rank_and_cli_outranks() {
         book.budget_overrides.value.rate_burst,
         BurstPermits::new(6).ok()
     );
+}
+
+/// #3566 phase 2 — every spec-backed seed must equal the default its
+/// `OptionSpec` declares. The book is the pipeline's ground truth, so a
+/// seed that restates a literal instead of deriving it from the spec is
+/// drift waiting to happen (it already happened once: `sitemap_depth`
+/// seeded `1` while the spec declared `3`).
+#[test]
+fn stage_defaults_seeds_match_every_spec_default() {
+    use crate::domain::options_spec::{crawler, export};
+
+    let book = stage_defaults()
+        .expect("every spec-backed seed resolves against its declared spec default");
+    assert_eq!(
+        book.max_pages.value as u64,
+        crawler::MAX_PAGES
+            .default_uint()
+            .expect("MAX_PAGES declares a default"),
+        "max_pages seed must come from its spec default"
+    );
+    assert_eq!(
+        u64::from(book.max_depth.value),
+        crawler::MAX_DEPTH
+            .default_uint()
+            .expect("MAX_DEPTH declares a default"),
+        "max_depth seed must come from its spec default"
+    );
+    assert_eq!(
+        u64::from(book.sitemap_depth.value),
+        crawler::SITEMAP_DEPTH
+            .default_uint()
+            .expect("SITEMAP_DEPTH declares a default"),
+        "sitemap_depth seed must come from its spec default"
+    );
+    assert_eq!(
+        book.delay_ms.value,
+        crawler::DELAY_MS
+            .default_uint()
+            .expect("DELAY_MS declares a default"),
+        "delay_ms seed must come from its spec default"
+    );
+    assert_eq!(
+        book.jitter_ms.value,
+        crawler::JITTER_MS
+            .default_uint()
+            .expect("JITTER_MS declares a default"),
+        "jitter_ms seed must come from its spec default"
+    );
+    assert_eq!(
+        book.timeout_secs.value,
+        crawler::TIMEOUT_SECS
+            .default_uint()
+            .expect("TIMEOUT_SECS declares a default"),
+        "timeout_secs seed must come from its spec default"
+    );
+    assert_eq!(
+        book.selector.value,
+        crawler::SELECTOR
+            .default_str()
+            .expect("SELECTOR declares a default"),
+        "selector seed must come from its spec default"
+    );
+    assert_eq!(
+        book.output.value.to_str().expect("output seed is UTF-8"),
+        export::OUTPUT
+            .default_str()
+            .expect("OUTPUT declares a default"),
+        "output seed must come from its spec default"
+    );
+}
+
+/// #3566 phase 2 — an unknown config-file `format` token must fail loud
+/// (exit 78 naming the field and the token), never degrade to a wildcard
+/// default.
+#[test]
+fn normalize_rejects_an_unknown_config_file_format() {
+    let config = ConfigDefaults {
+        format: Some("bogus".to_string()),
+        ..dummy_config()
+    };
+    let err = normalize(&dummy_args(), &ArgSources::default(), &config)
+        .expect_err("an unknown config-file format must fail loud, not seed Markdown");
+    match err {
+        CliExit::ConfigError(msg) => assert!(
+            msg.contains("format") && msg.contains("bogus"),
+            "the error must name the field and the offending token, got: {msg}"
+        ),
+        other => panic!("expected ConfigError, got: {other:?}"),
+    }
+}
+
+/// #3566 phase 2 — same fail-loud rule for the config-file
+/// `export_format` token.
+#[test]
+fn normalize_rejects_an_unknown_config_file_export_format() {
+    let config = ConfigDefaults {
+        export_format: Some("yaml".to_string()),
+        ..dummy_config()
+    };
+    let err = normalize(&dummy_args(), &ArgSources::default(), &config)
+        .expect_err("an unknown config-file export_format must fail loud, not seed Jsonl");
+    match err {
+        CliExit::ConfigError(msg) => assert!(
+            msg.contains("export_format") && msg.contains("yaml"),
+            "the error must name the field and the offending token, got: {msg}"
+        ),
+        other => panic!("expected ConfigError, got: {other:?}"),
+    }
+}
+
+/// Probe preserved from the independent verifier's E2E runs (#3566 phase
+/// 2): valid config-file tokens keep staging exactly as before the
+/// strict mapping, case-insensitively.
+#[test]
+fn normalize_accepts_valid_config_file_tokens_case_insensitively() {
+    let config = ConfigDefaults {
+        format: Some("JSON".to_string()),
+        export_format: Some("Vector".to_string()),
+        ..dummy_config()
+    };
+    let normalized = normalize(&dummy_args(), &ArgSources::default(), &config)
+        .expect("valid config-file tokens must stage exactly as before");
+    assert_eq!(normalized.format.value, crate::OutputFormat::Json);
+    assert_eq!(normalized.export_format.value, crate::ExportFormat::Vector);
+}
+
+/// Probe preserved from the independent verifier's E2E runs (#3566 phase
+/// 2): an empty config-file `format` token fails loud instead of taking
+/// the old wildcard default.
+#[test]
+fn normalize_rejects_an_empty_config_file_format() {
+    let config = ConfigDefaults {
+        format: Some(String::new()),
+        ..dummy_config()
+    };
+    let err = normalize(&dummy_args(), &ArgSources::default(), &config)
+        .expect_err("an empty config-file format must fail loud, not seed Markdown");
+    match err {
+        CliExit::ConfigError(msg) => assert!(
+            msg.contains("format"),
+            "the error must name the field, got: {msg}"
+        ),
+        other => panic!("expected ConfigError, got: {other:?}"),
+    }
 }

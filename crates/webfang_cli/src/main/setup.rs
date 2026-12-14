@@ -121,9 +121,7 @@ pub(super) fn resolve_log_level_with_config(
         Some("debug") => "debug",
         Some("trace") => "trace",
         Some(other) => {
-            eprintln!(
-                "Advertencia: log_level «{other}» inválido en el archivo de configuración; se usa «warn»."
-            );
+            eprintln!("Warning: invalid log_level '{other}' in the config file; using 'warn'.");
             "warn"
         },
     }
@@ -143,11 +141,11 @@ pub(super) fn build_file_trace_layer(
                 .map(Some)
                 .map_err(|e| CliError::ConfigFile {
                     msg: format!(
-                        "no se pudo crear el archivo de trazas en '{}': {e}",
+                        "could not create the trace file at '{}': {e}",
                         path.display()
                     ),
                     suggestion:
-                        "verifique que la ruta padre de --trace-file exista y sea escribible, o elija otra ruta"
+                        "verify that the parent directory of --trace-file exists and is writable, or choose another path"
                             .to_string(),
                 })
         },

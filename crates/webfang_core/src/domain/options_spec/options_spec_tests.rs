@@ -359,3 +359,38 @@ fn crawler_max_pages_enforces_the_shared_upper_cap() {
         .expect_err("above the shared cap");
     assert_eq!(err.to_string(), "--max-pages must be <= 100000");
 }
+
+/// #3566 phase 2 — the strict default accessors resolve exactly the
+/// declared defaults and fail loud (naming the option) when a spec entry
+/// declares none or a different kind, instead of letting callers
+/// substitute a fallback literal.
+#[test]
+fn strict_default_accessors_resolve_declared_defaults() {
+    assert_eq!(crawler::MAX_PAGES.require_uint().expect("declared"), 10);
+    assert_eq!(crawler::SITEMAP_DEPTH.require_uint().expect("declared"), 3);
+    assert_eq!(crawler::SELECTOR.require_str().expect("declared"), "body");
+    assert!(
+        !obsidian::OBSIDIAN_WIKI_LINKS
+            .require_bool()
+            .expect("declared"),
+        "OBSIDIAN_WIKI_LINKS declares a false default"
+    );
+}
+
+#[test]
+fn strict_default_accessors_fail_loud_on_missing_or_mismatched_defaults() {
+    // USE_SITEMAP declares no default (clap `SetTrue` is not
+    // introspectable): the strict read must refuse, not invent `false`.
+    let err = crawler::USE_SITEMAP
+        .require_bool()
+        .expect_err("no default declared");
+    assert_eq!(err.to_string(), "option `use_sitemap` declares no default");
+    // A string default read as uint names the conflict.
+    let err = crawler::SELECTOR
+        .require_uint()
+        .expect_err("string default is not a uint");
+    assert_eq!(
+        err.to_string(),
+        "option `selector` default has the wrong kind: expected unsigned integer, found string \"body\""
+    );
+}

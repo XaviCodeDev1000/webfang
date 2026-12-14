@@ -50,8 +50,20 @@ set -euo pipefail
 # gap is accepted knowingly: the table is 14 hand-written rows that every
 # developer reads on every run, so a wrong column is visible, not buried.
 #
-# Hermetic: no cargo, no network, no fixture repos — it reads the three files
-# and nothing else.
+#   8. `mutants-pr-prepare` carries a job-level `if:` AND that `if:` is exactly
+#      `github.event_name == 'pull_request'` (#3198). The condition is the ONLY
+#      thing that keeps a 60-minute shard out of the merge queue and off the
+#      nightly schedule, so it is load-bearing in a way no runtime signal can
+#      show: a missing `if:` breaks nothing visibly today, it just spends the
+#      shard inside the queue. TWO shapes must fail, checked in this order:
+#      the condition is ABSENT (a prepare with no `if:` runs in the merge queue
+#      and on `schedule`, which is the bug #3198 fixed), or it is PRESENT with
+#      any other value. Presence is asserted first on purpose — a matcher that
+#      only compared a present value would call a missing `if:` "unchanged"
+#      and pass.
+#
+# Hermetic: no cargo, no network, no fixture repos — it reads the four files
+# (ci.yml, the planner, the coverage table, mutants.yml) and nothing else.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CI_YML="${CI_GATE_STRUCTURE_YML:-$SCRIPT_DIR/../.github/workflows/ci.yml}"
@@ -771,6 +783,36 @@ else
   bad "the coherence step must compare the switch against \"true\" (a non-empty test would let 'false' enable the relaxation) and release-plz.yml must never pass --allow-non-ancestor-tag"
 fi
 
+# --- 8. the mutants PR planner gate is presence-checked THEN value-checked ---
+# #3198: `mutants-pr-prepare` steps aside in the merge queue and never runs on
+# `schedule`; the trigger stays declared so the required context still reports.
+# The job-level `if:` IS that mechanism, and it is invisible to every runtime
+# signal, so it is pinned here — presence first, then the exact value.
+MUTANTS_YML="${CI_GATE_STRUCTURE_MUTANTS_YML:-$SCRIPT_DIR/../.github/workflows/mutants.yml}"
+if [[ ! -f "$MUTANTS_YML" ]]; then
+  bad "mutants workflow not found at $MUTANTS_YML"
+else
+  MUTANTS_PREPARE_BLOCK="$(awk '
+    $0 == "  mutants-pr-prepare:" { inside = 1; next }
+    inside && /^  [a-z][a-z0-9_-]*:/ { exit }
+    inside { print }
+  ' "$MUTANTS_YML" | sed 's/[[:space:]]*#.*$//')"
+  if [[ -z "$MUTANTS_PREPARE_BLOCK" ]]; then
+    bad "no 'mutants-pr-prepare:' job block in $MUTANTS_YML — the #3198 planner gate has nowhere to live"
+  else
+    # Job-level scalars are 4-space indented; a step's own `if:` is 8-space, so
+    # this can only match the job's own condition line.
+    PREPARE_IF="$(grep -m1 -E '^    if:' <<< "$MUTANTS_PREPARE_BLOCK" || true)"
+    PREPARE_IF_VALUE="$(printf '%s' "${PREPARE_IF#    if:}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+    if [[ -z "$PREPARE_IF_VALUE" ]]; then
+      bad "mutants-pr-prepare has no job-level 'if:' — nothing stops it running in the merge queue and on schedule (#3198)"
+    elif [[ "$PREPARE_IF_VALUE" != "github.event_name == 'pull_request'" ]]; then
+      bad "mutants-pr-prepare 'if:' is '$PREPARE_IF_VALUE', expected github.event_name == 'pull_request' (#3198)"
+    else
+      ok "mutants-pr-prepare is pinned to pull_request by a present job-level if: (#3198)"
+    fi
+  fi
+fi
 
 echo
 if [[ "$fail" -ne 0 ]]; then
@@ -1076,9 +1118,31 @@ export CI_FAST_GATE_COVERAGE="$SELF/coverage-unclassified.tsv"
 expect_fail "coverage row with no lane and no NEVER-TOUCHED exception"
 unset CI_FAST_GATE_COVERAGE
 
+
+# Case 28 (check 8, wrong value): the planner condition PRESENT but not pinned
+# to `pull_request`. The job would then run inside the merge queue — the 60-min
+# shard the #3198 change exists to keep out.
+sed "s|^    if: github.event_name == 'pull_request'$|    if: github.event_name == 'push'|" "$MUTANTS_YML" > "$SELF/mutants.yml"
+export CI_GATE_STRUCTURE_MUTANTS_YML="$SELF/mutants.yml"
+expect_fail "mutants-pr-prepare if: names another event"
+
+# Case 29 (check 8, ABSENT): the condition deleted entirely. This is the shape a
+# value-only matcher calls "unchanged": the key is gone, so nothing fails and
+# the job runs in the queue and on schedule (#3198).
+awk '
+  /^  mutants-pr-prepare:$/ { in_job = 1; print; next }
+  in_job && /^    if:/ { in_job = 0; next }
+  { print }
+' "$MUTANTS_YML" > "$SELF/mutants.yml"
+export CI_GATE_STRUCTURE_MUTANTS_YML="$SELF/mutants.yml"
+expect_fail "mutants-pr-prepare carries no if: at all"
+
+unset CI_GATE_STRUCTURE_MUTANTS_YML
+
+
 if [ "$fail" -ne 0 ]; then
   echo "FAILED: at least one check or self-test went red; see the FAIL lines above." >&2
   exit 1
 fi
-echo "All ci_gate_structure checks passed ($PASSED assertions, 26 self-tests)."
+echo "All ci_gate_structure checks passed ($PASSED assertions, 28 self-tests)."
 exit 0

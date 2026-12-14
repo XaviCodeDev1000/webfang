@@ -4,20 +4,24 @@ use std::path::PathBuf;
 
 use crate::cli::config::ConfigDefaults;
 use crate::domain::config_value::ConfigSource;
-use crate::{ConcurrencyConfig, ExportFormat, OutputFormat};
+use crate::{CliExit, ConcurrencyConfig};
 
+use super::defaults::{export_format_from_token, output_format_from_token};
 use super::field_book::FieldBook;
 use tracing::instrument;
 
 use super::normalization::try_write;
 
 #[instrument(skip_all, fields(fields_written))]
-pub(super) fn stage_config_file(book: &mut FieldBook, config: &ConfigDefaults) -> usize {
+pub(super) fn stage_config_file(
+    book: &mut FieldBook,
+    config: &ConfigDefaults,
+) -> Result<usize, CliExit> {
     let mut n = 0;
     n += stage_config_file_crawl(book, config);
-    n += stage_config_file_output(book, config);
+    n += stage_config_file_output(book, config)?;
     n += stage_config_file_obsidian(book, config);
-    n
+    Ok(n)
 }
 
 fn stage_config_file_crawl(book: &mut FieldBook, config: &ConfigDefaults) -> usize {
@@ -119,24 +123,19 @@ fn stage_config_file_crawl(book: &mut FieldBook, config: &ConfigDefaults) -> usi
     n
 }
 
-fn stage_config_file_output(book: &mut FieldBook, config: &ConfigDefaults) -> usize {
+fn stage_config_file_output(
+    book: &mut FieldBook,
+    config: &ConfigDefaults,
+) -> Result<usize, CliExit> {
     let mut n = 0;
     if let Some(ref fmt) = config.format {
-        let target = match fmt.to_lowercase().as_str() {
-            "json" => OutputFormat::Json,
-            "text" => OutputFormat::Text,
-            _ => OutputFormat::Markdown,
-        };
+        let target = output_format_from_token(fmt, "format")?;
         if try_write(&mut book.format, target, ConfigSource::ConfigFile, "format") {
             n += 1;
         }
     }
     if let Some(ref fmt) = config.export_format {
-        let target = match fmt.to_lowercase().as_str() {
-            "vector" => ExportFormat::Vector,
-            "auto" => ExportFormat::Auto,
-            _ => ExportFormat::Jsonl,
-        };
+        let target = export_format_from_token(fmt, "export_format")?;
         if try_write(
             &mut book.export_format,
             target,
@@ -146,7 +145,7 @@ fn stage_config_file_output(book: &mut FieldBook, config: &ConfigDefaults) -> us
             n += 1;
         }
     }
-    n
+    Ok(n)
 }
 
 fn stage_config_file_obsidian(book: &mut FieldBook, config: &ConfigDefaults) -> usize {
