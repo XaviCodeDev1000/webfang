@@ -2,7 +2,8 @@
 
 Decisive test — exact identity. A worktree is removable residue **iff all four hold**:
 
-1. clean (`git -C <tree> status --porcelain` empty; tracked or untracked changes ⇒ PRESERVE),
+1. clean (`git -C <tree> status --porcelain` empty; tracked or untracked changes ⇒ PRESERVE;
+   porcelain hides ignored files, so removal also requires the step-5 inventory),
 2. a PR for its branch is `MERGED`,
 3. that PR's `headRefOid` == the tree's current `HEAD`,
 4. `isCrossRepository` is false.
@@ -26,7 +27,11 @@ head mismatch with real post-merge commits. Age/cleanliness never downgrade thes
    diff `git diff <merge-base>..<HEAD>`) may reclassify as residue; record that in `note`.
 5. Removal, per item, immediately before removing: re-check clean status, branch, HEAD against
    the CSV row; check target ownership (this tree's `.envrc` declares it, no other live tree
-   declares it, never a reserved identity). Then from main: ff-only sync, `git worktree remove
+   declares it, never a reserved identity). Inventory ignored files with
+   `git -C <tree> ls-files --others --ignored --exclude-standard`: anything beyond the
+   regenerable baseline (`.envrc`, `.worktree-identity`, `.env` byte-identical to main's,
+   `.codegraph/`) ⇒ PRESERVE pending explicit disposition — `worktree remove` deletes them
+   silently. Then from main: ff-only sync, `git worktree remove
    <abs>` (never `--force`), `git branch -d` (`-D` only when squash makes `-d` refuse, MERGED
    PR as backup), `git worktree prune`, target dir by ownership (literal absolute `rm` after a
    liveness check). Remote branches are a separate, explicitly authorized operation.

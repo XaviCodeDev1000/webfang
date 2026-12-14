@@ -37,7 +37,8 @@ mismatch/contamination, tools resolving to `main`. Skip trivial in-place edits.
 - Sweeps dry-run by default; `--execute` only with owner `SWEEP_CONFIRM_TOKEN`. Registry =
   `.envrc` declarations, never root paths.
 - Residue iff clean + PR `MERGED` + `headRefOid` == HEAD + not cross-repo; dirty ⇒ preserve;
-  `git cherry`/tree-diff never decide (`references/residue-classification.md`).
+  `git cherry`/tree-diff never decide; ignored files inventoried before removal
+  (`references/residue-classification.md`).
 - Contamination (outside-tree work, unexpected stash pop): STOP, no cleanup, report + await.
   Pushed history immutable: fix forward only, never reset/rebase it.
 
@@ -56,7 +57,8 @@ mismatch/contamination, tools resolving to `main`. Skip trivial in-place edits.
 
 1. `git worktree add <sibling> -b <type/desc> origin/main`; confirm branch↔dir identity.
 2. `bash scripts/lib/worktree_bootstrap.sh <abs-tree>`; append PATH_add line if absent;
-   `cp <main>/.env <tree>/.env`; `(cd <tree> && direnv allow)`.
+   `cp -n <main>/.env <tree>/.env` (never overwrite an existing per-tree `.env`);
+   `(cd <tree> && direnv allow)`.
 3. `(cd <tree> && codegraph init)`; `codedb <abs-tree> reindex && codedb <abs-tree> status`.
 4. Isolation Verification. No exceptions.
 5. Optional `bash scripts/seed_target.sh` (direnv-loaded): `cold` normal, `refused` = stop.
