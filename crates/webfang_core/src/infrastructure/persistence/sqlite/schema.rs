@@ -98,13 +98,13 @@ const PREVIOUS_SCHEMA_VERSION: i64 = 1;
 pub(crate) fn enforce_schema_version(conn: &Connection) -> Result<(), ScraperError> {
     let found: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
-        .map_err(|e| ScraperError::persistence(format!("leer user_version: {e}")))?;
+        .map_err(|e| ScraperError::persistence(format!("failed to read user_version: {e}")))?;
 
     if found != 0 && found != PREVIOUS_SCHEMA_VERSION && found != SCHEMA_VERSION {
         return Err(ScraperError::persistence(format!(
-            "base de datos con versión de esquema {found}, incompatible con la versión {SCHEMA_VERSION} \
-             de webfang; actualizá webfang o usá una base de datos distinta \
-             (nunca se modifica una base desconocida)"
+            "database with schema version {found}, incompatible with webfang schema version {SCHEMA_VERSION}; \
+             update webfang or use a different database \
+             (an unknown database is never modified)"
         )));
     }
 
@@ -120,7 +120,7 @@ pub(crate) fn enforce_schema_version(conn: &Connection) -> Result<(), ScraperErr
     // is an `i64` const, so interpolation here cannot inject SQL — formatting
     // an integer is total.
     conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))
-        .map_err(|e| ScraperError::persistence(format!("escribir user_version: {e}")))
+        .map_err(|e| ScraperError::persistence(format!("failed to write user_version: {e}")))
 }
 
 /// Migrate a [`PREVIOUS_SCHEMA_VERSION`] database to [`SCHEMA_VERSION`] in
@@ -139,7 +139,9 @@ fn migrate_to_current(conn: &Connection) -> Result<(), ScraperError> {
             [],
             |row| row.get(0),
         )
-        .map_err(|e| ScraperError::persistence(format!("migración: leer sqlite_master: {e}")))?;
+        .map_err(|e| {
+            ScraperError::persistence(format!("migration: failed to read sqlite_master: {e}"))
+        })?;
     if table_exists == 0 {
         return Ok(()); // fresh database: the DDL creates the column
     }
@@ -150,10 +152,12 @@ fn migrate_to_current(conn: &Connection) -> Result<(), ScraperError> {
             [],
             |row| row.get(0),
         )
-        .map_err(|e| ScraperError::persistence(format!("migración: leer columnas: {e}")))?;
+        .map_err(|e| {
+            ScraperError::persistence(format!("migration: failed to read columns: {e}"))
+        })?;
     if has_column == 0 {
         conn.execute_batch("ALTER TABLE note_chunks ADD COLUMN spans_json TEXT;")
-            .map_err(|e| ScraperError::persistence(format!("migración v1→v2: {e}")))?;
+            .map_err(|e| ScraperError::persistence(format!("migration v1→v2: {e}")))?;
     }
     Ok(())
 }

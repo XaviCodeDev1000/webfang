@@ -119,7 +119,7 @@ impl CrawlResultRepositoryImpl {
         use std::io::Read;
 
         let file = std::fs::File::open(path)
-            .map_err(|e| CrawlError::Storage(format!("no se pudo abrir log: {e}")))?;
+            .map_err(|e| CrawlError::Storage(format!("could not open log: {e}")))?;
         let mut reader = std::io::BufReader::new(file);
         let mut offset: u64 = 0;
 
@@ -167,12 +167,12 @@ impl CrawlResultRepository for CrawlResultRepositoryImpl {
         // Guard: if the background writer is dead, fail explicitly
         if self.write_error.load(Ordering::Relaxed) {
             return Err(CrawlError::Storage(
-                "writer caído, datos no persistidos".to_string(),
+                "writer crashed, data not persisted".to_string(),
             ));
         }
 
         let payload = serde_json::to_vec(content)
-            .map_err(|e| CrawlError::Storage(format!("serialización fallida: {e}")))?;
+            .map_err(|e| CrawlError::Storage(format!("serialization failed: {e}")))?;
 
         let url = content.url.as_str().to_string();
         self.tx
@@ -184,7 +184,7 @@ impl CrawlResultRepository for CrawlResultRepositoryImpl {
                 mpsc::error::TrySendError::Closed(_) => {
                     // Writer task dropped the receiver — mark as dead
                     self.write_error.store(true, Ordering::Relaxed);
-                    CrawlError::Storage("writer caído, canal cerrado".to_string())
+                    CrawlError::Storage("writer crashed, channel closed".to_string())
                 },
             })?;
 
@@ -200,22 +200,22 @@ impl CrawlResultRepository for CrawlResultRepositoryImpl {
         };
 
         let mut file = std::fs::File::open(&self.log_path)
-            .map_err(|e| CrawlError::Storage(format!("no se pudo abrir log: {e}")))?;
+            .map_err(|e| CrawlError::Storage(format!("could not open log: {e}")))?;
 
         file.seek(SeekFrom::Start(offset))
-            .map_err(|e| CrawlError::Storage(format!("seek fallido: {e}")))?;
+            .map_err(|e| CrawlError::Storage(format!("seek failed: {e}")))?;
 
         let mut len_buf = [0u8; 4];
         file.read_exact(&mut len_buf)
-            .map_err(|e| CrawlError::Storage(format!("lectura de longitud fallida: {e}")))?;
+            .map_err(|e| CrawlError::Storage(format!("length read failed: {e}")))?;
         let len = u32::from_le_bytes(len_buf) as usize;
 
         let mut payload = vec![0u8; len];
         file.read_exact(&mut payload)
-            .map_err(|e| CrawlError::Storage(format!("lectura de payload fallida: {e}")))?;
+            .map_err(|e| CrawlError::Storage(format!("payload read failed: {e}")))?;
 
         let result: ScrapedContent = serde_json::from_slice(&payload)
-            .map_err(|e| CrawlError::Storage(format!("deserialización fallida: {e}")))?;
+            .map_err(|e| CrawlError::Storage(format!("deserialization failed: {e}")))?;
 
         Ok(Some(result))
     }
@@ -250,7 +250,7 @@ impl CrawlResultRepository for CrawlResultRepositoryImpl {
         }
 
         let file = std::fs::File::open(&self.log_path)
-            .map_err(|e| CrawlError::Storage(format!("no se pudo abrir log: {e}")))?;
+            .map_err(|e| CrawlError::Storage(format!("could not open log: {e}")))?;
         let mut reader = std::io::BufReader::new(file);
         let mut results = Vec::with_capacity(self.index.len());
         let mut offset: u64 = 0;
@@ -281,7 +281,7 @@ impl CrawlResultRepository for CrawlResultRepositoryImpl {
             let _ = reader.read_exact(&mut newline);
 
             let content: ScrapedContent = serde_json::from_slice(&payload)
-                .map_err(|e| CrawlError::Storage(format!("deserialización fallida: {e}")))?;
+                .map_err(|e| CrawlError::Storage(format!("deserialization failed: {e}")))?;
             results.push(content);
 
             offset += 4 + len as u64 + 1;
@@ -350,7 +350,7 @@ impl CrawlResultRepository for CrawlResultRepositoryImpl {
                     let io_failed = self.write_error.swap(true, Ordering::Relaxed);
                     if io_failed {
                         Err(CrawlError::Storage(
-                            "el writer reportó errores de I/O durante el cierre".to_string(),
+                            "the writer reported I/O errors during shutdown".to_string(),
                         ))
                     } else {
                         tracing::info!("crawl-result writer drained and joined");
@@ -361,7 +361,7 @@ impl CrawlResultRepository for CrawlResultRepositoryImpl {
                     self.write_error.store(true, Ordering::Relaxed);
                     tracing::error!(error = %e, "crawl-result writer task failed during shutdown");
                     Err(CrawlError::Storage(format!(
-                        "writer caído durante shutdown: {e}"
+                        "writer crashed during shutdown: {e}"
                     )))
                 },
             }

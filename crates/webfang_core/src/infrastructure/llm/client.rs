@@ -172,7 +172,7 @@ impl OpenAiLlmClient {
         // re-validates every DNS answer. Entry-level `ssrf_gate` stays as
         // fast-fail typed UX; this is defense in depth.
         let client = build_guarded_http_client(false, None)
-            .map_err(|e| ScraperError::Config(format!("no se pudo crear el cliente LLM: {e}")))?;
+            .map_err(|e| ScraperError::Config(format!("could not create the LLM client: {e}")))?;
         Ok(Self::with_http(client, base_url, api_key))
     }
 
@@ -308,20 +308,19 @@ async fn parse_response(response: wreq::Response) -> Result<LlmResponse> {
     let body = crate::domain::body_cap::read_body_capped(response, LLM_MAX_BODY_BYTES)
         .await
         .map_err(|e| {
-            ScraperError::Extraction(format!("error al leer la respuesta del proveedor LLM: {e}"))
+            ScraperError::Extraction(format!("error reading the LLM provider response: {e}"))
         })?;
     let parsed: CompletionResponse = serde_json::from_str(&body).map_err(|e| {
-        ScraperError::Extraction(format!("el proveedor LLM devolvió un cuerpo inválido: {e}"))
+        ScraperError::Extraction(format!("the LLM provider returned an invalid body: {e}"))
     })?;
 
     let choice = parsed.choices.first().ok_or_else(|| {
-        ScraperError::Extraction("el proveedor LLM no devolvió choices".to_string())
+        ScraperError::Extraction("the LLM provider returned no choices".to_string())
     })?;
 
     if choice.finish_reason.as_deref() == Some("length") {
         return Err(ScraperError::Validation(
-            "la salida del LLM fue truncada por el límite de tokens (finish_reason=length)"
-                .to_string(),
+            "the LLM output was truncated by the token limit (finish_reason=length)".to_string(),
         ));
     }
 
@@ -334,7 +333,7 @@ async fn parse_response(response: wreq::Response) -> Result<LlmResponse> {
     // nunca silencio, nunca éxito con contenido vacío.
     let content = choice.message.content.clone().ok_or_else(|| {
         ScraperError::Extraction(
-            "el proveedor LLM devolvió content null (tool-calls o content_filter)".to_string(),
+            "the LLM provider returned null content (tool-calls or content_filter)".to_string(),
         )
     })?;
 

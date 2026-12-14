@@ -24,16 +24,16 @@
 //! The condition is the one the core's live `FeatureGated` variants already
 //! carry (`domain/downloader_port.rs` raises it, and the infrastructure and
 //! `ScraperError` layers map it). The `InfraError` and `DownloadError`
-//! variants display it as `funcionalidad no disponible: {detail}`;
+//! variants display it as `feature unavailable: {detail}` and
+//! `feature not available: {detail}` respectively;
 //! `ScraperError` maps it to the English `functionality unavailable: {detail}`.
 //! This module does not invent a second
 //! name for it: the machine code is that variant's name in lower snake case
 //! ([`FEATURE_GATED_CODE`](crate::mcp_server::feature_gate::FEATURE_GATED_CODE)),
 //! and the payload is the two facts the core variant keeps flattened into one
 //! string. Only the human sentence is English, because
-//! every new repository-facing artifact is (`AGENTS.md`), while the
-//! infra/downloader Display text is a pre-existing Spanish migration and the
-//! funnel's is already English.
+//! every new repository-facing artifact is (`AGENTS.md`), and the
+//! infra/downloader Display text and the funnel's are already English.
 //!
 //! # Where the gate is consulted
 //!

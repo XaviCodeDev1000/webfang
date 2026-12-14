@@ -36,7 +36,7 @@ pub(super) fn f32_slice_to_bytes(v: &[f32]) -> Vec<u8> {
 pub(super) fn bytes_to_f32_vec(b: &[u8]) -> Result<Vec<f32>, ScraperError> {
     if !b.len().is_multiple_of(4) {
         return Err(ScraperError::persistence(format!(
-            "vector BLOB corrupto: longitud {} no es múltiplo de 4",
+            "corrupt vector BLOB: length {} is not a multiple of 4",
             b.len()
         )));
     }

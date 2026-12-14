@@ -103,7 +103,7 @@ impl VectorRecord {
         if let Some(dim) = record.embedding_dim {
             if record.embedding.len() != dim {
                 return Err(ScraperError::Ingestion(format!(
-                    "el record declara embedding_dim {dim} pero su vector tiene {} dimensiones",
+                    "record declares embedding_dim {dim} but its vector has {} dimensions",
                     record.embedding.len()
                 )));
             }
@@ -111,13 +111,12 @@ impl VectorRecord {
         match (record.byte_start, record.byte_end) {
             (Some(start), Some(end)) if start > end => {
                 return Err(ScraperError::Ingestion(format!(
-                    "el record declara un rango de bytes invertido: byte_start {start} > byte_end {end}"
+                    "record declares an inverted byte range: byte_start {start} > byte_end {end}"
                 )));
             },
             (Some(_), None) | (None, Some(_)) => {
                 return Err(ScraperError::Ingestion(
-                    "el record debe declarar byte_start y byte_end juntos, o ninguno de los dos"
-                        .to_string(),
+                    "record must declare byte_start and byte_end together, or neither".to_string(),
                 ));
             },
             _ => {},
@@ -152,7 +151,7 @@ impl SinkPath {
         }
         if raw.trim().is_empty() {
             return Err(ScraperError::Config(
-                "la ruta de salida de vectores no puede estar vacía".to_string(),
+                "the vector output path must not be empty".to_string(),
             ));
         }
         Ok(Self::File(std::path::PathBuf::from(raw)))

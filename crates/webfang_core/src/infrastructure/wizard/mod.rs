@@ -18,13 +18,13 @@ pub use rotate::RotationPlan;
 
 use std::path::Path;
 
-/// Mensaje OBLIGATORIO del §8a: el wizard lo muestra antes de generar la
-/// identity en Linux. Sin este aviso `EncryptedFile` parece "seguro por
-/// magia" y el usuario nunca hace backup.
+/// Required §8a message: the wizard shows it before generating the
+/// identity on Linux. Without this notice `EncryptedFile` looks "safe by
+/// magic" and the user never backs up.
 #[must_use]
 pub fn wizard_message_for_new_identity(path: &Path) -> String {
     format!(
-        "voy a crear una identity age en {}; si la perdés, vas a tener que rotar tus providers (los archivos .age viejos quedarán indescifrables)",
+        "I will create an age identity at {}; if you lose it, you will have to rotate your providers (old .age files will become undecryptable)",
         path.display()
     )
 }
@@ -40,11 +40,11 @@ mod tests {
         ));
         assert!(
             msg.contains("/home/u/.config/webfang/identity.key"),
-            "el mensaje debe nombrar la ruta concreta: {msg}"
+            "the message must name the concrete path: {msg}"
         );
         assert!(
-            msg.contains("rotar"),
-            "el mensaje debe nombrar la consecuencia (rotar), no solo el archivo: {msg}"
+            msg.contains("rotate"),
+            "the message must name the consequence (rotate), not just the file: {msg}"
         );
     }
 }

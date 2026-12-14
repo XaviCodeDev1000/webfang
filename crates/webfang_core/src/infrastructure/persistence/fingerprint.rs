@@ -54,10 +54,9 @@ impl SqliteFingerprintRepository {
     /// Acquire a pooled connection with the error mapping every entry point
     /// of this repository shares.
     async fn pooled_connection(&self) -> Result<Connection, ScraperError> {
-        self.pool
-            .get()
-            .await
-            .map_err(|e| ScraperError::persistence(format!("obtener conexión SQLite: {e}")))
+        self.pool.get().await.map_err(|e| {
+            ScraperError::persistence(format!("could not get a SQLite connection: {e}"))
+        })
     }
 
     /// Create the `extraction_fingerprints` table if missing.

@@ -126,7 +126,7 @@ impl<R: VectorRepository + Send + Sync> ElasticIngestion<R> {
             cpu_cores = self.config.cpu_cores,
             ram_budget_bytes = self.config.ram_budget_bytes,
             %url,
-            "iniciando ingestión elástica"
+            "starting elastic ingestion"
         );
 
         // Layer 1+3: HTTP download (PR2 byte-weighted semaphore + PermitGuard RAII).
@@ -356,7 +356,7 @@ impl<R: VectorRepository + Send + Sync> ElasticIngestion<R> {
         let doc_chunks = cleaner
             .clean(url, &html)
             .await
-            .map_err(|e| ScraperError::ingestion(format!("limpieza semántica falló: {e}")))?;
+            .map_err(|e| ScraperError::ingestion(format!("semantic cleaning failed: {e}")))?;
         Ok(doc_chunks
             .into_iter()
             .map(|dc| ProcessedChunk {
@@ -388,7 +388,7 @@ impl fmt::Display for BatchResult {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "lote completado: {} éxitos, {} errores, {} pánicos",
+            "batch completed: {} succeeded, {} errors, {} panics",
             self.success,
             self.errors.len(),
             self.panics
@@ -603,7 +603,7 @@ mod tests {
             let (_server, url) =
                 serve_html("<nav>menu</nav><main><p>hello elastic world</p></main>").await;
 
-            orc.run(&url).await.expect("pipeline debe completarse");
+            orc.run(&url).await.expect("pipeline must complete");
 
             let state = repo.state.lock().expect("repo mutex poisoned");
             assert_eq!(
@@ -614,7 +614,7 @@ mod tests {
             let (_hash, (saved_url, _title, size)) =
                 state.resources.iter().next().expect("un recurso");
             assert_eq!(saved_url, &url);
-            assert!(*size > 0, "size_bytes debe ser positivo");
+            assert!(*size > 0, "size_bytes must be positive");
             assert_eq!(state.chunks.len(), 1, "exactamente un chunk persistido");
             let chunk = &state.chunks[0];
             assert_eq!(chunk.1, url, "chunk enlaza al recurso correcto");
@@ -626,12 +626,12 @@ mod tests {
             );
             assert!(
                 !chunk.3.contains("menu"),
-                "el boilerplate (nav) no debe persistir: {}",
+                "the boilerplate (nav) must not persist: {}",
                 chunk.3
             );
             assert!(
                 chunk.4.is_none(),
-                "sin limpiador ONNX, embedding debe ser None"
+                "without an ONNX cleaner, embedding must be None"
             );
         }
 
@@ -642,14 +642,14 @@ mod tests {
             let orc = make_orchestrator(repo.clone());
             let (_server, url) = serve_html("<main><p>duplicate content</p></main>").await;
 
-            orc.run(&url).await.expect("primera ingestión ok");
+            orc.run(&url).await.expect("first ingestion ok");
             let after_first = {
                 let s = repo.state.lock().expect("poisoned");
                 (s.resources.len(), s.chunks.len())
             };
             assert_eq!(after_first, (1, 1));
 
-            orc.run(&url).await.expect("segunda ingestión (dedup) ok");
+            orc.run(&url).await.expect("second ingestion (dedup) ok");
             let after_second = {
                 let s = repo.state.lock().expect("poisoned");
                 (s.resources.len(), s.chunks.len())
@@ -657,7 +657,7 @@ mod tests {
             assert_eq!(
                 after_second,
                 (1, 1),
-                "dedup debe impedir filas duplicadas para el mismo content_hash"
+                "dedup must prevent duplicate rows for the same content_hash"
             );
         }
 
@@ -672,11 +672,11 @@ mod tests {
             let url = format!("http://127.0.0.1:{port}/");
 
             let result = orc.run(&url).await;
-            assert!(result.is_err(), "error de red debe propagarse (fail-fast)");
+            assert!(result.is_err(), "network error must propagate (fail-fast)");
             let state = repo.state.lock().expect("repo mutex poisoned");
             assert!(
                 state.resources.is_empty() && state.chunks.is_empty(),
-                "ningún recurso/chunk debe persistirse tras un fallo de red"
+                "no resource/chunk must persist after a network failure"
             );
         }
 
