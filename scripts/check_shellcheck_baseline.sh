@@ -91,13 +91,21 @@ while [[ "$ROOT" == */ ]]; do ROOT="${ROOT%/}"; done
 # hooks that decide whether a commit/push is allowed (`pre-commit`,
 # `pre-push`, `post-commit`) are shell with no extension, and a `*.sh` glob
 # would leave the most load-bearing scripts in the tree unlinted.
+# `scripts/lib/*.sh` holds production libraries the corpus scripts source or
+# execute — one of them (`worktree_bootstrap.sh`) is only ever executed with
+# `bash`, which `shellcheck -x` does not follow, so it must be named here to
+# be linted at all. `fuzz.sh` is the repo-root fuzz driver.
 #
 # The patterns are QUOTED so they stay patterns: an unquoted glob in an array
 # assignment expands right there, in whatever directory happened to invoke this
 # script, which silently turns "lint $ROOT" into "lint the caller's tree" (that
 # is exactly how the fixture harness first went red). The expansion happens
 # once, below, after `cd "$ROOT"`.
-SHELLCHECK_GLOBS=('scripts/*.sh' 'scripts/tests/*.sh' 'scripts/githooks/*')
+SHELLCHECK_GLOBS=('scripts/*.sh' 'scripts/tests/*.sh' 'scripts/githooks/*' 'scripts/lib/*.sh' 'fuzz.sh')
+# The actionlint half lints workflow files only. Composite actions under
+# .github/actions/** are not passed to actionlint, so any `run:` steps they
+# might grow are not covered by this gate (the only composite today has no
+# `run:` steps at all).
 ACTIONLINT_GLOB=".github/workflows/*.yml"
 
 # The two shapes a maintainer has to write to accept a NEW finding. Declared
@@ -319,7 +327,7 @@ run_shellcheck() {
   # makes each element a GLOB, which is exactly what the corpus is made of.
   files=(${SHELLCHECK_GLOBS[@]})
   shopt -u nullglob
-  [[ ${#files[@]} -gt 0 ]] || die "the shellcheck corpus (scripts/*.sh, scripts/tests/*.sh, scripts/githooks/*) is empty: there is nothing to decide on (fail-closed)"
+  [[ ${#files[@]} -gt 0 ]] || die "the shellcheck corpus (scripts/*.sh, scripts/tests/*.sh, scripts/githooks/*, scripts/lib/*.sh, fuzz.sh) is empty: there is nothing to decide on (fail-closed)"
 
   local raw="$WORKDIR/shellcheck.raw" status=0
   "$bin" -x -f gcc "${files[@]}" > "$raw" 2>&1 || status=$?

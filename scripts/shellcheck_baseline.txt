@@ -76,3 +76,10 @@ scripts/test_artifact_llm_bundle.sh:SC2012:leftovers   # A fixture sandbox under
 # would print literal newlines into the message.
 scripts/verify-release-tag.sh:SC2086:EXPECTED_TAGS  # Deliberate display split: newline-joined expected-tag scalar rendered by printf '%s '; quoting would embed literal newlines in the bracketed list. Display only, inside a double-quoted message, never argv.
 scripts/verify-release-tag.sh:SC2086:EXPECTED_TAGS  # Same deliberate display split on the refusing path: see the section note above.
+
+# ── SC2086 — deliberate argv split in fuzz.sh (1) ─────────────────────────────────────────────────
+#
+# $flags holds the libFuzzer options fuzz_flags() returns for the target (zero, one or two
+# tokens from the fixed table at the top of fuzz.sh). The unquoted expansion is the split that
+# turns that string into argv after `--`; quoting it would pass the whole string as one argument.
+fuzz.sh:SC2086:flags  # Deliberate word split: $flags is the option string fuzz_flags() returns from its fixed table (never external input), expanded unquoted after `--` so each option reaches cargo-fuzz as its own argument; quoting would pass it as one argument.

@@ -108,6 +108,14 @@ jobs:
 YML
 }
 
+write_clean_fuzz() {
+  cat > "$ROOT/fuzz.sh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "fuzz"
+SH
+}
+
 write_finding_workflow() {
   cat > "$ROOT/.github/workflows/clean.yml" <<'YML'
 name: clean
@@ -124,6 +132,9 @@ YML
 
 : > "$ROOT/scripts/shellcheck_baseline.txt"
 : > "$ROOT/scripts/actionlint_baseline.txt"
+# fuzz.sh is a literal corpus glob (no wildcard): the fixture tree must
+# always carry one, or the gate passes a nonexistent filename to shellcheck.
+write_clean_fuzz
 
 # expect <name> <expected-rc> <tool> <needle-in-output>...
 #
@@ -282,6 +293,33 @@ expect "baseline entry with trailing spaces and no reason" 2 shellcheck "has no 
 # detail: its needle is a substring of the message, not a line anchor.)
 printf 'scripts/clean.sh:SC2034 # fixture reason without symbol\n' > "$ROOT/scripts/shellcheck_baseline.txt"
 expect "shell baseline entry without a symbol" 2 shellcheck "has no symbol"
+: > "$ROOT/scripts/shellcheck_baseline.txt"
+write_clean_script
+
+# --- (n) the widened corpus: fuzz.sh and scripts/lib are linted ---------------
+# fuzz.sh (repo root) and scripts/lib/*.sh joined the corpus because the lib
+# files are production shell — one of them is only executed, never sourced,
+# so `-x` following alone would never reach it. A new finding in either
+# place must red the gate, and both sides of that are pinned here.
+mkdir -p "$ROOT/scripts/lib"
+cat > "$ROOT/fuzz.sh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+flags="$(printf -- '-max_len=1')"
+cargo fuzz run "$1" -- $flags
+SH
+cat > "$ROOT/scripts/lib/lib.sh" <<'SH'
+#!/usr/bin/env bash
+dead="never read"
+printf '%s\n' "x"
+SH
+expect "new findings in fuzz.sh and scripts/lib" 1 shellcheck \
+  "fuzz.sh" "SC2086" "scripts/lib/lib.sh" "SC2034"
+printf 'fuzz.sh:SC2086:flags # fixture\nscripts/lib/lib.sh:SC2034:dead # fixture\n' \
+  > "$ROOT/scripts/shellcheck_baseline.txt"
+expect "widened-corpus findings, baselined, pass" 0 shellcheck "all baselined"
+rm -f "$ROOT/scripts/lib/lib.sh"
+write_clean_fuzz
 : > "$ROOT/scripts/shellcheck_baseline.txt"
 write_clean_script
 
