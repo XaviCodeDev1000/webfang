@@ -75,7 +75,6 @@ r-efi
 rand
 rand_chacha
 rand_core
-rustc-hash
 secrecy
 selectors
 sha2
@@ -87,7 +86,6 @@ syn
 thiserror
 thiserror-impl
 toml
-windows-core
 windows-sys
 windows-targets
 windows_aarch64_gnullvm
