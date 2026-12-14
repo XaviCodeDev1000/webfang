@@ -225,6 +225,28 @@ else
   printf '%s\n' "$out" | sed 's/^/    /'
 fi
 
+# --- (k) unparseable shellcheck output fails closed ---------------------------
+# A linter that exits 1 but whose output the parser cannot read never ran as
+# far as the gate is concerned: with an empty baseline that must be exit 2,
+# not "0 findings". The actionlint half already dies closed on this shape.
+cat > "$WORK/garbage-shellcheck.sh" <<'SH'
+#!/usr/bin/env bash
+echo "garbage that is not gcc format"
+exit 1
+SH
+chmod +x "$WORK/garbage-shellcheck.sh"
+: > "$ROOT/scripts/shellcheck_baseline.txt"
+write_clean_script
+out="$(SC_BASELINE_ROOT="$ROOT" SHELLCHECK_BIN="$WORK/garbage-shellcheck.sh" \
+  bash "$GATE" --tool shellcheck 2>&1)"
+rc=$?
+if [[ "$rc" == "2" ]] && grep -qF "no parseable findings" <<< "$out"; then
+  ok "unparseable shellcheck output fails closed (exit 2, cause named)"
+else
+  bad "unparseable shellcheck output: exit $rc, expected 2 with a named cause"
+  printf '%s\n' "$out" | sed 's/^/    /'
+fi
+
 # --- (j) the real tree: the baselines this repository ships hold --------------
 # The fixture cases prove the gate can fail; this one proves it is green on the
 # tree it is wired into, so a red CI is a real finding and not the gate itself.

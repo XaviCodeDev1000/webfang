@@ -326,6 +326,14 @@ run_shellcheck() {
       print $1, $2, $3, substr(rest, RSTART + 1, RLENGTH - 2), rest
     }
   ' "$raw" > "$parsed" || die "could not parse the shellcheck report: nothing below can be trusted"
+  # Same shape the actionlint half dies on: a non-zero exit whose output
+  # parses to zero findings means the lint did not report, it does not mean
+  # the corpus is clean. Without this, non-empty garbage plus an empty
+  # baseline would read as "0 findings, all baselined" (exit 0).
+  if [[ "$status" -ne 0 && ! -s "$parsed" ]]; then
+    cat "$raw" >&2
+    die "shellcheck exited $status with no parseable findings: the lint did not run to completion"
+  fi
   : > "$findings"
 
   # Attach the source line each finding points at: that line is the substance
