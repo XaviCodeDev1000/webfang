@@ -53,10 +53,10 @@ policy, five different-looking outcomes:
 
 | Surface | Outcome | Exit |
 | :--- | :--- | :--- |
-| CLI crawl / scrape / `--single-page`, loopback seed | `URL inválida: SSRF detectado: la IP 127.0.0.1 … está prohibida …` | 69 |
-| `--dry-run`, loopback **literal** seed | `Warning: SSRF detectado: …`, naming the cause and both hatches; no `Dry-run:` line (#1391) | 2 |
+| CLI crawl / scrape / `--single-page`, loopback seed | `Invalid URL: SSRF detected: IP 127.0.0.1 of host '127.0.0.1' is forbidden (internal network/cloud metadata access blocked)` | 69 |
+| `--dry-run`, loopback **literal** seed | `Warning: SSRF detected: IP 127.0.0.1 of host '127.0.0.1' is forbidden (internal network/cloud metadata access blocked)`, naming the cause and both hatches; no `Dry-run:` line (#1391) | 2 |
 | `--dry-run`, **hostname** seed resolving into a forbidden range | `Dry-run: 0 URL(s) would be scraped:` — the refusal arrives as `DNS error: name resolution failed`, indistinguishable here from a name that does not exist | 0 |
-| MCP crawl/scrape tools, loopback seed | layer 1 answers first: `-32602` / `isError` carrying `SSRF detectado` | — |
+| MCP crawl/scrape tools, loopback seed | layer 1 answers first: `-32602` / `isError` carrying `SSRF detected` | — |
 | `discover_urls_unified` / `discover_urls_recursive` (library) | `Ok` with an empty `Vec` | — |
 
 The literal `--dry-run` row used to be the operator's surprise: since #1369 plain DOM discovery
