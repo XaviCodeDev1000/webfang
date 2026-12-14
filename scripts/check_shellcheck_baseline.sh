@@ -194,26 +194,36 @@ match_baseline() {
   return 0
 }
 
-# load_entries <baseline-file> <out.tsv>
+# load_entries <baseline-file> <out.tsv> <require-symbol 0|1>
 #
 # One entry per non-blank, non-comment line:
 #   <path>:<CODE>[:<needle>]     # reason
-# The ` # reason` tail is required (whitespace, then `#`): a bare `#` inside
-# the KEY is legal, so a symbol such as `#2.19` survives the split. Comments
-# (`#` in column 1) and blank lines are structure, never entries.
+# The ` # reason` tail is required (whitespace, then `#`, then actual reason
+# text): a bare `#` inside the KEY is legal, so a symbol such as `#2.19`
+# survives the split. Comments (`#` in column 1) and blank lines are
+# structure, never entries. require-symbol=1 (the shell half) additionally
+# rejects an entry with no needle: without a symbol the entry would match
+# any finding of its path+code instead of the one line it names.
 load_entries() {
-  local file="$1" out="$2"
+  local file="$1" out="$2" require_symbol="$3"
   [[ -r "$file" ]] || die "cannot read the baseline $file (fail-closed: an unreadable baseline is a red gate, never a green one)"
-  awk -v OFS='\t' '
+  awk -v OFS='\t' -v require_symbol="$require_symbol" '
     {
       line = $0
       sub(/^[[:space:]]+/, "", line)
       if (line == "" || substr(line, 1, 1) == "#") next
-      body = line
-      sub(/[[:space:]]+#.*$/, "", body)
+      if (!match(line, /[[:space:]]+#/)) {
+        printf("::error::baseline line %d of %s has no `# reason` (%s): every accepted finding states why it stays\n", NR, FILENAME, line) > "/dev/stderr"
+        bad = 1
+        next
+      }
+      reason = substr(line, RSTART + RLENGTH)
+      sub(/^[[:space:]]+/, "", reason)
+      sub(/[[:space:]]+$/, "", reason)
+      body = substr(line, 1, RSTART - 1)
       sub(/[[:space:]]+$/, "", body)
-      if (body == line) {
-        printf("::error::baseline line %d of %s has no `# reason` (%s): every accepted finding states why it stays\n", NR, FILENAME, body) > "/dev/stderr"
+      if (reason == "") {
+        printf("::error::baseline line %d of %s has no `# reason` (%s): every accepted finding states why it stays\n", NR, FILENAME, line) > "/dev/stderr"
         bad = 1
         next
       }
@@ -232,6 +242,11 @@ load_entries() {
       }
       if (path == "" || code == "") {
         printf("::error::baseline line %d of %s has an empty path or code (%s)\n", NR, FILENAME, body) > "/dev/stderr"
+        bad = 1
+        next
+      }
+      if (require_symbol && needle == "") {
+        printf("::error::baseline line %d of %s has no symbol (%s): a shell entry must name the symbol on the finding line, or it matches any finding of that path and code\n", NR, FILENAME, body) > "/dev/stderr"
         bad = 1
         next
       }
@@ -358,7 +373,7 @@ run_shellcheck() {
   fi
 
   local entries="$WORKDIR/shellcheck.entries"
-  load_entries "$baseline" "$entries"
+  load_entries "$baseline" "$entries" 1
 
   local new_file="$WORKDIR/shellcheck.new" stale_file="$WORKDIR/shellcheck.stale"
   match_baseline "$entries" "$findings" "$new_file" "$stale_file"
@@ -440,7 +455,10 @@ run_actionlint() {
   fi
 
   local entries="$WORKDIR/actionlint.entries"
-  load_entries "$baseline" "$entries"
+  # The actionlint half keeps its optional detail: the needle is a substring
+  # of the finding message, and omitting it matches any message of that
+  # path+code. That weaker match is documented in the baseline header.
+  load_entries "$baseline" "$entries" 0
 
   local new_file="$WORKDIR/actionlint.new" stale_file="$WORKDIR/actionlint.stale"
   match_baseline "$entries" "$findings" "$new_file" "$stale_file"

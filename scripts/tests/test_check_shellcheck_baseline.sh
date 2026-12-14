@@ -247,6 +247,26 @@ else
   printf '%s\n' "$out" | sed 's/^/    /'
 fi
 
+# --- (l) an entry with an empty or whitespace-only reason is malformed --------
+# Case (f) covers a reason that is absent outright. A trailing " #" with
+# nothing after it, and trailing spaces with no separator at all, used to
+# slip past the same check (the trimmed body no longer equalled the line).
+write_finding_script
+printf 'scripts/clean.sh:SC2034:dead #\n' > "$ROOT/scripts/shellcheck_baseline.txt"
+expect "baseline entry with an empty reason" 2 shellcheck "has no \`# reason\`"
+printf 'scripts/clean.sh:SC2034:dead   \n' > "$ROOT/scripts/shellcheck_baseline.txt"
+expect "baseline entry with trailing spaces and no reason" 2 shellcheck "has no \`# reason\`"
+
+# --- (m) a shell entry without a symbol is malformed --------------------------
+# The shell half anchors each entry to a symbol on the finding's line; an
+# entry with no symbol matches any finding of that path+code, which is the
+# wildcard the format forbids here. (The actionlint half keeps its optional
+# detail: its needle is a substring of the message, not a line anchor.)
+printf 'scripts/clean.sh:SC2034 # fixture reason without symbol\n' > "$ROOT/scripts/shellcheck_baseline.txt"
+expect "shell baseline entry without a symbol" 2 shellcheck "has no symbol"
+: > "$ROOT/scripts/shellcheck_baseline.txt"
+write_clean_script
+
 # --- (j) the real tree: the baselines this repository ships hold --------------
 # The fixture cases prove the gate can fail; this one proves it is green on the
 # tree it is wired into, so a red CI is a real finding and not the gate itself.
