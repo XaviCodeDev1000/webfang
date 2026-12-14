@@ -34,6 +34,28 @@ pub enum OptionSpecError {
         /// Identifier of the misused option.
         id: &'static str,
     },
+    /// A strict default read found no declared default. Raised instead of
+    /// inventing one: a seed that cannot resolve against the spec is a
+    /// spec bug the operator must see (exit 78 at the CLI boundary),
+    /// never a silent fallback.
+    #[error("option `{id}` declares no default")]
+    MissingDefault {
+        /// Identifier of the option whose default is absent.
+        id: &'static str,
+    },
+    /// A strict default read found a default of the wrong value kind
+    /// (e.g. a string where an unsigned integer was required). The
+    /// `found` rendering names the conflicting kind and value.
+    #[error("option `{id}` default has the wrong kind: expected {expected}, found {found}")]
+    DefaultKindMismatch {
+        /// Identifier of the option with the mismatched default.
+        id: &'static str,
+        /// Human name of the required kind ("unsigned integer", …).
+        expected: &'static str,
+        /// Rendering of the declared default that was found instead
+        /// (kind plus value, e.g. `string "session"`).
+        found: String,
+    },
 }
 
 /// Owned wrapper so `OptionSpecError` stays `Clone + PartialEq` while the
