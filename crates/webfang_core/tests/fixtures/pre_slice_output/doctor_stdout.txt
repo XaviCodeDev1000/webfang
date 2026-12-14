@@ -27,7 +27,7 @@ Historical model-profile metadata (no run consumes it):
 These profiles are not the identity of the run: no endpoint is dialed from them.
 The default profile's character budget now governs the cleaner and the completion guard.
 profile: granite-97m (repo-verified)
-  citation: docs/adr/README.md § "Granite embedding profile dimensions"; tag `onnx-tree/pre-step5` (commit 38ab6a31): AiModel::embedding_dim (384/768), AiModel::output_dim (384); crates/webfang_core/src/domain/options_spec/ai.rs:158 (DEFAULT_MAX_CHARS = 32_768 * 3); crates/webfang_core/src/domain/options_spec/ai.rs:148 (DEFAULT_CHARS_PER_TOKEN)
+  citation: docs/adr/README.md § "Granite embedding profile dimensions"; tag `onnx-tree/pre-step5` (commit 38ab6a31): AiModel::embedding_dim (384/768), AiModel::output_dim (384); domain::options_spec::ai::DEFAULT_MAX_CHARS (32_768 * 3); domain::options_spec::ai::DEFAULT_CHARS_PER_TOKEN
   schema_version: 1
   dim (native): 384
   output_dim (effective in vault): 384
@@ -35,7 +35,7 @@ profile: granite-97m (repo-verified)
   chars_per_token: 3
   derived budget (context × chars_per_token): 98304 characters
 profile: granite-311m (repo-verified)
-  citation: docs/adr/README.md § "Granite embedding profile dimensions"; tag `onnx-tree/pre-step5` (commit 38ab6a31): AiModel::embedding_dim (384/768), AiModel::output_dim (384); crates/webfang_core/src/domain/options_spec/ai.rs:158 (DEFAULT_MAX_CHARS = 32_768 * 3); crates/webfang_core/src/domain/options_spec/ai.rs:148 (DEFAULT_CHARS_PER_TOKEN)
+  citation: docs/adr/README.md § "Granite embedding profile dimensions"; tag `onnx-tree/pre-step5` (commit 38ab6a31): AiModel::embedding_dim (384/768), AiModel::output_dim (384); domain::options_spec::ai::DEFAULT_MAX_CHARS (32_768 * 3); domain::options_spec::ai::DEFAULT_CHARS_PER_TOKEN
   schema_version: 1
   dim (native): 768
   output_dim (effective in vault): 384

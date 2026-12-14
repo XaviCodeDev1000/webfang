@@ -32,14 +32,12 @@ const CITATION_DIMENSIONS: &str = "docs/adr/README.md § \"Granite embedding pro
      AiModel::output_dim (384)";
 
 /// Repo source that pins the 32 768-token sequence length
-/// (`domain::options_spec::ai::DEFAULT_MAX_CHARS` = `32_768 * 3` at `:158`).
-const CITATION_CONTEXT: &str =
-    "crates/webfang_core/src/domain/options_spec/ai.rs:158 (DEFAULT_MAX_CHARS = 32_768 * 3)";
+/// (`domain::options_spec::ai::DEFAULT_MAX_CHARS` = `32_768 * 3`).
+const CITATION_CONTEXT: &str = "domain::options_spec::ai::DEFAULT_MAX_CHARS (32_768 * 3)";
 
 /// Repo source that pins the default characters-per-token ratio
-/// (`domain::options_spec::ai::DEFAULT_CHARS_PER_TOKEN` at `:148`).
-const CITATION_CHARS_PER_TOKEN: &str =
-    "crates/webfang_core/src/domain/options_spec/ai.rs:148 (DEFAULT_CHARS_PER_TOKEN)";
+/// (`domain::options_spec::ai::DEFAULT_CHARS_PER_TOKEN`).
+const CITATION_CHARS_PER_TOKEN: &str = "domain::options_spec::ai::DEFAULT_CHARS_PER_TOKEN";
 
 /// Ids of the shipped profiles, in declaration order.
 pub(super) const BUILTIN_IDS: [&str; 2] = [GRANITE_97M_PROFILE_ID, GRANITE_311M_PROFILE_ID];

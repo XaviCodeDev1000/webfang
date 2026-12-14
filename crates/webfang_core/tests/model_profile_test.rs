@@ -162,12 +162,14 @@ fn the_dimension_citation_names_the_symbols_and_not_a_deleted_path() {
 ///
 /// Verified by hand against the two sources this repo still owns — the ADR
 /// index by **path** (its `§` section documents which table row backs the
-/// value, but the path is what is pinned) and the budget constants by **line**:
+/// value, but the path is what is pinned) and the budget constants by
+/// **symbol** — repo policy cites symbols, never line numbers, which rot on
+/// every edit above them:
 ///
 /// ```text
 /// docs/adr/README.md                                            §Granite embedding profile dimensions
-/// crates/webfang_core/src/domain/options_spec/ai.rs:148         DEFAULT_CHARS_PER_TOKEN = 3.0
-/// crates/webfang_core/src/domain/options_spec/ai.rs:158         DEFAULT_MAX_CHARS = 32_768 * 3
+/// domain::options_spec::ai::DEFAULT_CHARS_PER_TOKEN             = 3.0
+/// domain::options_spec::ai::DEFAULT_MAX_CHARS                   = 32_768 * 3
 /// ```
 ///
 /// plus the recovery tag `onnx-tree/pre-step5` (commit `38ab6a31`), which
@@ -189,14 +191,35 @@ fn citation_keeps_the_hand_verified_fragments() {
         "docs/adr/README.md",
         "onnx-tree/pre-step5",
         "38ab6a31",
-        "options_spec/ai.rs:158",
-        "options_spec/ai.rs:148",
+        "domain::options_spec::ai::DEFAULT_MAX_CHARS",
+        "domain::options_spec::ai::DEFAULT_CHARS_PER_TOKEN",
     ] {
         assert!(
             citation.contains(fragment),
             "citation must keep the verified fragment `{fragment}`, got: {citation}"
         );
     }
+}
+
+/// The citation names symbols, so this test references the cited constants
+/// directly: renaming or removing either fails this target at compile time,
+/// instead of letting the citation silently drift onto a neighbouring line.
+/// The value assertions also pin the numbers the citation states.
+#[test]
+fn citation_symbols_exist_and_carry_the_cited_values() {
+    use webfang_core::domain::options_spec::ai::{DEFAULT_CHARS_PER_TOKEN, DEFAULT_MAX_CHARS};
+
+    assert_eq!(DEFAULT_MAX_CHARS, 32_768 * 3);
+    assert_eq!(DEFAULT_CHARS_PER_TOKEN, 3.0);
+    let citation = &builtin_profiles()[0].citation;
+    assert!(
+        citation.contains("DEFAULT_MAX_CHARS") && citation.contains("DEFAULT_CHARS_PER_TOKEN"),
+        "citation must name both budget symbols, got: {citation}"
+    );
+    assert!(
+        !citation.contains("options_spec/ai.rs:"),
+        "citation must cite symbols, not file:line references, got: {citation}"
+    );
 }
 
 #[test]
