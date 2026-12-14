@@ -57,7 +57,7 @@
 #     at 90 min. Scope now lives in .cargo/mutants.toml (examine_globs).
 #   - `-d file.rs` errored "not a directory" but passed via continue-on-error
 #     -> false-positive successes. Matrix is now shard-based, not target-based.
-#   - Survivor detection greps "MISSED" — the per-survivor token emitted by
+#   - Survivor detection greps "MISSED|TIMEOUT" — the per-survivor tokens emitted by
 #     cargo-mutants 27.1.0 (verified against real CI artifacts; the old
 #     "NOT CAUGHT" token matched ZERO lines — the old alarm was dead code).
 #   - The aggregator downloaded every shard artifact with merge-multiple:

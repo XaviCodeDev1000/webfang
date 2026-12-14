@@ -880,9 +880,8 @@ EOF
   # `mutants-pr` Summarize block from mutants.yml and drives it with
   # TIMEOUT-only / MISSED / clean shard fixtures. A TIMEOUT outcome is not
   # "caught" (the test was killed at the ceiling, no verdict), so the
-  # aggregator must count it as a survivor; until mutants.yml counts the
-  # TIMEOUT token this harness is RED — that red is the #3423 evidence, and
-  # a green here after the aggregator fix is the proof the timeout is caught.
+  # aggregator must count it as a survivor; mutants.yml now counts TIMEOUT
+  # alongside MISSED, and this harness pins that counting (#3423).
   # Offline, no cargo, <1s.
   if grep -Eq '^(scripts/test_mutant_timeout\.sh|\.github/workflows/mutants\.yml)$' "$UNION_TMP" 2>/dev/null || [[ "$CI_HARNESS_MODE" == "always" ]]; then
     run_step "mutant timeout aggregator harness (offline)" bash scripts/test_mutant_timeout.sh

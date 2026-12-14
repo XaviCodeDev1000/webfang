@@ -19,9 +19,10 @@
 # If extraction degrades (no counting logic found, GitHub expressions left),
 # the harness fails loud instead of passing vacuously.
 #
-# The fix this pins lives in mutants.yml: its PR aggregator must count the
-# TIMEOUT token alongside MISSED. Until that line counts TIMEOUT, the first
-# case below is RED by design — that red is the evidence for #3423.
+# The fix this pins lives in mutants.yml: its PR aggregator counts the TIMEOUT
+# token alongside MISSED. The cases below pin that counting against the real
+# extracted block: TIMEOUT-only and MISSED-only shards exit non-zero, a clean
+# shard exits zero.
 #
 # Usage: bash scripts/test_mutant_timeout.sh
 # Env:   MUTANTS_YML  path to mutants.yml (default: repo-relative)
