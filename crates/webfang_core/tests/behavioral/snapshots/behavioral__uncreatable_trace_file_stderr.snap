@@ -2,5 +2,5 @@
 source: crates/webfang_core/tests/behavioral/main.rs
 expression: redacted
 ---
-Error: Configuration: no se pudo crear el archivo de trazas en '<OUT_DIR>/blocker/trace.jsonl': [IO_ERROR]
-  Suggestion: verifique que la ruta padre de --trace-file exista y sea escribible, o elija otra ruta
+Error: Configuration: could not create the trace file at '<OUT_DIR>/blocker/trace.jsonl': [IO_ERROR]
+  Suggestion: verify that the parent directory of --trace-file exists and is writable, or choose another path

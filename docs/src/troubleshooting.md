@@ -88,9 +88,9 @@ is *spelled*:
 
 ```bash
 $ webfang http://127.0.0.1:8080/ --dry-run     # an IP literal
-Warning: SSRF detectado: la IP 127.0.0.1 del host '127.0.0.1' está prohibida (acceso a
-red interna/cloud metadata bloqueado). La vista previa no descubrió URLs porque el guard
-cortó la semilla antes de abrir conexión. Para un destino interno de confianza: …
+Warning: SSRF detected: IP 127.0.0.1 of host '127.0.0.1' is forbidden (internal network/cloud
+metadata access blocked). The preview discovered no URLs because the guard cut off the seed
+before opening a connection. For a trusted internal destination: …
 $ echo $?
 2
 ```
@@ -122,10 +122,10 @@ different-looking outcomes:
 
 | You ran | What you see | Exit |
 | :--- | :--- | :--- |
-| `webfang <literal-target> --dry-run` | `Warning: SSRF detectado: la IP … está prohibida …`, naming both hatches — and no `Dry-run:` line (#1391) | 2 |
+| `webfang <literal-target> --dry-run` | `Warning: SSRF detected: IP … is forbidden …`, naming both hatches — and no `Dry-run:` line (#1391) | 2 |
 | `webfang <hostname-target> --dry-run` | `Dry-run: 0 URL(s) would be scraped:` | 0 |
-| `webfang <target>` (crawl) | `Failed to scrape <target>: URL inválida: SSRF detectado: la IP 127.0.0.1 del host '127.0.0.1' está prohibida (acceso a red interna/cloud metadata bloqueado)` | 69 |
-| `webfang <target> --single-page` | the same `SSRF detectado` line — the scrape path carries the same guard | 69 |
+| `webfang <target>` (crawl) | `Failed to scrape <target>: Invalid URL: SSRF detected: IP 127.0.0.1 of host '127.0.0.1' is forbidden (internal network/cloud metadata access blocked)` | 69 |
+| `webfang <target> --single-page` | the same `SSRF detected` line — the scrape path carries the same guard | 69 |
 | `discover_urls_unified` / `discover_urls_recursive` (library) | `Ok` with an empty `Vec` | — |
 
 Two exit codes for one refusal, and both are right. The crawl is loud because discovery
