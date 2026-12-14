@@ -38,14 +38,32 @@ bad() {
   echo "FAIL: $1"
 }
 
-if ! command -v shellcheck >/dev/null 2>&1; then
-  echo "SKIP: shellcheck is not installed (mise install) — the gate cannot be exercised"
+# Resolve the linters the same way the gate does: $SHELLCHECK_BIN /
+# $ACTIONLINT_BIN first (the repo-guards download step exports the pinned
+# paths to $GITHUB_ENV; they are not on PATH), then PATH. An explicitly set
+# variable is honored as-is, bogus or not — the gate then fails closed naming
+# it, instead of this harness silently falling back to a different binary.
+resolve_linter() { # <env-value> <path-name>
+  if [[ -n "$1" ]]; then
+    printf '%s' "$1"
+  else
+    command -v "$2" 2>/dev/null || true
+  fi
+}
+SHELLCHECK_RESOLVED="$(resolve_linter "${SHELLCHECK_BIN:-}" shellcheck)"
+ACTIONLINT_RESOLVED="$(resolve_linter "${ACTIONLINT_BIN:-}" actionlint)"
+if [[ -z "$SHELLCHECK_RESOLVED" || -z "$ACTIONLINT_RESOLVED" ]]; then
+  # Outside CI a missing linter is a loud skip. In CI it is a failure: the
+  # download step exports both paths before this harness runs, so reaching
+  # here means the wiring broke, and a SKIP exit 0 would be a green lie.
+  if [[ -n "${GITHUB_ACTIONS:-}" || -n "${CI:-}" ]]; then
+    bad "shellcheck/actionlint not resolvable in CI (SHELLCHECK_BIN='${SHELLCHECK_BIN:-}', ACTIONLINT_BIN='${ACTIONLINT_BIN:-}') — this harness must not skip here"
+    exit 1
+  fi
+  echo "SKIP: shellcheck/actionlint is not installed (mise install) — the gate cannot be exercised"
   exit 0
 fi
-if ! command -v actionlint >/dev/null 2>&1; then
-  echo "SKIP: actionlint is not installed (mise install) — the gate cannot be exercised"
-  exit 0
-fi
+export SHELLCHECK_BIN="$SHELLCHECK_RESOLVED" ACTIONLINT_BIN="$ACTIONLINT_RESOLVED"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT

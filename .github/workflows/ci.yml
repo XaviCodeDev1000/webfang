@@ -1289,6 +1289,13 @@ jobs:
       - name: Actionlint baseline gate (no ignored codes)
         timeout-minutes: 5
         run: bash scripts/check_shellcheck_baseline.sh --tool actionlint
+      # The harness that proves the gate above can fail (and pass for the
+      # right reason). It resolves the linters from $SHELLCHECK_BIN /
+      # $ACTIONLINT_BIN exported by the download step — those paths are not
+      # on PATH — and in CI a missing tool is a failure, never a SKIP.
+      - name: Shellcheck baseline gate semantics harness
+        timeout-minutes: 10
+        run: bash scripts/tests/test_check_shellcheck_baseline.sh
       # Static analysis security testing for GitHub Actions workflows (zizmor).
       # Catches template injection, credential persistence (artipacked),
       # excessive permissions, and dangerous workflow triggers.

@@ -508,18 +508,23 @@ collect_shell_files() {
 # CI lane with `always`, so it skips the second copy rather than report every
 # step twice.
 run_baseline_lint_gates() {
-  if command -v shellcheck >/dev/null 2>&1; then
+  if [[ -n "${SHELLCHECK_BIN:-}" ]] || command -v shellcheck >/dev/null 2>&1; then
     run_guard "shellcheck baseline gate (no ignored codes)" scripts/check_shellcheck_baseline.sh \
       bash scripts/check_shellcheck_baseline.sh --tool shellcheck
   else
     skip_step "shellcheck baseline gate" "shellcheck not installed"
   fi
-  if command -v actionlint >/dev/null 2>&1; then
+  if [[ -n "${ACTIONLINT_BIN:-}" ]] || command -v actionlint >/dev/null 2>&1; then
     run_guard "actionlint baseline gate (no ignored codes)" scripts/check_shellcheck_baseline.sh \
       bash scripts/check_shellcheck_baseline.sh --tool actionlint
   else
     skip_step "actionlint baseline gate" "actionlint not installed"
   fi
+  # The harness that proves the gate can fail. It resolves the linters from
+  # $SHELLCHECK_BIN / $ACTIONLINT_BIN first (the CI download step exports
+  # those paths without touching PATH) and skips only outside CI.
+  run_guard "shellcheck baseline gate harness" scripts/tests/test_check_shellcheck_baseline.sh \
+    bash scripts/tests/test_check_shellcheck_baseline.sh
 }
 
 # --- lane: ci-only (NO cargo) ----------------------------------------------------
