@@ -31,9 +31,13 @@ Resolve with `engram search "<query>" --project webfang [--scope personal]` or `
 
 ## Repo sources of truth (normative)
 
-- `../../../scripts/lib/worktree_bootstrap.sh` — bootstrap producer: writes per-tree `.envrc`
-  (4 lines; append `PATH_add $HOME/.local/share/mbx/bin` for the 5-line policy) and
-  `.worktree-identity`. Never hand-write `.envrc`.
+- `../../../scripts/worktree_add.sh` — single create+bootstrap entrypoint: validates
+  placement/identity (refuses before touching git), `git worktree add`, producer, index
+  init when present, isolation verification with a named stage on failure.
+- `../../../scripts/lib/worktree_bootstrap.sh` — bootstrap producer (invoked by the wrapper
+  and directly by `ci_batch_branch.sh`): writes per-tree `.envrc` (full 5-line policy incl.
+  `PATH_add $HOME/.local/share/mbx/bin`) and `.worktree-identity`, `cp -n`-copies main's
+  `.env`, conditional `direnv allow`. Never hand-write `.envrc`.
 - `../../../AGENTS.md` — § Worktree policy: iron rules, placement/naming, identity proxy +
   exception protocol, per-worktree bootstrap, frequent commits, post-merge cleanup, shared vs
   per-worktree resources, reserved namespace, contamination, immutable history.

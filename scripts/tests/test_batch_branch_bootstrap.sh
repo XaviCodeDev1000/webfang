@@ -49,6 +49,9 @@ MAIN_ROOT="$(cd "$(dirname "$MAIN_COMMON_GIT")" && pwd)"
 MAIN_ENVRC="$MAIN_ROOT/.envrc"
 MAIN_ENVRC_BACKUP="$SCRATCH/main-envrc.backup"
 MAIN_ENVRC_EXISTED=0
+MAIN_ENV="$MAIN_ROOT/.env"
+MAIN_ENV_BACKUP="$SCRATCH/main-env.backup"
+MAIN_ENV_EXISTED=0
 
 # The literal form a printed recipe produced, kept in one place: it is both the
 # pattern the artifact is searched for and the text of the negative case.
@@ -70,10 +73,23 @@ cleanup() {
     git -C "$ROOT" worktree remove --force "$SIB" >/dev/null 2>&1 || true
     git -C "$ROOT" branch -D "$SIB_BRANCH" >/dev/null 2>&1 || true
   fi
+  if [ -n "${WT2:-}" ]; then
+    git -C "$ROOT" worktree remove --force "$WT2" >/dev/null 2>&1 || true
+    git -C "$ROOT" branch -D "$WT2_BRANCH" >/dev/null 2>&1 || true
+  fi
+  if [ -n "${WT3:-}" ]; then
+    git -C "$ROOT" worktree remove --force "$WT3" >/dev/null 2>&1 || true
+    git -C "$ROOT" branch -D "$WT3_BRANCH" >/dev/null 2>&1 || true
+  fi
   if [ "$MAIN_ENVRC_EXISTED" -eq 1 ]; then
     cp "$MAIN_ENVRC_BACKUP" "$MAIN_ENVRC" >/dev/null 2>&1 || true
   else
     rm -f "$MAIN_ENVRC"
+  fi
+  if [ "$MAIN_ENV_EXISTED" -eq 1 ]; then
+    cp "$MAIN_ENV_BACKUP" "$MAIN_ENV" >/dev/null 2>&1 || true
+  else
+    rm -f "$MAIN_ENV"
   fi
   rm -rf "$SCRATCH"
 }
@@ -135,6 +151,18 @@ else
   fail "no .worktree-identity: the tree is uncommittable until a human remembers"
 fi
 
+# --- case 4b: the artifact is the FULL 5-line policy, mbx line included ------
+# The live policy is five lines; the producer used to write four and every
+# fresh tree still needed the PATH_add append by hand. The producer owns the
+# whole artifact now, so the fifth line must be produced, not appended.
+line_count="$(wc -l <"$WT/.envrc" 2>/dev/null || echo 0)"
+# shellcheck disable=SC2016 # literal $HOME is the artifact text, not a variable
+if [ "$line_count" -eq 5 ] && grep -qxF 'PATH_add $HOME/.local/share/mbx/bin' "$WT/.envrc" 2>/dev/null; then
+  pass "the produced .envrc is the full 5-line policy (mbx PATH_add produced, not appended)"
+else
+  fail "the produced .envrc has $line_count line(s) and no exact mbx PATH_add line: the 5th policy line is still a manual step"
+fi
+
 # --- case 5: both real guards accept the produced artifact ------------------
 if [ -f "$MAIN_ENVRC" ]; then
   MAIN_ENVRC_EXISTED=1
@@ -142,6 +170,15 @@ if [ -f "$MAIN_ENVRC" ]; then
 else
   printf 'export CARGO_TARGET_DIR=%s\n' \
     "$HOME/.cache/cargo-target/webfang-main-fixture-$SUFFIX" > "$MAIN_ENVRC"
+fi
+
+# Same fixture discipline for main's .env, the file the producer copies from:
+# back up the host's bytes (never printed), or install a sentinel fixture.
+if [ -f "$MAIN_ENV" ]; then
+  MAIN_ENV_EXISTED=1
+  cp "$MAIN_ENV" "$MAIN_ENV_BACKUP"
+else
+  printf 'MAIN-FIXTURE-ENV-%s\n' "$SUFFIX" > "$MAIN_ENV"
 fi
 
 set -a
@@ -222,6 +259,19 @@ else
 fi
 bash "$BASH_DIR" "$WT" --force >/dev/null 2>&1 || fail "could not restore the correct artifact"
 
+# --- and a same-target 4-line artifact is upgraded, not refused -------------
+# Trees bootstrapped by the historical producer carry four lines and the
+# CORRECT target. Refusing them would strand every existing tree; rewriting
+# a different target would clobber someone else's policy (case above). The
+# producer upgrades its own target's artifact to the canonical five lines.
+grep -v '^PATH_add ' "$WT/.envrc" >"$WT/.envrc.tmp" && mv "$WT/.envrc.tmp" "$WT/.envrc"
+if bash "$BASH_DIR" "$WT" >/dev/null 2>&1 &&
+  [ "$(wc -l <"$WT/.envrc" 2>/dev/null || echo 0)" -eq 5 ]; then
+  pass "a same-target 4-line artifact is upgraded to the canonical 5-line form"
+else
+  fail "a same-target 4-line artifact was not upgraded to five lines"
+fi
+
 # --- case 7 (NEGATION): the historical defective form must be refused -------
 # This is the part that makes the file a harness. The literal `$TREE` form is
 # exactly what the printed recipe produced in a real tree; both guards must
@@ -231,6 +281,7 @@ export CARGO_TARGET_DIR=$HOME/.cache/cargo-target/$TREE
 export CARGO_INCREMENTAL=0
 unset RUSTC_WRAPPER
 export CARGO_LLVM_COV_TARGET_DIR=$HOME/.cache/cargo-target/$TREE-llvm-cov
+PATH_add $HOME/.local/share/mbx/bin
 DEFECTIVE
 out="$(bash "$ISOLATION" --root "$WT" 2>&1)"; iso_rc=$?
 if [ "$iso_rc" -ne 0 ]; then
@@ -244,6 +295,52 @@ if [ "$id_rc" -ne 0 ]; then
   pass "the identity gate refuses the literal \$TREE form"
 else
   fail "the identity gate accepted the literal \$TREE form: it cannot fail"
+fi
+
+# --- case 8: main's .env is copied best-effort and NEVER overwritten ---------
+# A fresh tree without .env would run secretless builds (or fail oddly); a
+# producer that clobbered an existing per-tree .env would destroy local
+# config. cp -n semantics: copy when absent, preserve when present.
+WT2_BRANCH="chore/t20c-env-$SUFFIX"
+WT2="$SCRATCH/chore-t20c-env-$SUFFIX"
+if git -C "$ROOT" worktree add -q -b "$WT2_BRANCH" "$WT2" HEAD >/dev/null 2>&1 &&
+  bash "$BASH_DIR" "$WT2" >/dev/null 2>&1; then
+  if cmp -s "$MAIN_ENV" "$WT2/.env"; then
+    pass "the producer copies main's .env into a fresh tree"
+  else
+    fail "the producer did not copy main's .env (WT2/.env missing or different): fresh trees stay secretless"
+  fi
+  printf 'WT2-OWN-ENV-%s\n' "$SUFFIX" >"$WT2/.env"
+  if bash "$BASH_DIR" "$WT2" >/dev/null 2>&1 && grep -q "WT2-OWN-ENV-$SUFFIX" "$WT2/.env"; then
+    pass "the producer never overwrites an existing per-tree .env"
+  else
+    fail "a producer re-run overwrote the tree's own .env"
+  fi
+else
+  fail "could not create/bootstrap the .env-copy scratch tree"
+fi
+
+# --- case 9: the bootstrap never fails when direnv is absent -----------------
+# Batch and CI contexts have no direnv. The producer must skip `direnv allow`
+# there and still exit 0 with correct artifacts — absence is not an error.
+BASH_BIN="$(command -v bash)"
+NODIR="$SCRATCH/no-direnv-bin"
+mkdir -p "$NODIR"
+for tool in bash git sed tail mktemp mv cp cmp cat rm dirname basename grep head chmod; do
+  tool_src="$(command -v "$tool" 2>/dev/null || true)"
+  [ -n "$tool_src" ] && ln -s "$tool_src" "$NODIR/$tool"
+done
+WT3_BRANCH="chore/t20c-nodirenv-$SUFFIX"
+WT3="$SCRATCH/chore-t20c-nodirenv-$SUFFIX"
+if git -C "$ROOT" worktree add -q -b "$WT3_BRANCH" "$WT3" HEAD >/dev/null 2>&1; then
+  if env -i PATH="$NODIR" HOME="$HOME" "$BASH_BIN" "$BASH_DIR" "$WT3" >/dev/null 2>&1 &&
+    [ -f "$WT3/.envrc" ] && [ -f "$WT3/.worktree-identity" ]; then
+    pass "the bootstrap succeeds with direnv absent from PATH (allow skipped, artifacts written)"
+  else
+    fail "the bootstrap failed or wrote no artifacts with direnv absent: batch/CI would break"
+  fi
+else
+  fail "could not create the direnv-absent scratch tree"
 fi
 
 # --- summary ----------------------------------------------------------------

@@ -4,7 +4,7 @@ description: "Trigger: worktree, bootstrap, .envrc, identity gate, manifest, tar
 license: Apache-2.0
 metadata:
   author: webfang
-  version: "1.5"
+  version: "1.6"
 ---
 
 ## Activation Contract
@@ -18,12 +18,14 @@ mismatch/contamination, tools resolving to `main`. Skip trivial in-place edits.
 - Place: sibling under `~/Projects/Rust/webfang-worktrees/`; never in-repo, never `/tmp`. One
   per session; never `checkout`/`switch`/`stash`, `worktree add --force`/`move`/`lock`; never
   edit `.git/worktrees/` by hand.
-- Bootstrap only via producer: `bash scripts/lib/worktree_bootstrap.sh <abs-tree>`. Never
-  hand-write `.envrc` or derive it from another tree. Append
-  `PATH_add $HOME/.local/share/mbx/bin` if absent (policy = 5 lines). Re-run `direnv allow`
-  after any `.envrc` edit.
+- Bootstrap only via the entrypoint: `scripts/worktree_add.sh <abs-sibling> -b <type/desc>
+  [base-ref]` from the repo root (creates + producer + indexes + verification; nonzero
+  naming the stage on failure). Never hand-write `.envrc`, never a bare
+  `git worktree add`. The producer (`scripts/lib/worktree_bootstrap.sh`) owns the artifact:
+  full 5-line policy incl. `PATH_add $HOME/.local/share/mbx/bin`, `cp -n` of main's `.env`,
+  conditional `direnv allow`. `ci_batch_branch.sh` calls the producer directly.
 - `.envrc`/`.env`/`.worktree-identity`: gitignored, per-tree. Missing `.envrc` ⇒ inherits parent
-  `CARGO_TARGET_DIR` (usually main's) — isolation is never inherited. `cp .env` from main.
+  `CARGO_TARGET_DIR` (usually main's) — isolation is never inherited.
 - Non-interactive shells: `eval "$(direnv export bash)"` before cargo/commit. `direnv status`/
   `exec` never prove activation.
 - `.codegraph/`/codedb per-tree; missing ⇒ silently `main`. Absolute paths only; codedb is
@@ -46,7 +48,7 @@ mismatch/contamination, tools resolving to `main`. Skip trivial in-place edits.
 
 | Situation | Action |
 | --- | --- |
-| New branch | `git worktree add <sibling> -b <type/desc> origin/main` → Execution Steps |
+| New branch | `scripts/worktree_add.sh <abs-sibling> -b <type/desc>` (default base `origin/main`) → Execution Steps |
 | Producer refuses / detached HEAD | `--force` only if deliberate re-bootstrap; detached = hard stop |
 | Commit denied / proxy mismatch | Re-run producer + load direnv, retry / verify attestation; never bypass |
 | Merge landed / residue? | Residue protocol + audit CSV first |
@@ -55,15 +57,13 @@ mismatch/contamination, tools resolving to `main`. Skip trivial in-place edits.
 
 ## Execution Steps
 
-1. `git worktree add <sibling> -b <type/desc> origin/main`; confirm branch↔dir identity.
-2. `bash scripts/lib/worktree_bootstrap.sh <abs-tree>`; append PATH_add line if absent;
-   `cp -n <main>/.env <tree>/.env` (never overwrite an existing per-tree `.env`);
-   `(cd <tree> && direnv allow)`.
-3. `(cd <tree> && codegraph init)`; `codedb <abs-tree> reindex && codedb <abs-tree> status`.
-4. Isolation Verification. No exceptions.
-5. Optional `bash scripts/seed_target.sh` (direnv-loaded): `cold` normal, `refused` = stop.
-6. Commit after every completed step.
-7. On merge: residue protocol incl. removal sequence, then codedb-index sweep (dry-run → token).
+1. `scripts/worktree_add.sh <abs-sibling> -b <type/desc> [base-ref]`; it refuses invalid
+   placement/identity before touching git, creates the tree, runs the producer, initialises
+   both indexes when present, and verifies isolation. Nonzero ⇒ stop, fix the named stage.
+2. Isolation Verification (the wrapper already ran it; re-run on any doubt).
+3. Optional `bash scripts/seed_target.sh` (direnv-loaded): `cold` normal, `refused` = stop.
+4. Commit after every completed step.
+5. On merge: residue protocol incl. removal sequence, then codedb-index sweep (dry-run → token).
 
 ## Isolation Verification
 
@@ -82,13 +82,14 @@ target ⇒ `.envrc`; `Not initialized` ⇒ init; stale head ⇒ reindex; denial 
 
 ## Output Contract
 
-Return: path + branch; producer/index/seed status; 3 isolation values; identity-gate result;
+Return: path + branch; wrapper/index/seed status; 3 isolation values; identity-gate result;
 sweep report if any; on cleanup: CSV path, counts, `worktree list`/`branch -vv`/clean status.
 
 ## References
 
 - `references/residue-classification.md`, `references/sources.md` (Engram + sources of truth).
 - `../../../AGENTS.md` § Worktree policy (normative).
-- `../../../scripts/lib/worktree_bootstrap.sh` · `worktree_identity.sh` ·
+- `../../../scripts/worktree_add.sh` · `lib/worktree_bootstrap.sh` ·
+  `worktree_identity.sh` ·
   `githooks/identity-gate.sh` · `seed_target.sh` · `sweep_orphan_targets.sh` ·
   `lib/worktree_paths.sh` · `sweep_orphan_codedb_indexes.sh` (all under `scripts/`).

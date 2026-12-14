@@ -21,9 +21,17 @@
 #                              never derived by rewriting another tree's file.
 #                              Only `$HOME` stays literal; the tree name is
 #                              substituted, so the file needs no shell logic to
-#                              be correct.
+#                              be correct. Five lines: the four target exports
+#                              plus the mbx `PATH_add` the live policy carries.
 #   <tree>/.worktree-identity  the exact (unnormalised) branch name, via the
 #                              one implementation in scripts/worktree_identity.sh.
+#   <tree>/.env                best-effort `cp -n` of main's .env — skipped
+#                              when main has none, never overwrites an
+#                              existing per-tree .env.
+#   direnv allow               run only when direnv is on PATH. Batch/CI
+#                              contexts without it skip silently; its absence
+#                              or failure never fails the bootstrap (the
+#                              guards read the file; direnv only caches it).
 #
 # Usage: bash scripts/lib/worktree_bootstrap.sh <worktree-path> [--force]
 #   --force  replace an existing .envrc that declares a DIFFERENT tree.
@@ -82,7 +90,7 @@ declared_target() {
     printf '%s' "$v"
 }
 
-write_envrc() {
+write_envrc_tmp() {
     local tmp
     tmp="$(mktemp "$TREE_PATH/.envrc.XXXXXX")" || die "cannot create a temporary file in $TREE_PATH"
     # Exactly what the guards parse, with the tree name already substituted.
@@ -91,8 +99,9 @@ export CARGO_TARGET_DIR=\$HOME/.cache/cargo-target/$TREE_NAME
 export CARGO_INCREMENTAL=0
 unset RUSTC_WRAPPER
 export CARGO_LLVM_COV_TARGET_DIR=\$HOME/.cache/cargo-target/$TREE_NAME-llvm-cov
+PATH_add \$HOME/.local/share/mbx/bin
 EOF
-    mv "$tmp" "$ENVRC" || die "cannot write $ENVRC"
+    printf '%s' "$tmp"
 }
 
 # The declaration is written with a literal $HOME (the guards expand it), so a
@@ -118,19 +127,31 @@ normalize_declaration() {
     printf '%s' "$v"
 }
 
+tmp_envrc="$(write_envrc_tmp)"
 envrc_state="written"
 if [[ -f "$ENVRC" ]]; then
     current="$(normalize_declaration "$(declared_target || true)")"
     if [[ "$current" == "$TARGET" ]]; then
-        envrc_state="already correct, left unchanged"
+        if cmp -s "$tmp_envrc" "$ENVRC"; then
+            rm -f "$tmp_envrc"
+            envrc_state="already correct, left unchanged"
+        else
+            # Same target, older/incomplete artifact (e.g. the historical
+            # 4-line form without PATH_add): the producer owns the artifact,
+            # so upgrade it in place. A DIFFERENT target is the refusal
+            # below — that is a deliberate policy belonging to someone else.
+            mv "$tmp_envrc" "$ENVRC" || die "cannot write $ENVRC"
+            envrc_state="upgraded to the canonical 5-line artifact"
+        fi
     elif [[ "$FORCE" -eq 1 ]]; then
-        write_envrc
+        mv "$tmp_envrc" "$ENVRC" || die "cannot write $ENVRC"
         envrc_state="replaced (--force)"
     else
+        rm -f "$tmp_envrc"
         die "$ENVRC declares '${current:-nothing}', not '$TARGET'; refusing to clobber a deliberate policy (use --force)"
     fi
 else
-    write_envrc
+    mv "$tmp_envrc" "$ENVRC" || die "cannot write $ENVRC"
 fi
 
 # One implementation of the manifest, reused rather than copied: a second writer
@@ -139,9 +160,47 @@ if ! (cd "$TREE_PATH" && bash "$REPO_SCRIPTS/worktree_identity.sh" >/dev/null); 
     die "could not write the identity manifest in $TREE_PATH"
 fi
 
+# Best-effort .env copy from the main checkout, derived the same way the
+# harness derives it: the git common dir's parent is main's root, for the
+# main checkout itself and for every linked worktree. Absent main .env is a
+# silent skip; an existing per-tree .env is never overwritten (cp -n).
+env_state="skipped (no main .env)"
+COMMON_GIT="$(git -C "$TREE_PATH" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+MAIN_ROOT=""
+[[ -n "$COMMON_GIT" ]] && MAIN_ROOT="$(dirname "$COMMON_GIT")"
+if [[ -n "$MAIN_ROOT" && "$MAIN_ROOT" != "$TREE_PATH" && -f "$MAIN_ROOT/.env" ]]; then
+    if [[ -f "$TREE_PATH/.env" ]]; then
+        env_state="kept existing per-tree .env (never overwritten)"
+    elif cp -n "$MAIN_ROOT/.env" "$TREE_PATH/.env" 2>/dev/null; then
+        env_state="copied main .env"
+    else
+        env_state="main .env copy failed (non-fatal)"
+        echo "worktree_bootstrap: warning: could not copy $MAIN_ROOT/.env" >&2
+    fi
+fi
+
+# direnv allow is a cache refresh for interactive shells, not part of the
+# artifact: the guards read .envrc directly. Run it only when direnv exists;
+# batch/CI without direnv skip it, and a failure here never fails bootstrap.
+DIRENV_ALLOWED=0
+direnv_state="skipped (direnv not on PATH)"
+if command -v direnv >/dev/null 2>&1; then
+    if (cd "$TREE_PATH" && direnv allow >/dev/null 2>&1); then
+        DIRENV_ALLOWED=1
+        direnv_state="allowed"
+    else
+        direnv_state="allow FAILED (non-fatal)"
+        echo "worktree_bootstrap: warning: direnv allow failed in $TREE_PATH" >&2
+    fi
+fi
+
 echo "worktree_bootstrap: $TREE_NAME"
 echo "  .envrc             $envrc_state"
 echo "  CARGO_TARGET_DIR   $TARGET"
 echo "  .worktree-identity branch '$BRANCH'"
-echo "  next: ( cd $TREE_PATH && direnv allow ) — the guards read the file, direnv only caches it"
+echo "  .env               $env_state"
+echo "  direnv allow       $direnv_state"
+if [[ "$DIRENV_ALLOWED" -ne 1 ]]; then
+    echo "  next: ( cd $TREE_PATH && direnv allow ) — the guards read the file, direnv only caches it"
+fi
 exit 0
