@@ -292,7 +292,7 @@ mod tests {
         );
         let text = result_text(&res);
         assert!(
-            text.contains("caracteres de control"),
+            text.contains("contains disallowed control characters"),
             "rejection reason must survive neutralization: {text}"
         );
     }

@@ -41,7 +41,10 @@ fn test_bytes_to_f32_vec_rejects_invalid_blob_length() {
     let bad = [1_u8, 2, 3, 4, 5];
     let err = bytes_to_f32_vec(&bad).expect_err("odd-length BLOB must error");
     let msg = err.to_string();
-    assert!(msg.contains("corrupto"), "missing Spanish marker: {msg}");
+    assert!(
+        msg.contains("corrupt vector BLOB"),
+        "missing corrupt-BLOB marker: {msg}"
+    );
     assert!(msg.contains('5'), "missing length in message: {msg}");
 }
 
@@ -379,7 +382,10 @@ mod sqlite {
             .await
             .expect_err("corrupt BLOB must surface as an error");
         let msg = err.to_string();
-        assert!(msg.contains("corrupto"), "missing Spanish marker: {msg}");
+        assert!(
+            msg.contains("corrupt vector BLOB"),
+            "missing corrupt-BLOB marker: {msg}"
+        );
         assert!(msg.contains('5'), "missing length in message: {msg}");
     }
 
