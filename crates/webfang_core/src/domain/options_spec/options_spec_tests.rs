@@ -53,10 +53,10 @@ fn parse_uint_accepts_positive_values() {
     );
 }
 
-/// #3434: `--max-retries` carries the documented upper bound the legacy
-/// `Config::validate` already states (`max retries must be <= 10`).
-/// Zero stays valid (single attempt) and the cap is enforced through the
-/// spec, so every surface deriving from it inherits the same bound.
+/// #3434: `--max-retries` carries the documented upper bound of 10
+/// (`max retries must be <= 10`). Zero stays valid (single attempt) and
+/// the cap is enforced through the spec, so every surface deriving from
+/// it inherits the same bound.
 #[test]
 fn max_retries_enforces_its_documented_upper_bound() {
     assert_eq!(
