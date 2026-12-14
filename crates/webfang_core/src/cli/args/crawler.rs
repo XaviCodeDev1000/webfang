@@ -241,8 +241,7 @@ pub(crate) fn parse_max_depth(s: &str) -> Result<u8, String> {
 }
 
 /// Validate `--max-retries`: 0 is valid (a single attempt); values above
-/// the documented cap of 10 are rejected (#3434). The cap is the bound
-/// the legacy `Config::validate` already stated; bounds and messages
+/// the documented cap of 10 are rejected (#3434). Bounds and messages
 /// come from the OptionsSpec, the single enforcement point.
 pub(crate) fn parse_max_retries(s: &str) -> Result<u32, String> {
     let value = crawler_specs::MAX_RETRIES
