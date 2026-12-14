@@ -988,10 +988,6 @@ jobs:
           VALIDATED_COMMIT: ${{ needs.preflight.outputs.validated_commit }}
           EXPECTED_LINE: ${{ needs.preflight.outputs.expected_line }}
           PRERELEASE: ${{ needs.preflight.outputs.prerelease }}
-          # SC-09: the channel label is decided by an expression, so it is
-          # resolved in `env:` and echoed as a quoted shell value. Same value,
-          # same placement in the notes table.
-          CHANNEL: ${{ needs.preflight.outputs.prerelease == 'true' && 'Release Candidate' || 'Stable' }}
         run: |
           {
             echo "## What's Changed"
@@ -1069,7 +1065,7 @@ jobs:
             echo "| Tag | \`$TAG\` |"
             echo "| Validated Commit | \`$VALIDATED_COMMIT\` |"
             echo "| Lineage | \`$EXPECTED_LINE\` (ancestor) |"
-            echo "| Channel | $CHANNEL |"
+            echo "| Channel | ${{ needs.preflight.outputs.prerelease == 'true' && 'Release Candidate' || 'Stable' }} |"
             echo "| L1 Gate | \`check_release_provenance.sh preflight | ruleset | publish\` |"
             echo "| Ruleset | \`release-tags-immutable\` (update + deletion blocked) |"
             echo "| Signed Ref | \`$GITHUB_REF\` (trigger: \`$GITHUB_EVENT_NAME\`) |"
