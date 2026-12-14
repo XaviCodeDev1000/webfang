@@ -17,6 +17,10 @@
 # Hermetic: no cargo, no network, no repository writes — every path the gate
 # reads is either a fixture or the two baselines this harness hands it.
 #
+# NEGATION: a NEW finding must fail (exit 1); a STALE entry must fail (exit 1);
+# an entry without a reason or a symbol, unreadable baseline, bogus linter
+# binary and unparseable linter output must fail closed (exit 2); the clean
+# tree and the same findings baselined must pass (exit 0).
 # Usage: bash scripts/tests/test_check_shellcheck_baseline.sh
 # Skips (loudly, exit 0) when shellcheck or actionlint is not installed.
 
