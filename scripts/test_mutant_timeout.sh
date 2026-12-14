@@ -64,14 +64,11 @@ if [[ ! -s "$T/aggregator.raw.sh" ]]; then
   exit 2
 fi
 
-# Substitute the GitHub expressions the block reads with fixture values:
-# prepare succeeded with exactly one shard, shards succeeded, PR event.
-sed \
-  -e 's/\${{ needs\.mutants-pr-prepare\.result }}/success/g' \
-  -e 's/\${{ needs\.mutants-pr-prepare\.outputs\.shard_count }}/1/g' \
-  -e 's/\${{ github\.event_name }}/pull_request/g' \
-  -e 's/\${{ needs\.mutants-pr-shards\.result }}/success/g' \
-  "$T/aggregator.raw.sh" >"$T/aggregator.sh"
+# The block reads its GitHub values from the step env (SC-09: no ${{ }}
+# inside run:), so there is nothing to substitute in the text; run_case
+# supplies the fixture values as the same env names the workflow sets
+# (prepare succeeded with exactly one shard, shards succeeded, PR event).
+cp "$T/aggregator.raw.sh" "$T/aggregator.sh"
 
 # The needle is assembled from a $ literal so no $ sits inside single quotes
 # (SC2016): the GitHub expression opener is data here, not an expansion.
@@ -97,7 +94,8 @@ run_case() {
   local rc=0
   (
     cd "$dir" || exit 127
-    GITHUB_STEP_SUMMARY="$dir/summary.md" bash "$T/aggregator.sh"
+    PREPARE=success EXPECTED=1 EVENT_NAME=pull_request SHARDS_RESULT=success \
+      GITHUB_STEP_SUMMARY="$dir/summary.md" bash "$T/aggregator.sh"
   ) >"$dir/out.log" 2>&1 || rc=$?
   if [[ "$rc" -eq "$want_rc" ]]; then
     ok "$name: aggregator exited $rc as required"
