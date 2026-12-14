@@ -79,9 +79,9 @@ fn ram_budget_from_kib(total_kib: Option<u64>) -> u64 {
         Some(kib) => kib.saturating_mul(1024).saturating_mul(7) / 10,
         None => {
             warn!(
-                error = "sysinfo::System::total_memory falló",
+                error = "sysinfo::System::total_memory failed",
                 fallback_bytes = FALLBACK_RAM_BUDGET_BYTES,
-                "Usando 2 GiB como presupuesto de RAM"
+                "using 2 GiB as the RAM budget"
             );
             FALLBACK_RAM_BUDGET_BYTES
         },

@@ -148,8 +148,8 @@ impl VaultSearchService {
         {
             let stored_dim = chunks.first().map_or(0, |chunk| chunk.embedding.len());
             return Err(ScraperError::Config(format!(
-                "la bóveda usa dim {stored_dim} pero el adaptador de embeddings sirve \
-                 dim {serving_dim}: re-indexe la bóveda con el modelo actual"
+                "vault uses dim {stored_dim} but the embeddings adapter serves \
+                 dim {serving_dim}: re-index the vault with the current model"
             )));
         }
 

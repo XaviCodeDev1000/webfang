@@ -84,17 +84,17 @@ pub(crate) fn build_profile_http_client(
 }
 
 /// Why a provider's profiled client could not be built. User-facing messages
-/// are Spanish; the variants keep the original causes for diagnostics.
+/// are English; the variants keep the original causes for diagnostics.
 #[derive(Debug, thiserror::Error)]
 pub enum LlmClientProfileError {
     /// The provider's proxy declaration was rejected by the domain guard.
     #[error("{0}")]
     Proxy(#[from] ProxyConfigError),
     /// The proxy's declared password source could not be resolved.
-    #[error("no se pudo resolver la credencial del proxy: {0}")]
+    #[error("failed to resolve the proxy credential: {0}")]
     Auth(#[from] AuthError),
     /// `wreq` refused to build the client.
-    #[error("no se pudo construir el cliente HTTP: {0}")]
+    #[error("failed to build the HTTP client: {0}")]
     Client(String),
 }
 

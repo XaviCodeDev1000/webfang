@@ -100,9 +100,7 @@ impl JitterSchedule {
         rng: Result<StdRng, E>,
     ) -> Result<Self, ScraperError> {
         let rng = rng.map_err(|e| {
-            ScraperError::Config(format!(
-                "no se pudo inicializar el generador de jitter: {e}"
-            ))
+            ScraperError::Config(format!("failed to initialize the jitter generator: {e}"))
         })?;
         Ok(Self {
             base,

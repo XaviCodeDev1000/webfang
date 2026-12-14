@@ -46,15 +46,15 @@ pub(super) fn entry_gate(config: &ProviderConfig) -> Result<(), ProviderInitErro
             .allows_ip(&host.parse().unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED)));
         let hint = if cidr_hint {
             format!(
-                "la red de '{host}' no se puede habilitar nunca (link-local, multicast o reservada)"
+                "the network of '{host}' can never be enabled (link-local, multicast or reserved)"
             )
         } else {
-            "para endpoints en LAN declaralo en `network_policy.allow_cidrs` del provider; \
-             para endpoints locales activá `allow_loopback` en el archivo de configuración"
+            "for LAN endpoints, declare them in `network_policy.allow_cidrs` of the provider; \
+             for local endpoints, enable `allow_loopback` in the configuration file"
                 .to_string()
         };
         return Err(invalid(format!(
-            "URL de embeddings bloqueada por SSRF: el host '{host}' pertenece a una red interna; {hint}"
+            "embeddings URL blocked by SSRF: host '{host}' belongs to an internal network; {hint}"
         )));
     }
     Ok(())
