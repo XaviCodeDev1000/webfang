@@ -19,7 +19,7 @@
 #![deny(clippy::await_holding_lock)]
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
+use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
 
@@ -54,7 +54,14 @@ pub use pause::{PauseTracker, PauseVerdict, PauseWatchdog, WaitOutcome};
 
 mod checkpoint;
 
+mod termination;
+pub use termination::TERMINATION_REGISTRATION_REJECTED;
+pub(crate) use termination::{
+    ShutdownSignal, TerminationOutcome, FAILED_RUN_DRAIN_GRACE, LADDER_BOUNDARY_MARGIN,
+};
+
 mod lifecycle;
+mod lifecycle_accessors;
 mod summary;
 
 mod crawl_loop;
@@ -76,6 +83,8 @@ mod tests_checkpoint_settled;
 #[cfg(test)]
 mod tests_common;
 #[cfg(test)]
+mod tests_issue_3163;
+#[cfg(test)]
 mod tests_pause;
 #[cfg(test)]
 mod tests_pool;
@@ -85,95 +94,6 @@ mod tests_span;
 mod tests_stalled;
 #[cfg(test)]
 mod tests_termination;
-
-/// Shared shutdown signal — set to `true` when SIGINT/SIGTERM received.
-type ShutdownSignal = Arc<AtomicBool>;
-
-/// What a termination-source wait means for the run's shutdown (#1835).
-///
-/// ONE decision, TWO authorities: the crawl engine ([`Engine`]) and the CLI
-/// shutdown guard ([`crate::cli::shutdown`]) both map the wait's outcome
-/// through this type, so a REJECTED registration cannot mean "stop the run"
-/// in one site and "keep going" in the other.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TerminationOutcome {
-    /// A termination event arrived — the run drains.
-    Event(&'static str),
-    /// The OS rejected the registration — the process has NO termination
-    /// source at all. The run keeps going and waits for an explicit cancel
-    /// (#509).
-    RegistrationRejected,
-}
-
-impl TerminationOutcome {
-    /// Classify the result of a termination-source wait.
-    ///
-    /// `None` means the OS refused the handler — never "nothing happened"
-    /// (the same meaning the termination port gives it, #509).
-    #[must_use]
-    pub(crate) fn from_wait(result: Option<&'static str>) -> Self {
-        match result {
-            Some(name) => Self::Event(name),
-            None => Self::RegistrationRejected,
-        }
-    }
-
-    /// Whether this outcome must stop the run.
-    ///
-    /// A REJECTED registration does NOT: the process has no OS termination
-    /// source, and stopping on a transient registration failure would
-    /// silently end an unattended run (#1835). An explicit cancel still
-    /// stops it.
-    #[must_use]
-    pub(crate) fn stops_run(self) -> bool {
-        matches!(self, Self::Event(_))
-    }
-}
-
-/// The single warning EVERY shutdown authority emits when the OS rejects the
-/// termination-source registration (#1835, #2193).
-///
-/// One definition, THREE call sites: the crawl engine ([`Engine`]), the CLI
-/// shutdown guard ([`crate::cli::shutdown`]) and the MCP server answer a
-/// rejected registration the SAME way (the shared `TerminationOutcome`
-/// decision), so they must also SAY the same thing — a shared string has to
-/// describe shared behaviour.
-///
-/// `pub` because the third site lives in ANOTHER crate: `webfang_mcp` cannot
-/// reach a `pub(crate)` item of `webfang_core`, so while this constant was
-/// crate-private the MCP server kept a wording of its own for the same fact —
-/// three texts for one event, and no way for a reader to tell that the other
-/// two were saying the same thing (#2193).
-pub const TERMINATION_REGISTRATION_REJECTED: &str =
-    "interrupt handler registration failed — graceful shutdown will only respond to an explicit cancel";
-
-/// Grace added to the longest legitimate worker wait when bounding joins (#509).
-///
-/// The longest legitimate wait is one fetch — a connect phase plus a request
-/// phase, each carrying its own timeout — or a rate-limit token
-/// (`config.delay_ms`). Anything beyond that plus this grace is treated as a
-/// hung worker.
-const SHUTDOWN_GRACE_SECS: u64 = 10;
-
-/// Drain grace after a FAILED loop (#2338).
-///
-/// A failed loop already ran `cancel_run()` (#2313) and carries its reason:
-/// responsive workers are unwinding and finish within this grace, and the
-/// wedged one was already declared hung — draining it again at the full
-/// [`worker_wait_bound`] doubles the failure latency for zero information.
-/// The failure is reported at detection + this grace, not detection + bound.
-const FAILED_RUN_DRAIN_GRACE: Duration = Duration::from_secs(1);
-
-/// Timeout-carrying phases a single worker pays before it can finish (#2313).
-///
-/// A fetch is not one timeout: the connect has its own cap (10s in
-/// `create_rate_limited_client`) and the request has `timeout_secs` on top. The
-/// bound must cover the SUM, not the larger of the two — measured on
-/// `test_crawl_with_sitemap_response_excludes_external_and_forbidden_urls`, an
-/// unreachable host took 47s end to end with a 30s request timeout, and a bound
-/// of `30 + grace` aborted the whole crawl over one slow address.
-const FETCH_TIMEOUT_PHASES: u64 = 2;
-
 /// Crawl engine — orchestrates URL fetching with concurrency control
 ///
 /// Uses `JoinSet` for task management (no redundant Semaphore).
@@ -213,9 +133,12 @@ pub struct Engine {
     checkpoint_path: Option<PathBuf>,
     /// Pages between automatic checkpoint saves (0 = disabled).
     checkpoint_interval: u64,
+    /// Checkpoint saves this run could not write (#3163): non-fatal — the crawl
+    /// keeps producing pages — but counted, so "wrote" can never describe it.
+    checkpoint_failures: AtomicUsize,
     /// Shared robots.txt port for the crawl session (TLS-fingerprinted, #337).
     /// The concrete `RobotsFetcher` is built by the composition-root helper
-    /// `application::container::build_robots_fetcher` (ADR-0012-B post-narrow).
+    /// `application::container::build_robots_fetcher`.
     robots_fetcher: Arc<dyn RobotsPort>,
     /// Atomic counter for total pages crawled (used by checkpoint and signal handler).
     pages_crawled: Arc<AtomicU64>,
@@ -240,6 +163,9 @@ pub struct Engine {
     downloader_factory: Option<Arc<dyn DownloaderFactory>>,
     /// Cookie bridge for extracting and injecting cookies.
     cookie_bridge: Arc<AsyncRwLock<CookieBridge>>,
+    /// How long the fetch stack's cookie jar lives (#3161); see
+    /// [`Self::with_cookie_jar_scope`] in `engine/build.rs`.
+    cookie_jar_scope: crate::domain::JarScope,
     /// Domains currently banned due to WAF or rate limiting.
     banned_domains: Arc<RwLock<Vec<BannedDomain>>>,
     /// Optional sink capturing every fetched page body (#631).
@@ -269,7 +195,8 @@ pub struct Engine {
     /// System RAM-usage probe — domain port read by the autoscale loop
     /// (`with_autoscale`) to throttle crawl permits under memory pressure.
     /// Defaults to the sysinfo-backed production impl; tests inject a fake.
-    /// ADR-0012 sub-slice 3.B-1c.
+    /// Read through this port, never through a hardcoded `ResourceGovernor`
+    /// static (pinned by `tests_autoscale.rs`).
     ram_probe: Arc<dyn RamProbePort>,
     /// Process-level termination source this run drains on (#1808).
     ///
@@ -366,6 +293,8 @@ impl Engine {
                         custom_headers: Vec::new(),
                         accept_language: None,
                         initial_cookie_jar: None,
+                        // #3161: the scope the CLI resolved before building.
+                        cookie_jar_scope: self.cookie_jar_scope,
                         max_retries,
                         backoff_base_ms,
                         backoff_max_ms,
@@ -453,14 +382,6 @@ impl Engine {
     #[must_use]
     pub fn with_ram_probe(mut self, probe: Arc<dyn RamProbePort>) -> Self {
         self.ram_probe = probe;
-        self
-    }
-
-    /// Restore banned domains from a checkpoint.
-    pub fn with_banned_domains(self, domains: Vec<BannedDomain>) -> Self {
-        if let Ok(mut banned) = self.banned_domains.write() {
-            *banned = domains;
-        }
         self
     }
 

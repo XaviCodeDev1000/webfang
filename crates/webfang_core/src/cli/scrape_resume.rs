@@ -1,6 +1,8 @@
 //! Resume/state wiring for the CLI scrape flow: the default state
 //! directory, the `PersistenceMode` resume gate, the unreadable-state
-//! notice and the v2 `RecordStore` bridge (ADR-0010 composition edge).
+//! notice and the v2 `RecordStore` bridge (a composition edge that lives in
+//! `cli`, per `AGENTS.md` § *Intra-crate layers* and
+//! `scripts/check_intra_crate_direction.sh`).
 //!
 //! Split from `scrape_flow.rs`; every item is re-exported there so the
 //! external full-path callers (`cli::orchestrator`, `export_flow`,
@@ -20,6 +22,7 @@ use crate::domain::page_state::{Committed, Stateful};
 use crate::domain::persistence::{
     DomainRecords, PersistenceMode, RawRecord, RecordStoreError, StateStorePort,
 };
+use crate::domain::url_validation::DedupQueryPolicy;
 use crate::domain::CorrelationId;
 use crate::infrastructure::export::RecordStore;
 
@@ -135,6 +138,7 @@ pub async fn apply_resume_mode(
     _root_correlation: &CorrelationId,
     persistence_root: &std::path::Path,
     export_dir: &std::path::Path,
+    dedup_query_policy: DedupQueryPolicy,
 ) -> Result<(Vec<Url>, Option<Arc<dyn StateStorePort>>), CliExit> {
     let state_store: Option<Arc<dyn StateStorePort>> = match mode {
         PersistenceMode::Disabled | PersistenceMode::Checkpoint { .. } => None,
@@ -156,7 +160,7 @@ pub async fn apply_resume_mode(
 
     let filtered = match (state_store.as_ref(), mode.is_resume()) {
         (Some(store), true) => {
-            let record_store = record_store_bridge(store.as_ref());
+            let record_store = record_store_bridge(store.as_ref(), dedup_query_policy);
             // Fail fast, before the export can write anything: the historical
             // silent failure was a resume into a different `--output` that
             // exited 0 with an empty result.
@@ -172,6 +176,8 @@ pub async fn apply_resume_mode(
                 .load_or_init()
                 .map_err(|e| CliExit::IoError(e.to_string()))?;
             guard_recorded_output_root(&records, persistence_root, export_dir)?;
+            // #3185/S2: the gate looks the URLs up under the SAME identity
+            // the export writes them under.
             filter_committed(urls_to_scrape, &record_store)
                 .map_err(|e| CliExit::IoError(e.to_string()))?
                 .0
@@ -184,14 +190,14 @@ pub async fn apply_resume_mode(
     Ok((filtered, state_store))
 }
 
-/// P8-3 — tell the user, in Spanish, when the resume state file cannot be
+/// P8-3 — tell the user when the resume state file cannot be
 /// read, BEFORE the resume gate treats it as empty.
 ///
 /// The fresh-start policy itself is deliberate and pinned by
 /// `resume_test::corrupt_state_falls_back_to_full_scrape`; what was missing is
 /// that the only signal was an English `tracing::WARN`, so a user watched the
-/// tool silently discard their persisted state and re-do all the work. AGENTS.md
-/// reserves English for internal logs: user-facing text is Spanish.
+/// tool silently discard their persisted state and re-do all the work. This notice
+/// puts the signal on the user-facing surface instead.
 ///
 /// Shared with `export_flow` (#1587): both CLI resume paths surface the same
 /// notice. The notice states the consequence (restart from zero, prior work
@@ -205,26 +211,25 @@ pub(crate) fn warn_unreadable_state(store: &RecordStore) {
     let (symptom, path) = match store.load() {
         Ok(_) => return,
         Err(RecordStoreError::Corrupt { path }) => {
-            ("está corrupto o no es JSON válido".to_string(), path)
+            ("is corrupt or is not valid JSON".to_string(), path)
         },
-        Err(RecordStoreError::UnsupportedVersion { path, found }) => (
-            format!("pertenece a una versión no soportada ({found})"),
-            path,
-        ),
+        Err(RecordStoreError::UnsupportedVersion { path, found }) => {
+            (format!("belongs to an unsupported version ({found})"), path)
+        },
         Err(err @ (RecordStoreError::Io { .. } | RecordStoreError::Backup { .. })) => {
             // Internal detail stays in the log; the user gets the plain fact.
             warn!(error = %err, "resume state file unreadable");
-            ("no se pudo leer".to_string(), store.state_path())
+            ("could not be read".to_string(), store.state_path())
         },
         // Writer-side rejection: not reachable from a read, matched so a new
         // error variant can never fall through into silence (fail-closed).
         Err(err @ RecordStoreError::InvalidRecord { .. }) => {
             warn!(error = %err, "resume state file rejected");
-            ("fue rechazado por inválido".to_string(), store.state_path())
+            ("was rejected as invalid".to_string(), store.state_path())
         },
     };
     eprintln!(
-        "Advertencia: el archivo de estado {} {}. Se reanuda desde cero y el trabajo previo se repetirá; el original se conserva para inspección — corríjalo o elimínelo antes de reintentar con --resume.",
+        "Warning: the state file {} {}. Starting over from scratch; previous work will be repeated and the original is kept for inspection — fix or delete it before retrying with --resume.",
         path.display(),
         symptom,
     );
@@ -234,10 +239,21 @@ pub(crate) fn warn_unreadable_state(store: &RecordStore) {
 /// same directory + domain, so a legacy v1 state file migrates in place
 /// on first load (Gate 2 policy lives inside `RecordStore`).
 ///
-/// Lives in `cli` (ADR-0010): the composition edge constructs infrastructure
-/// concretes; `application` consumes them through `RecordStorePort` only.
+/// Lives in `cli` (the composition edge the intra-crate direction gate allows —
+/// `AGENTS.md` § *Intra-crate layers*, `scripts/check_intra_crate_direction.sh`):
+/// it constructs infrastructure concretes; `application` consumes them through
+/// `RecordStorePort` only.
 /// Shared with `export_flow` so both resume paths derive the same bridge.
-pub(crate) fn record_store_bridge(state_store: &dyn StateStorePort) -> RecordStore {
+/// The bridge, armed with the run's ONE dedup identity (#3185, S2).
+///
+/// The policy is a REQUIRED argument, not a defaulted one: the store records
+/// the policy its keys are produced under and reports a stored one that
+/// differs (S4), so a bridge call that forgot to say which identity it speaks
+/// for would be the defect itself.
+pub(crate) fn record_store_bridge(
+    state_store: &dyn StateStorePort,
+    dedup_query_policy: DedupQueryPolicy,
+) -> RecordStore {
     let path = state_store.get_state_path();
     let dir = path.parent().map_or_else(
         || std::path::PathBuf::from("."),
@@ -248,7 +264,9 @@ pub(crate) fn record_store_bridge(state_store: &dyn StateStorePort) -> RecordSto
         .and_then(std::ffi::OsStr::to_str)
         .unwrap_or("unknown")
         .to_string();
-    RecordStore::new(domain).with_state_dir(dir)
+    RecordStore::new(domain)
+        .with_state_dir(dir)
+        .with_dedup_query_policy(dedup_query_policy)
 }
 
 #[cfg(test)]

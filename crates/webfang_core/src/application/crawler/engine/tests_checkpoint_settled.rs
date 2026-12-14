@@ -13,6 +13,8 @@
 use super::tests_checkpoint::{checkpoint_file_for, checkpoint_session_engine};
 use super::tests_common::{entry_off, session_engine};
 use super::*;
+use crate::domain::downloader_port::DownloadError;
+use crate::domain::CrawlError;
 use url::Url;
 use wiremock::matchers::path;
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -101,6 +103,96 @@ async fn settled_urls_are_restored_as_visited_and_never_queued() {
     assert!(
         engine.scheduler.snapshot_settled().contains(gone),
         "the verdict must survive the restore so later saves keep it"
+    );
+}
+
+/// #3314 review: a transient count whose URL was never dispatched (absent from
+/// `visited`) can never resolve — no run will re-drive it, so no success,
+/// settle or cap will ever clear it. Restored verbatim it would pin
+/// `has_transient_attempts` true forever and `completed_fully` could never
+/// hold, so the checkpoint would survive a completed crawl. The restore must
+/// prune it, and must keep the counts that can still resolve.
+#[tokio::test]
+#[cfg_attr(
+    miri,
+    ignore = "btls-sys FFI (wreq Client via session_engine) not supported by Miri: TLS_method"
+)]
+async fn orphan_transient_counts_are_pruned_at_restore() {
+    let seed = Url::parse("http://127.0.0.1:9/").expect("valid seed URL");
+    let config = CrawlerConfig::builder(seed).build();
+    let mut engine = session_engine(config);
+
+    let orphan = "http://127.0.0.1:9/never-dispatched";
+    let driven = "http://127.0.0.1:9/driven-but-failed";
+    let mut checkpoint = CrawlCheckpoint::new();
+    checkpoint.visited.insert(driven.to_string());
+    checkpoint.transient_attempts.insert(orphan.to_string(), 1);
+    checkpoint.transient_attempts.insert(driven.to_string(), 2);
+    engine.checkpoint_state = Some(checkpoint);
+
+    // The prune is operator-visible state, not just scheduler state: the
+    // resume-decision event must carry the count this restore dropped, or
+    // an operator cannot tell a pruned lineage from a clean one (R3-002).
+    let captured = crate::infrastructure::observability::test_log_capture::LogBuffer::run(|| {
+        engine.restore_checkpoint_state();
+    });
+    let decision = captured.text();
+    assert!(
+        decision.contains("pruned=1"),
+        "the resume decision must report the one pruned orphan count: {decision:?}"
+    );
+
+    let restored = engine.scheduler.snapshot_transient_attempts();
+    assert!(
+        !restored.contains_key(orphan),
+        "a count for a URL that was never dispatched can never resolve and \
+         must be pruned at restore: {restored:?}"
+    );
+    assert_eq!(
+        restored.get(driven),
+        Some(&2),
+        "the count of a dispatched URL must survive the restore verbatim: {restored:?}"
+    );
+}
+
+/// #3314 review: the configured bound is the enforced bound. With
+/// `max_transient_attempts(1)`, a single recorded transient failure must cap
+/// the URL at restore — a restore that read a hardcoded literal instead of
+/// the config would leave it re-drivable and this test would fail.
+#[tokio::test]
+#[cfg_attr(
+    miri,
+    ignore = "btls-sys FFI (wreq Client via session_engine) not supported by Miri: TLS_method"
+)]
+async fn configured_transient_bound_caps_at_one() {
+    let seed = Url::parse("http://127.0.0.1:9/").expect("valid seed URL");
+    let config = CrawlerConfig::builder(seed)
+        .max_transient_attempts(1)
+        .build();
+    let mut engine = session_engine(config);
+
+    let flaky = "http://127.0.0.1:9/flaky-once";
+    let mut checkpoint = CrawlCheckpoint::new();
+    checkpoint.visited.insert(flaky.to_string());
+    checkpoint.transient_attempts.insert(flaky.to_string(), 1);
+    engine.checkpoint_state = Some(checkpoint);
+
+    engine.restore_checkpoint_state();
+
+    assert!(
+        engine.scheduler.snapshot_settled().contains(flaky),
+        "one failure at a bound of one must settle the URL at restore"
+    );
+    assert!(
+        engine.scheduler.snapshot_visited().contains(flaky),
+        "a capped URL joins the done set, so discovery cannot replay it"
+    );
+    assert!(
+        !engine
+            .scheduler
+            .snapshot_transient_attempts()
+            .contains_key(flaky),
+        "the spent count is cleared so completed_fully can hold"
     );
 }
 
@@ -196,5 +288,92 @@ async fn terminal_404_is_settled_and_not_redriven_by_resume() {
     assert_eq!(
         fetches, 1,
         "a terminal 404 must be fetched exactly once across the resume"
+    );
+}
+
+// ── #3467: completion accounting — cancelled never spends, expiry does ──
+
+/// Record one completed worker through the ONE completion path, with a
+/// real JoinSet id minted the way dispatch mints it.
+fn record_one(engine: &mut Engine, url: &str, error: CrawlError) {
+    let mut tasks = tokio::task::JoinSet::new();
+    let handle = tasks.spawn(async {});
+    let id = handle.id();
+    engine.record_completion(id, Ok((url.to_string(), Err(error))));
+}
+
+/// #3467 spend half: a cancellation — bare `CrawlError::Cancelled` or
+/// the boxed download shape a fetcher that does not map it would
+/// produce — is a control signal, never a transient attempt.
+#[tokio::test]
+#[cfg_attr(
+    miri,
+    ignore = "btls-sys FFI (wreq Client via session_engine) not supported by Miri: TLS_method"
+)]
+async fn cancelled_completion_does_not_spend_a_transient_attempt() {
+    let seed = Url::parse("http://127.0.0.1:9/").expect("valid seed URL");
+    let config = CrawlerConfig::builder(seed).build();
+    let mut engine = session_engine(config);
+
+    record_one(
+        &mut engine,
+        "http://127.0.0.1:9/cancelled-bare",
+        CrawlError::Cancelled,
+    );
+    record_one(
+        &mut engine,
+        "http://127.0.0.1:9/cancelled-download",
+        CrawlError::Download(Box::new(DownloadError::Cancelled)),
+    );
+
+    assert!(
+        engine.scheduler.snapshot_transient_attempts().is_empty(),
+        "a cancelled completion must spend no transient attempt: {:?}",
+        engine.scheduler.snapshot_transient_attempts()
+    );
+}
+
+/// #3467 non-regression: a REAL expiry — the ladder waited the honored
+/// backoff out and exhausted — still consumes the attempt, on both the
+/// status (429) and transport (timeout) shapes. The teach half of the
+/// same expiry is pinned by
+/// `crawl_task_gate_tests::a_429_teaches_the_shared_floor_so_the_second_worker_waits`.
+#[tokio::test]
+#[cfg_attr(
+    miri,
+    ignore = "btls-sys FFI (wreq Client via session_engine) not supported by Miri: TLS_method"
+)]
+async fn real_429_expiry_does_consume_the_attempt() {
+    let seed = Url::parse("http://127.0.0.1:9/").expect("valid seed URL");
+    let config = CrawlerConfig::builder(seed).build();
+    let mut engine = session_engine(config);
+
+    let limited = "http://127.0.0.1:9/real-429";
+    record_one(
+        &mut engine,
+        limited,
+        CrawlError::Download(Box::new(DownloadError::Http {
+            status: 429,
+            message: "retries exhausted at status 429".to_string(),
+            retry_after_ms: Some(5000),
+        })),
+    );
+    let timed_out = "http://127.0.0.1:9/real-transport-expiry";
+    record_one(
+        &mut engine,
+        timed_out,
+        CrawlError::Download(Box::new(DownloadError::timeout(30))),
+    );
+
+    let spent = engine.scheduler.snapshot_transient_attempts();
+    assert_eq!(
+        spent.get(limited),
+        Some(&1),
+        "a real 429 expiry must spend the attempt: {spent:?}"
+    );
+    assert_eq!(
+        spent.get(timed_out),
+        Some(&1),
+        "a real transport expiry must spend the attempt: {spent:?}"
     );
 }

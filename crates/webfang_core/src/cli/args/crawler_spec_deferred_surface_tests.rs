@@ -1,4 +1,4 @@
-//! Slice-3 pins for the surface DEFERRED from the OptionsSpec (ADR-002):
+//! Slice-3 pins for the surface DEFERRED from the OptionsSpec:
 //! hand-built args the migrated command must keep reproducing byte-for-byte,
 //! the cfg-combination identity of the feature-gated flags, and the error
 //! contract for out-of-bounds and malformed inputs. Split from
@@ -175,7 +175,7 @@ fn deferred_header_and_cookie_surfaces_are_pinned_for_spec_build() {
 /// The two halves of this test now assert DIFFERENT contracts, and the
 /// split is deliberate:
 ///
-/// - `clean_ai` is UNGATED (ADR-0004 slice C), so it is asserted
+/// - `clean_ai` is UNGATED (no cargo feature gates it), so it is asserted
 ///   UNCONDITIONALLY — same help, same visibility, same visible alias in
 ///   every configuration. That is what the test's name asks for
 ///   ("identity ACROSS cfg combinations"), so it is asserted rather than
@@ -217,7 +217,7 @@ fn feature_gated_flags_keep_identity_across_cfg_combinations() {
     //   of it by tripping exit 78 at runtime.
     // - Un-hiding it is what lets the same operator read what the flag
     //   does BEFORE running anything.
-    // - Post-ADR-0004 step 6 there is no `ai` cargo feature to reject by
+    // - There is no `ai` cargo feature to reject by
     //   name: a requested `--clean-ai` whose wiring could not build a
     //   cleaner surfaces at run time as the export flow's ConfigError
     //   naming `--embedding-provider`.
@@ -351,13 +351,13 @@ fn download_timeout_zero_and_malformed_error_like_timeout_secs() {
 }
 
 /// P4-2 of #1296: `--concurrency` honors the Zero Silent Loss policy —
-/// the old silent clamp 0 -> 1 is now a Spanish usage error at the argv
+/// the old silent clamp 0 -> 1 is now a usage error at the argv
 /// boundary (flag and `WEBFANG_CONCURRENCY` share the parser).
 #[test]
-fn parse_concurrency_rejects_zero_with_spanish_error() {
+fn parse_concurrency_rejects_zero_with_english_error() {
     let err = parse_args_hermetic(&["--concurrency", "0"]).expect_err("zero concurrency rejected");
     assert!(
-        err.contains("--concurrency debe ser >= 1 (usa 'auto' para autodetectar)"),
+        err.contains("--concurrency must be >= 1 (use 'auto' to autodetect)"),
         "got: {err}"
     );
 }

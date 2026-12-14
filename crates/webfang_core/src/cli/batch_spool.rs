@@ -17,11 +17,11 @@ use crate::cli::orchestrator::resolve_persistence_root;
 /// File name of the batch capture spool, under the run's persistence root.
 pub(crate) const BATCH_SPOOL_FILE: &str = ".webfang-batch-capture.jsonl";
 
-/// Spanish disclosure for a spool quarantined as an orphan (slice 2, #2611).
+/// Disclosure for a spool quarantined as an orphan (slice 2, #2611).
 ///
 /// The data is NOT deleted — it is renamed aside and the operator is pointed
 /// at `webfang recover`, which can turn it back into `.md` files.
-const ORPHAN_SPOOL_MESSAGE: &str = "Se encontró un archivo temporal de captura de una ejecución anterior que no se puede atribuir a esta corrida (sin sidecar utilizable o con identidad que no coincide). NO se eliminó: se movió a la ruta indicada. Recuperá las páginas con: webfang recover --spool <ruta> -o <dir>";
+const ORPHAN_SPOOL_MESSAGE: &str = "A capture temp file from a previous run was found that cannot be attributed to this run (no usable sidecar or mismatched identity). It was NOT deleted: it was moved to the path shown. Recover the pages with: webfang recover --spool <path> -o <dir>";
 
 /// Observe the sidecar + spool pair at the given root (the pure decision's
 /// inputs) without mutating anything.
@@ -64,7 +64,7 @@ async fn observe_spool_pair(
 /// that does not describe the spool must not choose its destination).
 ///
 /// Renames the spool to a timestamped sibling — NEVER deletes — and discloses
-/// the path, size and the recover remedy in Spanish. Returns where the orphan
+/// the path, size and the recover remedy. Returns where the orphan
 /// went so the acquisition outcome can carry it.
 async fn quarantine_orphan_spool(
     spool_path: &std::path::Path,
@@ -139,8 +139,8 @@ pub(super) async fn build_batch_sink(opts: &CrawlOptions) -> Result<BoundedFileS
                 // path. This run must NOT truncate it (that would destroy
                 // unattributable data): fail the run loudly instead.
                 return Err(CliExit::IoError(format!(
-                    "No se pudo apartar el spool huérfano en {}. Bórralo o recupéralo con \
-                     webfang recover antes de relanzar el batch.",
+                    "Could not set the orphan spool aside at {}. Delete it or recover it with \
+                     webfang recover before relaunching the batch.",
                     spool_path.display()
                 )));
             }
@@ -170,9 +170,7 @@ pub(super) async fn build_batch_sink(opts: &CrawlOptions) -> Result<BoundedFileS
         .max(crate::application::crawler::bounded_sink::DEFAULT_SINK_BUFFER);
     BoundedFileSink::new(spool_path, buffer).await.map_err(|e| {
         error!(error = %e, "batch content spool could not be created");
-        CliExit::IoError(format!(
-            "No se pudo crear el archivo temporal de captura: {e}"
-        ))
+        CliExit::IoError(format!("Could not create the capture temp file: {e}"))
     })
 }
 

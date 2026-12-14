@@ -242,6 +242,8 @@ async fn apply_resume(
         correlation,
         &roots.0,
         &roots.1,
+        // The default identity: these tests pin the FILTER, not the policy.
+        crate::domain::url_validation::DedupQueryPolicy::default(),
     )
     .await
 }

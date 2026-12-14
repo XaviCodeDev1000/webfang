@@ -41,7 +41,7 @@
 # POLICY MATRIX (source of truth — keep in sync with AGENTS.md)
 #   webfang_core:       (none)
 #   webfang_mcp:        webfang_core
-#   webfang_cli:        webfang_core, webfang_mcp
+#   webfang_cli:        webfang_core
 #   webfang_test_utils: webfang_core
 #   webfang_benchmark:  webfang_core
 #   webfang_sandbox_wrapper: webfang_core (standalone wrapper reuses the shared sandbox seam)
@@ -99,7 +99,7 @@ set -euo pipefail
 declare -A ALLOWED=(
   [webfang_core]=""
   [webfang_mcp]="webfang_core"
-  [webfang_cli]="webfang_core webfang_mcp"
+  [webfang_cli]="webfang_core"
   [webfang_test_utils]="webfang_core"
   # webfang_benchmark: leaf harness crate (benchmark tooling, no production
   # dependents). Its [dev-dependencies] edge into webfang_test_utils is

@@ -114,9 +114,9 @@ fn test_invalid_url_shows_error() {
 /// snapshot includes the `--adaptive-selectors` flag (present only with
 /// `--features adaptive-selectors`).
 ///
-/// The AI flags (`--clean-ai`, `--threshold`, `--max-chars`, `--max-tokens`,
-/// `--ai-model`, `--offline`) render in EVERY configuration since ADR-0004
-/// removed the `ai` Cargo feature, so they no longer discriminate the
+/// The AI flags (`--clean-ai`, `--threshold`, `--max-chars`, `--offline`,
+/// `--strict-clean-ai`) render in EVERY configuration: the `ai` Cargo
+/// feature is gone, so they no longer discriminate the
 /// snapshot between two builds.
 #[cfg(feature = "adaptive-selectors")]
 #[test]
@@ -174,12 +174,12 @@ fn test_dry_run_with_url() {
 // ============================================================================
 
 /// `webfang --help` must NOT promise that `show` dumps what a run will use:
-/// ADR-0004 wires `[[model_profiles]]` into the cleaner in Tramo D, so the
+/// `[[model_profiles]]` is not wired into the cleaner (Tramo D), so the
 /// help text describes a configured budget, not a consumed one. The snapshot
 /// in `test_help_contains_scraper` baked in the old, false wording; this
 /// asserts the corrected contract directly against the binary.
 ///
-/// Issue #1933 (ADR-0004 step 4).
+/// Issue #1933.
 #[test]
 fn test_issue_1933_show_about_does_not_claim_the_run_uses_the_profile() {
     let output = cmd().args(["show", "--help"]).output().expect("run binary");
@@ -208,7 +208,7 @@ fn test_issue_1933_show_about_does_not_claim_the_run_uses_the_profile() {
 /// run's identity. Captured from the real binary so the assertion is on what
 /// the operator actually sees, not on an in-source string mirrored by the test.
 ///
-/// Issue #1933 (ADR-0004 step 4).
+/// Issue #1933.
 #[test]
 fn test_issue_1933_doctor_budget_discloses_the_tramo_d_boundary() {
     let (_dir, config) = seeded_config(KNOWN_PROVIDER_TOML);
@@ -254,8 +254,8 @@ fn test_issue_2500_doctor_states_the_proxy_posture() {
 ///
 /// This replaces the contract that made the problem invisible: until 3.0.0 the
 /// binary exited 0 here, because `ProviderKind::LocalOnnx` mapped to
-/// `Ok(None)` and `doctor` read that as "the local pool serves". ADR-0004
-/// step 6 removed the pool, so the same input must now be a hard failure —
+/// `Ok(None)` and `doctor` read that as "the local pool serves". The local
+/// pool is gone, so the same input must now be a hard failure —
 /// never a run without embeddings, never a green diagnostic.
 #[test]
 fn issue_2099_config_with_the_removed_local_onnx_kind_is_rejected() {
@@ -281,7 +281,7 @@ fn issue_2099_config_with_the_removed_local_onnx_kind_is_rejected() {
 }
 
 // ============================================================================
-// Tests: show / doctor rendered output (issue #1933, ADR-0004 step 4)
+// Tests: show / doctor rendered output (issue #1933)
 //
 // The unit tests in `cli::commands::show` match `CliExit` variants only. The
 // RENDERED contract — provenance labels, the citation, the budget origins and
@@ -466,7 +466,7 @@ fn show_output_discloses_the_profile_boundary() {
 /// #2106): the error talks about the embedding capability, never about a
 /// model profile.
 #[test]
-fn show_unknown_provider_id_is_a_spanish_error_naming_the_id() {
+fn show_unknown_provider_id_is_a_config_error_naming_the_id() {
     let (_dir, config) = seeded_config("");
 
     let output = run_with_config(&["--embedding-provider", "no-such-model", "show"], &config);
@@ -728,8 +728,8 @@ async fn test_single_page_custom_timeout_is_used_by_scrape_client() {
     // — `timeout_secs` is a `u64`, so 0 and 1 both time out at 0s and 1s and
     // both yield exit 69. Only the message separates them, so pin it here on
     // the un-redacted stderr. Stable across platforms by construction:
-    // `request timed out after {0}s` is webfang's own `DownloadError::Timeout`
-    // variant (`domain/downloader_port.rs:99`), not a std or OS string.
+    // `request timed out after {0}s` is webfang's own variant
+    // (`DownloadError::Timeout` in `domain/downloader_port.rs`), not a std or OS string.
     assert!(
         stderr.contains("request timed out after 1s"),
         "the --timeout-secs 1 value must reach the scrape client; stderr was: {stderr}"

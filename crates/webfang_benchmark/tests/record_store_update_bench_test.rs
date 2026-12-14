@@ -11,8 +11,8 @@
 //! feeds `mutate` is also the read that carries the envelope's `created_at`
 //! forward, so the writer never has to re-read the file it just parsed.
 //!
-//! The timing itself is NOT asserted: wall-clock numbers are machine state,
-//! not behavior. The tests exercise the arithmetic, the line format and the
+//! No absolute timing number is asserted; only the percentiles' positivity
+//! and ordering. The tests exercise the arithmetic, the line format and the
 //! persistence side effect.
 //!
 //! Run with: cargo nextest run -p webfang_benchmark --test record_store_update_bench_test
@@ -30,6 +30,7 @@ const REPORTED_SIZES: [usize; 2] = [1_000, 10_000];
 /// Updates one exported page costs: a commit marks the page in flight and then
 /// marks it committed (S14). The per-commit read count is therefore the
 /// per-update count doubled — 2 after T8, 4 before it.
+#[cfg(target_os = "linux")]
 const UPDATES_PER_COMMIT: u32 = 2;
 
 /// The precision `reads_per_update` is reported with, and therefore the
@@ -41,9 +42,10 @@ const UPDATES_PER_COMMIT: u32 = 2;
 /// term does NOT scale with the file size or with the number of reads, and the
 /// fixture below is large enough to keep it under the third decimal — a second
 /// read of the state file would add a whole `1.000`, not a thousandth.
+#[cfg(target_os = "linux")]
 const REPORTED_READS_SCALE: f64 = 1_000.0;
 
-/// A `/proc/self/io` snapshot with all six documented counters, in kernel
+/// A `/proc/self/io` snapshot with the documented counters, in kernel
 /// order, so parsing depends on the field names, never on line position.
 const PROC_IO_SAMPLE: &str = "\
 rchar: 123456

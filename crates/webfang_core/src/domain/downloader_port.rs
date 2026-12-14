@@ -1,7 +1,7 @@
 //! Downloader port — domain-owned trait for page fetching.
 //!
 //! Extracted from `infrastructure::downloader` so `application::*` can depend
-//! on the trait without `application→infrastructure` (ADR-0010). Infrastructure
+//! on the trait without `application→infrastructure`. Infrastructure
 //! (`WreqDownloader`, `ObscuraDownloader`, `ChromiumoxideDownloader`,
 //! `HybridRouter`) implements this trait; application orchestrates via
 //! `Arc<dyn Downloader>` (cloned before `.await`, never held across lock).
@@ -70,7 +70,7 @@ pub enum DownloadError {
 
     /// DNS resolution failure (NXDOMAIN).
     ///
-    /// The message names the classified cause in Spanish and the transport
+    /// The message names the classified cause in English and the transport
     /// detail behind it; the original error travels as the `source`, so the
     /// cause is in the chain and not only in the text (#2784).
     #[error("DNS error: {message}")]
@@ -104,7 +104,13 @@ pub enum DownloadError {
     /// HTTP error response (non-2xx status).
     #[error("HTTP {status}: {message}")]
     #[allow(missing_docs)]
-    Http { status: u16, message: String },
+    Http {
+        status: u16,
+        message: String,
+        /// The honored `Retry-After` wait in ms when the ladder read one
+        /// (#3312 gate feed); `None` when no ask was read.
+        retry_after_ms: Option<u64>,
+    },
 
     /// WAF challenge detected.
     #[error("WAF challenge detected: {0}")]
@@ -140,7 +146,7 @@ pub enum DownloadError {
     ResourceExhausted(String),
 
     /// Feature not compiled in — typed so classification does not rely on string matching.
-    #[error("funcionalidad no disponible: {0}")]
+    #[error("feature not available: {0}")]
     FeatureGated(String),
 
     /// Acquisition cancelled by the engine's cancellation token.
@@ -151,8 +157,8 @@ pub enum DownloadError {
     /// (FIX-1, #1231 F-12). The read is aborted mid-body, so memory stays
     /// bounded at ~cap + one chunk regardless of what the server sends —
     /// including decompression bombs announced with a tiny Content-Length.
-    /// User-facing text in Spanish per the error-stratification convention.
-    #[error("el cuerpo de la respuesta excede el límite de {limit} bytes")]
+    /// User-facing text in English per the error-stratification convention.
+    #[error("the response body exceeds the limit of {limit} bytes")]
     BodyTooLarge {
         /// Configured cap in bytes (`--max-file-size`).
         limit: u64,
@@ -205,9 +211,14 @@ impl Clone for DownloadError {
                     None => DownloadError::Io(std::io::Error::new(kind, e.to_string())),
                 }
             },
-            DownloadError::Http { status, message } => DownloadError::Http {
+            DownloadError::Http {
+                status,
+                message,
+                retry_after_ms,
+            } => DownloadError::Http {
                 status: *status,
                 message: message.clone(),
+                retry_after_ms: *retry_after_ms,
             },
             DownloadError::WafChallenge(s) => DownloadError::WafChallenge(s.clone()),
             DownloadError::SpaDetected(s) => DownloadError::SpaDetected(s.clone()),

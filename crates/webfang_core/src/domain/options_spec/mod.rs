@@ -1,4 +1,4 @@
-//! OptionsSpec — single source of truth for user-facing options (ADR-002).
+//! OptionsSpec — single source of truth for user-facing options (cli + mcp).
 //!
 //! Every user-facing option is described exactly once as declarative data:
 //! identifiers, value kind, default, environment variable, numeric bounds,
@@ -15,24 +15,31 @@
 //! the acceptance bar — while its value parsers and the parity tests route
 //! through the spec so bounds and messages have exactly one home.
 
+/// Config-file surface derived from the spec entries (#3130).
+pub mod config_file;
 mod error;
 mod types;
 mod validation;
 
+pub use config_file::{ConfigFileBinding, CONFIG_FILE_BINDINGS};
 pub use error::{BoundError, BoxedBoundMessage, OptionSpecError, OwnedParseMessage};
 pub use types::{DefaultValue, NumericPolicy, OptionSpec, ValueKind};
 pub use validation::schema_object;
 
-/// Export flag group (ADR-002 slice 1): mirrors `cli::args::ExportArgs`.
+/// Export flag group: mirrors `cli::args::ExportArgs`.
 pub mod export;
 
-/// Crawler flag group (ADR-002 slice 2): mirrors `cli::args::CrawlerArgs`.
+/// Crawler flag group: mirrors `cli::args::CrawlerArgs`.
 pub mod crawler;
 
-/// AI flag group (ADR-002 slice 5a): mirrors `cli::args::AiArgs`.
+/// `Crawl-delay` opt-in (#3138 T2): its own module keeps the crawler group
+/// file within its ratchet.
+pub mod crawl_delay;
+
+/// AI flag group: mirrors `cli::args::AiArgs`.
 pub mod ai;
 
-/// Obsidian flag group (ADR-002 slice 5a): mirrors `cli::args::ObsidianArgs`.
+/// Obsidian flag group: mirrors `cli::args::ObsidianArgs`.
 pub mod obsidian;
 
 /// LLM provider flag group: mirrors `cli::args::LlmArgs`. Not gated by the
@@ -41,3 +48,6 @@ pub mod llm;
 #[cfg(test)]
 #[path = "options_spec_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "options_spec_tests_schema.rs"]
+mod tests_schema;

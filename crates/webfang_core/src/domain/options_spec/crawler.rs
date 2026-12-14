@@ -1,4 +1,4 @@
-//! Crawler flag group (ADR-002 slice 2): mirrors `cli::args::CrawlerArgs`
+//! Crawler flag group: mirrors `cli::args::CrawlerArgs`
 //! field-by-field for every option whose surface is spec-compatible. The
 //! parity tests in that module enforce lockstep.
 //!
@@ -7,12 +7,11 @@
 //! [`OptionSpec::active`], mirroring the derive's `cfg` duplication in the
 //! SSOT.
 //!
-//! Still deferred (structurally unsuitable, recorded in the PR):
-//! `concurrency` (custom `ConcurrencyConfig` FromStr with auto detection),
-//! `rate_limit_burst` (raw-string staging validated in preflight,
-//! warn-and-default semantics — not a clap bound), and `include_patterns`,
-//! `exclude_patterns`, `headers`, `cookies` (`Vec` args with value
-//! delimiters).
+//! Still deferred (structurally unsuitable, recorded in the PR): `concurrency`
+//! (custom `ConcurrencyConfig` FromStr with auto detection), `rate_limit_burst`
+//! (raw-string staging validated in preflight, warn-and-default semantics — not
+//! a clap bound), and `include_patterns`, `exclude_patterns`, `headers`,
+//! `cookies` (`Vec` args with value delimiters).
 use super::{DefaultValue, NumericPolicy, OptionSpec, ValueKind};
 
 /// `--url <URL>` (short `-u`)
@@ -782,7 +781,7 @@ pub const DOM_PREPRUNE: OptionSpec = OptionSpec {
     value_delimiter: None,
     };
 
-/// `--clean-ai` (alias `--ai`) — UNGATED (ADR-0004, slice C).
+/// `--clean-ai` (alias `--ai`) — UNGATED.
 ///
 /// Used to materialize only under the `ai` cargo feature, leaving a hidden
 /// compatibility placeholder in every other build. That placeholder made the
@@ -790,7 +789,7 @@ pub const DOM_PREPRUNE: OptionSpec = OptionSpec {
 /// the missing feature, but `--help` never told them the flag existed.
 ///
 /// Now that the semantic cleaner needs no ONNX build, the flag renders in
-/// EVERY configuration. Post-ADR-0004 step 6 there is no cargo feature left
+/// EVERY configuration. There is no cargo feature left
 /// to reject by name: a requested `--clean-ai` whose cleaner wiring failed
 /// surfaces at run time as the export flow's ConfigError naming
 /// `--embedding-provider` (exit 78), so the failure stays named and
@@ -872,6 +871,7 @@ pub const GROUP: &[OptionSpec] = &[
     CHECKPOINT_INTERVAL,
     NO_CHECKPOINT,
     IGNORE_ROBOTS,
+    super::crawl_delay::HONOR_CRAWL_DELAY,
     IGNORE_WAF,
     AUTOSCALE,
     NO_SESSION_HEALTH,

@@ -45,7 +45,7 @@ pub struct ObsidianRichMetadata {
     pub word_count: usize,
     /// Estimated reading time in minutes (200 WPM average)
     pub reading_time: usize,
-    /// Detected language (ISO 639-1 code, e.g. "en", "es", "fr")
+    /// Detected language (ISO 639-3 code, e.g. "eng", "spa")
     pub language: Option<String>,
     /// Inferred content type
     pub content_type: String,
@@ -67,7 +67,11 @@ impl ObsidianRichMetadata {
         let reading_time = compute_reading_time(word_count);
         let language = detect_language(content);
         let content_type = detect_content_type(scraped);
-        let scrape_date = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%z").to_string();
+        // Same bytes chrono's `format("%Y-%m-%dT%H:%M:%S%z")` wrote: the
+        // compact `+0000` offset, no colons.
+        let scrape_date = jiff::Timestamp::now()
+            .strftime("%Y-%m-%dT%H:%M:%S%z")
+            .to_string();
 
         Self {
             word_count,

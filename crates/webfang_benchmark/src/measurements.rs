@@ -70,8 +70,8 @@ pub fn challenge_rate(signals: &[AttemptSignal]) -> f64 {
 ///
 /// # Errors
 ///
-/// [`BenchmarkError::Schedule`] when the target rate or origin is not a
-/// positive finite number.
+/// [`BenchmarkError::Schedule`] when the target rate is not positive and
+/// finite, or the origin is not finite.
 pub fn schedule(target_per_sec: f64, count: usize, origin_ms: f64) -> Result<Vec<f64>> {
     if !target_per_sec.is_finite() || target_per_sec <= 0.0 || !origin_ms.is_finite() {
         return Err(BenchmarkError::Schedule(format!(

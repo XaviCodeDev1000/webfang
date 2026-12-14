@@ -64,8 +64,7 @@ pub(crate) const MCP_SESSION_ID_HEADER: &str = "mcp-session-id";
 
 /// What a request that carries no session id is fetched with.
 ///
-/// Pinned by `a_request_without_a_session_id_uses_the_process_jar`: the
-/// historical process jar, never a fresh one.
+/// The historical process jar, never a fresh one.
 pub(crate) const NO_SESSION_ID_POLICY: &str = "shared";
 
 /// The scope a configured value resolves to, plus the reason a value was
@@ -81,7 +80,7 @@ pub(crate) struct ScopeResolution {
 
 /// Resolve the configured value into a scope.
 ///
-/// An absent value is the default ([`JarScope::Session`]) with nothing to report.
+/// An absent value is [`JarScope`]'s default, with nothing to report.
 /// A value that names no scope keeps the default AND reports why: the server has
 /// no argv to fail on, and silently claiming isolation the operator did not get
 /// would be worse than the default.

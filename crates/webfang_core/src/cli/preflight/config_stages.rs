@@ -37,6 +37,19 @@ fn stage_config_file_crawl(book: &mut FieldBook, config: &ConfigDefaults) -> usi
             n += 1;
         }
     }
+    // #3161: the file route. The value arrived already parsed — through
+    // `JarScope::FromStr`, which is what makes an invalid one a load failure
+    // instead of a default — so the stage only ranks it.
+    if let Some(scope) = config.cookie_jar_scope {
+        if try_write(
+            &mut book.cookie_jar_scope,
+            scope,
+            ConfigSource::ConfigFile,
+            "cookie_jar_scope",
+        ) {
+            n += 1;
+        }
+    }
     if let Some(v) = config.jitter_ms {
         if try_write(
             &mut book.jitter_ms,
@@ -63,6 +76,19 @@ fn stage_config_file_crawl(book: &mut FieldBook, config: &ConfigDefaults) -> usi
             v,
             ConfigSource::ConfigFile,
             "use_sitemap",
+        ) {
+            n += 1;
+        }
+    }
+    // #3432: TOML delivery of `--adaptive-selectors`, staged at
+    // ConfigFile rank like every other spec-backed key (the binding is
+    // derived from the ADAPTIVE_SELECTORS spec entry).
+    if let Some(v) = config.adaptive_selectors {
+        if try_write(
+            &mut book.adaptive_selectors,
+            v,
+            ConfigSource::ConfigFile,
+            "adaptive_selectors",
         ) {
             n += 1;
         }

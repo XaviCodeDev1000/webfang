@@ -87,7 +87,7 @@ impl ResourceDownloadPort for GoodDownloader {
     }
 }
 
-/// Minimal bridge stub: one text chunk, no embedding (ONNX lives elsewhere).
+/// Minimal bridge stub: one text chunk, no embedding (embedding inference lives elsewhere).
 struct StubBridge;
 
 impl CpuExecutorPort for StubBridge {

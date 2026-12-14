@@ -5,7 +5,7 @@
 //! filter parameter-heavy URLs to maximize crawl efficiency.
 
 use crate::domain::crawler_port::SitemapConfig;
-use crate::domain::url_validation::{NormalizeConfig, RemoveQueryParameters};
+use crate::domain::url_validation::{DedupQueryPolicy, NormalizeConfig};
 use crate::infrastructure::crawler::{normalize_url, SitemapUrl};
 use std::collections::HashSet;
 #[cfg(test)]
@@ -36,11 +36,16 @@ impl BatchProcessor {
     /// Applies the 80/20 rule by:
     /// 1. Prioritizing URLs with recent lastmod dates (if available in metadata)
     /// 2. Filtering out parameter-heavy URLs that waste crawl budget
-    /// 3. Deduplicating similar URLs
+    /// 3. Deduplicating similar URLs, under the run's `policy`
+    ///
+    /// `policy` is the SAME dedup identity the frontier uses (#3185): `Drop`
+    /// keeps today's bytes, `Keep` lets `/list?page=1` and `/list?page=2`
+    /// survive as two documents instead of collapsing in the batch step.
     pub fn apply_crawl_budget(
         &self,
         urls: Vec<SitemapUrl>,
         config: &SitemapConfig,
+        policy: DedupQueryPolicy,
     ) -> Vec<SitemapUrl> {
         if !config.crawl_budget_enabled {
             return urls;
@@ -49,8 +54,8 @@ impl BatchProcessor {
         // Step 1: Filter parameter-heavy URLs
         let filtered = self.filter_parameter_heavy_urls(urls);
 
-        // Step 2: Deduplicate by normalized URL
-        let deduplicated = self.deduplicate_urls(filtered);
+        // Step 2: Deduplicate by normalized URL under the run's policy
+        let deduplicated = self.deduplicate_urls(filtered, policy);
 
         // Step 3: Sort by priority desc, then lastmod desc (deterministic ordering)
         let mut sorted = deduplicated;
@@ -76,19 +81,13 @@ impl BatchProcessor {
             .collect()
     }
 
-    /// Deduplicate URLs by normalizing them
-    fn deduplicate_urls(&self, urls: Vec<SitemapUrl>) -> Vec<SitemapUrl> {
+    /// Deduplicate URLs by normalizing them under `policy`
+    fn deduplicate_urls(&self, urls: Vec<SitemapUrl>, policy: DedupQueryPolicy) -> Vec<SitemapUrl> {
         let mut seen: HashSet<String> = HashSet::new();
         let mut result = Vec::new();
 
         for url in urls {
-            let normalized_str = normalize_url(
-                url.url.as_str(),
-                &NormalizeConfig {
-                    strip_www: true,
-                    query_policy: RemoveQueryParameters::All,
-                },
-            );
+            let normalized_str = normalize_url(url.url.as_str(), &NormalizeConfig::dedup(policy));
 
             if seen.insert(normalized_str) {
                 result.push(url);
@@ -126,7 +125,7 @@ mod tests {
         ];
 
         let config = SitemapConfig::default(); // crawl_budget_enabled = false
-        let result = processor.apply_crawl_budget(urls.clone(), &config);
+        let result = processor.apply_crawl_budget(urls.clone(), &config, DedupQueryPolicy::Drop);
 
         assert_eq!(result.len(), urls.len());
     }
@@ -144,7 +143,7 @@ mod tests {
 
         let config = SitemapConfig::builder().crawl_budget_enabled(true).build();
 
-        let result = processor.apply_crawl_budget(urls, &config);
+        let result = processor.apply_crawl_budget(urls, &config, DedupQueryPolicy::Drop);
 
         // Should filter out page3 with 6 params
         assert_eq!(result.len(), 2);
@@ -161,7 +160,7 @@ mod tests {
 
         let config = SitemapConfig::builder().crawl_budget_enabled(true).build();
 
-        let result = processor.apply_crawl_budget(urls, &config);
+        let result = processor.apply_crawl_budget(urls, &config, DedupQueryPolicy::Drop);
 
         assert_eq!(result.len(), 2);
     }
@@ -192,7 +191,7 @@ mod tests {
 
         let config = SitemapConfig::builder().crawl_budget_enabled(true).build();
 
-        let result = processor.apply_crawl_budget(urls, &config);
+        let result = processor.apply_crawl_budget(urls, &config, DedupQueryPolicy::Drop);
 
         // Should be sorted by priority desc, then lastmod desc
         // b and c have priority 0.8, c has newer lastmod so comes first
@@ -214,9 +213,34 @@ mod tests {
 
         let config = SitemapConfig::builder().crawl_budget_enabled(true).build();
 
-        let result = processor.apply_crawl_budget(urls, &config);
+        let result = processor.apply_crawl_budget(urls, &config, DedupQueryPolicy::Drop);
 
         // Should pass with threshold of 10
         assert_eq!(result.len(), 1);
+    }
+
+    #[test]
+    fn test_dedup_query_policy_orders_variants() {
+        // S3 pin for the default (`Drop` collapses the query away, so both
+        // variants are one document: today's bytes) and the opt-in (`Keep`
+        // keeps each variant its own document). Same arrange, one table.
+        const CASES: [(DedupQueryPolicy, usize); 2] =
+            [(DedupQueryPolicy::Drop, 1), (DedupQueryPolicy::Keep, 2)];
+        for (policy, expected) in CASES {
+            let processor = BatchProcessor::new();
+            let urls = vec![
+                SitemapUrl::new(Url::parse("https://example.com/list?page=1").unwrap()),
+                SitemapUrl::new(Url::parse("https://example.com/list?page=2").unwrap()),
+            ];
+            let config = SitemapConfig::builder().crawl_budget_enabled(true).build();
+
+            let result = processor.apply_crawl_budget(urls, &config, policy);
+
+            assert_eq!(
+                result.len(),
+                expected,
+                "{policy:?} must yield {expected} documents"
+            );
+        }
     }
 }

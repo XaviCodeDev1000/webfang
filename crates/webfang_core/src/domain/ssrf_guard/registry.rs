@@ -1,6 +1,6 @@
 //! Process-wide SSRF guard registry — the [`ssrf_guard`] accessor and the
 //! [`set_ssrf_guard`] arming entry point, extracted verbatim from the
-//! `ssrf_guard` parent (ADR-0021 Slice 1 needed headroom under the 500-line
+//! `ssrf_guard` parent (the proxy work needed headroom under the 500-line
 //! file ceiling; pure move, no behavior change).
 
 use std::sync::{Arc, OnceLock};

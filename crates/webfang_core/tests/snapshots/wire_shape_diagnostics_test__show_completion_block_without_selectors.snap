@@ -1,0 +1,18 @@
+---
+source: crates/webfang_core/tests/wire_shape_diagnostics_test.rs
+expression: "redact_nondeterministic(dir.path(), &completion_block(&stdout))"
+---
+=== show: completion provider ===
+
+(origin: config default — first provider with the 'completion' capability; a run can name another one with --llm-provider)
+Configured provider:
+  id: chat
+  display_name: Chat
+  kind: OpenAiCompatible
+  base_url: https://10.0.0.1/v1
+  capabilities: ["Completion"]
+  model: gpt-test (declared in the config)
+  allow_loopback: false (provider network policy: loopback blocked by default)
+  network_policy: restricted (public endpoints only, with SSRF guard)
+  auth: none
+  declared dim: not declared in the config — the endpoint fixes it on each request

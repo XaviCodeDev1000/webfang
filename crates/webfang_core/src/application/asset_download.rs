@@ -13,8 +13,9 @@
 //!
 //! When no shared downloader is supplied, the fallback is built through
 //! [`AssetDownloaderFactory`](crate::domain::asset_downloader_factory::AssetDownloaderFactory)
-//! rather than by naming an adapter concrete — the `application -> adapters`
-//! edge this module used to carry (ADR-0012-B cheap wins).
+//! rather than by naming an adapter concrete — naming one would rebuild the
+//! `application -> adapters` edge the intra-crate direction gate rejects
+//! (`scripts/check_intra_crate_direction.sh`; `AGENTS.md` § *Intra-crate layers*).
 
 use crate::domain::config::ScraperConfig;
 use crate::domain::DownloadedAsset;
@@ -149,7 +150,7 @@ pub async fn download_asset_urls(
 
     // Use shared downloader when provided; build a fallback one through the
     // domain factory otherwise. `application` never names the adapter type
-    // (ADR-0012-B cheap win).
+    // (`scripts/check_intra_crate_direction.sh` rejects that edge).
     let owned_downloader;
     let downloader: &dyn crate::domain::ports::AssetDownloaderPort = match _shared_downloader {
         Some(dl) => dl,

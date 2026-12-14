@@ -15,7 +15,7 @@
 //! never imports from `crate::application::*` — the Clean Architecture rule
 //! `infrastructure → adapters → application → domain` is inward only.
 //!
-//! ADR-0014 also relocated the persistence ports and record DTOs here from
+//! The persistence unification also moved the ports and record DTOs here from
 //! `domain::exporter`, making this module the single domain-side home for
 //! persistence: the `PersistenceMode`/`ResumeConfig` resolver, the
 //! `StateStorePort`/`RecordStorePort` seams, and the
@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::error::ErrorClass;
 use crate::domain::page_state::{PageStatus, PersistedRecord, MIGRATED_V1_RUN_ID};
+use crate::domain::url_validation::DedupQueryPolicy;
 
 /// Input for [`PersistenceMode::from_config`].
 ///
@@ -210,10 +211,10 @@ impl PersistenceMode {
 }
 
 // ---------------------------------------------------------------------------
-// Persistence ports and record DTOs (relocated from `domain::exporter` by
-// ADR-0014, Decision 1). `domain/exporter.rs` keeps `pub use` re-exports so
-// the merged public paths (ADR-0012-B 3.H, ADR-0013 consumers) keep
-// compiling for at least one release cycle.
+// Persistence ports and record DTOs (relocated from `domain::exporter` when
+// the two surfaces were unified). `domain/exporter.rs` keeps `pub use`
+// re-exports so the merged public paths (every `StateStorePort` consumer)
+// keep compiling for at least one release cycle.
 //
 // The persisted per-URL record DTOs live in the domain because both the
 // application layer (`export_factory`, `resume`) and the infra store mutate
@@ -397,7 +398,7 @@ pub enum RecordStoreError {
     },
 }
 
-/// Domain-owned seam over the JSON-per-domain record store (ADR-0012-B 3.H).
+/// Domain-owned seam over the JSON-per-domain record store (concrete in infra).
 ///
 /// `application` consumes this trait; the concrete
 /// `infrastructure::export::record_store::RecordStore` implements it. Object
@@ -432,7 +433,9 @@ pub trait RecordStorePort: Send + Sync {
     /// derived from previously persisted state.
     ///
     /// # Errors
-    /// [`RecordStoreError`] on filesystem failure or serialization error.
+    /// [`RecordStoreError`] on filesystem failure or serialization error, and
+    /// on abandoned bytes on disk whose backup failed: that snapshot would
+    /// rename over the only copy, so it is refused (#3292).
     fn save(&self, records: &DomainRecords) -> Result<(), RecordStoreError>;
 
     /// Load the persisted records for this domain.
@@ -450,6 +453,11 @@ pub trait RecordStorePort: Send + Sync {
     /// [`RecordStoreError::Corrupt`] / [`RecordStoreError::UnsupportedVersion`]
     /// and every I/O or backup failure from the underlying store.
     fn load_or_init(&self) -> Result<DomainRecords, RecordStoreError>;
+
+    /// The dedup identity this store's record keys are produced under
+    /// (#3339). The resume/commit seam derives its key policy from here,
+    /// so a caller cannot hand it an identity the store does not use.
+    fn dedup_query_policy(&self) -> DedupQueryPolicy;
 }
 
 /// Domain-owned seam over the legacy JSON-per-domain state store (#1097).

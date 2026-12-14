@@ -4,7 +4,7 @@
 //! actually use?* — and until #2106 they answered it with two different
 //! blocks: `doctor` named the resolved embeddings provider, `show` named a
 //! **model profile**. The profile layer (`[[model_profiles]]`) describes the
-//! LOCAL ONNX models that ADR-0004 step 6 retired, and no run consumes it
+//! LOCAL ONNX models the retired inference stack served, and no run consumes it
 //! any more, so presenting `granite-97m` as "the profile of the run" was a
 //! false provenance claim (the same class of defect as #1933).
 //!
@@ -55,25 +55,40 @@ pub fn print_provider_block(provider: &ProviderConfig, explicit: bool) {
     } else {
         println!("(origin: config default — first provider with the 'embedding' capability)");
     }
+    for line in provider_block_lines(provider) {
+        println!("{line}");
+    }
+}
 
-    println!("Configured provider:");
-    println!("  id: {}", provider.id);
-    println!("  display_name: {}", provider.display_name);
-    println!("  kind: {:?}", provider.kind);
-    println!("  base_url: {}", RedactedUrl::from_url(&provider.base_url));
-    println!(
-        "  capabilities: {:?}",
-        provider
-            .capabilities
-            .iter()
-            .map(|c| format!("{c:?}"))
-            .collect::<Vec<_>>()
-    );
+/// The provider identity lines, shared by the embeddings and the completion
+/// block (#3173).
+///
+/// One body, two callers: `show` prints the completion provider with the SAME
+/// shape as the embeddings provider, and a second copy of this renderer would
+/// let the two drift into looking like different records.
+#[must_use]
+pub fn provider_block_lines(provider: &ProviderConfig) -> Vec<String> {
+    let mut lines = vec![
+        "Configured provider:".to_string(),
+        format!("  id: {}", provider.id),
+        format!("  display_name: {}", provider.display_name),
+        format!("  kind: {:?}", provider.kind),
+        format!("  base_url: {}", RedactedUrl::from_url(&provider.base_url)),
+        format!(
+            "  capabilities: {:?}",
+            provider
+                .capabilities
+                .iter()
+                .map(|c| format!("{c:?}"))
+                .collect::<Vec<_>>()
+        ),
+    ];
     match provider.model.as_deref() {
-        Some(model) => println!("  model: {model} (declared in the config)"),
-        None => println!(
+        Some(model) => lines.push(format!("  model: {model} (declared in the config)")),
+        None => lines.push(
             "  model: NOT declared — the remote endpoint requires it on every request \
              (a remote provider without `model` fails when building the adapter)"
+                .to_string(),
         ),
     }
     // `allow_loopback` is the PROVIDER's own network policy — "may this
@@ -81,44 +96,79 @@ pub fn print_provider_block(provider: &ProviderConfig, explicit: bool) {
     // guard's semantics, which reject every embeddings provider (loopback
     // included) with exit 78. The label says which of the two it is, so the
     // line cannot be read as "`--offline` allows loopback" (#2166).
-    println!(
+    lines.push(format!(
         "  allow_loopback: {}",
         if provider.allow_loopback {
             "true (provider network policy: allows a loopback endpoint)"
         } else {
             "false (provider network policy: loopback blocked by default)"
         }
-    );
+    ));
 
     let policy = &provider.network_policy;
     if matches!(policy.mode, NetworkPolicyMode::Allowlist) {
         let cidrs: Vec<String> = policy.allow_cidrs.iter().map(|c| c.to_string()).collect();
         let hosts: Vec<String> = policy.allow_hosts.clone();
-        println!(
+        lines.push(format!(
             "  network_policy: allowlist ({} CIDR(s), {} host(s))",
             cidrs.len(),
             hosts.len()
-        );
+        ));
         for c in &cidrs {
-            println!("    allow_cidr: {c}");
+            lines.push(format!("    allow_cidr: {c}"));
         }
         for h in &hosts {
-            println!("    allow_host: {h}");
+            lines.push(format!("    allow_host: {h}"));
         }
     } else {
-        println!("  network_policy: restricted (public endpoints only, with SSRF guard)");
+        lines.push(
+            "  network_policy: restricted (public endpoints only, with SSRF guard)".to_string(),
+        );
     }
 
-    println!("  auth: {}", provider.auth.label());
+    lines.push(format!("  auth: {}", provider.auth.label()));
     match provider.embedding_dim {
-        Some(dim) => println!("  declared dim: {dim}"),
-        None => println!(
+        Some(dim) => lines.push(format!("  declared dim: {dim}")),
+        None => lines.push(
             "  declared dim: not declared in the config — the endpoint fixes it on each request"
+                .to_string(),
         ),
+    }
+    lines
+}
+
+/// Print the completion-provider block: the endpoint a run would use for
+/// `--extract-with-llm`, plus the wire shape it carries (#3173).
+///
+/// Shared by `show` and `doctor` — one body, two banners — so the two
+/// diagnostics cannot disagree about the completion slot, exactly as
+/// [`provider_block_lines`] keeps them from disagreeing about the embeddings
+/// one. The origin sentence is part of the body for the same reason.
+///
+/// The wire-shape lines UNDER the block stay gated: a provider that declares
+/// none of the five selectors gains no wire-shape line (S4, amended), so a
+/// config that declares nothing still renders its pre-slice bytes plus this
+/// block and nothing else.
+pub fn print_completion_provider_block(provider: &ProviderConfig) {
+    // `show` and `doctor` parse no `--llm-provider` of their own, so this is
+    // the config-order default — and the line says so, because a run CAN name
+    // another one and a diagnostic must never claim a provenance it did not
+    // verify (#2106).
+    println!(
+        "(origin: config default — first provider with the 'completion' capability; \
+         a run can name another one with --llm-provider)"
+    );
+    for line in provider_block_lines(provider) {
+        println!("{line}");
+    }
+    if super::wire_shape::declares_wire_shape(provider) {
+        println!();
+        super::wire_shape::print_wire_shape(provider);
     }
 }
 
-/// Render the shared proxy posture lines (ADR-0021 Slice 3).
+/// Render the shared proxy posture lines (the per-provider `[[proxies]]` catalog,
+/// `AGENTS.md` § *Semantic cleaning*).
 ///
 /// Ambient proxy variables are ALWAYS ignored (#2500). With no configured
 /// proxy the two legacy lines are preserved verbatim; with one, the effective
@@ -169,7 +219,7 @@ pub fn proxy_posture_lines(
     lines
 }
 
-/// Print the shared proxy posture line (#2500, ADR-0021 Slice 3).
+/// Print the shared proxy posture line (#2500, per-provider `[[proxies]]` catalog).
 pub fn print_proxy_posture(
     provider: Option<&crate::domain::providers::ProviderConfig>,
     registry: &crate::domain::proxy_config::ProxyRegistry,

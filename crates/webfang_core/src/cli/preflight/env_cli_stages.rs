@@ -90,6 +90,19 @@ fn stage_env_cli_crawl(book: &mut FieldBook, args: &Args, sources: &ArgSources) 
             n += 1;
         }
     }
+    // #3161: `source_of` is the whole rank question. The clap arg always HAS a
+    // value (its declared default is `session`), so only provenance can say
+    // whether the operator named a scope or the default fills the gap.
+    if let Some(src) = sources.source_of("cookie_jar_scope") {
+        if try_write(
+            &mut book.cookie_jar_scope,
+            args.crawler.cookie_jar_scope,
+            src,
+            "cookie_jar_scope",
+        ) {
+            n += 1;
+        }
+    }
     n
 }
 
@@ -161,6 +174,19 @@ fn stage_env_cli_obsidian(book: &mut FieldBook, args: &Args, sources: &ArgSource
             args.obsidian.quick_save,
             src,
             "quick_save",
+        ) {
+            n += 1;
+        }
+    }
+    // #3432: env/cli delivery, ranked above the config file like every
+    // other contested bool. The capability gate ORs the raw Args flag on
+    // top of this staged value (fail-closed for unrecorded provenance).
+    if let Some(src) = sources.source_of("adaptive_selectors") {
+        if try_write(
+            &mut book.adaptive_selectors,
+            args.crawler.adaptive_selectors,
+            src,
+            "adaptive_selectors",
         ) {
             n += 1;
         }

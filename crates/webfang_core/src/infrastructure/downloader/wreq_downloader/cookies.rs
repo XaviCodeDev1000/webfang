@@ -1,4 +1,4 @@
-//! Cookie extraction/parsing and header/Retry-After adapters.
+//! Cookie extraction/parsing and header adapters.
 //!
 //! Pure helpers of the fetch guard chain: they read a response, never dial.
 //! Extracted verbatim from `wreq_downloader.rs`.
@@ -89,20 +89,6 @@ pub(super) fn parse_set_cookie(header: &str, url: &Url) -> Option<Cookie> {
         http_only,
         secure,
     })
-}
-
-/// Parse the `Retry-After` header (integer seconds) into milliseconds.
-///
-/// Returns the delay in ms, defaulting to 1000ms if the header is absent or unparseable.
-pub(super) fn parse_retry_after_ms(response: &wreq::Response, max_ms: u64) -> u64 {
-    let raw_ms = response
-        .headers()
-        .get("retry-after")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.trim().parse::<u64>().ok())
-        .unwrap_or(1)
-        .saturating_mul(1000);
-    raw_ms.min(max_ms)
 }
 
 /// Collect a `wreq` header map into the lowercased, single-valued form the WAF

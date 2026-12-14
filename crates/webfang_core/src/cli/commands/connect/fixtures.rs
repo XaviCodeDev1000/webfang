@@ -1,5 +1,5 @@
 //! Shared arrange fixtures for the `connect` tests — extracted verbatim from
-//! the in-file `tests` mod (ADR-0021 Slice 1 headroom under the 500-line file
+//! the in-file `tests` mod (headroom under the 500-line file
 //! ceiling; pure move, no assertion changed). The parent's `tests` module
 //! glob-imports this one.
 

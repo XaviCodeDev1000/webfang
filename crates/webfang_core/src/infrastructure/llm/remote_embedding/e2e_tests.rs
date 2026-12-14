@@ -306,7 +306,7 @@ async fn timeout_is_retried_and_recovery_is_served() {
 
 // --- Body-read error mapping ---
 //
-// ADR-0004's original "truncado de stream" row is not expressible
+// A mid-stream abort is not expressible
 // here: the adapter has no streaming API (it uses
 // `read_body_capped`), and wiremock has no primitive to abort a body
 // mid-stream. What IS observable is the error mapping for a body

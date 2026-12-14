@@ -4,7 +4,7 @@
 //! - HTTP client with rate limiting
 //! - Link extraction from HTML
 //! - Concurrent URL queue
-//! - Sitemap parsing (FASE 3)
+//! - Sitemap parsing (Phase 3)
 //! - Resource downloading with byte-weighted semaphore backpressure
 
 pub mod batch_processor;

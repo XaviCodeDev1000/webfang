@@ -67,7 +67,7 @@ pub mod private {
 /// - Implementations MUST be thread-safe (`Send + Sync`)
 /// - Implementations hold no model of their own: embeddings come from the
 ///   [`EmbeddingPort`](crate::domain::embedding_port::EmbeddingPort) the
-///   composition root injects (ADR-0004 step 6)
+///   composition root injects (no local inference runtime)
 pub trait SemanticCleaner: private::Sealed + Send + Sync {
     /// Clean HTML content and split into semantic chunks
     ///
@@ -133,7 +133,7 @@ pub trait SemanticCleaner: private::Sealed + Send + Sync {
     /// per chunk.
     ///
     /// This is useful for validating content before processing. The unit is
-    /// characters, not tokens (ADR-0004): the implementation embeds through an
+    /// characters, not tokens: the implementation embeds through an
     /// [`EmbeddingPort`](crate::domain::embedding_port::EmbeddingPort) and does
     /// not tokenize, so a token count would be a number it cannot compute — and
     /// the budget has to mean the same thing for a local model and a remote

@@ -8,7 +8,8 @@
 //! - Configurable request and connection timeouts
 //! - Rate limiting (requests per minute)
 //! - URL validation
-//! - TLS fingerprint rotation (Chrome 131, 145, Firefox, etc.)
+//! - TLS fingerprint impersonation via a configured `wreq_util::Profile` (default
+//!   `Chrome145`, selected by `--h2-profile`)
 //!
 //! # Architecture
 //!
@@ -50,3 +51,7 @@ pub use client::{
     create_http_client, create_http_client_with_config, get_random_user_agent_from_pool, HttpClient,
 };
 pub use scoped::{ScopedHttpClient, SessionCookieBinding};
+// #3161: the per-operation jar rule, shared with the CLI's wreq fetch stack.
+// `pub(crate)` rather than `pub` on purpose: it takes the `wreq` jar type, which
+// stays inside this crate.
+pub(crate) use scoped::operation_jar;

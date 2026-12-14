@@ -7,9 +7,13 @@ set -euo pipefail
 #
 # Prints exactly `true` or `false` on stdout. The caller (scripts/ci_plan.sh)
 # treats any failure as `true`: a platform regression must never be skipped by
-# a detector that could not run. The detector is intentionally filename-first
-# and content-bounded: it scans only changed `.rs` files for cfg/target markers
-# with `git grep <head> -- <file>`, never the whole tree.
+# a detector that could not run. Each verdict names its reason on stderr; the
+# empty-diff answer carries the greppable token `reason=empty-diff`, because an
+# empty range is no evidence of platform surface (#3213 S3).
+#
+# The detector is intentionally filename-first and content-bounded: it scans
+# only changed `.rs` files for cfg/target markers with `git grep <head> --
+# <file>`, never the whole tree.
 #
 # A change without a cfg marker can still break Windows (for example a
 # std::process::Command call). That residual risk is accepted by #2282 and
@@ -67,7 +71,7 @@ if ! CHANGED="$(git diff --name-only "$BASE_REF...$HEAD_REF" -- 2>/dev/null)"; t
 fi
 
 if [[ -z "$CHANGED" ]]; then
-  echo "crossplatform-scope: empty diff -> false" >&2
+  echo "crossplatform-scope: reason=empty-diff -> false (empty diff: nothing to inspect)" >&2
   echo "false"
   exit 0
 fi

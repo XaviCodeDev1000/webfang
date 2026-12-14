@@ -1,4 +1,4 @@
-//! The connection-failure classifier, re-exported (#2784).
+//! The fetch-phase label, re-exported (#2784).
 //!
 //! The classifier now lives in the domain (`domain::error::cause`), next to the
 //! vocabulary it produces. It moved because the **application**-layer HTTP

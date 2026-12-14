@@ -185,10 +185,11 @@ fn jsonl_records(dir: &Path) -> Vec<String> {
     records
 }
 
-/// Split the numbers out of a `webfang: checkpoint: S settled, R re-driving,
-/// Q queued` line: `(S, R, Q)`. Only the gated crash-resume row reads it.
+/// Split the numbers out of a `webfang: checkpoint: S settled, C capped,
+/// R re-driving, Q queued` line: `(S, C, R, Q)`. Only the gated crash-resume
+/// row reads it.
 #[cfg(feature = "crash-injection")]
-fn checkpoint_counts(stderr: &str) -> Option<(usize, usize, usize)> {
+fn checkpoint_counts(stderr: &str) -> Option<(usize, usize, usize, usize)> {
     let line = stderr
         .lines()
         .find(|line| line.trim_start().starts_with(CHECKPOINT_PREFIX))?;
@@ -198,7 +199,9 @@ fn checkpoint_counts(stderr: &str) -> Option<(usize, usize, usize)> {
         .map(|chunk| chunk.parse().expect("a run of digits parses as usize"))
         .collect();
     match numbers.as_slice() {
-        [settled, re_driving, queued, ..] => Some((*settled, *re_driving, *queued)),
+        [settled, capped, re_driving, queued, ..] => {
+            Some((*settled, *capped, *re_driving, *queued))
+        },
         _ => None,
     }
 }
@@ -362,11 +365,17 @@ async fn crash_resume_reports_the_checkpoint_settled_counts() {
     let counts = checkpoint_counts(&stderr).unwrap_or_else(|| {
         panic!("the resumed run must report the checkpoint decision it took; stderr:\n{stderr}")
     });
-    let (settled, re_driving, queued) = counts;
+    let (settled, capped, re_driving, queued) = counts;
+    assert_eq!(
+        capped, 0,
+        "a crash resume re-drives for the crash, not for transient failures \
+         (settled={settled}, capped={capped}, re_driving={re_driving}, \
+         queued={queued}); stderr:\n{stderr}"
+    );
     assert!(
         re_driving > 0,
         "a crash resume must re-drive the URLs it only dispatched (settled={settled}, \
-         re_driving={re_driving}, queued={queued}); stderr:\n{stderr}"
+         capped={capped}, re_driving={re_driving}, queued={queued}); stderr:\n{stderr}"
     );
     assert!(
         stderr.contains(RESUMED_PREFIX),

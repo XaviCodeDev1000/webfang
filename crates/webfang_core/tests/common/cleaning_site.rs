@@ -5,7 +5,7 @@
 //! text is a SINGLE paragraph longer than the run's `--max-chars` budget.
 //! [`crate::infrastructure::semantic_cleaner::text::split_into_chunks`] cannot
 //! split one paragraph, so that page fails with `ChunkTooLarge` — the one
-//! `SemanticError` variant the shipped cleaner can actually produce — while
+//! chunking-stage `SemanticError` the shipped cleaner can produce — while
 //! the rest of the run cleans normally.
 //!
 //! Kept here instead of in the test module for the reason the duplication

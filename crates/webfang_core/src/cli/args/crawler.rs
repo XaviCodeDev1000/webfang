@@ -8,10 +8,31 @@ mod crawler_args;
 
 pub use crawler_args::CrawlerArgs;
 
+/// Parse the `cookie_jar_scope` config-file key through [`JarScope::FromStr`].
+///
+/// It lives in this module because the crawl arguments own the scope's other
+/// two routes: the flag below and its environment variable. Delegation is the
+/// whole point — all three accept exactly the scopes
+/// [`crate::domain::JarScope`] accepts, with exactly its message when a value
+/// names none. A present-but-invalid key fails the load (exit 78, #3129); a
+/// tolerant fallback would turn "your config was wrong" back into "your config
+/// was ignored".
+pub(crate) fn deserialize_jar_scope<'de, D>(
+    deserializer: D,
+) -> Result<Option<crate::domain::JarScope>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw: String = serde::Deserialize::deserialize(deserializer)?;
+    raw.parse::<crate::domain::JarScope>()
+        .map(Some)
+        .map_err(serde::de::Error::custom)
+}
+
 /// Validate `--download-concurrency`: must be >= 1. A value of 0 would make
 /// `buffer_unordered(0)` hang forever (deadlock, D1). Rejecting here satisfies
 /// the "Zero Silent Loss" philosophy with a clear CLI error instead of a hang.
-/// Bounds and messages come from the OptionsSpec (ADR-002) — the single
+/// Bounds and messages come from the OptionsSpec — the single
 /// validation source.
 pub(crate) fn parse_download_concurrency(s: &str) -> Result<usize, String> {
     let value = crawler_specs::DOWNLOAD_CONCURRENCY
@@ -147,7 +168,7 @@ fn looks_like_integer(s: &str) -> bool {
 /// `Duration::from_secs(0)` as the request timeout, so every request fails
 /// instantly with "operation timed out". Rejecting here gives a clear CLI
 /// error instead of a crawl where every page fails. Bounds and messages come
-/// from the OptionsSpec (ADR-002).
+/// from the OptionsSpec.
 /// Validate `--selector`: must parse as a CSS selector via `scraper`. Invalid
 /// selectors currently surface only at scrape time (sometimes as a 30s network
 /// timeout), so reject them up front with a clear Spanish usage error (exit 64
@@ -188,8 +209,7 @@ pub(crate) fn parse_timeout_secs(s: &str) -> Result<u64, String> {
 /// Validate `--download-timeout`: must be >= 1. A value of 0 makes wreq
 /// apply `Duration::from_secs(0)` to every asset download, so each one
 /// fails instantly. Same "Zero Silent Loss" boundary as `--timeout-secs`
-/// (P4-2 of #1296). Bounds and messages come from the OptionsSpec
-/// (ADR-002).
+/// (P4-2 of #1296). Bounds and messages come from the OptionsSpec.
 pub(crate) fn parse_download_timeout(s: &str) -> Result<u64, String> {
     crawler_specs::DOWNLOAD_TIMEOUT
         .parse_uint(s)
@@ -201,7 +221,7 @@ pub(crate) fn parse_download_timeout(s: &str) -> Result<u64, String> {
 /// (SIGABRT, #780 — the MCP path already rejects this; #598/#611 only
 /// covered MCP). Rejecting here gives a clear usage error (exit 64)
 /// instead of a runtime panic (exit 134). Bounds and messages come from the
-/// OptionsSpec (ADR-002).
+/// OptionsSpec.
 pub(crate) fn parse_max_pages(s: &str) -> Result<usize, String> {
     let value = crawler_specs::MAX_PAGES
         .parse_uint(s)
@@ -211,13 +231,24 @@ pub(crate) fn parse_max_pages(s: &str) -> Result<usize, String> {
 
 /// Validate `--max-depth`: `0` is valid (only the seed URL is scraped);
 /// values above 10 are rejected. Bounds and messages come from the
-/// OptionsSpec (ADR-002 slice 4, #940) — the single validation source,
+/// OptionsSpec (#940) — the single validation source,
 /// shared with the MCP tool schema.
 pub(crate) fn parse_max_depth(s: &str) -> Result<u8, String> {
     let value = crawler_specs::MAX_DEPTH
         .parse_uint(s)
         .map_err(|e| e.to_string())?;
     u8::try_from(value).map_err(|_| crawler_specs::MAX_DEPTH.parse_error(s).to_string())
+}
+
+/// Validate `--max-retries`: 0 is valid (a single attempt); values above
+/// the documented cap of 10 are rejected (#3434). The cap is the bound
+/// the legacy `Config::validate` already stated; bounds and messages
+/// come from the OptionsSpec, the single enforcement point.
+pub(crate) fn parse_max_retries(s: &str) -> Result<u32, String> {
+    let value = crawler_specs::MAX_RETRIES
+        .parse_uint(s)
+        .map_err(|e| e.to_string())?;
+    u32::try_from(value).map_err(|_| crawler_specs::MAX_RETRIES.parse_error(s).to_string())
 }
 
 #[cfg(test)]

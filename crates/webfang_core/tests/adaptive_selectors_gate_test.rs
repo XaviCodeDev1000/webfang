@@ -15,7 +15,7 @@
 //!
 //! ## Why the two tests are mutually `cfg`-gated
 //!
-//! Each lane compiles exactly ONE test, and both lanes are non-empty:
+//! Each lane compiles at least one test, and both lanes are non-empty:
 //!
 //! - `#[cfg(not(feature = "adaptive-selectors"))]` — the rejection. Runs in
 //!   any lane without the feature, e.g.

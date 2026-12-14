@@ -1,0 +1,37 @@
+---
+source: crates/webfang_core/tests/wire_shape_diagnostics_test.rs
+expression: "redact_nondeterministic(dir.path(), &show_added_sections(&stdout))"
+---
+Wire shape — effective values this provider's requests carry:
+  extra_body: 3 key(s), flattened at the body root of every /embeddings and /chat/completions request
+    dimensions: 512
+    input_type: "passage"
+    truncate: "END"
+  query_extra_body: 1 key(s), overlaid on extra_body for vault-search queries
+    input_type: "query"
+    vault query body keys: dimensions, input_type, truncate
+  encoding_format: sent as "float" on /embeddings (send_encoding_format = true)
+  response_format_mode: json_object — /chat/completions sends response_format {"type":"json_object"}
+  max_tokens_parameter: max_tokens — the completion budget travels as `max_tokens`
+
+=== show: completion provider ===
+
+(origin: config default — first provider with the 'completion' capability; a run can name another one with --llm-provider)
+Configured provider:
+  id: chat
+  display_name: Chat
+  kind: OpenAiCompatible
+  base_url: https://10.0.0.1/v1
+  capabilities: ["Completion"]
+  model: gpt-test (declared in the config)
+  allow_loopback: false (provider network policy: loopback blocked by default)
+  network_policy: restricted (public endpoints only, with SSRF guard)
+  auth: none
+  declared dim: not declared in the config — the endpoint fixes it on each request
+
+Wire shape — effective values this provider's requests carry:
+  extra_body: not set — nothing is flattened into any request body
+  query_extra_body: not set — vault-search queries send extra_body unchanged
+  encoding_format: not sent on /embeddings (send_encoding_format = false)
+  response_format_mode: none — /chat/completions sends no response_format
+  max_tokens_parameter: max_completion_tokens — the completion budget travels as `max_completion_tokens`

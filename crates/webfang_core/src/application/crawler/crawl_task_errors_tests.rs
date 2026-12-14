@@ -32,6 +32,7 @@ fn success_leaves_counters_unchanged() {
     let (error_count, breakdown, resolution_failures, transport_cause) = counters();
     handle_crawl_result(
         Ok(Ok(())),
+        None,
         &error_count,
         &breakdown,
         &resolution_failures,
@@ -46,6 +47,7 @@ fn crawl_error_increments_count_and_own_category() {
     let (error_count, breakdown, resolution_failures, transport_cause) = counters();
     handle_crawl_result(
         Ok(Err(CrawlError::timeout())),
+        None,
         &error_count,
         &breakdown,
         &resolution_failures,
@@ -71,7 +73,9 @@ fn http_403_increments_waf_category() {
         Ok(Err(CrawlError::Http {
             status: 403,
             url: "https://example.com".into(),
+            retry_after_ms: None,
         })),
+        None,
         &error_count,
         &breakdown,
         &resolution_failures,
@@ -98,6 +102,7 @@ fn crawl_error_category_is_derived_from_error() {
     let (error_count, breakdown, resolution_failures, transport_cause) = counters();
     handle_crawl_result(
         Ok(Err(CrawlError::Parse("bad html".into()))),
+        None,
         &error_count,
         &breakdown,
         &resolution_failures,
@@ -121,6 +126,7 @@ async fn join_error_increments_panic_category() {
     let join_err = tokio::spawn(async { panic!("boom") }).await.unwrap_err();
     handle_crawl_result(
         Err(join_err),
+        None,
         &error_count,
         &breakdown,
         &resolution_failures,
@@ -147,6 +153,7 @@ fn cancelled_result_is_not_counted_as_error() {
     let (error_count, breakdown, resolution_failures, transport_cause) = counters();
     handle_crawl_result(
         Ok(Err(CrawlError::Cancelled)),
+        None,
         &error_count,
         &breakdown,
         &resolution_failures,
@@ -170,6 +177,7 @@ async fn aborted_join_result_is_not_counted_as_panic() {
 
     handle_crawl_result(
         Err(join_err),
+        None,
         &error_count,
         &breakdown,
         &resolution_failures,
@@ -192,6 +200,7 @@ fn permanent_failures_are_terminal_settled() {
         CrawlError::Http {
             status: 404,
             url: "https://example.com/gone".into(),
+            retry_after_ms: None,
         },
         CrawlError::Network {
             message: "HTTP error: 404 Not Found".into(),
@@ -219,10 +228,12 @@ fn transient_and_unknown_failures_are_not_settled() {
         CrawlError::Http {
             status: 408,
             url: "https://example.com/slow".into(),
+            retry_after_ms: None,
         },
         CrawlError::Http {
             status: 429,
             url: "https://example.com/limited".into(),
+            retry_after_ms: None,
         },
         CrawlError::Network {
             message: "HTTP error: 429 Too Many Requests".into(),
@@ -283,6 +294,7 @@ fn http_status_boundaries_decode_the_terminal_rule() {
         let http = CrawlError::Http {
             status,
             url: "https://example.com/page".into(),
+            retry_after_ms: None,
         };
         assert_eq!(
             is_terminal_settled(&http),

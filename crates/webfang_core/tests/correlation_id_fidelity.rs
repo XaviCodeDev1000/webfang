@@ -319,9 +319,8 @@ fn child_traceparent_embeds_root_trace_uuid() {
 fn discovery_derivation_tree_keeps_one_trace_id_across_all_pages() {
     let root = fixed_root();
 
-    // Simulate the per-page derivation fan-out: crawl task and scrape flow
-    // both call `root.child()` once per page (crawl_task.rs:99,
-    // scrape_flow.rs:234).
+    // Simulate the per-page derivation fan-out: the crawl task and the
+    // scrape flow both call `root.child` once per page.
     let pages: Vec<CorrelationId> = (0..10).map(|_| root.child()).collect();
 
     let trace_ids: std::collections::BTreeSet<uuid::Uuid> =

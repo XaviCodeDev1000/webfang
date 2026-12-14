@@ -49,7 +49,8 @@ pub struct FlushOutcome {
     pub failed: usize,
     /// Corrupt spool lines skipped (consumed bytes).
     pub skipped_corrupt: u64,
-    /// New durable watermark; equals `from_offset` when nothing was exported.
+    /// New durable watermark (the reader's consumed byte offset, clamped by
+    /// the caller to the sink's durable position).
     pub watermark: u64,
 }
 
@@ -58,7 +59,7 @@ pub struct FlushOutcome {
 pub enum FlushError {
     /// The spool tail could not be READ. The watermark is untrustworthy past
     /// the last line boundary — the caller keeps the previous one.
-    #[error("no se pudo leer el spool de captura: {source}")]
+    #[error("could not read the capture spool: {source}")]
     SpoolRead {
         /// Underlying I/O error.
         source: std::io::Error,
@@ -68,7 +69,7 @@ pub enum FlushError {
     /// Writing the converted pages failed. The watermark is untouched: the
     /// next flush re-converts the same tail (idempotent — the saver writes
     /// atomically per file).
-    #[error("no se pudieron escribir las páginas exportadas: {0}")]
+    #[error("could not write the exported pages: {0}")]
     OutputWrite(#[source] crate::error::ScraperError),
 }
 
@@ -256,7 +257,7 @@ pub fn commit_flushed_pages(
     use crate::application::export_factory::{CommitSession, ResumeContext};
     use crate::application::resume::RunId;
 
-    let ctx = ResumeContext::new(store).with_resume(true);
+    let ctx = ResumeContext::for_store(store).with_resume(true);
     let run_id = RunId::new();
     let mut session = CommitSession::open(Some(&ctx), output_path);
     for (url, content) in pages {
@@ -299,7 +300,7 @@ pub fn batch_namespace(output_dir: &Path) -> String {
 #[must_use]
 pub fn log_flush(outcome: &FlushOutcome, correlation: &CorrelationId) -> String {
     let summary = format!(
-        "Checkpoint: {} páginas exportadas, {} fallidas, {} corruptas (watermark {})",
+        "Checkpoint: {} exported pages, {} failed, {} corrupt (watermark {})",
         outcome.exported, outcome.failed, outcome.skipped_corrupt, outcome.watermark
     );
     info!(
@@ -370,11 +371,10 @@ pub struct FlushWatchParams {
 
 /// Run the checkpoint flush loop alongside the crawl (WU3, #2611).
 ///
-/// Every time `captured_now - captured_flushed >= checkpoint` (polled on the
-/// safety tick), the spool tail past the watermark is converted + written and
-/// the sidecar advances. Ends when `done` fires; the CALLER then runs the
-/// final flush under [`FLUSH_SHUTDOWN_TIMEOUT`] — this task never races the
-/// sink's own `finish()`.
+/// Every time `captured_now - captured_flushed >= checkpoint` (polled on the safety tick), the
+/// spool tail past the watermark is converted + written and the sidecar advances. Ends when `done`
+/// fires; this task then runs one final flush of the durable tail under [`FLUSH_SHUTDOWN_TIMEOUT`]
+/// before returning. It never races the sink's own `finish()`.
 ///
 /// Failure policy: a flush error is logged and retried on the next threshold
 /// crossing; the watermark stays where the last SUCCESSFUL flush left it, so
@@ -477,7 +477,7 @@ pub async fn run_flush_watch(p: FlushWatchParams) {
                 &spool_path,
                 flushed,
                 &FlushError::SpoolRead {
-                    source: std::io::Error::other("el flush final excedió el timeout de 30 s"),
+                    source: std::io::Error::other("the final flush exceeded the 30 s timeout"),
                     written: 0,
                 },
             );
@@ -512,8 +512,8 @@ fn log_final_flush_failure(spool_path: &Path, watermark: u64, error: &FlushError
         error = %error,
         spool = %spool_path.display(),
         watermark,
-        user_message = "El cierre de la corrida no pudo exportar todo el spool pendiente. \
-    El archivo se conserva; recuperá las páginas con: webfang recover --spool <ruta> -o <dir>",
+        user_message = "Run shutdown could not export the whole pending spool. \
+    The file is kept; recover the pages with: webfang recover --spool <path> -o <dir>",
         "final flush did not complete — spool conserved"
     );
 }

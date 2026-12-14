@@ -26,8 +26,8 @@ async fn issue_1162_invalid_url_rejected_before_fetch() {
     .expect_err("invalid sitemap URL must fail at the boundary");
     match err {
         CrawlError::InvalidUrl(msg) => assert!(
-            msg.contains("sitemap") && msg.contains("inválida"),
-            "rejection must name the sitemap URL in Spanish, got: {msg}"
+            msg.contains("sitemap") && msg.contains("invalid"),
+            "rejection must name the sitemap URL, got: {msg}"
         ),
         other => panic!("expected InvalidUrl, got: {other:?}"),
     }

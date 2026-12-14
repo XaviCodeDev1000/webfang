@@ -118,6 +118,7 @@ fn args_with_all_fields_set() -> Args {
             single_page: true,
             resume: true,
             state_dir: Some(std::path::PathBuf::from("/tmp/state")),
+            dedup_query_policy: webfang_core::domain::url_validation::DedupQueryPolicy::default(),
             download_images: true,
             download_documents: true,
             clean_ai: true,
@@ -139,6 +140,7 @@ fn args_with_all_fields_set() -> Args {
             checkpoint_interval: 50,
             no_checkpoint: true,
             ignore_robots: true,
+            honor_crawl_delay: true,
             no_session_health: true,
             autoscale: true,
             h2_profile: "Chrome131".into(),
@@ -212,6 +214,7 @@ fn assert_full_parity_crawl_limits(opts: &webfang_core::application::crawl_optio
     assert_eq!(opts.crawl.checkpoint_interval, 50);
     assert!(opts.crawl.no_checkpoint);
     assert!(opts.crawl.ignore_robots);
+    assert!(opts.crawl.honor_crawl_delay);
     assert!(opts.crawl.no_session_health);
     assert!(opts.crawl.autoscale_enabled);
 }
@@ -316,7 +319,7 @@ fn test_args_to_crawl_options_full_parity() {
     assert_full_parity_asset_naming(&opts);
 
     // ── AiConfig (defaults when AI flags not set) ─────────────────────
-    // With no AI flag, ai_config must be Default (0.3/32768/false/"");
+    // With no AI flag, ai_config must be Default (0.3 / 98_304 / offline=false / strict_clean_ai=false);
     // with flags it must reflect the flag values (tested separately in
     // test_ai_config_parity_* below).
 }
@@ -327,8 +330,8 @@ fn test_args_to_crawl_options_full_parity() {
 
 /// EVERY AI flag reaches `AiConfig` in EVERY cargo configuration.
 ///
-/// ADR-0004 step 6 removed the `ai` Cargo feature and the whole local-ONNX
-/// stack with it, so there is no configuration left where the semantic
+/// The `ai` Cargo feature and the whole local-ONNX stack are gone, so there is
+/// no configuration left where the semantic
 /// cleaner is unreachable: the cleaner runs over whatever `EmbeddingPort` the
 /// run built, remote included. The `AiConfig` projection is therefore ONE
 /// reader, not a `cfg`-gated pair, and this test pins the projection in the
@@ -402,7 +405,7 @@ fn test_ai_config_parity_no_flags() {
     );
 }
 
-/// `--max-chars` renders in EVERY cargo configuration (ADR-0004), so its value
+/// `--max-chars` renders in EVERY cargo configuration, so its value
 /// is carried in every configuration: a flag that parses and is then dropped
 /// would be exactly the silent loss the retirement of the token-budget shim
 /// was meant to avoid.
@@ -825,6 +828,7 @@ fn prop_crawler_args() -> CrawlerArgs {
         single_page: false,
         resume: false,
         state_dir: None,
+        dedup_query_policy: webfang_core::domain::url_validation::DedupQueryPolicy::default(),
         download_images: false,
         download_documents: false,
         clean_ai: false,
@@ -849,6 +853,7 @@ fn prop_crawler_args() -> CrawlerArgs {
         checkpoint_interval: 0,
         no_checkpoint: false,
         ignore_robots: false,
+        honor_crawl_delay: false,
         ignore_waf: false,
         no_session_health: false,
         autoscale: false,

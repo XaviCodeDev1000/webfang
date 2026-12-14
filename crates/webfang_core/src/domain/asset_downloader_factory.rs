@@ -1,5 +1,5 @@
 //! Asset downloader factory — domain-owned seam for building the batch asset
-//! downloader (ADR-0012-B cheap wins, issue #994; follow-up to 3.B-1b).
+//! downloader (issue #994; an allowlist entry removed).
 //!
 //! # Why this port exists
 //!
@@ -20,7 +20,7 @@
 //!
 //! # Why this is NOT [`DownloaderFactory`](crate::domain::downloader_factory::DownloaderFactory)
 //!
-//! The ADR-0012-B roadmap first recorded this site as "rewrite the call to
+//! The first plan recorded this site as "rewrite the call to
 //! `DownloaderFactory::build`". That was wrong, and the two ports are not
 //! interchangeable:
 //!

@@ -1,13 +1,13 @@
 //! Resource-download port — domain seam for byte-weighted resource fetching
-//! (ADR-0012-B unit 5).
+//! (allowlist removal, #994).
 //!
-//! Extracted per the ADR-0010 §2 mapping (ResourceDownloader port slice →
+//! Extracted by the same rule (ResourceDownloader port slice →
 //! `domain::downloader_port` vocabulary): `application::elastic_ingestion`
 //! consumed the concrete
 //! `infrastructure::crawler::resource_downloader::ResourceDownloader` for a
 //! single surface — [`ResourceDownloadPort::download`]. The concrete (wreq
 //! client, byte-weighted semaphore, `PermitGuard` RAII) stays in
-//! infrastructure per ADR-0012-B §2.1 and is constructed only at the
+//! infrastructure (trait here, concrete there) and is constructed only at the
 //! composition root (`application::container`), which passes it behind this
 //! trait object.
 //!

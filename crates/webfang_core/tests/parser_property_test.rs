@@ -84,22 +84,15 @@ proptest! {
 
     /// `matches_pattern` is total and, for every PARSEABLE URL, `*` matches.
     ///
-    /// FINDING #1 (FIX-0, #1235 follow-up): for UNPARSEABLE url strings the
-    /// function returns false even for pattern `*`, because `Url::parse`
-    /// failure short-circuits before the wildcard branch
-    /// (domain/pattern_matching/mod.rs:61-68). The doctest contract of
-    /// `matches_pattern` ("`*` matches everything") does not hold for
-    /// invalid URLs; `is_excluded(url, ["*"])` therefore fails-open for
-    /// garbage URLs instead of excluding them. Logged as a finding in the
-    /// FIX-0 handoff; NOT fixed here (out of this branch's surface).
+    /// The universal wildcard is checked before parsing (#1243), so
+    /// `matches_pattern(garbage, "*")` is true; the totality check below stays.
     #[test]
     fn matches_pattern_star_matches_every_parseable_url(url in r"[a-z]{3,10}://[a-z]{3,10}\.[a-z]{2,4}(/[a-z0-9._~-]{0,20})?") {
         prop_assert!(
             matches_pattern(&url, "*"),
             "pattern * must match every parseable URL, failed on {url:?}"
         );
-        // Totality over arbitrary strings (no panic), without asserting the
-        // wildcard contract the implementation does not honor today.
+        // Totality over arbitrary strings (no panic).
         let _ = matches_pattern("\u{0}garbage", "*");
     }
 

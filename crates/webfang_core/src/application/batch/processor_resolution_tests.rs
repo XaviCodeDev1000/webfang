@@ -3,6 +3,7 @@
 //! Extracted from `processor.rs` to keep that grandfathered file from growing:
 //! a pure move, no behaviour change.
 
+use super::tally::RESOLUTION_ABORT_THRESHOLD;
 use super::*;
 use crate::application::batch::{BatchJob, BatchProgress};
 use crate::domain::CrawlerConfig;

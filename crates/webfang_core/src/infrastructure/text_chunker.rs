@@ -6,7 +6,7 @@
 //!
 //! # Why characters and not tokens
 //!
-//! ADR-0004 removed the local tokenizer along with the ONNX stack. The only
+//! The local tokenizer went away with the ONNX stack. The only
 //! budget every embedding backend can be told about is characters, which is
 //! also what `--max-chars` carries, so the chunker and the cleaner speak the
 //! same unit.
@@ -22,8 +22,7 @@ use crate::error::SemanticError;
 /// caller asked for.
 const MIN_CHUNK_CHARS: usize = 64;
 
-/// Budget used when the caller does not name one (mirrors the `--max-chars`
-/// default so an unwired caller and a defaulted run behave identically).
+/// Budget used when the caller does not name one.
 const DEFAULT_CHUNK_CHARS: usize = 4096;
 
 /// Splits Markdown into chunks of at most `max_chars` characters.

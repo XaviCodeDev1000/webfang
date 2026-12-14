@@ -4,7 +4,7 @@
 //!
 //! `--dry-run` is a preview: against a dead seed it MUST report reachability
 //! with a single transport attempt and zero backoff sleeps, then exit 69
-//! with the existing Spanish `NetworkError` (exit code correct since #1443;
+//! with the existing `NetworkError` (exit code correct since #1443;
 //! this change fixes only the latency). Guard order is untouched: an
 //! SSRF-refused seed still exits 2 before any fetch (#1381). The real crawl
 //! path keeps full operator retry semantics — pinned by an A/B gate against
@@ -105,7 +105,7 @@ async fn seed_attempts(server: &MockServer) -> usize {
 }
 
 /// `--dry-run` against a refused loopback seed: exit 69 with the existing
-/// Spanish `NetworkError` and no success listing (contract since #1443;
+/// `NetworkError` and no success listing (contract since #1443;
 // kept here as the fail-fast acceptance pin).
 #[tokio::test]
 async fn dry_run_refused_seed_exits_69_with_spanish_error() {

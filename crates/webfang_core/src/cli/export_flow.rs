@@ -10,6 +10,7 @@ use crate::cli::error::CliExit;
 use crate::cli::scrape_flow::{record_store_bridge, warn_unreadable_state};
 use crate::domain::cleaning_status::{DegradationCause, DegradationTally};
 use crate::domain::persistence::StateStorePort;
+use crate::domain::url_validation::DedupQueryPolicy;
 use crate::domain::ScrapedContent;
 use crate::infrastructure::output::file_saver::ObsidianOptions;
 use crate::{
@@ -65,6 +66,11 @@ pub struct ExportConfig<'a> {
     pub(crate) ai_threshold: f32,
     pub(crate) ai_max_chars: usize,
     pub(crate) ai_offline: bool,
+    /// The run's ONE dedup identity policy (#3185, S2): the export writes the
+    /// record keys with it, and the resume context it builds is armed from the
+    /// store that carries it. Read from the crawler config by the caller —
+    /// never re-derived here.
+    pub(crate) dedup_query_policy: DedupQueryPolicy,
     /// `--strict-clean-ai` (T6, issue #3117): turn ANY degraded page into exit
     /// 78 instead of exporting the raw fallback. The default stays `false`,
     /// which keeps today's all-or-nothing behaviour (`#543`) as the
@@ -83,7 +89,7 @@ pub async fn run_export(
         match ai_cleaner {
             Some(cleaner) => run_ai_export(config, cleaner).await,
             None => Err(CliExit::ConfigError(
-                "Se solicitó limpieza semántica AI pero el limpiador no está disponible (no se propagó una falla de inicialización)"
+                "AI semantic cleaning was requested but the cleaner is not available (no initialization failure was propagated)"
                     .into(),
             )),
         }
@@ -92,7 +98,7 @@ pub async fn run_export(
     }
 }
 
-/// Surface the shared Spanish unreadable-state notice on the export resume
+/// Surface the shared unreadable-state notice on the export resume
 /// path (#1587): the export path previously resumed silently over unreadable
 /// state while the scrape path warned. Single call site helper so both export
 /// flows (standard + AI) stay identical without duplicating the bridge check.
@@ -116,7 +122,9 @@ fn resume_context<'a>(
     cancel: Option<&'a tokio_util::sync::CancellationToken>,
 ) -> Option<export_factory::ResumeContext<'a>> {
     record_store.map(|store| {
-        let ctx = export_factory::ResumeContext::new(store).with_resume(resume);
+        // #3185/S4: the key `CommitSession` writes and the key the resume gate
+        // looks up come from the SAME policy value — the store's own.
+        let ctx = export_factory::ResumeContext::for_store(store).with_resume(resume);
         match cancel {
             Some(token) => ctx.observing_cancel(token),
             None => ctx,
@@ -136,7 +144,9 @@ async fn run_standard_export(config: ExportConfig<'_>) -> Result<Vec<String>, Cl
     // helper — same directory + domain derivation as the scrape path).
     // Built BEFORE the spawn: `config.state_store` is a borrow of caller
     // state, while the owned bridge is what moves into the blocking task.
-    let record_store = config.state_store.map(record_store_bridge);
+    let record_store = config
+        .state_store
+        .map(|store| record_store_bridge(store, config.dedup_query_policy));
     warn_unreadable_resume_state(&record_store);
     let resume = config.resume;
     let output_dir = config.output_dir;
@@ -172,10 +182,12 @@ async fn run_ai_export(
         config.results.len()
     );
 
-    // Surface the Spanish unreadable-state notice BEFORE the long AI run so a
+    // Surface the unreadable-state notice BEFORE the long AI run so a
     // degraded resume is visible up front rather than after minutes of
     // cleaning (#1587). Read-only: `load()` never mutates the state file.
-    let record_store = config.state_store.map(record_store_bridge);
+    let record_store = config
+        .state_store
+        .map(|store| record_store_bridge(store, config.dedup_query_policy));
     warn_unreadable_resume_state(&record_store);
 
     // #2270: the cleaning phase observes the run's token too, so a Ctrl-C
@@ -229,7 +241,7 @@ async fn run_ai_export(
 ///
 /// Shared by the standard and AI export paths (issue #1814 slice B): the D3
 /// sequence executes on the blocking pool; this wrapper only maps
-/// `ExporterError` and `JoinError` onto `CliExit` with the Spanish
+/// `ExporterError` and `JoinError` onto `CliExit` with the English
 /// user-facing wording. Extracted so both `run_*_export` paths stay inside
 /// the cognitive-complexity ratchet.
 async fn await_blocking_export<T>(
@@ -246,7 +258,7 @@ async fn await_blocking_export<T>(
         Err(join) => {
             warn!(stage, error = %join, format = ?format, "export task failed on the blocking pool");
             Err(CliExit::IoError(format!(
-                "la exportación falló en el pool de bloqueo: {join}"
+                "export failed in the blocking pool: {join}"
             )))
         },
     }
@@ -362,7 +374,7 @@ impl CleaningTally {
     ) -> Result<(), CliExit> {
         match e.classify() {
             ErrorClass::InternalFatal => Err(CliExit::ConfigError(format!(
-                "Falló la infraestructura de IA (error fatal, no reintentable): {e}"
+                "AI infrastructure failed (fatal error, not retryable): {e}"
             ))),
             ErrorClass::DomainRecoverable => {
                 // One cause, one message (T6, issue #3117). The warning names
@@ -425,7 +437,7 @@ impl CleaningTally {
             ToString::to_string,
         );
         Some(CliExit::ConfigError(format!(
-            "Falló la limpieza semántica AI en todas las páginas (error de modelo/configuración): {detail}"
+            "AI semantic cleaning failed on every page (model/configuration error): {detail}"
         )))
     }
 }
@@ -608,7 +620,7 @@ pub(crate) fn test_scraped(url: &str, title: &str, body: &str) -> crate::domain:
     }
 }
 
-// The AI export path is ungated (ADR-0004 paso 6): the cleaner runs over
+// The AI export path is ungated (no cargo feature gates it): the cleaner runs over
 // whatever `EmbeddingPort` the run wired, and the mock cleaner below only
 // needs the core `SemanticCleaner` trait, which no longer depends on ONNX.
 //

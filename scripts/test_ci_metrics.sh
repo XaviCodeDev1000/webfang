@@ -158,7 +158,6 @@ rm -f "$STATE/protection-fails"
 
 # ─── 4. control: a complete sample is printed as complete ──────────────────
 t1="$(now_iso '-1 hour')"
-t2="$(now_iso '-2 hours')"
 jq -n --arg c "$t1" --arg u "$t1" \
   '[{createdAt:$c,updatedAt:$u,conclusion:"success",event:"push"},
     {createdAt:$c,updatedAt:$u,conclusion:"failure",event:"push"}]' > "$STATE/runs.json"

@@ -11,21 +11,18 @@ members = [
 exclude = ["fuzz", "tools/intra-crate-lint", "vendor/arapuca"]
 
 [workspace.package]
-version = "9.2.4"
+version = "12.2.0"
 edition = "2021"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
 authors = ["GazaDev"]
 repository = "https://github.com/XaviCodeDev1000/webfang"
-homepage = "https://github.com/XaviCodeDev1000/webfang"
 
 [workspace.dependencies]
 # Internal crates — version is REQUIRED for `cargo package` (used by the
 # release-plz git_only change detection). release-plz keeps these in sync
 # with the workspace version on every bump.
-webfang_core = { path = "crates/webfang_core", version = "9.2.4", default-features = false }
-webfang_mcp = { path = "crates/webfang_mcp", version = "9.2.4" }
-webfang_cli = { path = "crates/webfang_cli", version = "9.2.4" }
+webfang_core = { path = "crates/webfang_core", version = "12.2.0", default-features = false }
 webfang_test_utils = { path = "crates/webfang_test_utils" }
 
 # Async runtime
@@ -74,13 +71,15 @@ heck = "0.5"
 sha2 = "0.10"
 rand = "0.9"
 dirs = "5"
-num_cpus = "1"
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
 
 # HTML to Markdown (single engine: htmd — #2360 dropped html-to-markdown-rs)
 syntect = { version = "5", default-features = false, features = ["default-fancy"] }
 serde_norway = "0.9"
-chrono = { version = "0.4", features = ["serde"] }
+
+# Date-time: jiff replaced chrono (the persisted byte shapes it must keep are
+# pinned in crates/webfang_core/src/domain/timestamp.rs).
+jiff = { version = "1.1", default-features = false, features = ["std", "serde"] }
 
 # XML
 quick-xml = "0.41"
@@ -90,9 +89,6 @@ governor = "0.6"
 dashmap = "6"
 ahash = { version = "0.8", features = ["std"] }
 
-# Thread pool channels
-crossbeam-channel = "0.5"
-
 # Observability
 indicatif = { version = "0.17", features = ["improved_unicode"] }
 
@@ -100,22 +96,15 @@ indicatif = { version = "0.17", features = ["improved_unicode"] }
 console-subscriber = "0.4"
 
 # SQLite persistence
-rusqlite = { version = "0.41.1", features = ["bundled", "chrono", "uuid"] }
+rusqlite = { version = "0.41.1", features = ["bundled", "uuid"] }
 deadpool = { version = "0.12", default-features = false, features = ["managed", "rt_tokio_1"] }
 deadpool-sync = "0.1"
 
 # Observability
 tracing-tree = "0.4"
 
-# MIME detection
-
-# AI features
-unicode-segmentation = "1.12"
-smallvec = "1.13"
-wide = "0.7"
-
 # MCP features
-rmcp = { version = "3.9", features = ["server", "macros", "schemars", "transport-streamable-http-server"] }
+rmcp = { version = "=3.12.1", default-features = false, features = ["server", "macros", "schemars", "transport-streamable-http-server"] }
 axum = "0.8"
 tower = "0.5"
 # `catch-panic` backs the MCP outermost panic-containment layer (#1611, F2).
@@ -128,7 +117,6 @@ schemars = "1.0"
 
 # CLI
 clap = { version = "4", features = ["derive", "env"] }
-nonzero_ext = "0.3"
 
 # Competitive Features
 crc32fast = "1"
@@ -202,6 +190,22 @@ unsafe_code = "deny"
 # carry the explicit allow at their own root instead.
 unwrap_used = { level = "deny" }
 expect_used = { level = "deny" }
+
+# Dead declarations: a `[workspace.package]` field no member inherits, or a
+# member that silently forgets `[lints] workspace = true` and therefore loses
+# every workspace lint. Deny the class so it cannot slip back in.
+#
+# Two sibling cargo lints are deliberately absent because this workspace's CI
+# job shapes make them produce false errors:
+# - `unused_workspace_dependencies` cannot coexist with the Feature matrix job
+#   (`cargo hack check --each-feature --workspace --no-dev-deps`): dropping
+#   dev-dependencies makes every dev-only workspace entry look uninherited.
+# - `unused_dependencies` flags this tree's one structural case — `arapuca` is
+#   depended on for the binary it builds, not its API — and cargo has no
+#   per-dependency suppression.
+[workspace.lints.cargo]
+unused_workspace_package_fields = "deny"
+missing_lints_inheritance = "deny"
 
 [profile.dev]
 opt-level = 0

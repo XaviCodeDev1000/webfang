@@ -81,7 +81,7 @@ run of the workflow.
 With `release_commits` active, a commit that changes **only** `Cargo.lock` reports
 `no commit matches the 'release_commits' regex` and does not release — even when its subject
 matches (`chore(deps):`, or `fix:`). Measured on release-plz 0.3.168 and 0.3.169, with a clean
-window (a single lock-only commit on top of `v9.2.4`): without `release_commits` the same
+window (a single lock-only commit on top of `v12.2.0`): without `release_commits` the same
 commit produces `next version is 7.7.2`; with the filter, nothing. `release-plz` decides by the
 files of each package, and `Cargo.lock` lives at the workspace root, outside every package.
 
@@ -163,7 +163,8 @@ decision facts — the workspace version, the toolchain channel, the support lin
 from `Cargo.toml`, `rust-toolchain.toml`, `.github/support.json` and `README.md`, and compares them
 with the frozen snapshot in the active evidence directory. A release bumps the version and rotates
 the support lines, so that comparison fails by construction. While `TRAIN_OPEN` exists in that
-directory the drift is **blocking**, not a `NOTE`:
+directory the drift is **blocking**, not a `NOTE`; with the marker removed it is a `NOTE` on every
+branch (the F0-F3 train is closed):
 
 ```text
 DERIVA DE DECISIÓN; re-corre --write, actualiza §7 y re-aprueba: workspace_version: '…' -> '…' | …
@@ -188,25 +189,33 @@ without a matching baseline, `Repo guards` is red on `main` and on **every** PR 
 repair lands on everyone instead of on the release.
 
 The re-freeze therefore travels in the release PR itself, before the merge, next to the §7
-re-approval. The check accepts an **ancestor** baseline and not only an identical one (#2903), so the
-snapshot does not have to be re-measured again on the merge commit.
+re-approval. The check accepts a baseline whose commit is an **ancestor**, not only an identical
+one (#2903), and a fingerprint-carrying baseline also verifies against the squash commit that
+replaced the measured tip, so the snapshot does not have to be re-measured again after the merge.
 
-### Freeze the squash's commit, never the branch tip
+### Freeze with a fingerprint, or anchor to the squash's commit
 
-The obvious choice is wrong and takes a while to notice. `--write` freezes whatever `git rev-parse
-HEAD` returns, and on a Release PR that is the branch tip — a commit the queue will **squash away**.
-It is not in `main`'s history and never will be, so the ancestry check passes exactly once, on the
-squash commit, and then fails on the first PR that touches any other file:
+`--write` freezes whatever `git rev-parse HEAD` returns, and on a Release PR that is the branch
+tip — a commit the queue will squash away and that is not in `main`'s history. A baseline frozen
+by the current `--write` also records a content fingerprint: the tree id of the measured tree
+with the baseline file itself excluded. After the squash, the check matches that fingerprint
+against the commits in HEAD's history and verifies the baseline without ever reading the measured
+commit, so a fresh clone that never received the branch tip still passes.
+
+A baseline without a fingerprint (every baseline frozen before this field existed) keeps the
+older rule: its `head_sha` must be HEAD, an ancestor, or tree-equivalent modulo the baseline
+itself to a commit in history. For those baselines a branch-tip anchor goes red as soon as HEAD
+advances past the squash:
 
 ```text
-head_sha … no es HEAD, ancestro ni equivalente en árbol a …: el baseline fue medido sobre otro árbol
+head_sha … is not HEAD, an ancestor, nor tree-equivalent to …: the baseline was measured over another tree
 ```
 
-Freeze a commit that is already on `main` instead — the release commit the bump landed as — and the
-ancestry check keeps holding for every branch afterwards, because that commit is permanent history.
-The counter-argument is that a PR-merge commit does not exist while the PR is open. Both shapes
-appear, so read the `head_sha` in the diff and ask whether that commit is in `main` before approving
-it.
+`--write` without `--allow-unmerged-anchor` still refuses an anchor that no durable ref reaches,
+fingerprint or not: freeze a commit that is already on `main`, or pass the flag and re-anchor
+after the squash. The counter-argument that a PR-merge commit does not exist while the PR is open
+still applies to fingerprint-less baselines; with a fingerprint, read the written baseline and
+confirm the field is present before approving it.
 
 ### Order it after `release-plz`
 
@@ -221,7 +230,7 @@ declined in #2911, because it removes the human re-approval by construction.
 The **reviewer of the release PR**, reading the `baseline.json` diff in that PR.
 
 The rows in §7 render from the baseline through `{{BASELINE.decisions.*}}` placeholders —
-`major_target`, `backport_line`, the Miri wording, the `TRAIN_OPEN` rule — so the document carries no
+`major_target`, `backport_line`, the Miri wording, the drift severity — so the document carries no
 second copy to edit, and nothing it says can drift from the snapshot. `baseline.json` also keeps
 **no machine-verifiable approval record**: no signature, no approver field, no hash of a review.
 CI therefore proves that the snapshot matches the tree, and cannot prove that a human read it.

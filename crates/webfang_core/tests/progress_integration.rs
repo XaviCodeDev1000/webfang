@@ -206,9 +206,7 @@ async fn test_concurrent_progress_updates() {
     );
 
     assert_eq!(state.completed, 5);
-    // Check that remaining 5 URLs are in Pending (not completed or failed)
-    // Since we only completed 5, the rest should still be in whatever state they started
-    // After Started, they become Fetching, so we check for Fetching for in-progress
+    // Check that the remaining 5 URLs are still Fetching (Started applied, no terminal event)
     let in_progress = state
         .urls
         .iter()

@@ -13,7 +13,7 @@
 //!   tail: the checksum index of already-durable lines belongs to the
 //!   application's `CommitSession`, the ONE reader of the export file (#2393).
 //! - **Flush barrier**: [`JsonlSession::flush`] awaits a oneshot ack that the
-//!   writer sends only AFTER the OS-level flush returns \u2014 this ack IS the D3
+//!   writer sends only AFTER the OS-level flush returns — this ack IS the D3
 //!   step-1 durability barrier.
 //! - **Deterministic drain**: dropping all senders or calling
 //!   [`JsonlSession::close`] drains every queued message before one final
@@ -141,7 +141,7 @@ impl JsonlSession {
     /// Flush the file and await the writer's ack.
     ///
     /// The returned `Ok(())` proves every previously appended byte is flushed
-    /// to the OS \u2014 this is the D3 step-1 output-durability barrier.
+    /// to the OS — this is the D3 step-1 output-durability barrier.
     ///
     /// # Errors
     ///
@@ -247,7 +247,7 @@ fn gc_stray_tmp_siblings(path: &Path) {
 
 /// The single writer loop: owns the file handle exclusively.
 ///
-/// Drains every queued message before the final flush \u2014 both on explicit
+/// Drains every queued message before the final flush — both on explicit
 /// [`LineMsg::Shutdown`] and on channel close (all senders dropped).
 fn writer_loop(
     mut file: File,

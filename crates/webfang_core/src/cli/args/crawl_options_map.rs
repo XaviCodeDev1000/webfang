@@ -63,10 +63,13 @@ impl From<Args> for crate::application::crawl_options::CrawlOptions {
                 checkpoint_interval: args.crawler.checkpoint_interval,
                 no_checkpoint: args.crawler.no_checkpoint,
                 ignore_robots: args.crawler.ignore_robots,
+                honor_crawl_delay: args.crawler.honor_crawl_delay,
                 ignore_waf: args.crawler.ignore_waf,
                 no_session_health: args.crawler.no_session_health,
                 autoscale_enabled: args.crawler.autoscale,
                 dom_preprune: args.crawler.dom_preprune,
+                // #3185/S2: the ONE dedup identity value, carried verbatim.
+                dedup_query_policy: args.crawler.dedup_query_policy,
             },
             network: NetworkOptions {
                 user_agent: args.crawler.user_agent,
@@ -193,7 +196,6 @@ impl From<Args> for crate::application::crawl_options::CrawlOptions {
     }
 }
 
-/// Parse the CLI URL into a [`url::Url`] for the `From<Args> -> CrawlOptions`
 /// Take the already-hardened seed URL from the args.
 ///
 /// #1239: parsing and hardening happen at the argv boundary
@@ -211,7 +213,7 @@ fn url_from_args(args: &Args) -> ValidUrl {
 }
 
 /// Build the ungated [`AiConfig`](crate::application::crawl_options::AiConfig) — ONE reader for every cargo configuration
-/// (ADR-0004, slice C).
+/// (no cargo feature gates the AI surface).
 ///
 /// This used to be two `cfg`-gated copies: one that read `threshold`,
 /// `offline` and `ai_model`, and one that fell back to

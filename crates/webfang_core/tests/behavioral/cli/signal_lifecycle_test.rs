@@ -1,4 +1,4 @@
-//! Interruption/resume lifecycle E2E evidence (issue #1292, ADR-0016 §5).
+//! Interruption/resume lifecycle E2E evidence (issue #1292).
 //!
 //! One named test per finding, driven through the REAL `webfang` binary:
 //!
@@ -136,8 +136,7 @@ fn sitemap_args(
 
 /// A crawl that ran to completion, followed by `--resume` over the same state
 /// dir, re-fetches ZERO pages, exits 0, and leaves the output untouched —
-/// the completed state is the fixed point of the resume cycle (ADR-0016 §3,
-/// "After completion" row).
+/// the completed state is the fixed point of the resume cycle.
 #[tokio::test]
 async fn p84_resume_after_completion_is_idempotent() {
     let t = BehavioralTest::new().await;
@@ -336,7 +335,7 @@ async fn p85_signal_case(signal: &str, label: &'static str, expected_code: i32) 
 
 /// P8-5 — SIGINT mid-scrape drains in-flight work, persists state, exits 130
 /// (POSIX 128+2, D3/#3162), and the state is resumable with zero duplicate
-/// fetches (ADR-0016 §3 "After signal" row).
+/// fetches.
 ///
 /// Unix-only: see the module header — the signal cannot be delivered to a
 /// child process on Windows, so the run would assert on the harness, not on
@@ -381,7 +380,7 @@ async fn p85_sighup_shutdown_is_resumable() {
 /// discovered set — the pathological 4955-queued-vs-49-visited shape), and
 /// the resumed run does not replay a foreign frontier: every page is fetched
 /// at most twice (once per run) and the resumed crawl stays inside its own
-/// budget (ADR-0016 §3, checkpoint-as-scheduling-state).
+/// budget (the checkpoint IS the scheduling state).
 ///
 /// Unix-only: the SIGINT delivery is the same non-portable step as P8-5
 /// (#1631), and the checkpoint frontier is only reachable through it.

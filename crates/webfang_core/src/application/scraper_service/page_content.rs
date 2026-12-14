@@ -353,7 +353,7 @@ pub(super) fn log_html_size(html: &str, url: &url::Url) {
 /// Detect WAF/CAPTCHA challenges disguised as HTTP 200 (REQ-WAF-05).
 ///
 /// Context-aware inspection: status + content-type + headers drive the tiered
-/// verdict, and a block carries the full Spanish evidence chain (REQ-WAF-08)
+/// verdict, and a block carries the full evidence chain (REQ-WAF-08)
 /// instead of a bare first-hit provider. `config.ignore_waf` short-circuits to
 /// a clean verdict (REQ-WAF-07).
 pub(super) fn detect_waf(

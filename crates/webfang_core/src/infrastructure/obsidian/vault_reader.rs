@@ -182,7 +182,7 @@ fn sha256_hex(bytes: &[u8]) -> Sha256Hex {
     Sha256Hex::from_digest(hasher.finalize().into())
 }
 
-// ── Domain port adapter (ADR-0012-B sub-slice 3.I, #1071) ──────────────────
+// ── Domain port adapter (#1071) ─────────────────────────────────────────────
 
 /// Production [`VaultNoteReader`] — filesystem-backed adapter over
 /// [`read_vault_notes`].
@@ -407,7 +407,7 @@ mod tests {
         assert!(debug.contains("test.md"));
     }
 
-    // --- VaultFsReader: domain port adapter (ADR-0012-B sub-slice 3.I, #1071) ---
+    // --- VaultFsReader: domain port adapter (#1071) ---
 
     #[test]
     fn vault_fs_reader_reads_notes_through_port() {

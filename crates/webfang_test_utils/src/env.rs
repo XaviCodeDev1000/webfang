@@ -1,6 +1,12 @@
 //! Process-environment isolation for tests: the ENV_LOCK owner and the
 //! [`EnvGuard`] RAII guard with its SSRF-hatch constructors.
 //!
+//! `ENV_LOCK` serializes only the threads that take it (#3435). Every
+//! claim below is scoped to those cooperating threads; the residual —
+//! environment access from code that never takes the lock cannot be
+//! excluded from this file, or proved absent — is named wherever it
+//! applies instead of being papered over.
+//!
 //! The workspace contracts that govern this module (the hatch table, the
 //! #1308/#1396 scoping, the #1788 armed-posture observer and the #1224
 //! nesting invariant) are documented at the crate root: they span every
@@ -14,8 +20,12 @@ static ENV_LOCK: Mutex<()> = Mutex::new(());
 /// Acquire the process-wide environment lock.
 ///
 /// Workspace invariant (issue #1126): **every** mutation of the process
-/// environment must hold `ENV_LOCK`, because concurrent test threads share
-/// one environment and `env::set_var`/`env::remove_var` race with readers.
+/// environment in this harness must hold `ENV_LOCK`, because concurrent
+/// test threads share one environment and `env::set_var`/`env::remove_var`
+/// would otherwise race each other and any lock-taking reader. The lock
+/// binds only threads that take it (#3435): a reader that never acquires
+/// it — production code exercised in-process, a dependency, libc — is
+/// not excluded, and no claim in this module asserts otherwise.
 /// Prefer [`EnvGuard`], which acquires the lock, mutates, and restores on
 /// drop. Use `env_lock` directly only when the guard's restore-on-drop
 /// semantics do not fit — e.g. seeding state before a guard exists, or a
@@ -51,8 +61,9 @@ pub fn env_set(var: &str, value: &str) {
     let _lock = ENV_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    // SAFETY: ENV_LOCK exclusivity is guaranteed — no other thread can
-    // access the environment while this lock is held.
+    // SAFETY: this function acquires ENV_LOCK before mutating, so no other
+    // ENV_LOCK holder mutates concurrently; code that never takes ENV_LOCK
+    // is not excluded by this lock.
     unsafe {
         env::set_var(var, value);
     }
@@ -71,8 +82,9 @@ pub fn env_remove(var: &str) {
     let _lock = ENV_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    // SAFETY: ENV_LOCK exclusivity is guaranteed — no other thread can
-    // access the environment while this lock is held.
+    // SAFETY: this function acquires ENV_LOCK before mutating, so no other
+    // ENV_LOCK holder mutates concurrently; code that never takes ENV_LOCK
+    // is not excluded by this lock.
     unsafe {
         env::remove_var(var);
     }
@@ -81,8 +93,14 @@ pub fn env_remove(var: &str) {
 /// RAII guard that isolates environment variable mutations in tests.
 ///
 /// Acquires the global [`env_lock`] on construction and restores all
-/// modified variables to their original state on drop. This guarantees
-/// serial access to the process environment across concurrent test threads.
+/// modified variables to their original state on drop. This serializes
+/// mutations — and observers that take the lock too, like
+/// [`EnvGuard::entry_guard_on`] — among threads that take `ENV_LOCK`.
+/// It cannot exclude threads or libraries that never take the lock
+/// (#3435): in-process production readers of the environment remain
+/// exposed to a disarm window, which is why this harness is test-only
+/// and why a test that must OBSERVE a variable's posture takes the lock
+/// instead of reading bare.
 /// Mutations that must happen while the guard is already held (flipping a
 /// flag mid-test, stepping through values) go through [`EnvGuard::set`] and
 /// [`EnvGuard::remove`] — never a raw `env::set_var`, which would bypass
@@ -93,8 +111,9 @@ pub struct EnvGuard {
 }
 
 // SAFETY: `env::set_var` / `env::remove_var` are only unsound when racing.
-// ENV_LOCK serializes every process-environment mutation performed through
-// this guard, and the guard restores the original state on drop.
+// ENV_LOCK serializes the mutations performed through this guard against
+// other ENV_LOCK holders, and the guard restores the original state on
+// drop.
 #[allow(unsafe_code)]
 impl EnvGuard {
     /// Arm BOTH SSRF hatches the robots chain can consult in tests (#1329):
@@ -268,8 +287,9 @@ impl EnvGuard {
         assert_entry_guard_armed();
         let original =
             env::var(webfang_core::domain::ssrf_guard::DISABLE_VALIDATING_RESOLVER_ENV).ok();
-        // SAFETY: ENV_LOCK exclusivity is guaranteed — no other thread can
-        // access the environment while this guard lives.
+        // SAFETY: this function acquires ENV_LOCK before mutating, so no other
+        // ENV_LOCK holder mutates concurrently; code that never takes ENV_LOCK
+        // is not excluded by this lock.
         unsafe {
             env::set_var(
                 webfang_core::domain::ssrf_guard::DISABLE_VALIDATING_RESOLVER_ENV,
@@ -300,8 +320,9 @@ impl EnvGuard {
         for &var in vars {
             let original = env::var(var).ok();
             original_vars.push((var.to_owned(), original));
-            // SAFETY: ENV_LOCK exclusivity is guaranteed — no other thread can
-            // access the environment while this guard lives.
+            // SAFETY: this function acquires ENV_LOCK before mutating, so no
+            // other ENV_LOCK holder mutates concurrently; code that never
+            // takes ENV_LOCK is not excluded by this lock.
             unsafe {
                 env::remove_var(var);
             }
@@ -323,8 +344,9 @@ impl EnvGuard {
         for &(var, val) in vars {
             let original = env::var(var).ok();
             original_vars.push((var.to_owned(), original));
-            // SAFETY: ENV_LOCK exclusivity is guaranteed — no other thread can
-            // access the environment while this guard lives.
+            // SAFETY: this function acquires ENV_LOCK before mutating, so no
+            // other ENV_LOCK holder mutates concurrently; code that never
+            // takes ENV_LOCK is not excluded by this lock.
             unsafe {
                 env::set_var(var, val);
             }
@@ -366,12 +388,14 @@ impl EnvGuard {
     /// Use this instead of a raw `env::set_var` when a test must flip a
     /// variable after the guard exists (e.g. proving a flag is captured at
     /// construction). The lock is already held by `self`, so this cannot
-    /// deadlock and cannot race with any other environment mutation.
+    /// deadlock and cannot race with any other `ENV_LOCK`-holding
+    /// mutation; code that never takes the lock is not excluded (#3435).
     pub fn set(&mut self, var: &str, value: &str) {
         let original = env::var(var).ok();
         self.original_vars.push((var.to_owned(), original));
-        // SAFETY: ENV_LOCK is held by `self._lock` for the whole lifetime of
-        // this guard, so no other thread can access the environment here.
+        // SAFETY: ENV_LOCK is held by `self._lock` (for the guard lifetime),
+        // so no other ENV_LOCK holder mutates concurrently; code that never
+        // takes ENV_LOCK is not excluded by this lock.
         unsafe {
             env::set_var(var, value);
         }
@@ -384,8 +408,9 @@ impl EnvGuard {
     pub fn remove(&mut self, var: &str) {
         let original = env::var(var).ok();
         self.original_vars.push((var.to_owned(), original));
-        // SAFETY: ENV_LOCK is held by `self._lock` for the whole lifetime of
-        // this guard, so no other thread can access the environment here.
+        // SAFETY: ENV_LOCK is held by `self._lock` (for the guard lifetime),
+        // so no other ENV_LOCK holder mutates concurrently; code that never
+        // takes ENV_LOCK is not excluded by this lock.
         unsafe {
             env::remove_var(var);
         }
@@ -414,17 +439,20 @@ pub(crate) fn assert_entry_guard_armed() {
     );
 }
 
-// SAFETY: same ENV_LOCK serialization as the constructors; drop restores
-// each variable to its captured original value (or removes it if unset).
-// Restoration runs in reverse capture order so that when one variable is
-// captured more than once (constructor plus `set`/`remove`), the earliest —
-// true original — value is written last and wins.
+// SAFETY: same ENV_LOCK serialization as the constructors (against other
+// ENV_LOCK holders); code that never takes ENV_LOCK is not excluded by this
+// lock. Drop restores each variable to its captured original value (or
+// removes it if unset). Restoration runs in reverse capture order so that
+// when one variable is captured more than once (constructor plus
+// `set`/`remove`), the earliest — true original — value is written last and
+// wins.
 #[allow(unsafe_code)]
 impl Drop for EnvGuard {
     fn drop(&mut self) {
         for (var, original) in self.original_vars.iter().rev() {
-            // SAFETY: ENV_LOCK exclusivity is guaranteed — the lock is held by
-            // `self._lock` until this drop completes.
+            // SAFETY: ENV_LOCK is held by `self._lock` (until this drop
+            // completes), so no other ENV_LOCK holder mutates concurrently;
+            // code that never takes ENV_LOCK is not excluded by this lock.
             unsafe {
                 match original {
                     Some(val) => env::set_var(var, val),

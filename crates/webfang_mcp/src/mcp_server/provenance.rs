@@ -26,7 +26,7 @@
 //! In order, applied to every body:
 //!
 //! 1. ANSI escape sequences (CSI and 2-char ESC forms) are removed;
-//! 2. C0 control characters and DEL are removed, except `\n` and `\t`;
+//! 2. Unicode Cc controls are removed, except `\n` and `\t`;
 //! 3. every occurrence of the fence sentinel prefix (`----`) is rewritten to
 //!    `- - - -`, so a body can never close or counterfeit its own delimiter;
 //! 4. bodies over [`MAX_UNTRUSTED_BYTES`] are cut at the largest valid char
@@ -121,8 +121,8 @@ fn next_nonce() -> String {
     format!("{:012x}{:04x}", t & 0xffff_ffff_ffff, n & 0xffff)
 }
 
-/// Remove ANSI escape sequences (CSI and 2-char ESC forms), C0 controls and
-/// DEL (keeping `\n`/`\t`), and escape every fence-sentinel occurrence.
+/// Remove ANSI escape sequences (CSI and 2-char ESC forms), Unicode Cc
+/// controls (keeping `\n`/`\t`), and escape every fence-sentinel occurrence.
 fn neutralize_body(body: &str) -> String {
     let mut out = String::with_capacity(body.len());
     let mut chars = body.chars();
@@ -143,8 +143,8 @@ fn neutralize_body(body: &str) -> String {
             out.push(c);
             continue;
         }
-        // `char::is_control` covers exactly C0 (U+0000..=U+001F) and DEL
-        // (U+007F) — the classes the neutralization contract removes.
+        // `char::is_control` covers the Cc category: C0, DEL and the C1
+        // range — the classes the neutralization contract removes.
         if c.is_control() {
             continue;
         }

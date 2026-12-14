@@ -78,8 +78,7 @@ impl MemoryManager {
     /// Handle disk swapping for extremely large URL collections
     ///
     /// When the number of URLs exceeds the memory limit, this method
-    /// writes URLs to disk in chunks and provides a reference to the
-    /// on-disk storage.
+    /// writes URLs to disk in chunks.
     pub(crate) fn handle_disk_swapping(&self, urls: &[SitemapUrl]) -> Result<()> {
         if !self.enable_disk_swap {
             // Disk swapping disabled, check memory limit

@@ -1,8 +1,8 @@
 //! Pause primitives for the crawl loop (#2313, #2338).
 //!
 //! Extracted from `engine.rs` to keep that module within the file-size
-//! ratchet. The crawl loop in `engine.rs` consumes these via
-//! `pub use pause::{..}`.
+//! ratchet. The crawl loop in `engine/crawl_loop.rs` consumes these through
+//! the `pub use pause::{..}` in `engine.rs`.
 
 use std::time::Duration;
 

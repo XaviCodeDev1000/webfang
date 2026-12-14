@@ -1,4 +1,4 @@
-//! Unit tests for the ADR-0021 domain types. They live in this submodule
+//! Unit tests for the proxy-config domain types. They live in this submodule
 //! (same crate, `use super::*`) so the assertions reach the private surface
 //! exactly like an in-file `mod tests` would, keeping `proxy_config.rs` under
 //! the 500-line file ceiling.

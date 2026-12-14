@@ -22,12 +22,20 @@ use tracing::debug;
 
 use crate::domain::exporter::DomainRecords;
 use crate::domain::record_transition;
+use crate::domain::url_validation::DedupQueryPolicy;
 
+#[path = "record_store_alignment.rs"]
+mod record_store_alignment;
 #[path = "record_store_file.rs"]
 mod record_store_file;
-use record_store_file::{LoadedStore, RealFs, StoreFile, StoreFs, StoreLock};
+#[path = "record_store_port_impl.rs"]
+mod record_store_port_impl;
+use record_store_alignment::{align_records, PolicyAlignment};
+use record_store_file::{
+    lock_state_file, now_millis, unique_suffix, LoadedStore, RealFs, StoreFile, StoreFs, StoreLock,
+};
 
-// Backwards-compat shim (ADR-0012-B 3.H): the record DTOs and their error
+// Backwards-compat shim: the record DTOs and their error
 // moved to `domain::exporter`; re-export them so `infrastructure::export::*`
 // paths keep resolving until the one-minor-version shim window closes.
 pub use crate::domain::exporter::RecordStorePort;
@@ -43,25 +51,8 @@ pub use crate::domain::page_state::MIGRATED_V1_RUN_ID;
 ///
 /// The enum itself lives in `domain::exporter` next to the port it guards;
 /// this re-export keeps the historical `record_store::RecordStoreError` path
-/// resolving during the shim window (ADR-0012-B 3.H).
+/// resolving during the shim window.
 pub use crate::domain::exporter::RecordStoreError;
-
-fn now_millis() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or_default()
-}
-
-/// Monotonic per-process suffix for crash-sensitive sibling filenames.
-///
-/// A clock reading can repeat and a PID is not unique inside one process, so
-/// both the temp file and the v1 backup name use this counter instead.
-pub(crate) fn unique_suffix() -> String {
-    static NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let nonce = NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    format!("{}-{}", std::process::id(), nonce)
-}
 
 /// JSON-per-domain v2 persistence (D2).
 ///
@@ -72,6 +63,17 @@ pub struct RecordStore {
     domain_key: String,
     state_dir: Option<PathBuf>,
     fs: std::sync::Arc<dyn StoreFs>,
+    /// The dedup identity this store's keys are produced under (#3185, S4).
+    ///
+    /// Written into the envelope on every save and compared with the stored
+    /// value on every load: the value that produced a key and the value that
+    /// looks it up must be the same one.
+    dedup_query_policy: DedupQueryPolicy,
+    /// Set once the in-memory identity re-key has been reported (#3185, S4).
+    /// Shared by clones, so one run reports the alignment once, not once per
+    /// `update()` load. `Relaxed` is enough: the flag is best-effort logging,
+    /// not a synchronization point.
+    policy_alignment_reported: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl std::fmt::Debug for RecordStore {
@@ -79,6 +81,7 @@ impl std::fmt::Debug for RecordStore {
         f.debug_struct("RecordStore")
             .field("domain_key", &self.domain_key)
             .field("state_dir", &self.state_dir)
+            .field("dedup_query_policy", &self.dedup_query_policy)
             .finish_non_exhaustive()
     }
 }
@@ -92,6 +95,10 @@ impl RecordStore {
             domain_key: domain_key.into(),
             state_dir: None,
             fs: std::sync::Arc::new(RealFs),
+            dedup_query_policy: DedupQueryPolicy::default(),
+            policy_alignment_reported: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+                false,
+            )),
         }
     }
 
@@ -109,6 +116,10 @@ impl RecordStore {
             domain_key: domain_key.to_string(),
             state_dir: Some(dir),
             fs,
+            dedup_query_policy: DedupQueryPolicy::default(),
+            policy_alignment_reported: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+                false,
+            )),
         }
     }
 
@@ -168,20 +179,31 @@ impl RecordStore {
     ///
     /// Returns [`RecordStoreError`] if directory creation, serialization,
     /// writing, or the final rename fails. The previous state file (if any)
-    /// is never partially modified.
+    /// is never partially modified. It also refuses, without touching the
+    /// file, when the read that abandoned the bytes on disk could not back
+    /// them up (#3292).
     pub fn save(&self, records: &DomainRecords) -> Result<(), RecordStoreError> {
-        let path = self.state_path();
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|source| RecordStoreError::Io {
-                path: parent.to_path_buf(),
-                source,
-            })?;
+        let state_path = self.state_path();
+        // #3292/#3334/#3444: neither an unbacked abandonment nor a failed
+        // pre-migration backup may be overwritten — this snapshot would
+        // rename over the only copy (`overwrite_refusal_cause` falls back
+        // to the persisted marker, so a restart still refuses). The check
+        // stays AHEAD of `lock_state_file`: a refusal must not create the
+        // directory or take the lock, it must not touch the file at all.
+        if let Some(cause) =
+            crate::application::abandoned_bytes::overwrite_refusal_cause(&state_path)
+        {
+            return Err(RecordStoreError::Io {
+                path: state_path,
+                source: std::io::Error::other(cause),
+            });
         }
-        let _lock = StoreLock::acquire(&path)?;
+        let _lock = lock_state_file(&state_path)?;
         crate::cli::crash_points::hit(crate::cli::crash_points::WHILE_HOLDING_LOCK);
         // `save` carries no loaded records, so this is the one write path that
         // still reads the envelope back for `created_at`.
-        self.save_locked(records, Self::existing_created_at(&path), now_millis())
+        let created_at = Self::existing_created_at(&state_path);
+        self.save_locked(records, created_at, now_millis())
     }
 
     /// Save while a lock is already held (shared by [`Self::update`], which
@@ -198,6 +220,7 @@ impl RecordStore {
             domain_key: self.domain_key.clone(),
             created_at: created_at.unwrap_or_else(now_millis),
             updated_at,
+            dedup_query_policy: self.dedup_query_policy,
             records: records.clone(),
         };
         let bytes = serde_json::to_vec_pretty(&envelope)
@@ -290,7 +313,7 @@ impl RecordStore {
         let envelope: serde_json::Value = match serde_json::from_slice(&bytes) {
             Ok(envelope) => envelope,
             Err(_) => {
-                crate::application::resume::preserve_abandoned_bytes(
+                crate::application::backup_policy::preserve_abandoned_bytes(
                     path,
                     &bytes,
                     "record_store_corrupt_envelope",
@@ -309,7 +332,7 @@ impl RecordStore {
                 let file: StoreFile = match serde_json::from_value(envelope) {
                     Ok(file) => file,
                     Err(_) => {
-                        crate::application::resume::preserve_abandoned_bytes(
+                        crate::application::backup_policy::preserve_abandoned_bytes(
                             path,
                             &bytes,
                             "record_store_corrupt_records",
@@ -319,8 +342,25 @@ impl RecordStore {
                         });
                     },
                 };
+                let records = Self::validate_and_quarantine(file.records, path);
+                // S4: a store written under another identity is re-keyed HERE,
+                // before the resume gate or the driver ever sees it, so the
+                // pages it already had are found instead of re-driven. The
+                // alignment is persisted by the next write (which is why the
+                // envelope's policy is truthful: writes follow a load).
+                let (records, alignment) = if file.dedup_query_policy == self.dedup_query_policy {
+                    (records, PolicyAlignment::default())
+                } else {
+                    align_records(records, self.dedup_query_policy)
+                };
+                self.report_policy_alignment(
+                    alignment,
+                    file.dedup_query_policy,
+                    path,
+                    records.len(),
+                );
                 Ok(LoadedStore {
-                    records: Self::validate_and_quarantine(file.records, path),
+                    records,
                     created_at: Some(file.created_at),
                 })
             },
@@ -331,13 +371,11 @@ impl RecordStore {
                 self.migrate_v1(path, &bytes, created_at)
             },
             found => {
-                // M3 (#1617): the DOWNGRADE rewrite. `load_or_init` turns this
-                // error into a fresh store, and the next `update()` renames a
-                // new file over this one — so the newer schema's bytes are
-                // destroyed by the older binary that refused them. The v1->v2
-                // upgrade above is backup-first; this direction had no backup at
-                // all, which is exactly the asymmetry the audit named.
-                crate::application::resume::preserve_abandoned_bytes(
+                // M3 (#1617): the DOWNGRADE direction. A caller that ignores
+                // this error and lets the next update() rename over the file
+                // would destroy the newer schema's bytes, so the load backs
+                // them up first; the v1->v2 upgrade above is backup-first too.
+                crate::application::backup_policy::preserve_abandoned_bytes(
                     path,
                     &bytes,
                     "record_store_unsupported_version",
@@ -372,13 +410,7 @@ impl RecordStore {
         mutate: &mut dyn FnMut(&mut DomainRecords) -> Result<(), RecordStoreError>,
     ) -> Result<(), RecordStoreError> {
         let path = self.state_path();
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|source| RecordStoreError::Io {
-                path: parent.to_path_buf(),
-                source,
-            })?;
-        }
-        let _lock = StoreLock::acquire(&path)?;
+        let _lock = lock_state_file(&path)?;
         // Same crash point `save` uses, and it must stay here: `update` is now
         // the live write path, so a crash point that only `save` hits is a
         // guard off the critical path — the RC-3 defect class this sprint
@@ -421,7 +453,7 @@ impl RecordStore {
     /// D2/E6 invariant table applied at the single persistence seam.
     /// Violations are QUARANTINED (dropped from the in-memory view and
     /// re-drivable next run), never panics: `warn!` names url + invariant +
-    /// file path. The rule itself lives in the pure ADR-0014 state machine
+    /// file path. The rule itself lives in the pure state machine
     /// ([`crate::domain::record_transition`]); this wrapper
     /// contributes only the file-path context and the `warn!` I/O.
     fn validate_and_quarantine(records: DomainRecords, path: &std::path::Path) -> DomainRecords {
@@ -439,32 +471,11 @@ impl RecordStore {
 
     /// Count of `COMMITTED` records — the compat replacement for v1's stored
     /// `total_exported` counter (A3): derived, never authoritative. The
-    /// rule lives in the pure ADR-0014 state machine; this associated
+    /// rule lives in the pure state machine; this associated
     /// function is a delegating alias kept for its existing callers.
     #[must_use]
     pub fn derived_total_exported(records: &DomainRecords) -> u64 {
         record_transition::derived_total_exported(records)
-    }
-}
-
-impl RecordStorePort for RecordStore {
-    fn update(
-        &self,
-        mutate: &mut dyn FnMut(&mut DomainRecords) -> Result<(), RecordStoreError>,
-    ) -> Result<(), RecordStoreError> {
-        RecordStore::update(self, mutate)
-    }
-
-    fn save(&self, records: &DomainRecords) -> Result<(), RecordStoreError> {
-        RecordStore::save(self, records)
-    }
-
-    fn load(&self) -> Result<DomainRecords, RecordStoreError> {
-        RecordStore::load(self)
-    }
-
-    fn load_or_init(&self) -> Result<DomainRecords, RecordStoreError> {
-        RecordStore::load_or_init(self)
     }
 }
 
@@ -480,3 +491,7 @@ mod marker_tests;
 #[cfg(test)]
 #[path = "record_store_recovery_tests.rs"]
 mod recovery_tests;
+
+#[cfg(test)]
+#[path = "record_store/refusal_tests.rs"]
+mod refusal_tests;

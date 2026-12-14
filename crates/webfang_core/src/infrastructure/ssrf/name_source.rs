@@ -1,5 +1,5 @@
 //! The answer-set lookup seam behind [`ValidatingResolver`] — extracted
-//! verbatim from the `ssrf` parent (ADR-0021 Slice 1 headroom; pure move, no
+//! verbatim from the `ssrf` parent (file-size ratchet headroom; pure move, no
 //! behavior change).
 
 /// Boxed error shared by the lookup seam and the scan: the same

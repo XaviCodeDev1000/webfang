@@ -4,14 +4,15 @@
 //!
 //! - **Host-only patterns** (no `/`): matches against the parsed hostname only.
 //!   Examples: `example.com`, `*.example.com`
-//! - **Path patterns** (contains `/`): matches against the full normalized URL.
+//! - **Path patterns** (leading `/` or `*/`): matched against the URL path component.
 //!   Examples: `*/pricing*`, `/admin/*`, `*.example.com/api/*`
 //!
 //! Following **own-borrow-over-clone**: Accepts `&str` not `&String`.
 //! Following **opt-inline**: Inlined for hot path performance.
 //! Following **security-ssrf-prevention**: Parses URL via `url::Url` before
-//! comparison — no `.contains()` on raw strings. `Url::parse()` normalizes the
-//! URL (strips query params, fragments, etc.), preventing SSRF via crafted URLs.
+//! comparison — no `.contains()` on raw strings. `Url::parse()` normalizes
+//! scheme/host casing and default ports, and path patterns compare only the
+//! path component, so query/fragment tricks cannot reach the comparison.
 //! The universal wildcard is the one pattern that never reaches parsing.
 //!
 //! # Security

@@ -1,4 +1,4 @@
-//! Downloader abstraction — shim re-exporting domain::downloader_port (ADR-0010).
+//! Downloader abstraction — shim re-exporting domain::downloader_port.
 //!
 //! The `Downloader` trait and DTOs now live in `crate::domain::downloader_port`
 //! so `application::*` can depend on `domain::*` without
@@ -18,7 +18,7 @@ pub mod obscura_downloader;
 pub mod resource_governor;
 pub mod spa_detector;
 /// Domain-port impl for system RAM-usage reads — see
-/// `crate::domain::ram_probe_port` and ADR-0012 sub-slice 3.B-1c.
+/// `crate::domain::ram_probe_port`.
 pub mod system_ram_probe;
 pub mod wreq_downloader;
 
@@ -195,6 +195,7 @@ mod tests {
         let err = DownloadError::Http {
             status: 403,
             message: "forbidden".into(),
+            retry_after_ms: None,
         };
         assert!(err.to_string().contains("403"));
 
@@ -261,6 +262,7 @@ mod tests {
                 DownloadError::Http {
                     status: 503,
                     message: "x".into(),
+                    retry_after_ms: None,
                 },
                 ErrorClass::TransientRetriable,
             ),
@@ -268,6 +270,7 @@ mod tests {
                 DownloadError::Http {
                     status: 429,
                     message: "x".into(),
+                    retry_after_ms: None,
                 },
                 ErrorClass::TransientBackoff,
             ),
@@ -275,6 +278,7 @@ mod tests {
                 DownloadError::Http {
                     status: 404,
                     message: "x".into(),
+                    retry_after_ms: None,
                 },
                 ErrorClass::PermanentFatal,
             ),
@@ -306,8 +310,8 @@ mod tests {
         assert_eq!(cloned.classify(), crate::error::ErrorClass::PermanentFatal,);
         assert!(cloned.to_string().contains("chromium disabled"));
         assert!(
-            cloned.to_string().contains("funcionalidad no disponible"),
-            "FeatureGated Display must be Spanish, got: {cloned}"
+            cloned.to_string().contains("feature not available"),
+            "FeatureGated Display must be English, got: {cloned}"
         );
     }
 }

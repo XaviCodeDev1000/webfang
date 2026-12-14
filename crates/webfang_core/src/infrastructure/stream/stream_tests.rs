@@ -70,8 +70,6 @@ async fn test_save_chunk_emits_384_dim_embedding_and_hash() {
     assert_eq!(record.chunk_text, "cleaned chunk text");
 }
 
-// Collecting writer that buffers everything in memory so tests can inspect
-// the exact JSONL bytes that `StreamRepository` emits.
 /// D2 — a broken-pipe write error must surface as `Err(ScraperError::Io)`,
 /// never as a panic. Uses a deterministic in-memory writer stub (no OS pipes).
 #[tokio::test]
@@ -299,7 +297,7 @@ async fn issue_1118_sink_rejects_malformed_dedup_key_and_url() {
         .await
         .expect_err("data: URL must be rejected at the sink");
     assert!(
-        err.to_string().contains("no soportado"),
+        err.to_string().contains("is not supported"),
         "rejection must name the scheme, got: {err}"
     );
 

@@ -12,22 +12,29 @@ use crate::domain::CrawlErrorCategory;
 ///
 /// Path-free by contract: the counts are domain knowledge, the state-file path
 /// is the CLI's to name (#3097 / T4). Produced from the loaded checkpoint by
-/// the same `visited ∩ settled` rule the scheduler applies, so the number the
-/// user reads is the number the run acted on.
+/// the same rule the scheduler applies — `visited ∩ settled` plus
+/// attempt-capped URLs (#3314) — so the number the user reads is the number
+/// the run acted on.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ResumeStats {
-    /// URLs the resume skipped: `visited ∩ settled`.
+    /// URLs the resume skipped: terminal (`visited ∩ settled`) plus
+    /// attempt-capped (#3314).
     ///
     /// Named for what it is, not for the set it came from: the checkpoint's
-    /// `visited` holds every dispatched URL, and only its terminal subset is
-    /// skipped here (#3079).
+    /// `visited` holds every dispatched URL, and only its terminal subset and
+    /// its attempt-capped subset are skipped here (#3079).
     pub skipped: usize,
     /// Terminal verdicts the checkpoint carried.
     pub settled: usize,
-    /// Visited URLs that are NOT terminal — dispatched by a previous run and
-    /// re-driven now because their page was never produced (#3079).
+    /// Visited URLs skipped because their transient-failure count reached the
+    /// configured bound (#3314). Counted apart from `settled` so the resume
+    /// notice names why a page was not driven again.
+    pub capped: usize,
+    /// Visited URLs that are neither terminal nor attempt-capped —
+    /// dispatched by a previous run and re-driven now because their page was
+    /// never produced (#3079).
     pub re_driving: usize,
-    /// The restored frontier, with settled URLs filtered out.
+    /// The restored frontier, with settled and attempt-capped URLs filtered out.
     pub queued: usize,
 }
 

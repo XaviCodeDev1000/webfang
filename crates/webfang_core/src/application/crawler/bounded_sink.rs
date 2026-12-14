@@ -7,9 +7,10 @@
 //! [`BoundedFileSink`] replaces that unbounded buffer with a bounded
 //! [`tokio::sync::mpsc`] channel plus a background writer task that appends each
 //! page to a JSONL spool file. Peak memory is therefore
-//! `buffer_size * average_page_size` instead of `total_pages * average_page_size`,
-//! and consumers stream the spool back one page at a time through
-//! [`CapturedPageReader`].
+//! `buffer_size * average_page_size + max_backlog_bytes` bytes (where
+//! `max_backlog_bytes` defaults to `DEFAULT_MAX_BACKLOG_BYTES`) instead of
+//! `total_pages * average_page_size`, and consumers stream the spool back
+//! one page at a time through [`CapturedPageReader`].
 //!
 //! ```text
 //! crawl worker ── capture() ──► mpsc(buffer_size) ─┐
@@ -85,19 +86,19 @@ pub const DEFAULT_MAX_BACKLOG_BYTES: usize = 8 * 1024 * 1024;
 #[derive(Debug, thiserror::Error)]
 pub enum BoundedSinkError {
     /// The spool file could not be created, written, or read.
-    #[error("no se pudo escribir el archivo temporal de captura: {0}")]
+    #[error("could not write the capture temp file: {0}")]
     Io(#[from] std::io::Error),
 
     /// A spool line could not be encoded or decoded.
-    #[error("registro de captura corrupto: {0}")]
+    #[error("corrupt capture record: {0}")]
     Codec(#[from] serde_json::Error),
 
     /// The background writer task panicked or was cancelled.
-    #[error("la tarea de escritura de capturas falló: {0}")]
+    #[error("the capture writer task failed: {0}")]
     Writer(String),
 
     /// [`BoundedFileSink::finish`] was called more than once.
-    #[error("el sumidero de capturas ya fue cerrado")]
+    #[error("the capture sink is already closed")]
     AlreadyFinished,
 }
 

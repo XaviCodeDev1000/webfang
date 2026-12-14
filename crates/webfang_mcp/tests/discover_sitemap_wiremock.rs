@@ -104,7 +104,7 @@ async fn discover_sitemap_returns_urls_from_fake_sitemap() {
 /// returns the discovered URLs.
 ///
 /// This covers the actual code path the MCP `discover_sitemap` tool uses
-/// (mod.rs:385 passes `None`).
+/// (the MCP tool passes `None` for the sitemap URL).
 #[tokio::test]
 async fn discover_sitemap_auto_discovers_via_robots_txt() {
     let _entry_off = webfang_test_utils::EnvGuard::entry_guard_off();
@@ -165,7 +165,7 @@ async fn discover_sitemap_auto_discovers_via_robots_txt() {
 
 /// discover_sitemap errors when sitemap has no entries.
 ///
-/// `crawl_with_sitemap` returns `CrawlError::Sitemap` for empty sitemaps.
+/// `crawl_with_sitemap` returns an error for empty sitemaps.
 /// This is the current behavior; the MCP tool surfaces it as an error response.
 #[tokio::test]
 async fn discover_sitemap_errors_on_empty_sitemap() {

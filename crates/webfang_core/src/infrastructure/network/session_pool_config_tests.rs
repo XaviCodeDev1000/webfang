@@ -2,7 +2,7 @@ use super::tests::slots;
 use super::*;
 use crate::domain::clock::MockClock;
 
-// ── ADR-0012-B 3.F: from_domain_config maps the domain DTO ──
+// ── from_domain_config maps the domain DTO ──
 
 /// The composition-root seam builds the pool from the domain config DTO.
 /// `pool_size` is observed through the seeded slot count (the default

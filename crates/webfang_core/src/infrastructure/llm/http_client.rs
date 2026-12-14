@@ -1,5 +1,5 @@
 //! Shared SSRF-guarded HTTP client constructor for the OpenAI-compatible
-//! transports (ADR-0020 Slice 2, issue #2357).
+//! transports (issue #2357).
 //!
 //! One constructor keeps the Chrome145 emulation and the 60 s request / 10 s
 //! connect timeouts identical across the three transports that build their
@@ -60,7 +60,7 @@ pub(crate) fn build_guarded_http_client(
     secured.build()
 }
 
-/// Build one SSRF-guarded client from a full ADR-0021 [`ClientSecurityProfile`].
+/// Build one SSRF-guarded client from a full [`ClientSecurityProfile`].
 ///
 /// The profile separates the destination trust domain (entry gate, redirect
 /// stops, direct-dial resolver) from the optional proxy hop's dial policy.
@@ -83,7 +83,7 @@ pub(crate) fn build_profile_http_client(
     guard.secure_client_with_profile(builder, profile).build()
 }
 
-/// Why a provider's ADR-0021 client could not be built. User-facing messages
+/// Why a provider's profiled client could not be built. User-facing messages
 /// are Spanish; the variants keep the original causes for diagnostics.
 #[derive(Debug, thiserror::Error)]
 pub enum LlmClientProfileError {
@@ -110,7 +110,7 @@ pub struct LlmClientBundle {
 
 /// Build the HTTP client for one provider, honoring its optional proxy.
 ///
-/// With no `proxy` declaration this is byte-for-byte the ADR-0020 path
+/// With no `proxy` declaration this is byte-for-byte the direct path
 /// (destination loopback flag + network policy). With one, the catalog is
 /// resolved, the Basic-auth credential is resolved once and installed on the
 /// proxy matcher, and the full `ClientSecurityProfile` drives the guard.

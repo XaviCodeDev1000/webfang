@@ -1,5 +1,5 @@
-//! SSRF guard — pure deny-list policy plus the domain port (ADR-0012
-//! sub-slice 3.C, issue #994).
+//! SSRF guard — pure deny-list policy plus the domain port (domain-owned,
+//! intra-crate direction allowlist, issue #994).
 //!
 //! Defense is layered:
 //!
@@ -7,11 +7,12 @@
 //!    request URL's host as an IP literal in ALL encodings (dotted decimal,
 //!    hex `0x…`, bare decimal, abbreviated `127.1`, IPv6 incl. mapped forms)
 //!    and rejects forbidden targets with a typed error BEFORE any socket
-//!    opens. This is the ONE shared choke point: the CLI request path
-//!    (`FetchRouter::fetch`, the robots fetcher, the scrape seed gate) and
-//!    the MCP entry validator (`validate_url_no_ssrf`) all call it, so neither
-//!    side can drift. Hostnames return `Ok` — they are covered by the async
-//!    DNS entry check (MCP) and layer 2 below. This stays as fast-fail typed
+//!    opens. The CLI request path (`FetchRouter::fetch`, the robots fetcher,
+//!    the scrape seed gate) calls [`reject_forbidden_literal_url`]; the MCP
+//!    entry validator (`validate_url_no_ssrf`) calls [`forbidden_ip_literal`]
+//!    for the same parse-plus-deny-list verdict. Hostnames return `Ok` — they
+//!    are covered by the async DNS entry check (MCP) and layer 2 below. This
+//!    stays as fast-fail typed
 //!    UX.
 //! 2. **Connect-time enforcement** — the validating DNS resolver (defined in
 //!    the infrastructure `ssrf` module, real GAI I/O stays there) is installed
@@ -22,16 +23,16 @@
 //!    resolver, closing the gap where a hostname redirect target could reach an
 //!    address that was never validated at entry (DNS rebinding / TOCTOU
 //!    included).
-//! 4. **Accepted residual (F-R3-7, ADR-0016 §6)** — hybrid escalation layers
+//! 3. **Belt-and-suspenders literal guard** — [`redirect_policy`] still stops
+//!    redirects whose target is a *literal* forbidden IP synchronously,
+//!    before any resolution happens.
+//! 4. **Accepted residual (F-R3-7)** — hybrid escalation layers
 //!    L2 (Obscura subprocess) and L3 (headless Chromium/CDP) perform their own
 //!    networking, so the dial-level guard above does not run inside them. An
 //!    entry-time re-check does NOT close the resulting TOCTOU window (it
 //!    re-opens between the re-check and the subprocess's own dial). The residual
-//!    is LOW and is ACCEPTED BY DESIGN — see ADR-0016 §6; re-evaluate whenever
+//!    is LOW and is ACCEPTED BY DESIGN (finding F-R3-7); re-evaluate whenever
 //!    L2/L3 networking changes.
-//! 3. **Belt-and-suspenders literal guard** — [`redirect_policy`] still stops
-//!    redirects whose target is a *literal* forbidden IP synchronously,
-//!    before any resolution happens.
 //!
 //! All layers share [`is_forbidden_ip`] as the single deny list; the
 //! per-client loopback opt-in ([`is_forbidden_ip_with`], #1462) narrows it
@@ -50,7 +51,7 @@
 //! [`downloader_factory`](crate::domain::downloader_factory) precedent
 //! (`wreq::cookie::Jar` and `tokio_util::sync::CancellationToken` there).
 //!
-//! This is a known, accepted leak, not an oversight: the ADR-0010 intra-crate
+//! This is a known, accepted leak, not an oversight: the intra-crate
 //! direction gate (`scripts/check_intra_crate_direction.sh`) only inspects
 //! `crate::<layer>::…` paths, so it cannot see third-party leakage at all. A
 //! future `domain`-owned client-builder newtype would close the gap; until
@@ -184,12 +185,11 @@ pub use classification::{
 pub(crate) use env_hatches::{redirect_guard_disabled_by_env, validating_resolver_disabled_by_env};
 pub use forbidden_literal::ForbiddenLiteral;
 pub use ip_helpers::{
-    ipv6_6to4_embedded_v4, ipv6_isatap_embedded_v4, ipv6_nat64_embedded_v4,
+    forbidden_ip_literal, ipv6_6to4_embedded_v4, ipv6_isatap_embedded_v4, ipv6_nat64_embedded_v4,
     is_forbidden_literal_host, is_forbidden_literal_host_with,
     is_forbidden_literal_host_with_policy, is_forbidden_resolved_address,
     is_ipv6_nat64_non_canonical, is_ipv6_teredo, parse_ip_literal,
 };
-
 /// Is the [`DISABLE_ENTRY_GUARD_ENV`] hatch armed right now?
 ///
 /// THE single reader of that variable: only the exact value `"1"` arms it —
@@ -229,15 +229,16 @@ pub fn seed_guard_refusal(url: &url::Url) -> Option<ForbiddenLiteral> {
         return None;
     }
     let host = url.host_str().unwrap_or("");
-    let ip = parse_ip_literal(host).filter(is_forbidden_ip)?;
+    let ip = forbidden_ip_literal(host)?;
     Some(ForbiddenLiteral {
         host: host.to_owned(),
         ip,
     })
 }
 
-/// Shared literal-IP entry guard (F-06 + F-32, #1217): the ONE choke point for
-/// CLI and MCP.
+/// Shared literal-IP entry guard for the CLI request path; the MCP entry
+/// validator calls [`forbidden_ip_literal`] for the same verdict instead of
+/// applying the parse and deny list inline (#3438).
 ///
 /// Returns `Err` when `url`'s host parses (via [`parse_ip_literal`]) to an
 /// address [`is_forbidden_ip`] rejects — before any socket opens. Hostnames
@@ -263,44 +264,11 @@ pub fn reject_forbidden_literal_url(url: &url::Url) -> Result<(), ForbiddenLiter
     }
 }
 
-/// Redirect policy for all scrape clients: the default 10-hop limit with an
-/// added SSRF guard that stops redirects targeting a literal forbidden IP.
-///
-/// This is now **belt-and-suspenders**, not the primary hostname defense:
-/// redirect targets given as hostnames are enforced by the connect-time
-/// validating DNS resolver (see [`SsrfGuard`]) at connect time (every hop of a
-/// followed redirect resolves through the same client stack), so this sync
-/// guard only short-circuits *literal* IP targets before any resolution
-/// happens. Non-forbidden attempts are delegated to [`Policy::default`] (which
-/// is `Policy::limited(10)`), so the hop cap and loop protection of the
-/// previous `Policy::limited(10)` are preserved.
-///
-/// Unit-test harnesses that exercise redirect chains against wiremock (which
-/// binds 127.0.0.1) can set `WEBFANG_DISABLE_SSRF_REDIRECT_GUARD=1` before
-/// building clients; non-test builds never read it, so the stop is always
-/// armed in a shipped binary (S9).
-#[must_use]
-pub fn redirect_policy() -> Policy {
-    let base = Policy::default();
-    let guard_enabled = !redirect_guard_disabled_by_env();
-    Policy::custom(move |attempt| {
-        if guard_enabled && attempt.uri.host().is_some_and(is_forbidden_literal_host) {
-            tracing::warn!(
-                target_uri = %RedactedUrl::from_str_lossy(&attempt.uri.to_string()),
-                "Redirect to forbidden literal IP blocked (SSRF guard)"
-            );
-            attempt.stop()
-        } else {
-            base.redirect(attempt)
-        }
-    })
-}
-
 /// Pure verdict behind both redirect policies: does a redirect to `host`
 /// stop synchronously under `allow_loopback`? (#1462)
 ///
-/// Unit-testable without building a client; both [`redirect_policy`] (with
-/// `false`) and [`redirect_policy_with_loopback`] delegate here.
+/// Unit-testable without building a client; [`redirect_policy_with_loopback`]
+/// delegates here (and [`redirect_policy_with_policy`] to its with-policy twin).
 #[must_use]
 pub fn redirect_literal_blocked(host: Option<&str>, allow_loopback: bool) -> bool {
     host.is_some_and(|h| is_forbidden_literal_host_with(h, allow_loopback))
@@ -319,23 +287,43 @@ pub fn redirect_literal_blocked_with_policy(
     host.is_some_and(|h| is_forbidden_literal_host_with_policy(h, allow_loopback, policy))
 }
 
-/// Redirect policy with a per-client loopback permit (#1462).
+/// Redirects followed per request before wreq refuses the next hop (#3315):
+/// `Policy::limited(10)` — the value `Policy::default()` carried — named
+/// once so the ladder's dial arithmetic (`domain::site`) reads it instead
+/// of restating it. Changing this changes the limit everywhere.
+pub const MAX_REDIRECT_HOPS: usize = 10;
+
+/// The one guarded-policy shape: hop event, caller's literal verdict, base.
 ///
-/// Same 10-hop base as [`redirect_policy`], but the synchronous literal-IP
-/// stop honors `allow_loopback` instead of the process-env hatch: a
-/// self-hosted endpoint that 302-redirects within loopback (or is addressed
-/// by a loopback literal) stays reachable for the permitted client only.
-/// Unlike [`redirect_policy`], this variant reads NO environment — the flag
-/// is explicit at the call site.
-#[must_use]
-pub fn redirect_policy_with_loopback(allow_loopback: bool) -> Policy {
-    let base = Policy::default();
+/// `stop_on_host` decides on the redirect target's host alone.
+/// `blocked_message` is the caller's WARN text; `loopback` its permit, kept
+/// in the WARN so a refused loopback hop stays explainable (`None`: no permit).
+fn guarded_redirect_policy<F>(
+    stop_on_host: F,
+    blocked_message: &'static str,
+    loopback: Option<bool>,
+) -> Policy
+where
+    F: Fn(Option<&str>) -> bool + Send + Sync + 'static,
+{
+    let base = Policy::limited(MAX_REDIRECT_HOPS);
     Policy::custom(move |attempt| {
-        if redirect_literal_blocked(attempt.uri.host(), allow_loopback) {
+        // #3315: every redirect response is a dial the trace can count.
+        // `previous[0]` is the initial URI, so `len()` is the 1-based index
+        // of the redirect being decided (wreq's own limit check reads the
+        // same length the same way).
+        tracing::info!(
+            redirect_hop = attempt.previous.len(),
+            status = attempt.status.as_u16(),
+            target_uri = %RedactedUrl::from_str_lossy(&attempt.uri.to_string()),
+            "redirect hop"
+        );
+        if stop_on_host(attempt.uri.host()) {
             tracing::warn!(
                 target_uri = %RedactedUrl::from_str_lossy(&attempt.uri.to_string()),
-                allow_loopback,
-                "Redirect to forbidden literal IP blocked (SSRF guard)"
+                allow_loopback = ?loopback,
+                "{}",
+                blocked_message
             );
             attempt.stop()
         } else {
@@ -344,37 +332,54 @@ pub fn redirect_policy_with_loopback(allow_loopback: bool) -> Policy {
     })
 }
 
-/// Redirect policy with a per-provider loopback permit AND network allowlist
-/// (B2 slice 2, #1947).
+/// Redirect policy for all scrape clients: the 10-hop limit with an added
+/// SSRF guard that stops redirects targeting a literal forbidden IP.
 ///
-/// Same 10-hop base as [`redirect_policy`], but the synchronous literal-IP
-/// stop honors this provider's `allow_loopback` + [`NetworkPolicy`]: a
-/// redirect hop to an allowlisted LAN literal is still followed, while an
+/// Belt-and-suspenders, not the primary hostname defense: hostname targets
+/// are enforced by the connect-time validating DNS resolver (see
+/// [`SsrfGuard`]) on every hop; this sync guard only short-circuits
+/// *literal* IP targets before resolution. Non-forbidden attempts delegate
+/// to `Policy::limited(MAX_REDIRECT_HOPS)`, preserving the previous
+/// `Policy::limited(10)` cap. Unit-test harnesses against wiremock
+/// (127.0.0.1) can set `WEBFANG_DISABLE_SSRF_REDIRECT_GUARD=1` before
+/// building clients; non-test builds never read it, so the stop is always
+/// armed in a shipped binary (S9).
+#[must_use]
+pub fn redirect_policy() -> Policy {
+    let guard_enabled = !redirect_guard_disabled_by_env();
+    guarded_redirect_policy(
+        move |host| guard_enabled && host.is_some_and(is_forbidden_literal_host),
+        "Redirect to forbidden literal IP blocked (SSRF guard)",
+        None,
+    )
+}
+
+/// Redirect policy with a per-client loopback permit (#1462): the sync
+/// literal-IP stop honors `allow_loopback` instead of the process-env
+/// hatch, so a self-hosted endpoint redirecting within loopback stays
+/// reachable for the permitted client only. Reads NO environment.
+#[must_use]
+pub fn redirect_policy_with_loopback(allow_loopback: bool) -> Policy {
+    guarded_redirect_policy(
+        move |host| redirect_literal_blocked(host, allow_loopback),
+        "Redirect to forbidden literal IP blocked (SSRF guard)",
+        Some(allow_loopback),
+    )
+}
+
+/// Redirect policy with a per-provider loopback permit AND network
+/// allowlist (#1947): the sync stop honors `allow_loopback` +
+/// [`NetworkPolicy`] — an allowlisted LAN literal hop is still followed, an
 /// undeclared one (and every never-allowable range, FIN-017) is stopped
-/// before any socket opens.
-///
-/// Hostname hops are the resolver's business — each hop's connection
-/// resolves through the validating resolver, which applies the AND decision
-/// per hop, so a redirect cannot smuggle an undeclared hostname into the LAN.
-///
-/// Reads NO environment, exactly like [`redirect_policy_with_loopback`]; the
-/// policy is explicit at the call site. The policy is cloned once into the
-/// callback (it is per-client state owned by the client, not process state).
+/// before any socket opens. Hostname hops remain the resolver's business.
+/// Reads NO environment, exactly like [`redirect_policy_with_loopback`].
 #[must_use]
 pub fn redirect_policy_with_policy(allow_loopback: bool, policy: NetworkPolicy) -> Policy {
-    let base = Policy::default();
-    Policy::custom(move |attempt| {
-        if redirect_literal_blocked_with_policy(attempt.uri.host(), allow_loopback, &policy) {
-            tracing::warn!(
-                target_uri = %RedactedUrl::from_str_lossy(&attempt.uri.to_string()),
-                allow_loopback,
-                "Redirect to forbidden literal IP blocked (SSRF guard, provider network policy)"
-            );
-            attempt.stop()
-        } else {
-            base.redirect(attempt)
-        }
-    })
+    guarded_redirect_policy(
+        move |host| redirect_literal_blocked_with_policy(host, allow_loopback, &policy),
+        "Redirect to forbidden literal IP blocked (SSRF guard, provider network policy)",
+        Some(allow_loopback),
+    )
 }
 
 /// Default concrete guard — the type lives in `domain`, its [`SsrfGuard`]
@@ -386,7 +391,7 @@ pub fn redirect_policy_with_policy(allow_loopback: bool, policy: NetworkPolicy) 
 /// `Container`, and the spec requires them to receive the FULL guard, not a
 /// no-op stub. Applying the full guard requires the validating resolver, whose
 /// construction is infrastructure I/O that a `domain` body may not reference
-/// under the ADR-0010 gate. Same-crate impl placement solves it: Rust permits
+/// under the intra-crate direction gate. Same-crate impl placement solves it:
 /// the trait impl in any module of the defining crate, so the impl block sits
 /// next to the resolver in the infrastructure `ssrf` module (infrastructure →
 /// domain is the allowed direction) while this unit type stays
@@ -445,7 +450,7 @@ pub trait SsrfGuard: Send + Sync + sealed::Sealed {
         policy: &NetworkPolicy,
     ) -> wreq::ClientBuilder;
 
-    /// Additive profile variant (ADR-0021): the full guard with the
+    /// Additive profile variant: the full guard with the
     /// destination and proxy trust domains separated BY TYPE —
     /// `domain::proxy_config::ClientSecurityProfile` pairs the destination
     /// `domain::proxy_config::EndpointPolicy` (entry gate, redirect stops,
@@ -463,7 +468,7 @@ pub trait SsrfGuard: Send + Sync + sealed::Sealed {
     /// `ValidatedProxy::try_new` (including building the `wreq` matcher), so
     /// no wiring-time failure path exists to surface.
     ///
-    /// Additive like its siblings: the three pre-ADR-0021 methods keep their
+    /// Additive like its siblings: the three older guard methods keep their
     /// exact signatures, and every caller without a proxy declaration is
     /// untouched.
     fn secure_client_with_profile(

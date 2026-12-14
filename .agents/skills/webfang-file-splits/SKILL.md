@@ -4,7 +4,7 @@ description: "Trigger: split files, file size, 500 lines, OLAS, ratchet, too_man
 license: Apache-2.0
 metadata:
   author: webfang
-  version: "1.0"
+  version: "1.1"
 ---
 
 ## Activation Contract
@@ -24,9 +24,8 @@ one-off formatting edit.
   increased. A 450-line file with short functions beats a 300-line file with a 180-line function.
 - Split by real seams, never line arithmetic. A split that breaks cohesion is worse than the
   large file.
-- Two hats, never mixed: mechanical move vs semantic change. The PR declares `Movido sin cambios`
-  and `Corregido / mejorado`; semantic changes are separated, bounded (~20-30% of the diff) or
-  moved to another PR.
+- Two hats, never mixed: the PR lists what moved unchanged separately from what changed
+  semantically. Semantic changes stay bounded (~20-30% of the diff) or move to another PR.
 - Behavior preserved: `refactor(scope)`, tests green between work units, snapshots intact, and
   ratchet descent (`--remove`) in the same PR as the split that produces it.
 - Net-zero for grandfathered files: growing one by a line fails the guard. A single declarative,

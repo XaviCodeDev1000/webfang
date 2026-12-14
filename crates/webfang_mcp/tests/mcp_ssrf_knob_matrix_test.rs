@@ -7,33 +7,40 @@
 //! and gives the verdict the issue asks for.
 //!
 //! **The policy does not diverge.** Both stacks decide with the *same* predicate,
-//! [`is_forbidden_ip`] (`domain/ssrf_guard.rs:96-107`, loopback included), which
-//! MCP imports directly (`mcp_server/ssrf.rs:12`). [`policy_parity_…`] proves it
+//! [`is_forbidden_ip`] (in `domain::ssrf_guard`, loopback included), which
+//! MCP imports directly (in `mcp_server::ssrf`). [`policy_parity_…`] proves it
 //! on one address table.
 //!
-//! **The layering does.** Both stacks decide with the same predicate, but MCP has one
+//! **The layering does.** Both stacks decide with the same predicate, but
 //! each layer has its own test-only kill-switch:
 //!
 //! | Layer | Sees | CLI | MCP |
 //! | :--- | :--- | :--- | :--- |
-//! | MCP DNS pre-check (`mcp_server/ssrf.rs:41-105`) | literals **and** hostnames (own `lookup_host`) | — | `WEBFANG_MCP_DISABLE_SSRF` |
-//! | core literal entry guard (`reject_forbidden_literal_url`, `ssrf_guard.rs:373`) | literals only | `WEBFANG_DISABLE_SSRF_ENTRY_GUARD` | on the MCP scrape path since #1301 (scraper_service pre-check) |
-//! | connect-time resolver (`infrastructure/ssrf.rs`) | hostnames only — wreq short-circuits IP literals before any custom resolver (`ssrf.rs:105-108`) | same env family | same env family |
+//! | MCP pre-check (`validate_url_no_ssrf` in `mcp_server::ssrf`) | literals **and** hostnames (own `lookup_host`) | — | `WEBFANG_MCP_DISABLE_SSRF` |
+//! | core literal entry guard (`reject_forbidden_literal_url` in `domain::ssrf_guard`) | literals only | `WEBFANG_DISABLE_SSRF_ENTRY_GUARD` | wired via the default robots fetcher (`RobotsFetcher::is_allowed` → `reject_forbidden_literal_url`); IP literals are first refused by the MCP pre-check (`validate_url_no_ssrf`) |
+//! | connect-time resolver (`ValidatingResolver` in `infrastructure::ssrf`) | hostnames only — wreq short-circuits IP literals before any custom resolver | same env family | same env family |
 //!
 //! Consequence, and the thing an operator must not have to guess (#1294 P6-3): the
-//! core literal entry guard is wired in `cli/scrape_flow.rs:464`,
-//! `infrastructure/downloader/fetch_router.rs:188`, and — since #1301 — the MCP
-//! scrape path (scraper_service pre-check), which goes through
-//! `application::scraper_service::scrape_with_config`. Since wreq consults no
-//! resolver for an IP-literal host ("wreq short-circuits IP-literal hosts",
-//! `infrastructure/ssrf.rs:105-108`), lifting only `WEBFANG_MCP_DISABLE_SSRF` no
-//! longer leaves such a target unchecked on this path: both knobs compose, and that
-//! is the scope this suite pins. Pointing the server at an internal target
-//! deliberately still takes both switches — and it has the same scope as the CLI's
-//! `WEBFANG_DISABLE_SSRF_ENTRY_GUARD`, which `cli_harness.rs:142-150` disarms and then
-//! drives `127.0.0.1` mocks through. What was wrong is that nothing said so: the binary
-//! logged "SSRF protection disabled (test mode)" and the pre-check logged at `debug`.
-//! Both now name the layers that stay armed, and `docs/ssrf-layers.md` holds the matrix.
+//! core literal entry guard is wired in `cli/scrape_flow.rs` and
+//! `infrastructure/downloader/fetch_router.rs`; on the MCP scrape path it is
+//! wired through the default robots fetcher — `McpState::robots_denied_for`
+//! (for `scrape_url`) and `scrape_with_config` → `enforce_robots_policy` (for
+//! `scrape_with_options`, unless `ignore_robots`) both call
+//! `RobotsFetcher::is_allowed`, which calls `reject_forbidden_literal_url` —
+//! after `tools_scrape.rs` calls `validate_url_no_ssrf` (the MCP pre-check)
+//! before `scrape_with_config`, and the hardened client (built via the SSRF
+//! guard's `secure_client`) keeps the redirect guard and the validating
+//! resolver. Lifting only `WEBFANG_MCP_DISABLE_SSRF` therefore does not leave
+//! a literal unchecked on paths using the default fetcher: the
+//! robots-fetcher entry guard still refuses it. Pointing the server at an
+//! internal literal deliberately takes both switches (plus `ignore_robots`
+//! where that parameter exists); hostname targets and redirect hops stay
+//! validated at connect time. The CLI's
+//! `WEBFANG_DISABLE_SSRF_ENTRY_GUARD`, which `cli_harness.rs` disarms and then
+//! drives `127.0.0.1` mocks through, is the CLI-side counterpart. What was
+//! wrong is that nothing said so: the binary logged "SSRF protection
+//! disabled (test mode)" and the pre-check logged at `debug`. Both now name
+//! the layers that stay armed, and `docs/ssrf-layers.md` holds the matrix.
 //!
 //! Every test here is therefore a characterization: it pins the intended scope in both
 //! directions, so changing any layer has to pass here first.
@@ -166,19 +173,20 @@ async fn policy_parity_forbidden_literals_rejected_by_both_predicates() {
 // Layer independence: which knob lifts what
 // ============================================================================
 
-/// P6-3 parity claim, stated executably: MCP's entry switch has the SAME scope
-/// for IP literals as the CLI's.
+/// P6-3 parity claim, stated executably: on the MCP scrape path both literal
+/// refusals must be lifted for an IP literal to proceed.
 ///
-/// With both SSRF knobs set, nothing refuses an IP literal on the MCP scrape
-/// path: the MCP pre-check is lifted by `WEBFANG_MCP_DISABLE_SSRF` and the core
-/// literal guard — consulted on this path since #1301 via the scraper_service
-/// pre-check — by `WEBFANG_DISABLE_SSRF_ENTRY_GUARD`. The request then reaches
-/// the socket and fails as a connection error with no SSRF wording. The CLI-side
-/// twin of that exact fact is
+/// With both SSRF knobs set, nothing refuses an IP literal on this path: the
+/// MCP pre-check is lifted by `WEBFANG_MCP_DISABLE_SSRF` and the
+/// robots-fetcher entry guard is disarmed by
+/// `WEBFANG_DISABLE_SSRF_ENTRY_GUARD`, so both layers must be lifted here. The
+/// request then reaches the socket and fails as a connection error with no
+/// SSRF wording. The CLI-side twin of the entry-guard fact is
 /// `domain::ssrf_guard`'s `entry_guard_hatch_requires_exact_value_one` (`"1"`
-/// disarms, which is how `tests/common/cli_harness.rs` drives `127.0.0.1` mocks).
-/// Characterization, not approval: hostname targets and redirect hops stay
-/// validated, and `docs/ssrf-layers.md` maps knob to layer.
+/// disarms, which is how `tests/common/cli_harness.rs` drives `127.0.0.1`
+/// mocks). Characterization, not approval: hostname targets and redirect
+/// hops stay validated at connect time via the SSRF guard's
+/// `secure_client`, and `docs/ssrf-layers.md` maps knob to layer.
 #[tokio::test]
 async fn mcp_entry_env_has_the_same_literal_scope_as_the_cli_entry_env() {
     // Built with every guard armed; the starter removes the disable flag itself.
@@ -186,9 +194,10 @@ async fn mcp_entry_env_has_the_same_literal_scope_as_the_cli_entry_env() {
     let client = wreq::Client::new();
     let session_id = init_session(&client, &base_url).await;
 
-    // Both knobs: since #1301 the MCP scrape path consults the core literal
-    // entry guard too (scraper_service pre-check), so the MCP knob alone no
-    // longer leaves an IP literal unchecked here.
+    // With both SSRF knobs set, nothing refuses an IP literal on this path:
+    // the MCP pre-check is lifted by `WEBFANG_MCP_DISABLE_SSRF` and the
+    // robots-fetcher entry guard is disarmed by
+    // `WEBFANG_DISABLE_SSRF_ENTRY_GUARD`, so both layers must be lifted here.
     let _guard = EnvGuard::with(&[(MCP_SSRF_ENV, "1"), (CORE_ENTRY_GUARD_ENV, "1")]);
 
     let url = "http://127.0.0.1:9/";
@@ -216,9 +225,9 @@ async fn mcp_entry_env_has_the_same_literal_scope_as_the_cli_entry_env() {
 /// With only `WEBFANG_DISABLE_SSRF_ENTRY_GUARD` set, this crate's pre-check stays
 /// armed and still refuses the loopback literal with the protocol-level `-32602`.
 /// That single pair of results is the whole P6-3 answer: the stacks share one deny
-/// list and one verdict, and what differs is how many layers each one has to disarm
-/// — which is why the MCP harnesses set two variables where `cli_harness.rs` sets
-/// one. Documented, not relaxed.
+/// list and one verdict, and on the MCP scrape path the pre-check refuses
+/// first, so disarming the core entry guard alone leaves it armed.
+/// Documented, not relaxed.
 #[tokio::test]
 async fn core_entry_guard_env_does_not_lift_the_mcp_precheck() {
     let (base_url, _handle) = start_test_server_ssrf_enabled().await;
@@ -265,9 +274,9 @@ fn is_failure(resp: &Value) -> bool {
 /// Assert the envelope is the protocol-level SSRF refusal: JSON-RPC `-32602`
 /// carrying `SSRF detectado`.
 ///
-/// Both entry layers surface through this channel, so the assertion holds no
-/// matter which one caught the target — which is exactly the property under test:
-/// an IP literal must never reach the socket while any entry guard is armed.
+/// The MCP pre-check surfaces through this channel — which is exactly the
+/// property under test: an IP literal must never reach the socket while the
+/// pre-check is armed.
 fn assert_ssrf_refusal(resp: &Value, url: &str, context: &str) {
     assert!(
         carries_ssrf_marker(resp),

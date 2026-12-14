@@ -13,11 +13,6 @@
 //! mock-server/temp-dir harness, and the output-redaction helpers live in
 //! exactly one place.
 //!
-//! The snapshot-assertion wrappers (`assert_snapshot_redacted` /
-//! `assert_snapshot_plain`) are intentionally NOT defined here: insta derives a
-//! snapshot's on-disk location from the module path where `assert_snapshot!`
-//! expands, so those wrappers must stay at each test crate's root module to
-//! preserve existing snapshot folders.
 //!
 //! Include this file from a test crate via:
 //!
@@ -33,7 +28,7 @@ use std::path::Path;
 
 /// A fake REMOTE embeddings provider for the CLI's `--clean-ai` path.
 ///
-/// ADR-0004 retired the local ONNX stack, so `--clean-ai` requires a
+/// The local ONNX stack is retired, so `--clean-ai` requires a
 /// CONFIGURED REMOTE embedding provider (preflight #796) and `--export-format
 /// vector` requires `--clean-ai`. The helper mounts that provider on the
 /// test's own wiremock server and writes the config the binary reads, so a
@@ -42,6 +37,7 @@ use std::path::Path;
 pub mod embeddings;
 use std::process::{Child, ExitStatus};
 use std::time::{Duration, Instant};
+use wiremock::http::Method;
 use wiremock::matchers::{method, path as wm_path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -64,6 +60,76 @@ pub(crate) fn webfang_path() -> std::path::PathBuf {
     // budget, twice, then a 25 s pass), warm 0.319 s for the same test.
     static PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
     PATH.get_or_init(resolve_webfang_path).clone()
+}
+
+/// Resolve the RELEASE `webfang` binary, building it on demand (#3134).
+///
+/// The release-profile counterpart of [`webfang_path`]: same workspace
+/// resolution, `release/` target directory, built with
+/// `cargo build --release -p webfang_cli --bin webfang` when missing.
+/// Cached once per process like the debug resolver.
+pub(crate) fn webfang_release_path() -> std::path::PathBuf {
+    static PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    PATH.get_or_init(resolve_release_webfang_path).clone()
+}
+
+fn resolve_release_webfang_path() -> std::path::PathBuf {
+    let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let workspace_root = manifest_dir
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("resolve workspace root")
+        .to_path_buf();
+    let target_dir = std::env::var("CARGO_TARGET_DIR")
+        .map_or_else(|_| workspace_root.join("target"), std::path::PathBuf::from);
+    let mut built = target_dir.join("release").join("webfang");
+    if cfg!(windows) {
+        built.set_extension("exe");
+    }
+    if built.is_file() {
+        return built;
+    }
+    let cargo = option_env!("CARGO").unwrap_or("cargo");
+    let output = std::process::Command::new(cargo)
+        .args([
+            "build",
+            "--release",
+            "-p",
+            "webfang_cli",
+            "--bin",
+            "webfang",
+        ])
+        .current_dir(&workspace_root)
+        .output()
+        .expect("spawn cargo to build the release webfang binary");
+    assert!(
+        output.status.success() && built.is_file(),
+        "cargo build --release -p webfang_cli --bin webfang failed; \
+         expected {} to exist afterwards. stderr:\n{}",
+        built.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    built
+}
+
+/// Collect every `.md` file under `dir` recursively (depth-first stack).
+pub(crate) fn collect_md_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(current) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&current) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|e| e == "md") {
+                found.push(path);
+            }
+        }
+    }
+    found
 }
 
 fn resolve_webfang_path() -> std::path::PathBuf {
@@ -119,7 +185,7 @@ fn resolve_webfang_path() -> std::path::PathBuf {
     // is NOT the crate's whole feature set, and no `--no-default-features` is
     // passed: the child always builds on top of `webfang_cli`'s defaults.
     //
-    // ADR-0004 paso 6: the `ai` arm is GONE too, and for a stronger reason
+    // The `ai` arm is GONE too, and for a stronger reason
     // than the two above. The `ai` feature gated the whole local-ONNX stack
     // (`webfang_ai` + `ort` + `hf-hub`), and the src side of this branch is
     // fully de-gated: the semantic cleaner runs over the remote
@@ -908,6 +974,45 @@ pub(crate) async fn count_page_fetches(server: &MockServer) -> usize {
 
 /// Poll until the server has seen at least `k` page fetches (the
 /// deterministic signal trigger), bounded by [`FETCH_TIMEOUT`].
+/// Wait until the server has OBSERVED a `GET` to a real content page — the
+/// sitemap, `robots.txt` and every `POST` (notably the embeddings probe the
+/// clean-ai mount answers) do not qualify.
+///
+/// [`count_page_fetches`] cannot be used as a signal trigger for a run whose
+/// threads also hit the same server: its filter excludes only `robots.txt`
+/// and the sitemap, so a request body any method can satisfy it. Behind a
+/// clean-ai run the embeddings probe reaches `/v1/embeddings` during
+/// startup, before the orchestrator installs the signal handler, which let a
+/// SIGINT land in the default disposition and killed the child instead of
+/// draining its in-flight work (push run `47772805172`, attempt 1,
+/// `child must die by SIGKILL(9); exit code
+/// ExitStatus(unix_wait_status(2))`).
+pub(crate) async fn wait_content_get(server: &MockServer) {
+    let deadline = Instant::now() + FETCH_TIMEOUT;
+    loop {
+        let observed = server
+            .received_requests()
+            .await
+            .expect("request log")
+            .iter()
+            .any(|r| {
+                r.method == Method::GET
+                    && r.url.path() != "/robots.txt"
+                    && !r.url.path().ends_with("sitemap.xml")
+            });
+        if observed {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the crawl never issued a content GET, so the drain cannot be observed"
+        );
+        tokio::time::sleep(POLL).await;
+    }
+}
+
+/// Poll until the server has seen at least `k` page fetches (the
+/// deterministic signal trigger), bounded by [`FETCH_TIMEOUT`].
 pub(crate) async fn wait_for_page_fetches(server: &MockServer, k: usize) {
     let deadline = Instant::now() + FETCH_TIMEOUT;
     loop {
@@ -1258,6 +1363,64 @@ pub(crate) async fn mock_sitemap(server: &wiremock::MockServer, url: &str, xml_b
         .await;
 }
 
+/// Minimal article page body carrying enough substantive text to pass the
+/// minimum-content guard comfortably.
+pub(crate) fn article_page_body(label: &str) -> String {
+    format!(
+        "<html><body><article><h1>{label}</h1><p>The body of {label} carries enough \
+         substantive text to pass the minimum-content guard comfortably.</p></article></body></html>"
+    )
+}
+
+/// Mount a sitemap named `<name>.xml` listing exactly `locs` on `server`;
+/// returns its absolute URL.
+pub(crate) async fn mount_named_sitemap(server: &MockServer, name: &str, locs: &[&str]) -> String {
+    let sitemap_url = format!("{}/{name}.xml", server.uri());
+    let entries: String = locs
+        .iter()
+        .map(|loc| format!("    <url><loc>{loc}</loc></url>"))
+        .collect();
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+{entries}
+</urlset>"#
+    );
+    mock_sitemap(server, &sitemap_url, &xml).await;
+    sitemap_url
+}
+
+/// Build a resumed sitemap run against a fresh `state_dir`: the shared
+/// `--use-sitemap` / `--sitemap-url` / `--no-checkpoint` / `--delay-ms 0` /
+/// `--quiet` tail on top of [`BehavioralTest::state_dir_cmd`]. Callers append
+/// their case-specific flags (a trace file, a dedup policy, ...).
+pub(crate) fn state_dir_sitemap_cmd(
+    t: &BehavioralTest,
+    state_dir: &Path,
+    sitemap: &str,
+) -> Command {
+    let mut cmd = t.state_dir_cmd(state_dir);
+    cmd.arg("--use-sitemap")
+        .arg("--sitemap-url")
+        .arg(sitemap)
+        .arg("--no-checkpoint")
+        .arg("--delay-ms")
+        .arg("0")
+        .arg("--quiet");
+    cmd
+}
+
+/// Spawn `cmd` and require the binary to succeed, naming `what` and the
+/// captured stderr when it does not.
+pub(crate) fn assert_command_succeeds(mut cmd: Command, what: &str) {
+    let output = cmd.output().expect("spawn the webfang binary");
+    assert!(
+        output.status.success(),
+        "{what} must succeed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 /// Register a wiremock mock that responds to GET on `/robots.txt` with the
 /// given body and `200 OK`.
 pub(crate) async fn mock_robots(server: &wiremock::MockServer, robots_body: &str) {
@@ -1522,7 +1685,7 @@ mod spawn_latency_budget {
 
     /// The stdin twin feeds the child's pipe and then closes it, so an empty
     /// `--batch` stdin behaves exactly like a null stdin: exit 64 with the
-    /// Spanish empty-batch message, and the writer thread never hangs the
+    /// empty-batch message, and the writer thread never hangs the
     /// attempt. The batch behavioral tests pin that REAL bytes arrive (they
     /// pipe URLs and assert success — a null stdin would exit 64 instead).
     #[test]

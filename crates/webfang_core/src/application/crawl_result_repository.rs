@@ -234,9 +234,10 @@ impl CrawlResultRepository for CrawlResultRepositoryImpl {
     ///
     /// # Errors
     ///
-    /// Returns [`CrawlError::Storage`] if the log cannot be opened, a record
-    /// length/payload cannot be read (mid-record corruption), or a payload
-    /// fails to deserialize.
+    /// Returns CrawlError::Storage if the log cannot be opened, a record
+    /// length prefix cannot be read (non-EOF corruption), or a payload
+    /// fails to deserialize. A trailing payload shorter than its declared
+    /// length is treated as a torn write and ends the scan cleanly.
     fn load_all(&self) -> Result<Vec<ScrapedContent>, CrawlError> {
         use std::io::Read;
 

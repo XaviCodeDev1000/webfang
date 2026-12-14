@@ -1305,8 +1305,8 @@ async fn test_download_assets_shared_downloader_spy() {
 
 /// Regression guard (C3 / REQ-2.1.2): `None` downloader fallback still works.
 ///
-/// When `download_assets_if_enabled` receives `None`, the fallback branch
-/// (scraper_service.rs:572-576) constructs a per-call `Downloader::new`.
+/// When `download_assets_if_enabled` receives `None`, the fallback branch in
+/// `scraper_service` constructs a per-call `Downloader::new`.
 /// This test proves that path compiles and executes after REQ-2.1.1 changes.
 #[tokio::test]
 async fn test_download_assets_none_fallback_still_works() {

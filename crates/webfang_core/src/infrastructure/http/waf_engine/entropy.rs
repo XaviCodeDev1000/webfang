@@ -137,7 +137,8 @@ pub fn entropy_evidence(
 /// * `s` - The string to analyze
 ///
 /// # Returns
-/// * Entropy value between 0.0 (uniform distribution) and ~8.0 (high entropy)
+/// * Entropy value between 0.0 (one repeated byte) and ~8.0 (uniform byte
+///   distribution)
 #[inline]
 pub fn calculate_entropy(s: &str) -> f64 {
     if s.is_empty() {

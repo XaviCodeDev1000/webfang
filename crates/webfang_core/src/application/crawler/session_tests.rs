@@ -20,6 +20,8 @@ fn test_transport() -> TransportPolicy {
         session_pool_enabled: false,
         autoscale_enabled: false,
         ignore_robots: false,
+        // #3161: tests keep the historical client-level jar.
+        cookie_jar_scope: crate::domain::JarScope::Shared,
     }
 }
 
@@ -330,6 +332,66 @@ async fn corrupt_checkpoint_file_starts_fresh_and_resscrapes() {
     let _ = session.finish(true, async || CrawlCheckpoint::new()).await;
 }
 
+/// #3292: the completed-crawl verdict must not destroy a checkpoint whose
+/// abandoned bytes were never backed up. Pinned at the `finish` level on
+/// purpose: the guard lives in the helper, so only a test that goes THROUGH
+/// the (completed, enabled) branch fails when that branch is rewired to a bare
+/// `std::fs::remove_file`.
+#[tokio::test]
+async fn finish_keeps_a_checkpoint_whose_abandoned_bytes_were_never_backed_up() {
+    use crate::application::crawler::checkpoint::CheckpointPath;
+
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    // `Url::parse` normalizes the seed with a trailing slash; the scoped
+    // filename hashes that normalized form.
+    let seed = "https://example.com/";
+    let scoped = CheckpointPath::new(tmp.path()).file_for_seed(seed);
+    CheckpointPath::new(tmp.path())
+        .ensure_dir()
+        .expect("ensure dir");
+    let abandoned: &[u8] = b"not a checkpoint at all";
+    std::fs::write(&scoped, abandoned).expect("seed the abandoned checkpoint");
+    let mode = PersistenceMode::Checkpoint {
+        cfg: CheckpointCfg {
+            dir: tmp.path().to_path_buf(),
+            interval: 100,
+        },
+    };
+    let mut session = build_ok(mode);
+    {
+        let _fuse = crate::application::abandoned_bytes::FailingBackup::arm(&scoped);
+        assert_eq!(
+            session.begin(),
+            BeginOutcome {
+                resumed: false,
+                degraded: false,
+            },
+            "an abandoned checkpoint must start fresh, not resume"
+        );
+    }
+    assert!(
+        crate::application::abandoned_bytes::unbacked_abandoned_bytes(&scoped).is_some(),
+        "begin() must arm the marker when it cannot back the bytes up"
+    );
+
+    let close = session.finish(true, async || CrawlCheckpoint::new()).await;
+
+    assert_eq!(
+        close.action,
+        CheckpointAction::Delete,
+        "the verdict is unchanged: the close still decided to delete"
+    );
+    assert_eq!(
+        std::fs::read(&scoped).expect("read the kept checkpoint"),
+        abandoned,
+        "a completed crawl must not destroy the only copy of unbacked bytes"
+    );
+    assert!(
+        crate::application::abandoned_bytes::unbacked_abandoned_bytes(&scoped).is_some(),
+        "the refusal survives the close: the bytes are still unbacked"
+    );
+}
+
 #[tokio::test]
 async fn finish_decision_table() {
     // (completed, enabled) -> action; mirrors today's F-01 branches.
@@ -373,4 +435,38 @@ fn error_maps_into_existing_chain() {
     assert!(matches!(err, ScraperError::Config(_)));
     let err: ScraperError = CrawlSessionError::Internal("bug".to_string()).into();
     assert!(matches!(err, ScraperError::Internal(_)));
+}
+
+/// #3163 (finding 3): the close verdict reports the FILE's fate.
+///
+/// `finish` discarded the save outcome and returned `CheckpointAction::Write`
+/// unconditionally, so an interrupted run whose checkpoint never reached the
+/// disk reported "wrote" — the resume state the operator was relying on did not
+/// exist. The failure is non-fatal (the pages were produced), but the verdict
+/// must not claim a write that failed.
+#[tokio::test]
+async fn issue_3163_close_verdict_reports_a_failed_checkpoint_write() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let dir = tmp.path().join("checkpoints");
+    std::fs::create_dir(&dir).expect("checkpoint dir");
+    let mode = PersistenceMode::Checkpoint {
+        cfg: CheckpointCfg {
+            dir: dir.clone(),
+            interval: 100,
+        },
+    };
+    let mut session = build_ok(mode);
+    let _ = session.begin();
+    // The disk becomes unwritable mid-run: nothing can be created under `dir`
+    // any more, on every platform (no permission games).
+    std::fs::remove_dir(&dir).expect("empty checkpoint dir");
+    std::fs::write(&dir, b"not a directory").expect("blocker file");
+
+    let close = session.finish(false, async || CrawlCheckpoint::new()).await;
+
+    assert_eq!(
+        close.action,
+        CheckpointAction::WriteFailed,
+        "a write that failed is not a write"
+    );
 }

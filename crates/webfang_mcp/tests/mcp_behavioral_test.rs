@@ -1039,9 +1039,9 @@ async fn test_semantic_cleaner_invalid_url_is_invalid_params() {
     )
     .await;
 
-    // #1116: invalid URL rejected at the `McpUrl` boundary; rmcp 1.8.0
-    // surfaces it as a tool-level error (isError:true) or a -32602 protocol
-    // error. Either shape proves the request never reached the cleaner.
+    // #1116: invalid URL rejected at the `McpUrl` boundary; rmcp
+    // surfaces it as a tool-level error or a -32602 protocol error.
+    // Either shape proves the request never reached the cleaner.
     let rejected_as_protocol_error = resp
         .get("error")
         .and_then(|e| e.get("code"))
@@ -1058,7 +1058,7 @@ async fn test_semantic_cleaner_invalid_url_is_invalid_params() {
     );
 }
 
-/// REQ-02: with no cleaner injected (bare container, `ai` feature off),
+/// REQ-02: with no cleaner injected (bare container),
 /// `semantic_cleaner` returns an honest `CallToolResult::error` (isError:true,
 /// Spanish) for a valid URL — never a protocol error, never a false success,
 /// and no fetch is attempted.
@@ -1091,7 +1091,7 @@ async fn test_semantic_cleaner_without_cleaner_is_honest_error() {
 /// REQ-06 / REQ-MCP-AI-05: the MCP server registers the AI tools
 /// (`semantic_cleaner` + `search_obsidian`) in EVERY configuration.
 ///
-/// Registration is unconditional, and since ADR-0004 paso 6 there is only ONE
+/// Registration is unconditional, and there is only ONE
 /// configuration: the `ai` Cargo feature and the whole local-ONNX stack are
 /// gone, so the daemon's AI tools can only ever degrade to an honest error.
 /// The tool LIST and the provenance wrapping are unchanged by that removal —
@@ -1204,7 +1204,7 @@ async fn mcp_ai_tool_descriptions_state_the_provider_requirement() {
 
 /// Deterministic embedding port for the tests below.
 ///
-/// The cleaner under test is the ADR-0004 paso 6 one: it embeds through the
+/// The cleaner under test is the port-based one: it embeds through the
 /// domain `EmbeddingPort`, not through a local ONNX pool. So the port — not
 /// the model — is the only thing a test has to supply, and a constant vector
 /// is enough:
@@ -1253,10 +1253,27 @@ impl FixedEmbeddingPort {
     }
 }
 
+/// #3010/S3: this file's embedding double is one of the tree's implementors, so
+/// it is covered like the rest — `as_any` hands back the implementor's OWN
+/// type. Verbatim the expression the telemetry site
+/// (`print_embedding_summary` in `webfang_cli`) runs before it reaches for
+/// adapter-specific metrics.
+#[test]
+fn as_any_downcasts_the_fixed_embedding_port() {
+    use webfang_core::domain::embedding_port::EmbeddingPort as _;
+
+    let port = FixedEmbeddingPort;
+
+    assert!(
+        port.as_any().downcast_ref::<FixedEmbeddingPort>().is_some(),
+        "as_any must return the implementor's own type"
+    );
+}
+
 /// Start a test MCP server whose `Container` carries a semantic cleaner.
 ///
 /// The cleaner is `webfang_core::infrastructure::semantic_cleaner::SemanticCleanerImpl`
-/// — the one that survives ADR-0004 paso 6 — built over [`FixedEmbeddingPort`].
+/// — the port-based one — built over [`FixedEmbeddingPort`].
 /// No model, no cache, no network: the whole point of the port-based cleaner
 /// is that the embedding BACKEND is a pluggable collaborator.
 async fn start_test_server_with_cleaner() -> (String, tokio::task::JoinHandle<()>) {
@@ -1326,7 +1343,7 @@ meaningful tokens to process during inference.</p>
 /// REQ-MCP-AI-01: with a cleaner wired, `tools/call semantic_cleaner` returns
 /// chunks with non-empty embeddings.
 ///
-/// The cleaner is the ADR-0004 paso 6 one (port-based, no ONNX), so this test
+/// The cleaner is the port-based one (no ONNX), so this test
 /// needs neither a cached model nor a network: the embedding backend is a
 /// fixture. It is therefore NOT ignored any more — the reason it carried
 /// ("requires cached ONNX model") described a dependency that no longer
@@ -1429,7 +1446,7 @@ async fn search_obsidian_honest_error() {
 /// `#[instrument]`-annotated). Verifies the tool succeeds AND that the response
 /// carries traceable structure (URL echo, chunk count, embedding dim).
 ///
-/// The cleaner is the port-based one (ADR-0004 paso 6), so no cached model is
+/// The cleaner is the port-based one, so no cached model is
 /// involved: the test runs.
 #[tokio::test]
 async fn mcp_ai_observability() {
@@ -1504,9 +1521,9 @@ async fn semantic_cleaner_invalid_url_reject() {
     )
     .await;
 
-    // #1116: invalid URL rejected at the `McpUrl` boundary; rmcp 1.8.0
-    // surfaces it as a tool-level error (isError:true) or a -32602 protocol
-    // error. Either shape proves the request never reached the cleaner.
+    // #1116: invalid URL rejected at the `McpUrl` boundary; rmcp
+    // surfaces it as a tool-level error or a -32602 protocol error.
+    // Either shape proves the request never reached the cleaner.
     let rejected_as_protocol_error = resp
         .get("error")
         .and_then(|e| e.get("code"))

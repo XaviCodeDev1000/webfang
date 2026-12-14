@@ -1,6 +1,6 @@
 //! Hermetic `wreq` harness: a counting resolver over an observing loopback server.
 //!
-//! Built for the `wreq 0.16.0` client invariants (`wreq_invariants_test`): no
+//! Built for the wreq client invariants (`wreq_invariants_test`): no
 //! name is ever looked up, no packet leaves the host, and ordering is driven by
 //! awaiting the server's journal instead of sleeping.
 
@@ -89,7 +89,7 @@ pub struct ObservedRequest {
 }
 
 impl ObservedRequest {
-    /// Value of `name` (case-insensitive), first occurrence.
+    /// Value of `name` (a lowercase header name), first occurrence.
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()

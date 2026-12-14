@@ -287,11 +287,6 @@ mod tests {
 
     use tempfile::TempDir;
 
-    /// Build an `McpHandler` backed by a real `Container` (no network, no MCP
-    /// server). The temp dir is returned so it stays alive for the test.
-    /// Extract the first `content[0].text` from a `CallToolResult` (mirrors the
-    /// MCP transport serialization used by the integration harness).
-
     #[tokio::test]
     async fn clean_html_removes_scripts() {
         let (handler, _tmp) = test_handler().await;

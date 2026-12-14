@@ -64,7 +64,6 @@ fn seeded_jar(url: &str) -> Arc<Jar> {
     Arc::new(jar)
 }
 
-/// The cookie pairs of the `Cookie` header an arrival carried, order-independent.
 /// A counting client that follows redirects.
 ///
 /// The redirect policy is explicit because `wreq 0.16.0` starts at

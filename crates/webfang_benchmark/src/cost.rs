@@ -2,8 +2,8 @@
 //!
 //! Maps measured resource proxies (throughput, static RAM estimate) into
 //! $-per-1k-pages under the declared assumptions in [`config::CostConfig`].
-//! This module contains ZERO numeric literals: every constant dereferences the
-//! config, so a pricing change touches only `cost/config.rs` (AC-4.2).
+//! Pricing values are configured in `cost/config.rs`; this module applies unit
+//! conversions to them (AC-4.2).
 
 pub mod config;
 

@@ -10,24 +10,50 @@
 //! issues a fresh [`RunId`] and opens the store WITHOUT discarding prior
 //! records. A run without `--resume` simply never consults the skip branch;
 //! old records stay on disk and remain queryable.
+//!
+//! # The identity condition holds (S3, #3297)
+//!
+//! A key stored by an older run is resolved, never silently re-driven. The store
+//! re-keys every record it loads from that record's own `url` under the ACTIVE
+//! policy before this gate sees it — `record_store_alignment::align_records`,
+//! called from `RecordStore::load_under_lock` — and folds colliding variants
+//! into one record (newer `updated_at` wins) while reporting the counts. So this
+//! gate keeps computing exactly ONE key per URL under the run's identity, and
+//! the stored keys have already been mapped onto that identity.
+//!
+//! The condition is met by the envelope telling the truth about its own keys,
+//! which the writer guarantees: a pre-slice file has no `dedup_query_policy`
+//! field and means `drop` (the only rule that ever wrote one), while a file
+//! written after the field existed records the rule it used. A checkpoint whose
+//! declared policy contradicts its keys is the one case no read can repair,
+//! because nothing on disk then says which rule produced them.
 
 use url::Url;
 
 use crate::domain::page_state::Committed;
 use crate::domain::page_state::Stateful;
 use crate::domain::persistence::{DomainRecords, RawRecord, RecordStoreError, RecordStorePort};
-use crate::domain::url_validation::{normalize_url, NormalizeConfig};
+use crate::domain::url_validation::{dedup_key, DedupQueryPolicy};
 
-/// Canonical dedup form: strip fragments/queries, unify `www.` with apex.
-/// This is THE key every record is stored and looked up under.
+/// Canonical dedup form under the DEFAULT identity: strip fragments/queries,
+/// unify `www.` with apex. Byte-identical to the pre-#3185 key (S3).
+///
+/// Test-only on purpose: production always NAMES its policy through
+/// [`canonical_key_with`], so no shipping path can silently fall back to the
+/// default identity while a run is configured for another one (#3185/S2).
+#[cfg(test)]
 pub(crate) fn canonical_key(url: &str) -> String {
-    normalize_url(
-        url,
-        &NormalizeConfig {
-            strip_www: true,
-            query_policy: url_normalize::RemoveQueryParameters::All,
-        },
-    )
+    canonical_key_with(url, DedupQueryPolicy::default())
+}
+
+/// Canonical dedup form under an explicit policy (S2/S4).
+///
+/// THE key every record is stored and looked up under. The writer
+/// (`CommitSession`) and the reader (this module) MUST derive it from the same
+/// [`DedupQueryPolicy`] value, or a resumed run silently re-drives pages it
+/// already has (S4).
+pub(crate) fn canonical_key_with(url: &str, policy: DedupQueryPolicy) -> String {
+    dedup_key(url, policy)
 }
 
 /// Normalize a host into its record-store domain key (D2): lowercase →
@@ -85,81 +111,9 @@ pub(crate) fn load_preserving(store: &dyn RecordStorePort) -> DomainRecords {
     })
 }
 
-/// The `.bak` sibling path for `path`, preserving the artifact's extension.
-///
-/// `state.json` -> `state.json.bak`, `export.jsonl` -> `export.jsonl.bak`,
-/// no-extension -> `<name>.bak`. Extending the EXISTING extension rather than
-/// replacing it keeps every artifact recognizable by eye, which is the whole
-/// point of leaving a copy behind.
-#[must_use]
-pub(crate) fn backup_sibling(path: &std::path::Path) -> std::path::PathBuf {
-    match path.extension().and_then(std::ffi::OsStr::to_str) {
-        Some(ext) => path.with_extension(format!("{ext}.bak")),
-        None => path.with_extension("bak"),
-    }
-}
-
-/// Preserve abandoned state bytes as a `.bak` sibling BEFORE a destructive
-/// rewrite can destroy them (M3, #1617).
-///
-/// This is the *second* entry point of the backup policy and the one that
-/// closes the asymmetry the upgrade audit found: #1587 taught two version
-/// discard paths to back up, but every OTHER path that drops bytes a previous
-/// run wrote — an integrity failure, an unreadable envelope, a torn tail — did
-/// not. Each of those is the same shape as the version discard: the reader
-/// refuses the file, the caller starts fresh, and the next save renames a new
-/// file over the old one. Backing up at that decision point is the only place
-/// where the original bytes are still provably the ones on disk.
-///
-/// `bytes` are passed explicitly rather than re-read from disk: the caller
-/// holds the exact rejected bytes, and re-reading would race a concurrent
-/// writer into copying the REPLACEMENT instead of what was just rejected.
-///
-/// Best-effort, same contract as [`preserve_pre_migration_backup`]: a backup
-/// failure is logged, never fatal, and an existing backup is kept as-is so the
-/// FIRST abandoned bytes win over later ones.
-pub(crate) fn preserve_abandoned_bytes(path: &std::path::Path, bytes: &[u8], stage: &'static str) {
-    let backup = backup_sibling(path);
-    if backup.exists() {
-        return;
-    }
-    if let Err(e) = std::fs::write(&backup, bytes) {
-        tracing::warn!(
-            path = %path.display(),
-            backup = %backup.display(),
-            stage,
-            error = %e,
-            "abandoned state backup failed; the bytes on disk may be lost on the next save"
-        );
-    }
-}
-
-/// Preserve a pre-migration state file as a `.bak` sibling (#1587).
-///
-/// Stale-version discards return a fresh state while the old file is still on
-/// disk, so the next save would silently overwrite work the new schema refused
-/// to read. Copying first keeps the original bytes available for inspection.
-/// Shared by the export `StateStore` and the crawl checkpoint stores so the
-/// policy lives in exactly one place (duplication ratchet, #516).
-///
-/// Best-effort: a backup failure is logged, never fatal — losing the backup
-/// must not fail a run that already decided to start fresh. An existing backup
-/// is kept as-is so the FIRST (pre-migration) bytes win over later
-/// fresh-version writes.
-pub(crate) fn preserve_pre_migration_backup(path: &std::path::Path) {
-    let backup = backup_sibling(path);
-    if backup.exists() {
-        return;
-    }
-    if let Err(e) = std::fs::copy(path, &backup) {
-        tracing::warn!(
-            path = %path.display(),
-            backup = %backup.display(),
-            error = %e,
-            "pre-migration state backup failed; continuing with fresh state"
-        );
-    }
-}
+// The per-abandonment backup policy (slots, preserve, pre-migration copy)
+// lives in `application::backup_policy` since #3333: this module is the
+// resume gate only, and it reached the file-size hard limit carrying both.
 
 /// The single resume gate: drop URLs whose record is proven `COMMITTED`.
 ///
@@ -171,6 +125,13 @@ pub(crate) fn preserve_pre_migration_backup(path: &std::path::Path) {
 /// Records are looked up by canonical URL, so `www.`/apex variants of a
 /// committed page share one entry (spec www/apex scenario).
 ///
+/// The dedup identity is derived from `store` itself (S2): it cannot differ
+/// from the identity the record writer used for the keys it stored, which is
+/// how a resumed run would otherwise silently re-drive pages it already has.
+/// A store records the policy it was written with and
+/// [`RecordStore`](crate::infrastructure::export::RecordStore) reports the
+/// mismatch before this gate ever runs (S4).
+///
 /// # Errors
 /// [`RecordStoreError`] when the store cannot be read: the run must not
 /// silently re-drive work whose committed state is unreadable.
@@ -178,11 +139,12 @@ pub fn filter_committed(
     urls: impl IntoIterator<Item = Url>,
     store: &dyn RecordStorePort,
 ) -> Result<(Vec<Url>, RunId), RecordStoreError> {
+    let policy = store.dedup_query_policy();
     let records = store.load_or_init()?;
     let original = urls.into_iter().collect::<Vec<_>>();
     let pending: Vec<Url> = original
         .iter()
-        .filter(|url| !is_committed_proven(url.as_str(), &records))
+        .filter(|url| !is_committed_proven(url.as_str(), &records, policy))
         .cloned()
         .collect();
     let skipped = original.len() - pending.len();
@@ -197,10 +159,11 @@ pub fn filter_committed(
 }
 
 /// Type-level skip decision: true iff the record for `url` reconstructs as
-/// `Stateful<_, Committed>` (status match + D2 invariant table pass).
-fn is_committed_proven(url: &str, records: &DomainRecords) -> bool {
+/// `Stateful<_, Committed>` (status match + D2 invariant table pass), looked up
+/// under the run's dedup identity.
+fn is_committed_proven(url: &str, records: &DomainRecords, policy: DedupQueryPolicy) -> bool {
     records
-        .get(&canonical_key(url))
+        .get(&canonical_key_with(url, policy))
         .cloned()
         .map(|record| Stateful::<RawRecord, Committed>::reconcile(record).is_ok())
         .unwrap_or(false)
@@ -220,66 +183,50 @@ mod tests {
         );
     }
 
+    /// S3 pin: the default identity returns the exact pre-#3185 bytes. The
+    /// expected values were measured on the base commit through the public
+    /// `normalize_url(strip_www: true, query_policy: All)` before the slice.
+    #[test]
+    fn canonical_key_default_is_byte_identical_to_the_pre_slice_identity() {
+        assert_eq!(DedupQueryPolicy::default(), DedupQueryPolicy::Drop);
+        const CASES: [(&str, &str); 8] = [
+            (
+                "https://WWW.Example.com/a?x=1#frag",
+                "https://example.com/a",
+            ),
+            (
+                "https://example.com/list?page=1",
+                "https://example.com/list",
+            ),
+            (
+                "https://example.com/list?page=2&sort=asc",
+                "https://example.com/list",
+            ),
+            ("https://example.com/", "https://example.com"),
+            ("https://example.com/index.html", "https://example.com"),
+            ("https://example.com/page/", "https://example.com/page/"),
+            ("not-a-url", "not-a-url"),
+            ("https://example.com:443/page", "https://example.com/page"),
+        ];
+        for (url, pre_slice) in CASES {
+            assert_eq!(canonical_key(url), pre_slice, "default key for {url}");
+            assert_eq!(
+                canonical_key_with(url, DedupQueryPolicy::Drop),
+                pre_slice,
+                "explicit `drop` key for {url}"
+            );
+        }
+        // And the opt-in really is a different identity: the query survives.
+        assert_eq!(
+            canonical_key_with("https://example.com/list?page=1", DedupQueryPolicy::Keep),
+            "https://example.com/list?page=1"
+        );
+    }
+
     #[test]
     fn run_id_display_matches_inner() {
         let id = RunId::new();
         assert_eq!(id.to_string(), id.as_str());
-    }
-
-    // --- M3 (#1617): one backup policy, every destructive rewrite --------
-
-    /// The `.bak` sibling EXTENDS the artifact's own extension. `state.json`
-    /// -> `state.json.bak` is the shape #1587 established and every existing
-    /// assertion depends on it; a `.jsonl` output must not collapse to
-    /// `.json.bak` and lose its artifact identity on the way.
-    #[test]
-    fn backup_sibling_extends_the_existing_extension() {
-        let cases = [
-            ("state.json", "state.json.bak"),
-            ("export.jsonl", "export.jsonl.bak"),
-            (
-                "crawl_checkpoint_ab12.json",
-                "crawl_checkpoint_ab12.json.bak",
-            ),
-            ("noext", "noext.bak"),
-        ];
-        for (input, expected) in cases {
-            let got = backup_sibling(std::path::Path::new(input));
-            assert_eq!(
-                got.file_name().and_then(std::ffi::OsStr::to_str),
-                Some(expected),
-                "backup sibling of {input}"
-            );
-        }
-    }
-
-    /// `preserve_abandoned_bytes` writes the caller's rejected bytes verbatim
-    /// — never a re-read of the live file — and never clobbers a backup that
-    /// already holds the FIRST abandoned bytes.
-    #[test]
-    fn preserve_abandoned_bytes_writes_rejected_bytes_once() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let path = dir.path().join("abandoned.json");
-        std::fs::write(&path, b"replacement bytes a concurrent writer produced").unwrap();
-
-        // The caller passes the bytes it rejected, which differ from what is
-        // on disk right now; the backup must carry the CALLER's bytes.
-        preserve_abandoned_bytes(&path, b"rejected bytes", "corrupt");
-
-        let backup = backup_sibling(&path);
-        assert_eq!(
-            std::fs::read_to_string(&backup).unwrap(),
-            "rejected bytes",
-            "backup must carry the exact rejected bytes, not a re-read"
-        );
-
-        // A second abandonment must not overwrite the first backup.
-        preserve_abandoned_bytes(&path, b"later rejected bytes", "unsupported_version");
-        assert_eq!(
-            std::fs::read_to_string(&backup).unwrap(),
-            "rejected bytes",
-            "the first abandoned bytes must win over later ones"
-        );
     }
 
     // --- triangulation: randomized status mix through the gate -----------

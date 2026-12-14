@@ -2,7 +2,7 @@
 //!
 //! Implements [`EmbeddingPort`] for
 //! [`ProviderKind::OpenAiCompatible`](crate::domain::providers::ProviderKind)
-//! so vault search works with non-384d dims. Since ADR-0004 step 6 it is the
+//! so vault search works with non-384d dims. It is the
 //! only embedding adapter with a production producer: it is selected through
 //! the embedding provider slot (`--embedding-provider` / default resolution).
 //!
@@ -112,7 +112,7 @@ pub struct RemoteEmbeddingAdapter {
     /// `"encrypted_file"`), so a 401 can state in the log whether a
     /// credential was sent or not. Never derived from the secret.
     auth_source: &'static str,
-    /// ADR-0021 proxy-auth provenance for the 407 diagnostic; never a secret.
+    /// Proxy-auth provenance for the 407 diagnostic; never a secret.
     proxy_auth_configured: bool,
     provider_id: String,
     /// Vendor-specific request fields, flattened into every `/embeddings`
@@ -161,13 +161,6 @@ pub fn render_error_chain(err: &(dyn std::error::Error + 'static)) -> String {
     rendered
 }
 
-/// Pure wire parse: response body → one vector per input, in order.
-///
-/// Tolerant by contract (unknown fields ignored); honest on degenerate
-/// bodies — invalid JSON, missing `data`, empty `data`, an empty vector, or
-/// a vector count that does not match the input count are all
-/// [`SemanticError::Inference`]. The count check keeps chunk↔vector
-/// alignment from silently shifting when a vendor truncates.
 /// Result of parsing an embedding response body.
 #[derive(Debug)]
 struct ParsedEmbeddingBody {
@@ -449,6 +442,8 @@ pub(crate) mod dimension;
 mod fixtures;
 mod gate;
 mod http;
+// `http_date` moved to `infrastructure::retry_after` (#3311): the shared
+// Retry-After classifier both this stack and the page ladder read.
 mod proxy_auth;
 mod proxy_wiring;
 mod query;

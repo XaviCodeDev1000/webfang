@@ -26,11 +26,11 @@ jobs:
       WEBFANG_OBSIDIAN_WIKI_LINKS: "true"
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://poison:4317"
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266
         with:
           # No PR trigger (schedule/dispatch on main); only main saves (#1171)
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -38,7 +38,7 @@ jobs:
       # install-action in this repo (see ci.yml): an unpinned `tool:` floats
       # an executable inside a SHA-pinned pipeline. This job runs nextest, so
       # nextest is what gets pinned (#2306).
-      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
         with:
           tool: nextest@0.9.131
       - name: Run tests with poisoned environment
@@ -78,16 +78,16 @@ jobs:
       contents: read
     # either way the scheduled run must conclude RED, not hide behind a green check.
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266
         with:
           # No PR trigger (schedule/dispatch on main); only main saves (#1171)
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # SC-11: pinned — see the same comment in the poisoned-env job above.
-      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
         with:
           tool: nextest@0.9.131
       - name: Run ignored tests (bug discovery)

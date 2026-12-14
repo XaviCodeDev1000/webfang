@@ -33,6 +33,19 @@ impl EmbeddingPort for StubEmbedding {
     }
 }
 
+/// #3010/S3: the stub hands back its own type through `as_any`, like every
+/// other implementor in the tree. Called through the shared domain helper, so
+/// the check is the same one the other implementors' modules run.
+#[test]
+fn as_any_downcasts_the_stub_embedding_port() {
+    let port = StubEmbedding;
+
+    assert!(
+        crate::domain::embedding_port::downcast_to::<StubEmbedding>(&port).is_some(),
+        "as_any must return the implementor's own type"
+    );
+}
+
 /// Stub chunker: one chunk per non-blank line, span covering the raw line.
 pub(super) struct StubChunker;
 

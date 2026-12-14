@@ -1,9 +1,11 @@
 //! Filesystem-safety validation for the MCP tools: the safe-path and
 //! flat-filename gates (`require_safe_path`, `require_safe_path_allow_absolute`,
 //! `require_safe_filename`, the `SanitizedFilename` newtype) plus the
-//! shared per-component hardening they all funnel through. Every rejection
-//! carries the `path_not_allowed` slug from the parent module's reason
-//! taxonomy; the limits live with the parent (`MAX_PATH_LEN`).
+//! shared per-component hardening they all funnel through. Path-shape
+//! rejections carry the `path_not_allowed` slug from the parent module's
+//! reason taxonomy; empty and oversize values carry their own
+//! (`REASON_EMPTY` / `REASON_TOO_LONG`). The limits live with the parent
+//! (`MAX_PATH_LEN`).
 
 use rmcp::ErrorData as McpError;
 use std::path::{Component, Path, PathBuf};

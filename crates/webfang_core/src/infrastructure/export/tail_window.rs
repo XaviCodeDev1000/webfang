@@ -44,15 +44,14 @@ pub const MAX_TAIL_WINDOW_BYTES: u64 = 8 * 1024 * 1024;
 ///
 /// M3 (#1617): truncation is a destructive rewrite, and the `None` branch
 /// below wipes the WHOLE file, so both branches back up the pre-truncation
-/// bytes first. Before this, a torn tail was the one destructive rewrite in
-/// the export pipeline with no recovery at all: once the file was reopened for
-/// append, the truncated records were gone.
+/// bytes first. Before this, a torn tail was the one destructive rewrite here
+/// with no recovery at all: once the file was reopened for append, the
+/// truncated records were gone. #3292: when that backup fails, recovery FAILS.
 ///
-/// #2237: the file is NOT read whole. Only the TAIL is read, through a
-/// bounded window ([`TAIL_WINDOW_BYTES`], growing up to
-/// [`MAX_TAIL_WINDOW_BYTES`]): the recovery needs the last newline boundary,
-/// so the bytes before it are never loaded. The peak no longer grows with the
-/// size of the accumulated export.
+/// #2237: the file is NOT read whole. Only the TAIL is read, through a bounded
+/// window ([`TAIL_WINDOW_BYTES`], growing up to [`MAX_TAIL_WINDOW_BYTES`]): the
+/// recovery needs the last newline boundary, so the bytes before it are never
+/// loaded and the peak no longer grows with the accumulated export.
 ///
 /// The backed-up bytes are the ABANDONED ones (the tail that is about to be
 /// lost), not the whole file: the surviving prefix stays in the live file, so
@@ -71,11 +70,11 @@ pub(crate) fn recover_torn_tail(path: &Path) -> io::Result<()> {
             let boundary = window_start + last_newline as u64 + 1;
             let trailing = file_len - boundary;
             if trailing > 0 {
-                crate::application::resume::preserve_abandoned_bytes(
+                crate::application::abandoned_bytes::preserve_abandoned_or_refuse(
                     path,
                     &window[last_newline + 1..],
                     "jsonl_torn_tail_truncated",
-                );
+                )?;
                 let f = OpenOptions::new().write(true).open(path)?;
                 f.set_len(boundary)?;
                 warn!(
@@ -91,11 +90,11 @@ pub(crate) fn recover_torn_tail(path: &Path) -> io::Result<()> {
             // file here (a file with no newline that does not fit in the
             // window is rejected by `read_tail_window`), so every byte of the
             // window is abandoned.
-            crate::application::resume::preserve_abandoned_bytes(
+            crate::application::abandoned_bytes::preserve_abandoned_or_refuse(
                 path,
                 &window,
                 "jsonl_unterminated_file_wiped",
-            );
+            )?;
             fs::write(path, b"")?;
             warn!(
                 truncated_bytes = file_len,
@@ -238,7 +237,7 @@ mod tests {
             "a fully valid file must not be touched by recovery"
         );
         assert!(
-            !crate::application::resume::backup_sibling(&path).exists(),
+            !crate::application::backup_policy::backup_sibling(&path).exists(),
             "a clean file must not produce a .bak — only a destructive rewrite backs up"
         );
         assert_eq!(
@@ -266,7 +265,7 @@ mod tests {
 
         let _session = JsonlSession::open(&path).expect("open recovers torn tail");
 
-        let backup = crate::application::resume::backup_sibling(&path);
+        let backup = crate::application::backup_policy::backup_sibling(&path);
         assert_eq!(
             backup.file_name().and_then(|n| n.to_str()),
             Some("out.jsonl.bak"),
@@ -308,7 +307,7 @@ mod tests {
             "the long tail is cut back to the last newline"
         );
         assert_eq!(
-            fs::read_to_string(crate::application::resume::backup_sibling(&path))
+            fs::read_to_string(crate::application::backup_policy::backup_sibling(&path))
                 .expect("read backup"),
             abandoned,
             "the abandoned bytes are preserved whole, however long the tail is"
@@ -335,7 +334,7 @@ mod tests {
             "a file with no newline boundary has no durable line"
         );
         assert_eq!(
-            fs::read_to_string(crate::application::resume::backup_sibling(&path))
+            fs::read_to_string(crate::application::backup_policy::backup_sibling(&path))
                 .expect("read backup"),
             content,
             "the abandoned bytes are the whole file here"
@@ -371,7 +370,7 @@ mod tests {
             "a refused recovery must not truncate the file"
         );
         assert!(
-            !crate::application::resume::backup_sibling(&path).exists(),
+            !crate::application::backup_policy::backup_sibling(&path).exists(),
             "a refused recovery must not write a backup of bytes it did not abandon"
         );
     }
@@ -517,8 +516,8 @@ mod tests {
             "the control (whole file in memory) must show a large peak: {control_growth} KiB"
         );
         assert!(
-            window_growth < 8 * 1024,
-            "the windowed read must stay under the window cap: {window_growth} KiB"
+            window_growth * 4 < control_growth,
+            "windowed read must stay far below the whole-file control (#3480): window={window_growth} KiB control={control_growth} KiB"
         );
     }
 

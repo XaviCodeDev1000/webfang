@@ -4,9 +4,8 @@
 //! suitable for retrieval-augmented generation systems.
 //!
 //! The persistence ports and record DTOs moved to [`crate::domain::persistence`]
-//! (ADR-0014, Decision 1); this module re-exports them below so the merged
-//! public paths (ADR-0012-B 3.H, ADR-0013 consumers) keep compiling for at
-//! least one release cycle.
+//! (the unified persistence seam); this module re-exports them below so the
+//! merged public paths (every `StateStorePort` consumer) keep compiling.
 
 use std::path::PathBuf;
 
@@ -23,7 +22,7 @@ use crate::domain::entities::{DocumentChunkUnvalidated, DocumentChunkValidated, 
 /// contract is read by code on the OTHER side of the layer boundary: the
 /// application layer rebuilds the resume dedup index from an existing output
 /// file. Pinning the name in the exporter would make that reader import
-/// `infrastructure` outward, which ADR-0010 forbids — the dependency
+/// `infrastructure` outward, which the intra-crate direction gate forbids — the dependency
 /// direction is not negotiable, and the field name is exactly the kind of
 /// cross-layer contract the domain is for.
 ///
@@ -110,9 +109,6 @@ impl ExporterConfig {
     /// The `filename` is confined to a single safe path component (#1125):
     /// `../escape` becomes `export`. Use [`ExporterConfig::output_path`]
     /// for the contained join.
-    ///
-    /// # Errors
-    /// Returns InvalidConfig if output_dir is not a valid directory path
     pub fn new(output_dir: PathBuf, format: ExportFormat, filename: impl Into<String>) -> Self {
         Self {
             output_dir,
@@ -272,12 +268,11 @@ pub trait ExporterExt: Exporter {
 impl<T: Exporter> ExporterExt for T {}
 
 // ---------------------------------------------------------------------------
-// Persistence ports + record DTOs — re-exports (ADR-0014, Decision 1)
+// Persistence ports + record DTOs — re-exports (one unified persistence seam)
 //
 // The canonical definitions now live in `crate::domain::persistence`. These
-// `pub use` re-exports keep the old public paths valid for at least one
-// release cycle (ADR-0014 consequence: churn paid once, merged ADR-0012-B
-// 3.H / ADR-0013 consumers keep compiling).
+// `pub use` re-exports keep the old public paths compiling for the existing
+// `StateStorePort` consumers.
 // ---------------------------------------------------------------------------
 
 pub use crate::domain::persistence::{

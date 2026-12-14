@@ -355,7 +355,7 @@ async fn toml_crawl_and_cli_download_survive_same_merge() {
 }
 
 /// #897 item 2 — Zero Silent Loss: an explicit `--rate-limit-burst 0` on
-/// the CLI flag path must hard-error with the Spanish boundary message and
+/// the CLI flag path must hard-error with the boundary message and
 /// exit 78 (ConfigError), never silently degrade to the derived default.
 /// Fails before any network I/O, so no mock server is needed.
 #[tokio::test]
@@ -383,7 +383,7 @@ async fn cli_rate_limit_burst_zero_hard_errors() {
 }
 
 /// #1813 (fail-closed family) — Zero Silent Loss, non-numeric arm:
-/// `--rate-limit-burst banana` must hard-error with a Spanish config error and
+/// `--rate-limit-burst banana` must hard-error with a config error and
 /// exit 78, never degrade silently to the hardware-derived default.
 ///
 /// This is the arm the #897 tests never covered: the parser returned
@@ -503,7 +503,7 @@ async fn env_rate_limit_burst_auto_keyword_is_accepted_as_unset() {
 
 /// Triangulation for the keyword arm: case-insensitivity is part of the
 /// contract because the sibling `--concurrency` parser lowercases before
-/// comparing (`domain/config.rs:391-393`). If the burst parser stopped
+/// comparing (`domain/config.rs`). If the burst parser stopped
 /// tolerating `AUTO`, a deployment that upper-cased its config would start
 /// failing closed — the same regression in a narrower spelling.
 #[tokio::test]

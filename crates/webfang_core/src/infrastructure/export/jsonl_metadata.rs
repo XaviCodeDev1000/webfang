@@ -156,7 +156,8 @@ impl<'a> WebfangMetadata<'a> {
 
         Self {
             url: &chunk.url,
-            timestamp_utc: chunk.timestamp.to_rfc3339(),
+            // Same bytes chrono's `to_rfc3339()` wrote: `+00:00`, not `Z`.
+            timestamp_utc: crate::domain::timestamp::rfc3339_offset(chunk.timestamp),
             title: Some(&chunk.title),
             content: &chunk.content,
             checksum_sha256: checksum,

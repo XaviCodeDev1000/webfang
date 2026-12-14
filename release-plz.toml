@@ -99,9 +99,18 @@ release = false
 # false in their Cargo.toml are also released (tagged)"), and it then fails with
 # `cannot find package "webfang_sandbox_wrapper" in workspace` while resolving next
 # versions inside its partial copy. `release = false` is the documented exclusion.
+#
+# `release = false` alone is NOT enough: with the shared `v{{ version }}` tag name,
+# release-plz still looks the wrapper up in the workspace reconstructed at the last
+# `v*` tag, which predates this crate (#3051), and fails before it ever applies the
+# flag. Giving the wrapper its own tag name makes that lookup find nothing, so it is
+# treated as an initial release, and `release = false` keeps it out of the release.
+# Measured: `release-plz update` fails with the shared name and succeeds with this one
+# (0.3.169 and 0.4.3, local reproduction of #3222).
 [[package]]
 name = "webfang_sandbox_wrapper"
 release = false
+git_tag_name = "webfang_sandbox_wrapper-v{{ version }}"
 
 # Lockstep group: every processed package gets the same next version
 # (the highest among the group's next versions), tagged once as `v{{ version }}`.

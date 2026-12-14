@@ -37,7 +37,7 @@ fn test_parser_has_gzip() {
 #[test]
 fn test_parse_sitemap_max_depth_exceeded() {
     // The `SitemapError::MaxDepthExceeded` Display assertion moved with the
-    // error type to `domain::crawler_port::sitemap::tests` (ADR-0012-B);
+    // error type to `domain::crawler_port::sitemap::tests`;
     // the config-side invariant (depth 0 is representable) stays here.
     let config = SitemapConfig::builder().max_depth(0).build();
     assert_eq!(config.max_depth, 0);

@@ -6,8 +6,8 @@
 //! builder method; this module owns only the trait and the sealed-implementor
 //! pattern.
 //!
-//! ADR-0012 sub-slice 3.B-1c. The [`system_default`](crate::domain::ram_probe_port::system_default)
-//! seam is ADR-0012-B (cheap wins): it lets `Engine::build_machinery` wire a
+//! The [`system_default`](crate::domain::ram_probe_port::system_default)
+//! seam lets `Engine::build_machinery` wire a
 //! production probe without naming an `infrastructure` concrete.
 
 use std::fmt;
@@ -67,7 +67,7 @@ pub trait RamProbePort: std::fmt::Debug + Send + Sync + Sealed {
 
 /// The production probe type, owned by the domain layer.
 ///
-/// ADR-0012-B cheap win. The former direct `Engine` constructor used to name
+/// Domain-owned seam. The former direct `Engine` constructor used to name
 /// `crate::infrastructure::downloader::system_ram_probe::SystemRamProbe` to
 /// supply its default `ram_probe`, which is an `application ->
 /// infrastructure` edge. The type now lives here and the sysinfo-backed
@@ -109,7 +109,7 @@ impl fmt::Debug for SystemRamProbe {
 /// without reaching into `infrastructure`. The historical public path
 /// `crate::infrastructure::downloader::system_ram_probe::SystemRamProbe`
 /// still resolves, because that module re-exports this type — the repo's
-/// blessed "move + shim" migration (ADR-0012 §6 tradeoff 2).
+/// blessed "move + shim" migration.
 #[must_use]
 pub fn system_default() -> Arc<dyn RamProbePort> {
     Arc::new(SystemRamProbe::new())
@@ -164,7 +164,7 @@ mod tests {
 
     /// The domain must be able to hand `application` a working default
     /// probe on its own. Before this seam the only way was to name the
-    /// infrastructure concrete, which is the edge ADR-0012-B removes.
+    /// infrastructure concrete, which is the edge this seam removes.
     #[test]
     #[cfg_attr(miri, ignore = "sysinfo sysconf unsupported by Miri")]
     fn system_default_returns_a_usable_dyn_probe() {

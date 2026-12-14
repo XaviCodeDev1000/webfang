@@ -130,7 +130,7 @@ async fn stress_test_memory() {
             .map(|_| {
                 let allocations = allocations.clone();
                 tokio::spawn(async move {
-                    // Alloc un poco de data en el stack
+                    // Allocate 1 KiB on the heap per task
                     let data = vec![0u8; 1024]; // 1KB por task
                     allocations.fetch_add(1, Ordering::Relaxed);
                     drop(data); // Explicit drop

@@ -17,7 +17,7 @@
 //!   not four.
 //! - **Never a second authority.** [`console_event`] only *fires*; the
 //!   `CancellationToken`/atomic of the awaiting site stays the single
-//!   decision (ADR-0016).
+//!   decision.
 //! - **No double-fire.** [`console_event_name`] maps ONLY 2/5/6. The
 //!   handler returns 0 for Ctrl+C/Ctrl+Break, so the event keeps flowing to
 //!   tokio's own handler.
@@ -257,8 +257,8 @@ pub fn init_console_output_encoding() {
 // `SetConsoleCP`/`SetConsoleOutputCP` are raw `extern "system"` bindings with
 // no safe wrapper, and there is no way to reach them without one. The
 // workspace denies unsafe by default (`[workspace.lints.rust] unsafe_code`);
-// crash injection is the only other place in `webfang_core` that opts out, and
-// it opts out the same way.
+// crash injection and `force_exit` are other places in `webfang_core` that opt
+// out with an item-level `#[allow(unsafe_code)]`.
 #[allow(unsafe_code)]
 fn set_utf8_code_page() {
     use tracing::warn;

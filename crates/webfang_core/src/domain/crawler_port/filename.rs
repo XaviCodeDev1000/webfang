@@ -1,9 +1,9 @@
-//! Filename derivation port — pure filename vocabulary in domain (ADR-0012-B).
+//! Filename derivation port — pure filename vocabulary in domain (#994).
 //!
 //! Extracted from `infrastructure::crawler::binary_utils` so application code
 //! can derive download filenames from plain `HashMap<String, String>` headers
 //! (the `FetchedPage.headers` contract: lowercased keys) without an
-//! `application→infrastructure` edge (ADR-0010). Infrastructure keeps
+//! `application→infrastructure` edge. Infrastructure keeps
 //! `binary_utils` as a `pub use` shim plus the wreq `HeaderMap` adapter —
 //! `wreq` must not enter the domain.
 
@@ -129,8 +129,9 @@ pub fn parse_content_disposition(value: &str) -> Option<String> {
 /// Strips `/` and `\` separators, drops `.` / `..` segments, removes control
 /// characters, and caps the length at `MAX_FILENAME_LEN` (255) bytes. When
 /// the cap fires, a deterministic `DefaultHasher`-based suffix keeps distinct
-/// over-long names distinct (#914); inputs under the cap are byte-identical
-/// to their input. Returns `None` when nothing safe remains (`.` / `..`).
+/// over-long names distinct (#914); when the cap does not fire no hash
+/// suffix is appended (the name may still have been neutralized above).
+/// Returns `None` when nothing safe remains (`.` / `..`).
 ///
 /// Windows reserved device names (XP-P-04, issue #1608): a candidate whose
 /// stem is reserved (`CON`, `CON.txt`, ...) gets the `"_safe"` suffix
@@ -273,9 +274,8 @@ pub fn confine_filename_component(raw: &str, fallback: &str) -> String {
 /// is the raw header value or `None` when absent — callers pass
 /// `page.headers.get("content-disposition")` directly.
 ///
-/// Every branch returns a name that went through
-/// [`sanitize_filename_component`], including the synthesized fallback: a
-/// host can be up to 253 bytes (RFC 1035 §2.3.4), so
+/// Every server-controlled branch is sanitized; the synthesized fallback
+/// truncates the HOST explicitly instead: a host can be up to 253 bytes (RFC 1035 §2.3.4), so
 /// `<host>_<8 hex>.<ext>` reaches ~266 bytes and would be rejected by ext4's
 /// 255-byte component limit (XP-P-07). The fallback used to skip the cap
 /// entirely, so an over-long host produced a name the filesystem refuses.

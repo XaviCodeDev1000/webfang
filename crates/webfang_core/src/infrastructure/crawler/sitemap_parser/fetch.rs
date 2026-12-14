@@ -34,8 +34,8 @@ impl SitemapParser {
 
     /// Validate a sitemap HTTP response: status MUST be checked before
     /// content-type so a 404/5xx yields "not found" rather than the misleading
-    /// "unexpected content-type" (issue #590, bug #9). Returns the content-type
-    /// string on success for the caller's XML streaming path.
+    /// "unexpected content-type" (issue #590, bug #9). Returns `()` on
+    /// success; the caller keeps the content-type string for its XML path.
     ///
     /// Rejections are reported through [`log_scrape_error`] with `url`,
     /// `stage = "sitemap.fetch"` and the caller's correlation (#1318).

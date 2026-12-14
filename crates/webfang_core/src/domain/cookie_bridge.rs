@@ -1,14 +1,14 @@
 //! Cookie bridge — extracts cookies from wreq responses and prepares them
 //! for CDP injection (future Chromiumoxide use).
 //!
-//! Canonical home is `domain` (ADR-0012 sub-slice 3.B-1a): the bridge is a
+//! Canonical home is `domain`: the bridge is a
 //! pure in-memory cookie jar over the domain DTOs
 //! [`Cookie`](crate::domain::downloader_port::Cookie) and
 //! [`FetchedPage`](crate::domain::downloader_port::FetchedPage), with no
 //! transport or IO dependency, so it belongs at the innermost layer.
-//! Consumers import it directly from `domain` (ADR-0012 sub-slice 3.B-1a;
-//! the `infrastructure::downloader::cookie_bridge` shim was deleted in
-//! #1014 once all callers were repointed).
+//! Consumers import it directly from `domain`; the
+//! `infrastructure::downloader::cookie_bridge` shim was deleted in
+//! #1014 once all callers were repointed.
 //!
 //! Currently stores cookies in-memory. Future phases will call
 //! `Network.setCookies` via CDP to inject cookies into a headless browser session.

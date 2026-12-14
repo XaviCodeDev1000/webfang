@@ -32,7 +32,7 @@ pub(super) fn full_record(url: &str) -> RawRecord {
     }
 }
 
-// --- E5: load_or_init fresh-start policy with named-path warning ------
+// --- E5: load_or_init refusal policy with named-path logging ------
 
 #[test]
 fn corrupt_file_is_a_typed_error_via_load_or_init() {
@@ -76,8 +76,8 @@ fn unsupported_version_is_a_typed_error_via_load_or_init() {
 }
 
 /// M3 (#1617): the refusal to read a NEWER version is the downgrade
-/// direction, and `load_or_init` turns it into a fresh store whose next
-/// `save` renames over the live file. The v1->v2 upgrade has been
+/// direction, and a caller that ignores the error and lets the next save
+/// rename over the live file would destroy it. The v1->v2 upgrade has been
 /// backup-first since SC5; this direction had no backup at all. Without
 /// this, the older binary destroys the newer binary's records on the very
 /// run that reported them unreadable.
@@ -89,7 +89,7 @@ fn unsupported_version_preserves_a_bak_before_the_downgrade_rewrite() {
 
     let _ = store.load_or_init();
 
-    let backup = crate::application::resume::backup_sibling(&store.state_path());
+    let backup = crate::application::backup_policy::backup_sibling(&store.state_path());
     assert!(
         backup.exists(),
         "the downgrade rewrite must leave a .bak sibling"
@@ -112,7 +112,7 @@ fn corrupt_envelope_preserves_a_bak_before_the_rewrite() {
     let _ = store.load_or_init();
 
     let path = store.state_path();
-    let backup = crate::application::resume::backup_sibling(&path);
+    let backup = crate::application::backup_policy::backup_sibling(&path);
     assert!(backup.exists(), "corrupt envelope must leave a .bak");
     assert_eq!(fs::read(&backup).unwrap(), garbage);
 }
@@ -152,7 +152,7 @@ fn deterministic_serialization_btree_ordering_stable_diffs() {
 }
 
 // --- D3 commit-point: crash between EXPORTED and COMMITTED saves ------
-// ADR-0014 hybrid strategy: the filesystem-owned side of the commit
+// Hybrid commit strategy: the filesystem-owned side of the commit
 // point is verified deterministically via the StoreFs seam (the
 // SIGKILL harness covers the same points end-to-end in
 // tests/crash_matrix_test.rs). rename(2) IS the commit point; the

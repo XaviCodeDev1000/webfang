@@ -184,7 +184,7 @@ impl DomainSessionPool {
 
     /// Build the pool from the domain `SessionPoolConfig` DTO.
     ///
-    /// ADR-0012-B sub-slice 3.F (#1075): the composition-root helper
+    /// Port build seam (#1075): the composition-root helper
     /// `application::container::build_crawl_session_pool` is the only
     /// production caller — it lets the application layer hand over the
     /// domain config DTO without ever naming this module's infrastructure

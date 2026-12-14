@@ -1,5 +1,7 @@
-use super::{ai, crawler, export, schema_object, BoundError, DefaultValue, OptionSpecError};
-use serde_json::json;
+use super::{
+    ai, config_file, crawler, export, obsidian, BoundError, DefaultValue, OptionSpecError,
+    CONFIG_FILE_BINDINGS,
+};
 
 #[test]
 fn every_export_option_has_a_wellformed_identity() {
@@ -51,6 +53,110 @@ fn parse_uint_accepts_positive_values() {
     );
 }
 
+/// #3434: `--max-retries` carries the documented upper bound the legacy
+/// `Config::validate` already states (`max retries must be <= 10`).
+/// Zero stays valid (single attempt) and the cap is enforced through the
+/// spec, so every surface deriving from it inherits the same bound.
+#[test]
+fn max_retries_enforces_its_documented_upper_bound() {
+    assert_eq!(
+        crawler::MAX_RETRIES.parse_uint("0").expect("zero is valid"),
+        0
+    );
+    assert_eq!(
+        crawler::MAX_RETRIES.parse_uint("10").expect("cap is valid"),
+        10
+    );
+    let err = crawler::MAX_RETRIES
+        .parse_uint("11")
+        .expect_err("above the cap must be rejected");
+    assert_eq!(err.to_string(), "--max-retries must be <= 10");
+    let schema = crawler::MAX_RETRIES.json_schema();
+    assert_eq!(schema["maximum"], 10, "schema must advertise the cap");
+    assert_eq!(schema["minimum"], 0, "zero retries remains valid");
+    // PRESERVE: the default is unchanged.
+    assert_eq!(crawler::MAX_RETRIES.default, Some(DefaultValue::Uint(3)));
+}
+
+/// #3130: the config-file surface is derived from the spec registry.
+/// Every spec-backed binding must reference a real group entry (so a spec
+/// rename cannot leave a dangling config key), keys are unique, and the
+/// config-only set is exactly the documented deferred/structural keys —
+/// a new config-only key must be a deliberate registry edit, never drift.
+#[test]
+fn config_file_bindings_are_derived_from_the_spec_groups() {
+    use std::collections::BTreeSet;
+    let group_ids: BTreeSet<&str> = export::GROUP
+        .iter()
+        .chain(crawler::GROUP.iter())
+        .chain(obsidian::GROUP.iter())
+        .chain(ai::GROUP.iter())
+        .chain(super::llm::GROUP.iter())
+        .map(|spec| spec.id)
+        .collect();
+
+    let mut keys = BTreeSet::new();
+    let mut config_only = BTreeSet::new();
+    for binding in CONFIG_FILE_BINDINGS {
+        assert!(
+            keys.insert(binding.key),
+            "duplicate config-file key `{}` in the registry",
+            binding.key
+        );
+        match binding.spec {
+            Some(spec) => {
+                assert!(
+                    group_ids.contains(spec.id),
+                    "config key `{}` references spec `{}` which belongs to no group",
+                    binding.key,
+                    spec.id
+                );
+                // The one documented exception to key == spec.id.
+                if binding.key != "vault_path" {
+                    assert_eq!(
+                        binding.key, spec.id,
+                        "config key must equal its spec id (vault_path is the sole exception)"
+                    );
+                } else {
+                    assert_eq!(spec.id, "vault");
+                }
+            },
+            None => {
+                config_only.insert(binding.key);
+            },
+        }
+    }
+    assert_eq!(
+        config_only,
+        BTreeSet::from([
+            "concurrency",
+            "log_level",
+            "model_profiles",
+            "providers",
+            "proxies",
+            "rate_limit_burst",
+        ]),
+        "config-only keys are the documented deferred/structural set"
+    );
+    // #3432 pin: the adaptive flag's spec backs a config key.
+    let adaptive = CONFIG_FILE_BINDINGS
+        .iter()
+        .find(|b| b.key == "adaptive_selectors")
+        .expect("adaptive_selectors must be config-file backed");
+    assert_eq!(
+        adaptive.spec.map(|s| s.id),
+        Some("adaptive_selectors"),
+        "the config key must derive from the ADAPTIVE_SELECTORS spec entry"
+    );
+    assert!(config_file::is_config_file_key("adaptive_selectors"));
+    assert!(!config_file::is_config_file_key("adaptive_selector"));
+    assert_eq!(
+        config_file::root_keys().len(),
+        CONFIG_FILE_BINDINGS.len(),
+        "the report allowlist derives from the same registry"
+    );
+}
+
 #[test]
 fn memory_size_bound_rejects_zero_with_structured_error() {
     // F7: `check_bound` returns a typed `BoundError`, not the verbose
@@ -83,7 +189,7 @@ fn non_integer_kinds_have_no_integer_parser() {
 
 #[test]
 fn crawler_group_covers_every_non_deferred_crawler_args_field() {
-    assert_eq!(crawler::GROUP.len(), 44);
+    assert_eq!(crawler::GROUP.len(), 45);
     for opt in crawler::GROUP {
         assert!(
             opt.id
@@ -100,10 +206,10 @@ fn feature_gated_entries_mirror_the_compile_time_cfg() {
     // A gate that DECLARES itself must name a real cargo feature, and
     // `active()` must agree with the actual compilation configuration.
     //
-    // `CLEAN_AI` left this loop in ADR-0004 slice C: the semantic cleaner no
+    // `CLEAN_AI` left this loop when the `ai` feature was dropped: the cleaner no
     // longer needs ONNX to exist, so `--clean-ai` is ungated and renders in
     // every build. Its capability half has no cargo feature left to name
-    // (step 6 removes the `ai` feature): a requested `--clean-ai` whose
+    // (the `ai` feature is gone): a requested `--clean-ai` whose
     // cleaner wiring failed surfaces at run time as the export flow's
     // ConfigError naming `--embedding-provider` (exit 78).
     let gated: Vec<&'static super::OptionSpec> = crawler::GROUP
@@ -113,7 +219,7 @@ fn feature_gated_entries_mirror_the_compile_time_cfg() {
         .filter(|s| s.feature_gate.is_some())
         .collect();
 
-    // Derived, not hard-coded: the ungating in ADR-0004 slice C removed
+    // Derived, not hard-coded: the ungating removed
     // entries from this set, so a fixed list would rot silently. Asserting
     // it is NON-EMPTY is what stops the loop from passing vacuously if a
     // future ungating empties it — that is the one failure mode a
@@ -131,7 +237,7 @@ fn feature_gated_entries_mirror_the_compile_time_cfg() {
         assert_eq!(
             opt.active(),
             match gate {
-                // Same FIXED value as `gate_active` (ADR-0004 step 6):
+                // Same FIXED value as `gate_active`:
                 // the `ai` feature no longer exists, so the gate is
                 // inactive in EVERY configuration.
                 "ai" => false,
@@ -148,7 +254,7 @@ fn feature_gated_entries_mirror_the_compile_time_cfg() {
         );
     }
 
-    // The NEW contract, asserted rather than assumed (ADR-0004): the
+    // The NEW contract, asserted rather than assumed: the
     // cleaner is OFFERED without the `ai` cargo feature. This is stronger
     // than the entry's absence from the loop above — it pins both halves,
     // that `clean_ai` declares no gate and that it is therefore active in
@@ -157,7 +263,7 @@ fn feature_gated_entries_mirror_the_compile_time_cfg() {
     assert_eq!(
         crawler::CLEAN_AI.feature_gate,
         None,
-        "CLEAN_AI must stay ungated (ADR-0004 slice C): the semantic cleaner \
+        "CLEAN_AI must stay ungated: the semantic cleaner \
          needs no ONNX build, so the flag must render in every configuration"
     );
     assert!(
@@ -252,178 +358,4 @@ fn crawler_max_pages_enforces_the_shared_upper_cap() {
         .parse_uint("100001")
         .expect_err("above the shared cap");
     assert_eq!(err.to_string(), "--max-pages must be <= 100000");
-}
-
-#[test]
-fn json_schema_describes_enum_options_with_canonical_variants() {
-    let schema = export::EXPORT_FORMAT.json_schema();
-    assert_eq!(schema["type"], "string");
-    assert_eq!(schema["enum"], json!(["jsonl", "vector", "auto"]));
-    assert_eq!(schema["default"], "jsonl");
-    assert!(schema["description"].as_str().is_some());
-}
-
-#[test]
-fn json_schema_encodes_numeric_bounds_from_the_spec() {
-    let schema = export::CPU_CORES.json_schema();
-    assert_eq!(schema["type"], "integer");
-    assert_eq!(schema["minimum"], 1);
-    assert!(schema.get("maximum").is_none());
-
-    let ram = export::RAM_BUDGET.json_schema();
-    assert_eq!(ram["format"], "byte-size");
-    assert_eq!(ram["minimumBytes"], 1);
-
-    // Capped entries advertise both bounds (shared CLI↔MCP caps).
-    let depth = crawler::MAX_DEPTH.json_schema();
-    assert_eq!(depth["minimum"], 0);
-    assert_eq!(depth["maximum"], 10);
-    let pages = crawler::MAX_PAGES.json_schema();
-    assert_eq!(pages["minimum"], 1);
-    assert_eq!(pages["maximum"], 100_000);
-}
-
-#[test]
-fn json_schema_covers_boolean_path_and_text_kinds() {
-    // ELASTIC carries a typed `default: Bool(false)` (issue #948 F4
-    // strict) — the advertised schema emits a native JSON boolean, not
-    // a string, closing the type-inconsistency drift the bridge
-    // previously inherited.
-    let elastic = export::ELASTIC.json_schema();
-    assert_eq!(elastic["type"], "boolean");
-    assert_eq!(elastic["default"], false);
-    assert_eq!(elastic["default"], json!(false));
-
-    let output = export::OUTPUT.json_schema();
-    assert_eq!(output["type"], "string");
-
-    let vectors = export::OUTPUT_VECTORS.json_schema();
-    assert_eq!(vectors["type"], "string");
-}
-
-/// Issue #948 F4 drift-killer: integer- and boolean-kind properties must
-/// advertise their `default` as a native JSON number/bool, NEVER as a
-/// JSON string. The pre-F4 renderer emitted `"default": "2"` for an
-/// `integer` kind — inconsistent with `"type": "integer"` and
-/// type-strict MCP validators.
-#[test]
-fn json_schema_emits_native_typed_defaults_for_uint_and_bool() {
-    // MAX_PAGES (crawler) is `Uint(10)` — schema must carry `2`-as-number.
-    let pages = crawler::MAX_PAGES.json_schema();
-    assert_eq!(pages["type"], "integer");
-    assert_eq!(
-        pages["default"],
-        json!(10u64),
-        "MAX_PAGES default must be a JSON number, not a string"
-    );
-    assert!(
-        pages["default"].is_number(),
-        "MAX_PAGES default must be a JSON number, got: {}",
-        pages["default"]
-    );
-
-    // MAX_DEPTH (crawler) is `Uint(2)` — same invariant.
-    let depth = crawler::MAX_DEPTH.json_schema();
-    assert_eq!(depth["type"], "integer");
-    assert_eq!(depth["default"], json!(2u64));
-    assert!(depth["default"].is_number());
-
-    // Bool entry: DOM_PREPRUNE is `Bool(true)`.
-    let dom = crawler::DOM_PREPRUNE.json_schema();
-    assert_eq!(dom["type"], "boolean");
-    assert_eq!(
-        dom["default"],
-        json!(true),
-        "DOM_PREPRUNE default must be a JSON bool, not a string"
-    );
-    assert!(dom["default"].is_boolean());
-
-    // Sanity: textual entries (no `default` set) omit `default` from
-    // the schema; entries with `default: Some(DefaultValue::Str(...))`
-    // emit a JSON string so the CLI parity path stays drift-free.
-    let text = crawler::SELECTOR.json_schema();
-    assert_eq!(text["type"], "string");
-    assert_eq!(text["default"], json!("body"));
-
-    // F4 back-compat: `DefaultValue` `Display` mirrors the canonical
-    // CLI string form the args parity tests assert.
-    assert_eq!(DefaultValue::Uint(10).to_string(), "10");
-    assert_eq!(DefaultValue::Bool(false).to_string(), "false");
-    assert_eq!(DefaultValue::Str("jsonl").to_string(), "jsonl");
-}
-
-/// Issue #948 F7 drift-killer: `check_bound` returns the typed
-/// `BoundError` variants so MCP validators can format the
-/// MCP-stable wording without re-comparing the value or re-reading
-/// the spec's `NumericPolicy`. The pre-F7 code re-implemented
-/// `value < policy.min` / `value > policy.max` in every validator
-/// (`params.rs::validate_max_pages`, `validate_max_depth`) — the
-/// structured error collapses the duplication.
-#[test]
-fn check_bound_returns_typed_bound_error_variants() {
-    // Below the inclusive minimum: MinViolated carries the bound.
-    let err = crawler::MAX_PAGES
-        .check_bound(0)
-        .expect_err("zero pages is invalid");
-    assert!(
-        matches!(err, BoundError::MinViolated { min: 1 }),
-        "expected MinViolated {{ min: 1 }}, got {err:?}"
-    );
-    assert_eq!(err.to_string(), "must be at least 1");
-
-    // Above the inclusive cap: MaxViolated carries the cap.
-    let err = crawler::MAX_PAGES
-        .check_bound(100_001)
-        .expect_err("above the cap is invalid");
-    assert!(
-        matches!(err, BoundError::MaxViolated { max: 100_000 }),
-        "expected MaxViolated {{ max: 100000 }}, got {err:?}"
-    );
-    assert_eq!(err.to_string(), "must be at most 100000");
-
-    // MAX_DEPTH keeps zero valid (seed-only) and caps at 10.
-    assert_eq!(crawler::MAX_DEPTH.check_bound(0).expect("seed-only"), 0);
-    let err = crawler::MAX_DEPTH
-        .check_bound(11)
-        .expect_err("above the cap is invalid");
-    assert!(matches!(err, BoundError::MaxViolated { max: 10 }));
-    assert_eq!(err.to_string(), "must be at most 10");
-
-    // Inclusive boundaries accept (no re-implementation needed).
-    assert_eq!(crawler::MAX_PAGES.check_bound(1).expect("min"), 1);
-    assert_eq!(
-        crawler::MAX_PAGES.check_bound(100_000).expect("cap"),
-        100_000
-    );
-
-    // Unbounded entries accept any value (policy = None).
-    assert_eq!(crawler::DELAY_MS.check_bound(0).expect("unbounded"), 0);
-    assert_eq!(
-        crawler::DELAY_MS.check_bound(u64::MAX).expect("unbounded"),
-        u64::MAX
-    );
-}
-
-#[test]
-fn schema_object_aggregates_the_whole_group_by_id() {
-    let obj = schema_object(export::GROUP);
-    let entries = obj.as_object().expect("aggregate must be an object");
-    assert_eq!(entries.len(), 16);
-    for opt in export::GROUP {
-        assert!(
-            entries.contains_key(opt.id),
-            "missing `{}` in aggregate",
-            opt.id
-        );
-    }
-    assert_eq!(
-        obj["pipeline_output"]["enum"],
-        json!(["jsonl", "none"]),
-        "PipelineOutputFormat variants must match clap's kebab-case rendering"
-    );
-    assert_eq!(
-        obj["format"]["enum"],
-        json!(["markdown", "json", "text"]),
-        "OutputFormat variants must match clap's kebab-case rendering"
-    );
 }

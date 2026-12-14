@@ -22,13 +22,15 @@ git show <sha>^:docs/adr/0004-onnx-local-removal.md
 
 **Numbers `0001`–`0023` are spent and are never reused.** The next ADR is `0024`.
 
-## Retired numbers — this is what a citation in the tree resolves to
+## Retired numbers — the record of a spent number
 
-Code comments and operator-facing messages still cite these numbers (`ADR-0004` appears in
-`domain::model_profile`, `ADR-0016 §6` in `domain::ssrf_guard`, `ADR-002` throughout the
-OptionsSpec, and so on). A citation stays a valid pointer here: the number names a decision
-that was taken, and the command above retrieves its record. **These decisions bind nothing.
-The enforcing source of truth is the next table.**
+These numbers name decisions that were taken and whose records were retired here. This table is
+where a citation resolves now: the `#3142` sweep repoints every `ADR-NNNN` citation in
+`crates/**` to a source that still exists (a symbol, an `AGENTS.md` section, a gate script) or
+replaces it with the fact itself, and a citation found in older history (a commit message, a
+deleted comment, an older release) still resolves here, where the command above retrieves its
+record. **These decisions bind nothing. The enforcing source of truth is
+the next table.**
 
 | Number | Decision |
 | :--- | :--- |
@@ -74,6 +76,7 @@ only thing that may change without this file changing.
 | AI egress: proxy is explicit per provider, the OS environment is never read | `.no_proxy()` in `infrastructure/ssrf.rs` and `domain/ssrf_guard.rs`; `--embedding-provider` |
 | Boundedness lives in the capture sink | `AGENTS.md` § *Async rules*; issue `#1616` |
 | No fsync per record — measured and accepted as a constraint | `VectorExporter::writer`; issue `#3000` |
+| Dedup query default stays `drop` (ADR-0024) | `DedupQueryPolicy` in `domain/url_validation/dedup_policy.rs`; cost enumeration in [`0024`](0024-dedup-query-default-stays-drop.md) |
 | Worktree identity, per-tree `.envrc`, no branch switching | `AGENTS.md` § *Worktree policy*; `scripts/githooks/identity-gate.sh` |
 
 ## Granite embedding profile dimensions

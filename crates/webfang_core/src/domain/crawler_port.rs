@@ -3,10 +3,10 @@
 //! Extracted from `infrastructure::crawler::sitemap_config` and helpers
 //! (`extract_links`, `is_internal_link`, `normalize_url`, `derive_filename`)
 //! so `application::crawler::*` can depend on `domain::*` without
-//! `application→infrastructure` (ADR-0010). Infrastructure keeps a `pub use`
+//! `application→infrastructure` (the intra-crate direction gate). Infrastructure keeps a `pub use`
 //! shim and the `LinkExtractor` impl.
 //!
-//! # Sub-slice 3.A (ADR-0012)
+//! # Sub-slice 3.A (intra-crate port extraction)
 //!
 //! Moves the `UrlSource` enum from `infrastructure::crawler::url_queue`
 //! into domain. The remaining `infrastructure::crawler` types
@@ -16,7 +16,7 @@
 //! sub-slices — `RobotsFetcher` needs a domain trait (3.C), the rest
 //! are pure re-exports to be bundled in 3.A+ (DTO migration).
 //!
-//! # Sitemap port (ADR-0012-B, follow-up of #1082)
+//! # Sitemap port (follow-up of #1082)
 //!
 //! The sitemap surface (`SitemapUrl` VO, `SitemapError`, and the new
 //! `SitemapParserPort` trait) moved into [`sitemap`](crate::domain::crawler_port::sitemap) (this module's
@@ -47,7 +47,7 @@ use crate::domain::CompressionType;
 pub use crate::domain::link_extractor::{LinkExtractor, LinkProcessor};
 pub use crate::domain::url_validation::{
     canonical_path, extract_domain, is_internal_link, normalize_seed_host, normalize_url,
-    NormalizeConfig,
+    DedupQueryPolicy, NormalizeConfig,
 };
 pub use url_normalize::RemoveQueryParameters;
 
@@ -112,6 +112,12 @@ pub struct SitemapConfig {
     pub memory_limit_mb: usize,
     /// Enable crawl budget optimization (default: false)
     pub crawl_budget_enabled: bool,
+    /// Query policy used by the sitemap batch dedup (default: `drop`)
+    ///
+    /// Threaded from the run's `CrawlerConfig::dedup_query_policy` — the same
+    /// value the frontier uses — so `keep` survives sitemap extraction instead
+    /// of collapsing inside the batch dedup (#3185). `Drop` keeps today's bytes.
+    pub dedup_query_policy: DedupQueryPolicy,
     /// Fetch deadline for the parser's HTTP client (#2490).
     ///
     /// `None` keeps the parser's own default (a 10 s request timeout, the
@@ -136,6 +142,7 @@ impl Default for SitemapConfig {
             url_validation_enabled: false,
             memory_limit_mb: 500,
             crawl_budget_enabled: false,
+            dedup_query_policy: DedupQueryPolicy::default(),
             timeout: None,
         }
     }
@@ -163,6 +170,7 @@ pub struct SitemapConfigBuilder {
     url_validation_enabled: bool,
     memory_limit_mb: usize,
     crawl_budget_enabled: bool,
+    dedup_query_policy: DedupQueryPolicy,
     timeout: Option<Duration>,
 }
 
@@ -233,6 +241,12 @@ impl SitemapConfigBuilder {
         self
     }
 
+    /// Set the query policy the sitemap batch dedup uses (#3185)
+    pub fn dedup_query_policy(mut self, policy: DedupQueryPolicy) -> Self {
+        self.dedup_query_policy = policy;
+        self
+    }
+
     /// Set the fetch deadline for the parser's HTTP client (#2490).
     ///
     /// Unset, the parser keeps its own default; set, this is the operator's
@@ -278,13 +292,14 @@ impl SitemapConfigBuilder {
                 self.memory_limit_mb
             },
             crawl_budget_enabled: self.crawl_budget_enabled,
+            dedup_query_policy: self.dedup_query_policy,
             timeout: self.timeout,
         }
     }
 }
 
 // ============================================================================
-// RobotsPort — domain seam over robots.txt enforcement (ADR-0012-B post-narrow)
+// RobotsPort — domain seam over robots.txt enforcement (allowlist win, #994)
 // ============================================================================
 
 /// Typed verdict of a robots.txt policy check (#1329).
@@ -355,8 +370,8 @@ pub fn origin_key(url: &str, fallback_domain: &str) -> String {
 /// `infrastructure::crawler::robots_utils::RobotsFetcher` — TLS-fingerprinted
 /// `wreq` client (#337) + per-origin cache with negative caching (#794,
 /// re-keyed and split by D4) — implements it and stays in infrastructure
-/// (ADR-0012-B §2.1: trait in domain, concrete in infra, DI via the
-/// `Container` composition root).
+/// (trait in domain, concrete in infra, DI via the `Container` composition
+/// root).
 ///
 /// Failure contracts (D4): a definitive 4xx is "no robots.txt" and the URL is
 /// allowed (§2.3.1.3); an unreachable origin (5xx / network / body-read)
@@ -374,6 +389,21 @@ pub trait RobotsPort: Send + Sync {
     /// [`RobotsDecision::PolicyRefused`] carrying the guard's cause (#1301,
     /// #1329) — the ONLY guard call in this chain.
     fn is_allowed<'a>(&'a self, url: &'a str, domain: &'a str) -> BoxFuture<'a, RobotsDecision>;
+
+    /// The site's declared `Crawl-delay` for `origin`, in seconds (#3138).
+    ///
+    /// `origin` is exactly the key [`origin_key`] produces, so an
+    /// implementation answers from the same per-origin cache it vets URLs
+    /// with. `None` means "nothing declared": no directive, no reachable
+    /// robots.txt, or an implementation that cannot expose the parsed value
+    /// (this default).
+    ///
+    /// Reporting the value is all this port does. Honoring it is an explicit
+    /// operator opt-in ([`crate::domain::CrawlerConfig::honor_crawl_delay`]);
+    /// a crawl that has not opted in never asks.
+    fn crawl_delay_secs(&self, _origin: &str) -> Option<f64> {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -398,10 +428,7 @@ mod tests {
         assert!(is_internal_link("https://example.com/a", "example.com"));
         let norm = normalize_url(
             "https://example.com/page#section",
-            &NormalizeConfig {
-                strip_www: true,
-                query_policy: RemoveQueryParameters::All,
-            },
+            &NormalizeConfig::dedup(DedupQueryPolicy::Drop),
         );
         assert_eq!(norm, "https://example.com/page");
     }

@@ -6,7 +6,6 @@
 //!
 //! - **own-borrow-over-clone**: Accepts `&str` not `&String`, `&[T]` not `&Vec<T>`
 //! - **opt-inline**: Inlines hot path functions
-//! - **test-proptest-properties**: Property-based tests for pattern matching
 //! - **url-no-string-split**: Uses url crate for RFC 3986 compliant parsing
 //! - **security-ssrf-prevention**: Delegates to domain::matches_pattern (SSRF-safe host comparison)
 

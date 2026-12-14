@@ -1,8 +1,9 @@
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use super::{BACKOFF_BASE_MS, BACKOFF_MAX_MS, RETRY_AFTER_MAX_MS};
+use crate::infrastructure::retry_after::{parse_retry_after, ParsedRetryAfter};
 
 /// Retry delay in milliseconds before attempt `attempt` (1-based): the max
 /// of `Retry-After` and exponential backoff from the 1s base (capped at
@@ -63,6 +64,14 @@ fn clamp_retry_after(requested: Duration, raw: &str) -> Duration {
 /// (`"Sun, 06 Nov 1994 08:49:37 GMT"`) — each bounded by
 /// [`RETRY_AFTER_MAX_MS`], as described below.
 ///
+/// Classification is the shared parser's
+/// ([`crate::infrastructure::retry_after::parse_retry_after`], #3311): the
+/// zone gate, the obsolete-form refusals and the wide-epoch date handling
+/// live there and in its `http_date` submodule, in exactly one place. This
+/// function only maps the verdict onto this stack's outcomes, which are
+/// unchanged by the extraction — including `Overflow`, which answers
+/// [`None`] here exactly as the fall-through it replaces did.
+///
 /// `now` is a **parameter**, not a `Utc::now()` call inside: that is what
 /// makes the HTTP-date branch assertable with exact values from the in-crate
 /// test module — no clock mock, no sleeping. The conversion is pure, so it
@@ -75,7 +84,8 @@ fn clamp_retry_after(requested: Duration, raw: &str) -> Duration {
 ///
 /// A date at or before `now` yields [`Duration::ZERO`] ("retry now"),
 /// clamped explicitly: a stale date must never become a negative
-/// duration.
+/// duration. An explicit `"0"` yields the same `ZERO`, whose `is_zero` arm
+/// in the caller stands the exponential floor back up.
 ///
 /// Any honored delay is clamped to [`RETRY_AFTER_MAX_MS`] here, not at the
 /// call site, so both wire forms and the unit tests share one bound.
@@ -93,35 +103,162 @@ fn clamp_retry_after(requested: Duration, raw: &str) -> Duration {
 /// cannot cover (unparsable → `None`), carrying the `provider_id`; this
 /// warning carries the raw value and both magnitudes, which is what identifies
 /// the hostile header in a trace.
-pub(super) fn retry_after_delay(header: Option<&str>, now: DateTime<Utc>) -> Option<Duration> {
-    let raw = header?.trim();
-    if raw.is_empty() {
-        return None;
+pub(super) fn retry_after_delay<A: Into<Timestamp>>(
+    header: Option<&str>,
+    now: A,
+) -> Option<Duration> {
+    let now: Timestamp = now.into();
+    let raw = header.map_or("", str::trim);
+    match parse_retry_after(header, now) {
+        ParsedRetryAfter::DeltaSecs(secs) => {
+            Some(clamp_retry_after(Duration::from_secs(secs), raw))
+        },
+        ParsedRetryAfter::FutureDate(delay) => Some(clamp_retry_after(delay, raw)),
+        ParsedRetryAfter::PastDate => Some(Duration::ZERO),
+        // Absent, empty and unparsable answer the `None` they always have on
+        // this stack (exponential backoff behind the call site's warn), and
+        // `Overflow` answers it too — the verdict of the fall-through this
+        // match replaces, where digits beyond `u64` parsed in neither form.
+        ParsedRetryAfter::Absent
+        | ParsedRetryAfter::Empty
+        | ParsedRetryAfter::Overflow
+        | ParsedRetryAfter::Unparsable => None,
     }
-    if let Ok(secs) = raw.parse::<u64>() {
-        return Some(clamp_retry_after(Duration::from_secs(secs), raw));
-    }
-    // RFC 9110 §10.2.3 names three HTTP-date forms. Verified empirically
-    // against chrono 0.4.45: `parse_from_rfc2822` accepts IMF-fixdate
-    // (the one servers actually send, and the regression this unit
-    // fixes); neither obsolete form — asctime nor RFC 850 — parses. An
-    // unsupported form degrades to exponential backoff behind the
-    // explicit `warn!` above: never silent, never a wrong sleep.
-    let target = DateTime::parse_from_rfc2822(raw).ok()?;
-    let target = target.with_timezone(&Utc);
-    if target <= now {
-        return Some(Duration::ZERO);
-    }
-    // A delta too large for `to_std` (well past the year-9999 case, which
-    // chrono converts fine at ~2.5e11 s) is still an *oversized*
-    // instruction, not a retry-now one: saturate to `Duration::MAX` and let
-    // the shared clamp decide. The previous `unwrap_or(Duration::ZERO)`
-    // turned such a date into an immediate retry — the opposite of what the
-    // server asked for.
-    let requested = (target - now).to_std().unwrap_or(Duration::MAX);
-    Some(clamp_retry_after(requested, raw))
 }
+
+/// The `chrono` names the frozen `retry_tests.rs` still writes, over `jiff`:
+/// ODD S4 pins that file's bytes, so the code side carries the compatibility.
+#[cfg(test)]
+#[path = "retry_chrono_compat.rs"]
+mod chrono_compat;
+#[cfg(test)]
+// Reached through `use super::*` inside `retry_tests.rs`.
+#[allow(unused_imports)]
+use self::chrono_compat::{DateTime, Utc};
 
 #[cfg(test)]
 #[path = "retry_tests.rs"]
 mod tests;
+
+/// Zone-grammar parity with the pre-migration `chrono` parser, pinned at the
+/// `now` every measured case was taken at (`2026-01-01T00:00:00Z`).
+///
+/// Kept apart from the frozen `retry_tests.rs` (ODD S4 pins that file's bytes)
+/// and asserted as pure values: no clock, no network, no filesystem.
+#[cfg(test)]
+mod zone_grammar_tests {
+    use std::time::Duration;
+
+    use jiff::Timestamp;
+
+    use super::{backoff_delay_ms, retry_after_delay, RETRY_AFTER_MAX_MS};
+
+    fn now_2026() -> Timestamp {
+        "2026-01-01T00:00:00Z"
+            .parse()
+            .expect("the RFC 3339 fixture parses")
+    }
+
+    /// The regression this gate closes: `jiff` reads a zone chrono refused, so
+    /// these four headers used to answer `Some` (a sleep, or a clamped one)
+    /// where chrono answered `None` (the caller's exponential backoff).
+    #[test]
+    fn out_of_grammar_zones_degrade_to_backoff() {
+        let now = now_2026();
+        for raw in [
+            "Sun, 06 Nov 1994 08:49:37 UTC",
+            "Sun, 06 Nov 1994 08:49:37 XYZ",
+            "Sat, 01 Jan 2050 00:00:00 UTC",
+            "Sat, 01 Jan 2050 00:00:00 XYZ",
+        ] {
+            assert_eq!(retry_after_delay(Some(raw), now), None, "{raw}");
+            // What the caller does with that `None`: the 1 000 ms floor, never
+            // a sleep and never the honored ceiling.
+            assert_eq!(
+                backoff_delay_ms(1, retry_after_delay(Some(raw), now)),
+                1_000,
+                "{raw}"
+            );
+        }
+    }
+
+    /// The counterweight: every zone chrono did accept keeps the verdict it had
+    /// before the migration, to the millisecond.
+    #[test]
+    fn chronos_zone_set_keeps_its_pre_migration_verdicts() {
+        let now = now_2026();
+        let ceiling = Duration::from_millis(RETRY_AFTER_MAX_MS);
+        // Far future: clamped to the honored ceiling (jiff refuses the year-9999
+        // date outright, so this one also pins the `epoch_second` fallback).
+        assert_eq!(
+            retry_after_delay(Some("Sat, 01 Jan 2050 00:00:00 GMT"), now),
+            Some(ceiling)
+        );
+        assert_eq!(
+            retry_after_delay(Some("Fri, 31 Dec 9999 23:59:59 GMT"), now),
+            Some(ceiling)
+        );
+        // Past dates: retry now, whatever the zone spelling.
+        assert_eq!(
+            retry_after_delay(Some("Sun, 06 Nov 1994 08:49:37 GMT"), now),
+            Some(Duration::ZERO)
+        );
+        assert_eq!(
+            retry_after_delay(Some("Sun, 06 Nov 1994 08:49:37 EST"), now),
+            Some(Duration::ZERO)
+        );
+        assert_eq!(
+            retry_after_delay(Some("Sun, 06 Nov 1994 08:49:37 +0530"), now),
+            Some(Duration::ZERO)
+        );
+    }
+
+    /// RFC 9110 §10.2.3 fixes the field value at `Retry-After = HTTP-date /
+    /// delay-seconds`, and §5.6.7 fixes `HTTP-date = IMF-fixdate / obs-date`
+    /// with `IMF-fixdate = day-name "," SP date1 SP time-of-day SP GMT` — a
+    /// single space-separated date ending in the literal `GMT`. No production
+    /// rule of either grammar admits a trailing RFC 2822 comment, and
+    /// `comment` (RFC 9110 §5.6.5) is not referenced by `HTTP-date`.
+    ///
+    /// chrono's RFC 2822 parser accepted those trailing comments by accident,
+    /// so the three commented headers below used to answer `Some` — a sleep
+    /// the grammar never asked for. They answer `None`, and the caller's
+    /// exponential backoff stands. Documented here so the accidental
+    /// permissiveness of the old parser is not mistaken for the contract.
+    #[test]
+    fn trailing_rfc2822_comments_are_not_an_http_date() {
+        let now = now_2026();
+        for raw in [
+            "Sat, 01 Jan 2050 00:00:00 GMT (comment)",
+            "Sat, 01 Jan 2050 00:00:00 GMT(x)",
+            "Sat, 01 Jan 2050 00:00:00 GMT (a)(b)",
+        ] {
+            assert_eq!(retry_after_delay(Some(raw), now), None, "{raw}");
+            // What the caller does with that `None`: the 1 000 ms floor, never
+            // the honored ceiling, never a sleep.
+            assert_eq!(
+                backoff_delay_ms(1, retry_after_delay(Some(raw), now)),
+                1_000,
+                "{raw}"
+            );
+        }
+    }
+
+    /// The counterweight of the comment test: the same comments removed, the
+    /// value is an IMF-fixdate again and the honored delay returns. This is
+    /// what keeps the refusal above specific to the trailing comment rather
+    /// than to the date itself.
+    #[test]
+    fn the_same_dates_without_the_comment_are_honored() {
+        let now = now_2026();
+        assert_eq!(
+            retry_after_delay(Some("Sat, 01 Jan 2050 00:00:00 GMT"), now),
+            Some(Duration::from_secs(60))
+        );
+        assert_eq!(
+            retry_after_delay(Some("Sat, 01 Jan 2050 00:00:00 UTC"), now),
+            None,
+            "the zone is still chrono's set: UTC is out of grammar"
+        );
+    }
+}

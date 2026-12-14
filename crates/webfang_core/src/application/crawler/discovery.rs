@@ -2,9 +2,9 @@
 //!
 //! Functions for discovering URLs from websites (DOM link extraction) and the
 //! CLI single-URL scraping use case — the reusable entry point for one-off
-//! scrapes: discover → scrape. Sitemap crawling lives in `sitemap_discovery.rs`
-//! and sitemap XML parsing in the infrastructure layer (issue #442); both are
-//! re-exported here so existing import paths keep resolving.
+//! scrapes: discover → scrape. Sitemap crawling lives in
+//! `sitemap_discovery.rs` (re-exported here so existing import paths keep
+//! resolving) and sitemap XML parsing in the infrastructure layer (issue #442).
 
 use tracing::{debug, info, instrument, warn};
 use url::Url;
@@ -16,7 +16,7 @@ use crate::domain::downloader_port::{DownloadError, Downloader};
 use crate::domain::http_config::HttpClientConfig;
 use crate::domain::site::SitemapConfig;
 use crate::domain::url_validation::{
-    is_internal_link, normalize_url, NormalizeConfig, RemoveQueryParameters,
+    is_internal_link, normalize_url, DedupQueryPolicy, NormalizeConfig,
 };
 use crate::domain::waf::{waf_inspector, InspectionContext};
 use crate::domain::{CorrelationId, CrawlerConfig, ScrapedContent, ValidUrl};
@@ -26,10 +26,10 @@ use crate::infrastructure::observability::log_scrape_error;
 use crate::application::adaptive_engine::AdaptiveSelectorEngine;
 
 // Sitemap discovery was extracted to `sitemap_discovery.rs` (and sitemap XML
-// parsing stays in the infrastructure layer per #442 / ADR-0012-B). The
+// parsing stays in the infrastructure layer per #442). The
 // `parse_sitemap` re-export was dismantled in favor of direct consumer
 // repoints — no application symbol may reach `infrastructure::crawler` through
-// a shim (ADR-0012-B).
+// a shim (`scripts/check_intra_crate_direction.sh` rejects the edge).
 pub use crate::application::crawler::sitemap_discovery::crawl_with_sitemap;
 use crate::application::crawler::sitemap_discovery::crawl_with_sitemap_resolved;
 pub use crate::application::extraction::extract_content;
@@ -170,24 +170,24 @@ pub async fn discover_urls_single_fetch(
 
         let base = Url::parse(base_url)?;
 
-        // Extract links — through the composition-root seam (ADR-0012-B
-        // unit 6): the scraper-backed concrete stays in infrastructure.
-        let links =
-            crate::application::container::build_link_extractor().extract_links(&html, base_url)?;
+        // Extract links — through the composition-root seam: the scraper-backed
+        // concrete stays in infrastructure (`container::build_link_extractor`).
+        let links = crate::application::container::build_link_extractor().extract_links(
+            &html,
+            base_url,
+            config.dedup_query_policy,
+        )?;
 
         // Filter and normalize URLs
         let mut urls = Vec::new();
         for link in links {
-            // Canonical (query-stripped) form for the dedup-style internal/allowed
-            // checks, but parse and push the ORIGINAL link so the fetched URL
-            // keeps its query string (#651).
-            let canonical = normalize_url(
-                &link,
-                &NormalizeConfig {
-                    strip_www: true,
-                    query_policy: RemoveQueryParameters::All,
-                },
-            );
+            // Canonical (query-stripped) form for the internal/allowed CHECKS,
+            // but parse and push the ORIGINAL link so the fetched URL keeps its
+            // query string (#651). This is a link-vetting projection, not the
+            // run's dedup identity: the frontier's policy decides what counts as
+            // the same document, and the `keep` opt-in must not change what
+            // `--include-patterns`/internal-link checks see.
+            let canonical = normalize_url(&link, &NormalizeConfig::dedup(DedupQueryPolicy::Drop));
             if let Ok(parsed_url) = Url::parse(&link) {
                 // Check if internal link
                 if let Some(seed_domain) = base.host_str() {

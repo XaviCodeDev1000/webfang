@@ -7,7 +7,7 @@ expression: redacted
 
 webfang: resumed from <OUT_DIR>/state/127.0.0.1.json
 webfang: breakdown: 7 discovered, 0 already committed, 7 pending
-webfang: checkpoint: 0 settled, 2 re-driving, 5 queued
+webfang: checkpoint: 0 settled, 0 capped, 2 re-driving, 5 queued
 webfang: discovery runs again on every resume and does not detect content changes
 Status: http://127.0.0.1:<PORT>/page-1 [Started]
 Status: http://127.0.0.1:<PORT>/page-1 [Fetching]

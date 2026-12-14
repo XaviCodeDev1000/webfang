@@ -1,4 +1,4 @@
-//! ADR-0021 constructors for `RemoteEmbeddingAdapter` that resolve the
+//! Proxy-aware constructors for `RemoteEmbeddingAdapter` that resolve the
 //! provider's optional proxy before building the guarded client.
 //!
 //! Inherent impls may live in any module of the same crate; keeping these here

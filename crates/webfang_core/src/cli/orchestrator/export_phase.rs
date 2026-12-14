@@ -57,9 +57,9 @@ pub(crate) async fn export_phase_with_resume(
 ) -> CliExit {
     if opts.export.output_dir == std::path::Path::new("-") {
         return CliExit::UsageError(
-            "\"-o -\" no está soportado para exportación multi-archivo. \
-             Usa \"--output-vectors -\" para exportar vectores a stdout, \
-             o especifica un directorio de salida."
+            "\"-o -\" is not supported for multi-file export. \
+             Use \"--output-vectors -\" to export vectors to stdout, \
+             or specify an output directory."
                 .to_string(),
         );
     }
@@ -85,7 +85,7 @@ pub(crate) async fn export_phase_with_resume(
         // `exists()` pre-check is gone.
         if let Err(e) = tokio::fs::create_dir_all(&inbox).await {
             return CliExit::ConfigError(format!(
-                "no se pudo crear el inbox '{}': {e}",
+                "could not create the inbox '{}': {e}",
                 inbox.display()
             ));
         }
@@ -112,6 +112,9 @@ pub(crate) async fn export_phase_with_resume(
         obsidian_options,
         state_store,
         resume: resume_gate,
+        // #3185/S2: the ONE dedup identity value, carried into the export so
+        // the record keys match the resume gate's lookups.
+        dedup_query_policy: opts.crawl.dedup_query_policy,
         cancel: Some(cancel.clone()),
         ai_threshold: opts.ai_config.threshold,
         ai_max_chars: opts.ai_config.max_chars,
@@ -137,9 +140,7 @@ pub(crate) async fn export_phase_with_resume(
 /// partial output may already be written (after the export) or not (the
 /// nothing-pending short-circuit), but the run always reports FAILED.
 pub(super) fn truncated_discovery_exit(detail: &str, reason: &str) -> CliExit {
-    CliExit::NetworkError(format!(
-        "el rastreo terminó anticipadamente; {detail}: {reason}"
-    ))
+    CliExit::NetworkError(format!("the crawl ended early; {detail}: {reason}"))
 }
 
 /// #705 Paso 2: a `--resume` run where every discovered URL was already
@@ -208,8 +209,8 @@ pub(super) fn resume_notice_lines(notice: &ResumeNotice<'_>) -> Vec<String> {
     ];
     if let Some(cp) = notice.checkpoint {
         lines.push(format!(
-            "webfang: checkpoint: {} settled, {} re-driving, {} queued",
-            cp.settled, cp.re_driving, cp.queued
+            "webfang: checkpoint: {} settled, {} capped, {} re-driving, {} queued",
+            cp.settled, cp.capped, cp.re_driving, cp.queued
         ));
     }
     lines.push(
@@ -295,18 +296,44 @@ mod tests {
             checkpoint: Some(ResumeStats {
                 skipped: 3,
                 settled: 2,
+                capped: 0,
                 re_driving: 4,
                 queued: 1,
             }),
         });
         assert_eq!(
             lines[2],
-            "webfang: checkpoint: 2 settled, 4 re-driving, 1 queued"
+            "webfang: checkpoint: 2 settled, 0 capped, 4 re-driving, 1 queued"
         );
         assert_eq!(
             lines.len(),
             4,
             "one line per fact, no duplicates: {lines:?}"
+        );
+    }
+
+    /// #3314: an attempt-capped URL is skipped but is NOT terminal, so it must
+    /// be named in the line — otherwise a run reads "1 settled, 0 re-driving"
+    /// while a fourth page was silently dropped from the resume.
+    #[test]
+    fn capped_urls_appear_in_the_checkpoint_line() {
+        let state = Path::new("state/site.test.json");
+        let lines = resume_notice_lines(&ResumeNotice {
+            state_path: Some(state),
+            discovered: 4,
+            already_committed: 0,
+            pending: 1,
+            checkpoint: Some(ResumeStats {
+                skipped: 3,
+                settled: 1,
+                capped: 2,
+                re_driving: 1,
+                queued: 0,
+            }),
+        });
+        assert_eq!(
+            lines[2],
+            "webfang: checkpoint: 1 settled, 2 capped, 1 re-driving, 0 queued"
         );
     }
 

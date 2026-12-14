@@ -1,4 +1,4 @@
-//! Spec-driven clap assembly for migrated flag groups (ADR-002 slice 3, #924).
+//! Spec-driven clap assembly for migrated flag groups (#924).
 //!
 //! The export and crawler `Command` args are built FROM the `OptionsSpec`
 //! data ([`OptionSpec`]) instead of from clap's derive attributes. The spec
@@ -14,17 +14,16 @@
 //! ([`Headings::Applied`]) wires it onto every arg so `--help` renders
 //! grouped sections (`Target:`, `Discovery:`, `Crawler Settings:`,
 //! `Competitive Features:`, …) instead of one flat `Options:` block (#932,
-//! post-ADR-002). The parity suite builds the same specs through the same
+//! post-migration). The parity suite builds the same specs through the same
 //! `Headings::Applied` and pins `get_help_heading() == spec.heading` on
 //! every entry as the construction-time correctness oracle.
 //!
 //! # Deferred crawler fields
 //!
 //! Six fields stay outside the spec (structurally unsuitable; see
-//! `options_spec::crawler`): `concurrency`, `rate_limit_burst`,
-//! `include_patterns`, `exclude_patterns`, `headers`, `cookies`. They are
-//! built here by hand at their exact declaration-order positions so the
-//! help listing order never changes.
+//! `options_spec::crawler`): `concurrency`, `rate_limit_burst`, `include_patterns`,
+//! `exclude_patterns`, `headers`, `cookies`. They are built here by hand at their
+//! exact declaration-order positions, so the help listing order never changes.
 
 use crate::domain::options_spec::{self, OptionSpec, ValueKind};
 use clap::builder::{ArgAction, PossibleValuesParser, ValueParser};
@@ -32,11 +31,11 @@ use clap::builder::{ArgAction, PossibleValuesParser, ValueParser};
 /// Whether assembled args carry their spec heading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Headings {
-    /// Runtime shape: headings omitted (legacy; only the parity suite still
-    /// pins it to keep the `Headings::Applied` path honest by contrast).
+    /// Legacy shape: headings omitted; only the parity suite pins it to
+    /// keep the `Headings::Applied` path honest by contrast.
     Omitted,
-    /// Parity-suite shape: `help_heading` applied from the spec so
-    /// `get_help_heading()` can be asserted against `spec.heading`.
+    /// Runtime shape: `help_heading` applied from the spec; the parity
+    /// suite asserts `get_help_heading()` against `spec.heading`.
     Applied,
 }
 
@@ -166,7 +165,7 @@ fn build_arg(spec: &'static OptionSpec, headings: Headings) -> clap::Arg {
     // network I/O), and it can only see the request because this arg still
     // parses it.
     //
-    // ADR-0004 slice C removed `clean_ai` from the gated set, so
+    // `clean_ai` is no longer gated, so
     // `adaptive_selectors` is now the only entry that reaches here. The
     // `clean_ai` arm below is gone with its gate, and its panic branch is
     // what keeps a future re-gating honest: an entry gated without a
@@ -189,7 +188,7 @@ fn hidden_placeholder_help(spec: &OptionSpec) -> &'static str {
 
 /// Typed text parser per spec id. Only ids that must NOT stay a plain
 /// `String` bind here (#1239: `url` hardens at the argv boundary via
-/// `parse_seed_url`; the Spanish error surfaces as a clap usage error,
+/// `parse_seed_url`; the validation error surfaces as a clap usage error,
 /// exit 64, never a panic).
 fn text_binding(id: &str) -> Option<ValueParser> {
     match id {
@@ -239,9 +238,8 @@ fn enum_binding(id: &str) -> Option<ValueParser> {
     }
 }
 
-/// Typed numeric parser per spec id. Custom validators route their bounds
-/// and messages through the spec (single enforcement point); metadata-only
-/// entries bind clap's built-in integer parsers of the EXACT field width.
+/// Typed numeric parser per spec id: custom validators route bounds and
+/// messages through the spec; metadata-only entries bind clap's exact-width parsers.
 fn numeric_binding(id: &str) -> Option<ValueParser> {
     match id {
         "cpu_cores" => Some(str_fn(super::args::export::parse_cpu_cores)),
@@ -252,6 +250,7 @@ fn numeric_binding(id: &str) -> Option<ValueParser> {
         "download_concurrency" => Some(str_fn(super::args::crawler::parse_download_concurrency)),
         "selector" => Some(str_fn(super::args::crawler::parse_selector)),
         "max_depth" => Some(str_fn(super::args::crawler::parse_max_depth)),
+        "max_retries" => Some(str_fn(super::args::crawler::parse_max_retries)),
         "max_chars" => Some(str_fn(super::args::ai::parse_max_chars)),
         "download_timeout" => Some(str_fn(super::args::crawler::parse_download_timeout)),
         "delay_ms"
@@ -262,7 +261,7 @@ fn numeric_binding(id: &str) -> Option<ValueParser> {
         | "checkpoint_interval"
         | "export_checkpoint" => Some(ValueParser::from(clap::value_parser!(u64))),
         "verbose" | "sitemap_depth" => Some(ValueParser::from(clap::value_parser!(u8))),
-        "max_retries" | "retention_days" => Some(ValueParser::from(clap::value_parser!(u32))),
+        "retention_days" => Some(ValueParser::from(clap::value_parser!(u32))),
         _ => None,
     }
 }
@@ -286,7 +285,7 @@ pub(crate) fn export_args(headings: Headings) -> Vec<clap::Arg> {
 /// One slot of the AI layout: either a spec entry or the hand-built
 /// deferred `threshold` arg, positioned exactly where the field is declared.
 /// Mirrors the [`CrawlerSlot`] pattern (slice 2). The manual `threshold` slot
-/// carries the `f32` parser + range check + verbatim Spanish error message
+/// carries the `f32` parser + range check + verbatim error messages
 /// that the spec SSOT does not yet model (see [`options_spec::ai::THRESHOLD`]).
 enum AiSlot {
     Spec(&'static OptionSpec),
@@ -298,7 +297,7 @@ enum AiSlot {
 /// `threshold` is NOT here: it is hand-built (`AiSlot::Manual`) and pushed
 /// first by [`ai_args`], mirroring its field position.
 ///
-/// There is deliberately no "gated" counterpart any more (ADR-0004, slice C):
+/// There is deliberately no "gated" counterpart any more (no AI flag is gated):
 /// two `cfg` arms rendered a subset behind the cargo feature, so a build
 /// without it advertised a DIFFERENT CLI and answered `--threshold` /
 /// `--offline` with clap's "unexpected argument" (exit 64) instead of naming
@@ -327,7 +326,7 @@ fn build_ai_slot(slot: &AiSlot, headings: Headings) -> clap::Arg {
 /// hand-built `threshold` first (it is a field of `AiArgs`), then the spec
 /// slots in [`AI_SPEC_LAYOUT`] order.
 ///
-/// Ungated by decision (ADR-0004). Every flag here describes behavior every
+/// Ungated: every flag here describes behavior every
 /// build can still honor — the cleaner runs over whatever
 /// [`EmbeddingPort`](crate::domain::embedding_port::EmbeddingPort) the
 /// run built, remote included — so hiding any of them behind a cargo feature
@@ -445,6 +444,7 @@ const CRAWLER_LAYOUT: &[CrawlerSlot] = &[
     CrawlerSlot::Spec(&options_spec::crawler::CHECKPOINT_INTERVAL),
     CrawlerSlot::Spec(&options_spec::crawler::NO_CHECKPOINT),
     CrawlerSlot::Spec(&options_spec::crawler::IGNORE_ROBOTS),
+    CrawlerSlot::Spec(&options_spec::crawl_delay::HONOR_CRAWL_DELAY),
     CrawlerSlot::Spec(&options_spec::crawler::IGNORE_WAF),
     CrawlerSlot::Spec(&options_spec::crawler::AUTOSCALE),
     CrawlerSlot::Spec(&options_spec::crawler::NO_SESSION_HEALTH),

@@ -2,7 +2,7 @@
 //!
 //! Uses regex-based pattern matching for efficient removal of:
 //! - Elements with inline CSS (display:none, visibility:hidden)
-//! - Empty wrapper elements (no attributes, no text content)
+//! - Empty wrapper elements (no text content)
 //!
 //! MUST run BEFORE html_cleaner::clean_html: the cleaner strips all
 //! non-preserved attributes (including `style`), which would destroy the

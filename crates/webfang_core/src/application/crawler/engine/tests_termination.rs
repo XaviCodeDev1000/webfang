@@ -92,7 +92,7 @@ async fn an_injected_termination_source_drives_the_engine_shutdown() {
     );
     assert!(
         cancel.is_cancelled(),
-        "the injected source must fire the run's single cancellation authority (ADR-0016)"
+        "the injected source must fire the run's single cancellation authority (one decision per run)"
     );
 }
 

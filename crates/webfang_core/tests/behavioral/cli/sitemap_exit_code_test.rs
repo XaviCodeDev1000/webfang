@@ -329,7 +329,7 @@ async fn image_namespace_sitemap_exits_0() {
 }
 
 // ---------------------------------------------------------------------------
-// 8. --max-depth 0 with --use-sitemap → exit 69 (RED: currently exits 2)
+// 8. --max-depth 0 with --use-sitemap → exit 69
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -350,7 +350,7 @@ async fn max_depth_zero_use_sitemap_exits_69() {
 }
 
 // ---------------------------------------------------------------------------
-// 9. HEAD 405 then GET 200 → exit 0 (RED: currently 2 / false-negative)
+// 9. HEAD 405 then GET 200 → exit 0
 // ---------------------------------------------------------------------------
 
 #[tokio::test]

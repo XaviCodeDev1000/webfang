@@ -475,6 +475,112 @@ D="$(new_sandbox missing_corpus_control)"
 write_baseline "$D" 100
 expect_pass "an existing corpus passes" "$D"
 
+# --- 9. a verified descent can be claimed, deliberately (#3300) ---------------
+# NEGATION: the ratchet only punished increases — a tree measuring below the
+# baseline had no safe way to bank the descent, so the margin stayed unearned
+# forever. --update is the explicit, reviewed act: it re-measures, refuses
+# anything that is not a strict descent, and never writes on the plain check.
+run_guard_args() { # <dir> <args...>
+  local dir="$1"; shift
+  OUT="$(cd "$dir" && PATH="$STUB_DIR:$PATH" bash scripts/check_duplication.sh "$@" 2>&1)"
+  RC=$?
+}
+
+baseline_value() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["duplicated_lines_rust"])' "$1/scripts/quality-baselines.json"; }
+
+D="$(new_sandbox descent_claim)"
+write_baseline "$D" 100
+export JSCPD_STUB_REPORT="$REPORTS/rust_50.json"
+export JSCPD_STUB_VERSION="jscpd 5.4.0"
+unset JSCPD_STUB_EXIT
+run_guard_args "$D"
+if [ "$RC" -eq 0 ] && [ "$(baseline_value "$D")" = "100" ]; then
+  ok "plain check below baseline passes and writes nothing" "rc=0 baseline=100"
+else
+  bad "plain check below baseline passes and writes nothing" "rc=$RC baseline=$(baseline_value "$D")" "$OUT"
+fi
+if printf '%s' "$OUT" | grep -qF -- "--update"; then
+  ok "plain check below baseline names the --update claim path" "--update named"
+else
+  bad "plain check below baseline names the --update claim path" "no --update hint" "$OUT"
+fi
+run_guard_args "$D" --update
+if [ "$RC" -eq 0 ] && [ "$(baseline_value "$D")" = "50" ]; then
+  ok "--update claims a strict descent (100 -> 50)" "rc=0 baseline=50"
+else
+  bad "--update claims a strict descent (100 -> 50)" "rc=$RC baseline=$(baseline_value "$D")" "$OUT"
+fi
+run_guard "$D"
+if [ "$RC" -eq 0 ]; then
+  ok "the claimed baseline passes the plain check" "rc=0"
+else
+  bad "the claimed baseline passes the plain check" "rc=$RC" "$OUT"
+fi
+
+D="$(new_sandbox descent_refused_increase)"
+write_baseline "$D" 100
+export JSCPD_STUB_REPORT="$REPORTS/rust_200.json"
+run_guard_args "$D" --update
+if [ "$RC" -ne 0 ] && [ "$(baseline_value "$D")" = "100" ]; then
+  ok "--update refuses an increase and writes nothing" "rc=$RC baseline=100"
+else
+  bad "--update refuses an increase and writes nothing" "rc=$RC baseline=$(baseline_value "$D")" "$OUT"
+fi
+
+D="$(new_sandbox descent_refused_equal)"
+write_baseline "$D" 50
+export JSCPD_STUB_REPORT="$REPORTS/rust_50.json"
+run_guard_args "$D" --update
+if [ "$RC" -ne 0 ] && [ "$(baseline_value "$D")" = "50" ]; then
+  ok "--update refuses a non-descent (equal) and writes nothing" "rc=$RC baseline=50"
+else
+  bad "--update refuses a non-descent (equal) and writes nothing" "rc=$RC baseline=$(baseline_value "$D")" "$OUT"
+fi
+
+D="$(new_sandbox descent_unknown_arg)"
+write_baseline "$D" 100
+run_guard_args "$D" --bogus
+if [ "$RC" -ne 0 ] && [ "$(baseline_value "$D")" = "100" ]; then
+  ok "an unknown argument is refused and writes nothing" "rc=$RC baseline=100"
+else
+  bad "an unknown argument is refused and writes nothing" "rc=$RC baseline=$(baseline_value "$D")" "$OUT"
+fi
+
+# --- 10. --help content and no tmp left behind (#3300 hardening) ---------------
+# NEGATION: --help used to sed-print whatever happened to sit on fixed line
+# numbers of the script, so any header edit silently changed the text; and
+# the baseline writer truncated the JSON in place, so a crash mid-write
+# corrupted the one file every other guard reads.
+tmp_left() { find "$1/scripts" -name '.quality-baselines.*.tmp' -print | wc -l; }
+
+D="$(new_sandbox help_text)"
+write_baseline "$D" 100
+export JSCPD_STUB_REPORT="$REPORTS/rust_50.json"
+export JSCPD_STUB_VERSION="jscpd 5.4.0"
+unset JSCPD_STUB_EXIT
+run_guard_args "$D" --help
+if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | grep -qF -- "--help" && printf '%s' "$OUT" | grep -qF -- "--update" && printf '%s' "$OUT" | grep -qi "never writes"; then
+  ok "--help prints usage naming --help, --update and the never-writes gate" "rc=0"
+else
+  bad "--help prints usage naming --help, --update and the never-writes gate" "rc=$RC" "$OUT"
+fi
+
+run_guard_args "$D" --update
+if [ "$RC" -eq 0 ] && [ "$(baseline_value "$D")" = "50" ] && [ "$(tmp_left "$D")" -eq 0 ]; then
+  ok "--update writes atomically and leaves no tmp" "rc=0 baseline=50 tmp=0"
+else
+  bad "--update writes atomically and leaves no tmp" "rc=$RC baseline=$(baseline_value "$D") tmp=$(tmp_left "$D")" "$OUT"
+fi
+
+D="$(new_sandbox descent_refused_no_tmp)"
+write_baseline "$D" 50
+run_guard_args "$D" --update
+if [ "$RC" -ne 0 ] && [ "$(baseline_value "$D")" = "50" ] && [ "$(tmp_left "$D")" -eq 0 ]; then
+  ok "a refused --update leaves no tmp and writes nothing" "rc=$RC baseline=50 tmp=0"
+else
+  bad "a refused --update leaves no tmp and writes nothing" "rc=$RC baseline=$(baseline_value "$D") tmp=$(tmp_left "$D")" "$OUT"
+fi
+
 echo
 echo "check_duplication semantics harness: $passed passed, $failed failed"
 echo "PASS=$passed FAIL=$failed"

@@ -59,7 +59,7 @@ async fn mount_two_page_site(server: &wiremock::MockServer) -> String {
 /// (c) export the same identities in the vector JSON documents.
 /// Run a sitemap scrape with `--trace-file` + vector export and return the
 /// child process output. Vector export requires `--clean-ai` (preflight #796),
-/// and since ADR-0004 retired the local ONNX stack `--clean-ai` requires a
+/// and the local ONNX stack is retired, so `--clean-ai` requires a
 /// CONFIGURED REMOTE embedding provider: the provider config and its id are
 /// passed in, pointing at the test's own wiremock embeddings endpoint.
 fn run_scrape_with_trace(

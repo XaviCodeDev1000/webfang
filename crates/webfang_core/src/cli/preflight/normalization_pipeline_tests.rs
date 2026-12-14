@@ -1,7 +1,5 @@
 // ============================================================================
-// Phase 3 — Normalization pipeline (RED: tests before implementation)
-// These tests pin the rank-guard pipeline per design D3/D4. They intentionally
-// fail to compile while the production symbols do not exist (strict TDD RED).
+// Phase 3: normalization-pipeline pins (rank-guard pipeline, design D3/D4)
 // ============================================================================
 use super::config_stages::*;
 use super::env_cli_stages::*;
@@ -140,7 +138,7 @@ fn normalize_reports_field_errors_before_the_capability_gate() {
         .expect_err("max_pages 0 must still be rejected");
     match err {
         CliExit::ConfigError(msg) => assert!(
-            msg.contains("max_pages"),
+            msg.contains("max_pages must be greater than 0"),
             "the long-standing max_pages error must keep winning, got: {msg}"
         ),
         other => panic!("expected ConfigError, got: {other:?}"),
@@ -240,8 +238,8 @@ fn validate_stage_blocks_invalid_max_pages() {
     let err = validate_stage(&book).expect_err("max_pages 0 must fail validation");
     match err {
         CliExit::ConfigError(msg) => assert!(
-            msg.contains("max_pages"),
-            "Spanish validation error, got: {msg}"
+            msg.contains("max_pages must be greater than 0"),
+            "English validation error, got: {msg}"
         ),
         other => panic!("expected ConfigError, got {other:?}"),
     }

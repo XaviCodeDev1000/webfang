@@ -8,8 +8,8 @@
 //!    the final item equals sequential function composition.
 //! 2. **Short-circuit** — the first non-`Continue` outcome at any position is
 //!    returned verbatim and NO later stage runs (observable via call counters).
-//! 3. **Failure is first-class** — `Failed { class }` obeys the same
-//!    short-circuit algebra as `Rejected`, carrying its `ErrorClass` intact.
+//! 3. **Non-empty diagnostics** — every `RejectReason` and `FilterReason`
+//!    renders a non-empty diagnostic.
 //!
 //! Run with: `cargo nextest run --test pipeline_outcome_prop`
 

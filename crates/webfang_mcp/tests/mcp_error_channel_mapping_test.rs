@@ -4,31 +4,32 @@
 //!
 //! EC-02 was classified **"Needs verification"** in `docs/src/mcp-error-contract.md`
 //! (rows A1 and A2, "Unsettled rows"): this crate documents the mapping twice
-//! (`mcp_server/params.rs:43-47` and `tests/params_rejection_test.rs:85-100`) and
+//! (`mcp_server::params` and `tests/params_rejection_test.rs`) and
 //! contradicts itself about a neighbouring case, so nothing in the crate actually
 //! *proved* which channel an MCP error travels on. This file is that proof, and
 //! it is deliberately **not a code fix** — it observes and pins.
 //!
-//! # The mechanism being pinned (read out of rmcp 1.8.0 source)
+//! # The mechanism being pinned (read out of the pinned rmcp source)
 //!
-//! `rmcp-1.8.0/src/handler/server/tool.rs:181-196` —
-//! `impl FromContextPart<ToolCallContext<'_>> for Parameters<P>` deserializes the
-//! tool arguments with `serde_json::from_value` and wraps **any** serde error as
-//! `ErrorData::invalid_params(format!("failed to deserialize parameters: {error}"), None)`.
+//! In `handler/server/tool.rs`, rmcp's `Parameters<P>` extractor
+//! (`impl FromContextPart<ToolCallContext<'_>> for Parameters<P>`) deserializes
+//! the tool arguments with `serde_json::from_value` and wraps **any** serde
+//! error as `invalid_params` with the literal prefix
+//! `failed to deserialize parameters: `.
 //! Note the prefix: rmcp supplies it, so a custom `TryFrom<String>` message never
 //! has to reproduce it to be classified correctly.
 //!
-//! `rmcp-1.8.0/src/handler/server/router/tool.rs:144-156` —
-//! `into_tool_argument_error` downgrades to `CallToolResult::error` (i.e.
-//! `isError: true`) **only** when the error's code is `INVALID_PARAMS` **and**
-//! its message starts with the literal `"failed to deserialize parameters:"`
+//! In `handler/server/router/tool.rs`, `into_tool_argument_error` downgrades
+//! to `CallToolResult::error` (i.e. `isError: true`) **only** when the error's
+//! code is `INVALID_PARAMS` **and** its message starts with the literal
+//! `"failed to deserialize parameters:"`
 //! (`TOOL_ARGUMENT_DESERIALIZATION_ERROR_PREFIX`). Anything else is returned as
-//! `Err(..)` from `ToolRouter::call` (`router/tool.rs:573-575`) and becomes a
+//! `Err(..)` from `ToolRouter::call` and becomes a
 //! JSON-RPC protocol error.
 //!
 //! So there are **two distinct routes that share one Rust error type**
-//! (`McpError::invalid_params` *is* `rmcp::ErrorData`, aliased at
-//! `mcp_server/params.rs:15`) — which is exactly what made the mapping look
+//! (`McpError::invalid_params` *is* `rmcp::ErrorData`, aliased in
+//! `mcp_server::params`) — which is exactly what made the mapping look
 //! ambiguous from the source alone:
 //!
 //! | Route | Where the error is raised | Lands on |

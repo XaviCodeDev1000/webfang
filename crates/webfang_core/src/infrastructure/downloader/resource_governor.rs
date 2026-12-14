@@ -1,11 +1,9 @@
 //! RAM-aware resource governor for heavyweight downloaders.
 //!
-//! Uses `sysinfo` to read available system memory and a [`tokio::sync::Semaphore`]
-//! to gate concurrent Chrome/headless-browser instances. The formula:
-//!
-//! ```text
-//! max_instances = (available_ram_bytes * 0.6) / CHROME_INSTANCE_COST
-//! ```
+//! Uses `sysinfo` to read system memory and a [`tokio::sync::Semaphore`] to
+//! gate concurrent Chrome/headless-browser instances. The formula:
+//! max_instances = (total_ram_bytes * 0.6) / CHROME_INSTANCE_COST (cgroup
+//! limit when present).
 //!
 //! Thresholds:
 //! - **80 %** RAM used → warning log, max_instances halved

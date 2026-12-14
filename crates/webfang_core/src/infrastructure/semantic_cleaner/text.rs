@@ -1,5 +1,5 @@
 //! HTML-to-text extraction and paragraph chunking for the semantic cleaner
-//! (ADR-0004 step 6). Extracted from `semantic_cleaner.rs` without behavior
+//! Extracted from `semantic_cleaner.rs` without behavior
 //! changes.
 
 use crate::domain::text_chunker::{ByteSpan, TextChunk};

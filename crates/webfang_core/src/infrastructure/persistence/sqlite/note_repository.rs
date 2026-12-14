@@ -39,7 +39,7 @@ impl NoteRepository for SqliteVectorRepository {
                        updated_at = datetime('now')",
                     rusqlite::params![path_owned, hash_owned, mtime_secs],
                 )?;
-                // Retrieve the id (last_insert_rowid works for both INSERT and UPDATE).
+                // Retrieve the id by path (works for both the INSERT and the UPDATE arm).
                 c.query_row(
                     "SELECT id FROM notes WHERE path = ?1",
                     rusqlite::params![path_owned],

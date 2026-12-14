@@ -36,12 +36,18 @@ async fn publish_durable(
 
     writer.flush().await?;
     writer.get_ref().sync_all().await?;
+    // Witness BEFORE the store (#3118): the counter is the test-side proof
+    // that this watermark followed an fsync, so it must never lag the
+    // published value. Both operations are lock-free and await-free; the
+    // Release store below synchronizes-with any Acquire load that observes
+    // the new watermark, which makes the earlier increment visible to that
+    // reader — the witness can never trail the claim it witnesses.
+    #[cfg(test)]
+    SPOOL_FSYNC_COUNT.fetch_add(1, Ordering::Relaxed);
     durable_bytes.store(
         writer.get_ref().metadata().await.map_or(0, |m| m.len()),
         Ordering::Release,
     );
-    #[cfg(test)]
-    SPOOL_FSYNC_COUNT.fetch_add(1, Ordering::Relaxed);
     Ok(())
 }
 

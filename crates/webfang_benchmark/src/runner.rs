@@ -101,7 +101,7 @@ fn run_strategy(
     let tmp = tempfile::TempDir::new()?;
     let trace_path = tmp.path().join("trace.jsonl");
 
-    // Exact subscriber recipe from benches/tracing_overhead.rs:58-60.
+    // Exact subscriber recipe mirrored from `benches/tracing_overhead.rs`.
     let layer = FileTraceLayer::new(trace_path.clone())?;
     let subscriber = tracing_subscriber::registry().with(layer);
     let dispatch = tracing::Dispatch::new(subscriber);
@@ -112,7 +112,7 @@ fn run_strategy(
     let options = EngineOptions {
         js_strategy: strategy,
         ignore_robots: true,
-        // ADR-0012 sub-slice 3.B-1b: the engine no longer builds its own
+        // `downloader_factory` is REQUIRED: the engine no longer builds its own
         // fetch downloader. Without the factory the Hybrid/Full runs would
         // silently degrade to the static fetch path and measure the wrong
         // stack. Single graph (#1149): the production factory comes from
@@ -181,6 +181,7 @@ fn ram_proxy(strategy: JsStrategy) -> Result<usize> {
             custom_headers: Vec::new(),
             accept_language: None,
             initial_cookie_jar: None,
+            cookie_jar_scope: webfang_core::domain::JarScope::Shared,
             max_retries: 3,
             backoff_base_ms: 1000,
             backoff_max_ms: 10000,

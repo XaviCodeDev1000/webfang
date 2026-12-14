@@ -18,8 +18,8 @@ use wreq::header::{HeaderMap, HeaderName, HeaderValue};
 use wreq::Client;
 use wreq_util::Profile;
 
-use self::cookies::{extract_cookies, lowercase_headers, parse_retry_after_ms};
-use self::retry::BackoffWait;
+use self::cookies::{extract_cookies, lowercase_headers};
+use self::retry::{BackoffWait, RetryLogRecord};
 use super::cause::FetchPhase;
 use super::{Cookie, DownloadError, Downloader, FetchedPage};
 use crate::domain::waf::{is_t2_blocking_status, waf_inspector, InspectionContext};
@@ -28,7 +28,10 @@ use crate::infrastructure::user_agent::UserAgentCache;
 
 mod cookies;
 pub(crate) mod dns_budget;
+mod downloader_impl;
+mod request_build;
 mod retry;
+mod scope;
 mod wreq_body;
 
 /// Estimated memory cost of a wreq client instance in bytes.
@@ -73,9 +76,32 @@ pub struct WreqDownloader {
     /// Bypass WAF/CAPTCHA classification entirely (`--ignore-waf`, REQ-WAF-07).
     /// Set through [`WreqDownloader::with_ignore_waf`]; `false` enforces detection.
     ignore_waf: bool,
+    /// How long a cookie jar lives for this stack (#3161).
+    ///
+    /// `Shared` and `Session` leave the client-level jar in charge — the
+    /// historical behavior — while `Operation` installs a fresh jar for each
+    /// [`Downloader::fetch`](crate::domain::downloader_port::Downloader::fetch)
+    /// call, including that call's retries and redirect hops.
+    cookie_jar_scope: crate::domain::JarScope,
+    /// The operator seed (`--cookie`, #890), kept beside the client jar so an
+    /// operation jar can start from the cookies that apply to ITS url.
+    ///
+    /// Deliberately a second handle to the SAME `Arc<Jar>` the client provider
+    /// holds: only the filtered per-url copy is ever handed to a request, and
+    /// the filtering rule is `application::http_client::operation_jar`, shared
+    /// with the MCP facade rather than copied here.
+    seed_jar: Option<Arc<Jar>>,
     /// The run's cancellation token (T7A, #3140); `retry.rs` cuts the backoff
     /// wait on it. `None` keeps the historical unbounded wait.
     cancel: Option<CancellationToken>,
+    /// Test-only record of the waits this ladder REALLY scheduled (#3293).
+    ///
+    /// `sleep_before_retry` appends each `delay_ms` it is handed, so a test can
+    /// compare the LOOP's values with the model's instead of comparing the model
+    /// with itself. `#[cfg(test)]` on the field, the initializer and the push:
+    /// production builds carry neither the field nor the cost.
+    #[cfg(test)]
+    pub(super) observed_waits_ms: std::sync::Mutex<Vec<u64>>,
 }
 
 impl WreqDownloader {
@@ -177,6 +203,10 @@ impl WreqDownloader {
         // so Static/Hybrid-L1 requests carry the operator cookies from the
         // first fetch. `cookie_store(true)` must NOT run afterwards — it
         // would swap in a fresh empty jar.
+        //
+        // #3161: the same handle is kept on the downloader so an OPERATION jar
+        // can start from the seed cookies that apply to its own url.
+        let seed_jar = initial_cookie_jar.clone();
         let builder = match initial_cookie_jar {
             Some(jar) => {
                 // #890 observability: attachment event only — cookie
@@ -227,7 +257,13 @@ impl WreqDownloader {
             // WAF enforcement is ON by default; `--ignore-waf` opts out through
             // [`WreqDownloader::with_ignore_waf`] at construction time.
             ignore_waf: false,
+            // The historical jar until a caller asks for another scope: see
+            // [`WreqDownloader::with_cookie_jar_scope`].
+            cookie_jar_scope: crate::domain::JarScope::Shared,
+            seed_jar,
             cancel: None,
+            #[cfg(test)]
+            observed_waits_ms: std::sync::Mutex::new(Vec::new()),
         })
     }
 
@@ -249,38 +285,6 @@ impl WreqDownloader {
 }
 
 impl WreqDownloader {
-    /// Describe the effective User-Agent of a request for tracing (#503):
-    /// the request-level override (403 rotation), else the pinned value,
-    /// else the emulation-profile default.
-    fn effective_ua<'a>(&'a self, request_ua: Option<&'a str>) -> &'a str {
-        request_ua
-            .or(self.pinned_ua.as_deref())
-            .unwrap_or("emulation-default")
-    }
-
-    #[instrument(skip(self), fields(url = %url, ua = %self.effective_ua(user_agent)))]
-    async fn send_request(
-        &self,
-        url: &Url,
-        user_agent: Option<&str>,
-    ) -> Result<wreq::Response, DownloadError> {
-        let builder = self.client.get(url.as_str());
-        let builder = match user_agent {
-            Some(ua) => builder.header("User-Agent", ua),
-            None => builder,
-        };
-        let request_started = std::time::Instant::now();
-        builder.send().await.map_err(|e| {
-            crate::domain::error::mapping::download_failure(
-                e,
-                self.timeout_secs,
-                FetchPhase::Connect,
-                url.host_str(),
-                request_started,
-            )
-        })
-    }
-
     /// Consume a successful response into a [`FetchedPage`].
     async fn build_page(
         &self,
@@ -341,13 +345,32 @@ impl WreqDownloader {
     // already ~90-line flow; splitting it would hide that order.
     #[allow(clippy::too_many_lines)]
     async fn fetch_inner(&self, url: &Url) -> Result<FetchedPage, DownloadError> {
+        // T15 (#3196): the last gate before a socket exists. A fetch whose
+        // caller cancelled (an MCP `notifications/cancelled`) starts no
+        // request at all; the one already in flight is the one that drains.
+        if self.cancel_observed() {
+            return Err(DownloadError::Cancelled);
+        }
         debug!("Fetching URL: {}", url);
 
         let mut last_status: u16 = 0;
         let mut last_error: Option<DownloadError> = None;
+        let (mut last_attempt, mut signal, mut verdict, mut logging_verdict) =
+            (0, None, None, None);
+        let _ = (&verdict, &logging_verdict);
+        let mut ua_rotated = false;
+        let mut cancelled_in_backoff = false;
+        // ONE jar per operation (#3161): minted before the first attempt so the
+        // retry ladder and the redirect hops below all share it.
+        let operation_jar = self.operation_jar(url);
 
         for attempt in 0..=self.max_retries {
-            let response = match self.send_request_on_dns_budget(url).await {
+            last_attempt = attempt;
+            ua_rotated = false;
+            let response = match self
+                .send_request_on_dns_budget(url, operation_jar.as_ref())
+                .await
+            {
                 Ok(res) => res,
                 Err(dl_err) => {
                     // Single classification rule (FIX-1, #1236): retry
@@ -364,6 +387,7 @@ impl WreqDownloader {
                     // UnexpectedEof) stay retriable (#649 mid-body transient
                     // fix).
                     if matches!(dl_err.classify(), ErrorClass::PermanentFatal) {
+                        self.log_attempt_outcome(url, attempt, None, "permanent_error", false);
                         return Err(dl_err);
                     }
                     // #2823: a resolution failure that reaches here has already
@@ -372,6 +396,7 @@ impl WreqDownloader {
                     // site-rejection ladder — that is the whole point of the
                     // separate budget.
                     if crate::domain::error::mapping::is_resolution_failure(&dl_err) {
+                        self.log_attempt_outcome(url, attempt, None, "resolution_error", false);
                         return Err(dl_err);
                     }
                     // The "retrying" event only fires when a retry will
@@ -381,21 +406,16 @@ impl WreqDownloader {
                     // the event claims a retry that never runs.
                     let will_retry = attempt < self.max_retries;
                     if will_retry {
+                        let delay_ms = self.backoff_delay_ms(attempt);
                         if matches!(
-                            self.sleep_before_retry(attempt, self.backoff_delay_ms(attempt))
-                                .await,
+                            self.sleep_before_retry(attempt, delay_ms).await,
                             BackoffWait::Cancelled
                         ) {
                             last_error = Some(dl_err);
+                            cancelled_in_backoff = true;
                             break;
                         }
-                        warn!(
-                            url = %url,
-                            attempt = attempt,
-                            max_retries = self.max_retries,
-                            error = %dl_err,
-                            "transport failure fetching URL — retrying"
-                        );
+                        self.log_transport_retry(url, attempt, delay_ms, &dl_err);
                     }
                     last_error = Some(dl_err);
                     continue;
@@ -406,6 +426,13 @@ impl WreqDownloader {
             last_error = None;
 
             if response.status().is_success() {
+                self.log_attempt_outcome(
+                    url,
+                    attempt,
+                    Some(response.status().as_u16()),
+                    "success",
+                    false,
+                );
                 return self.build_page(response, url).await;
             }
 
@@ -426,8 +453,8 @@ impl WreqDownloader {
             // Retry-After is captured BEFORE anything reads the body: `read_body_snippet`
             // consumes the response, and the 429 branch below still needs the server's
             // requested delay or #1231's backoff silently degrades.
-            let mut retry_after_ms =
-                (last_status == 429).then(|| parse_retry_after_ms(&response, self.backoff_max_ms));
+            (signal, verdict, logging_verdict) =
+                self.retry_after_pair(last_status, url, &response, attempt);
 
             if !self.ignore_waf {
                 let headers = lowercase_headers(response.headers());
@@ -445,7 +472,9 @@ impl WreqDownloader {
                     // pay a body read for a verdict that cannot change; a 404 serving
                     // challenge prose stays unclassified by design, and is reported as the
                     // HTTP error it is.
-                    let snippet = self.read_body_snippet(response).await?;
+                    let snippet = self
+                        .read_waf_snippet(response, url, attempt, last_status)
+                        .await?;
                     waf_inspector().inspect(&snippet, &ctx)
                 };
 
@@ -457,6 +486,7 @@ impl WreqDownloader {
                         evidences = verdict.evidences.len(),
                         "WAF/CAPTCHA challenge detected on a non-2xx response"
                     );
+                    self.log_attempt_outcome(url, attempt, Some(last_status), "waf_blocked", false);
                     return Err(DownloadError::WafChallenge(chain));
                 }
             }
@@ -475,8 +505,19 @@ impl WreqDownloader {
                 let agents = UserAgentCache::fallback_agents();
                 let rotated_ua = agents.get(1).map(String::as_str);
                 warn!(url = %url, status = last_status, "403 Forbidden — retrying with rotated User-Agent");
-                match self.send_request(url, rotated_ua).await {
+                ua_rotated = true;
+                match self
+                    .send_request(url, rotated_ua, operation_jar.as_ref())
+                    .await
+                {
                     Ok(res) if res.status().is_success() => {
+                        self.log_attempt_outcome(
+                            url,
+                            attempt,
+                            Some(res.status().as_u16()),
+                            "success",
+                            ua_rotated,
+                        );
                         return self.build_page(res, url).await;
                     },
                     Ok(res) => {
@@ -493,83 +534,96 @@ impl WreqDownloader {
                         // guard above stays the single "no rotation spent
                         // yet" gate — no parallel flag.
                         last_status = res.status().as_u16();
-                        retry_after_ms = (last_status == 429)
-                            .then(|| parse_retry_after_ms(&res, self.backoff_max_ms));
+                        (signal, verdict, logging_verdict) =
+                            self.retry_after_pair(last_status, url, &res, attempt);
                     },
-                    Err(e) => return Err(e),
+                    Err(e) => {
+                        self.log_attempt_outcome(url, attempt, None, "transport_error", ua_rotated);
+                        return Err(e);
+                    },
                 }
             }
 
             // Unified retry for 429 (rate limit) and 5xx (server error, #649).
             if last_status == 429 || (500..=599).contains(&last_status) {
-                let delay_ms = if last_status == 429 {
-                    // BUG 6 fix: use max(Retry-After, exponential_backoff) instead of fixed constant.
-                    // parse_retry_after_ms returns the server's requested delay (capped at backoff_max_ms).
-                    // backoff_delay_ms returns exponential delay (also capped).
-                    // max() ensures we never retry faster than the server asked,
-                    // but also never slower than our own exponential strategy.
-                    std::cmp::max(retry_after_ms.unwrap_or(0), self.backoff_delay_ms(attempt))
-                } else {
-                    self.backoff_delay_ms(attempt) // 5xx already correct
-                };
-                // The wait is cut when the run is shutting down (T7A, #3140):
-                // break the ladder and conclude with the last observed status
-                // (`last_error` is None here, so the post-loop mapping reports
-                // `Http{last_status}`). The warn moves after the wait so it
-                // never claims a retry the cancellation prevented.
-                if matches!(
-                    self.sleep_before_retry(attempt, delay_ms).await,
-                    BackoffWait::Cancelled
-                ) {
-                    break;
-                }
-                warn!(
-                    url = %url,
-                    attempt = attempt,
-                    max_retries = self.max_retries,
-                    status = last_status,
-                    delay_ms = delay_ms,
-                    "retrying after HTTP status"
+                // The delay is `WreqDownloader::status_retry_delay_ms`'s rule, not
+                // an inline max: #3293 makes that the ONE observable place a wait
+                // is decided, so a test can add up a page's scheduled sleeps and
+                // compare them with the engine's bound without sleeping at all.
+                let delay_ms = self.status_retry_delay_ms(
+                    attempt,
+                    if last_status == 429 {
+                        verdict.as_ref().and_then(|v| v.honored_ms())
+                    } else {
+                        None
+                    },
                 );
+                // The wait is cut when the run is shutting down (T7A, #3140):
+                // break the ladder and conclude with `Cancelled` (#3467) — the
+                // post-loop mapping reports the cancellation, never
+                // `Http{last_status}`, so the gate is not taught and no
+                // transient attempt is spent. The warn sits INSIDE the retry
+                // gate and after the wait, so it never claims a retry that
+                // will not run: the final attempt has no next request, and a
+                // cancelled wait has no next attempt either (AGENTS.md: "WARN
+                // only when a retry actually happened").
+                if attempt < self.max_retries {
+                    if matches!(
+                        self.sleep_before_retry(attempt, delay_ms).await,
+                        BackoffWait::Cancelled
+                    ) {
+                        cancelled_in_backoff = true;
+                        break;
+                    }
+                    self.log_retry(
+                        url,
+                        attempt,
+                        &RetryLogRecord {
+                            status: last_status,
+                            delay_ms,
+                            verdict_delay: verdict.as_ref(),
+                            verdict_logging: logging_verdict.as_ref(),
+                            ua_rotated,
+                        },
+                    );
+                }
                 continue;
             }
 
             // Terminal error (4xx and anything else non-retriable).
+            self.log_attempt_outcome(url, attempt, Some(last_status), "terminal", ua_rotated);
             return Err(DownloadError::Http {
                 status: last_status,
                 message: format!("HTTP {last_status}"),
+                retry_after_ms: None,
             });
         }
 
         // Retries exhausted — surface the LAST observed status, not a hardcoded
         // one (#649 Bug 5): a run that started at 429 and ended at 500 must
         // report 500.
-        Err(last_error.unwrap_or(DownloadError::Http {
-            status: last_status,
-            message: format!("retries exhausted at status {last_status}"),
-        }))
+        let (outcome, status) =
+            Self::exhausted_outcome(cancelled_in_backoff, last_error.is_some(), last_status);
+        self.log_attempt_outcome(url, last_attempt, status, outcome, ua_rotated);
+        // #3467: a wait cut by the run's cancellation token is NOT an
+        // exhaustion — the server's instruction was never waited out
+        // and no attempt concluded. Surfacing the last Http/transport
+        // error here taught the per-host gate the honored wait and
+        // spent a crawl `transient_attempts` count for an operator
+        // cancellation (owner semantics, #3467). The cancelled wait
+        // returns [`DownloadError::Cancelled`]; only a REAL expiry of
+        // the ladder (the wait elapsed, every attempt spent) reaches
+        // `exhausted_error` below.
+        if cancelled_in_backoff {
+            return Err(DownloadError::Cancelled);
+        }
+        Err(self.exhausted_error(last_error, last_status, signal))
     }
 }
 
-impl Downloader for WreqDownloader {
-    fn fetch<'a>(&'a self, url: &'a Url) -> BoxFuture<'a, Result<FetchedPage, DownloadError>> {
-        Box::pin(self.fetch_inner(url))
-    }
-
-    fn supports_interactions(&self) -> bool {
-        false
-    }
-
-    fn memory_cost(&self) -> usize {
-        WREQ_MEMORY_COST
-    }
-}
-
+#[cfg(test)]
+mod test_modules;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod wiremock_fetch_tests;
-#[cfg(test)]
-mod wiremock_retry_tests;

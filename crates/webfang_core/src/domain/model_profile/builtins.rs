@@ -21,7 +21,7 @@ pub const GRANITE_311M_PROFILE_ID: &str = "granite-311m";
 /// (commit `38ab6a31`) is where the deleted literals live: `AiModel::embedding_dim`
 /// returned `384` / `768` and `AiModel::output_dim` returned `384`.
 ///
-/// Naming the tag is deliberate: after ADR-0004 paso 6 no file in this repo
+/// Naming the tag is deliberate: no file in this repo
 /// defines those numbers any more, so a citation pointing at a deleted path
 /// would be a dead link in the very output it exists to make auditable. The
 /// symbol names travel with the tag on purpose — a citation that names the

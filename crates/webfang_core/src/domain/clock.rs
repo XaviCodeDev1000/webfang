@@ -6,9 +6,9 @@
 //! # Port Types
 //!
 //! - [`Clock`] — For `Instant`-based timing (rate limiters, session pools)
-//! - [`UtcClock`] — For `DateTime<Utc>`-based timestamps (credentials, exports)
+//! - [`UtcClock`] — For `Timestamp`-based timestamps (credentials, exports)
 
-use chrono::{DateTime, Utc};
+use jiff::{SignedDuration, Timestamp};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -21,13 +21,13 @@ pub trait Clock: Send + Sync {
     fn now(&self) -> Instant;
 }
 
-/// Clock port for `DateTime<Utc>`-based timestamp operations.
+/// Clock port for `Timestamp`-based timestamp operations.
 ///
 /// Used by components that need wall-clock timestamps:
 /// credential expiry, export timestamps, audit logs.
 pub trait UtcClock: Send + Sync {
     /// Returns the current UTC timestamp.
-    fn now(&self) -> DateTime<Utc>;
+    fn now(&self) -> Timestamp;
 }
 
 // ============================================================================
@@ -49,12 +49,12 @@ impl Clock for SystemClock {
     }
 }
 
-/// System clock using real `Utc::now()`.
+/// System clock using real `Timestamp::now()`.
 pub struct SystemUtcClock;
 
 impl UtcClock for SystemUtcClock {
-    fn now(&self) -> DateTime<Utc> {
-        Utc::now()
+    fn now(&self) -> Timestamp {
+        Timestamp::now()
     }
 }
 
@@ -141,44 +141,44 @@ impl Clock for Mutex<Instant> {
     }
 }
 
-/// Mock UTC clock for deterministic `DateTime<Utc>`-based testing.
+/// Mock UTC clock for deterministic `Timestamp`-based testing.
 ///
 /// # Example
 ///
 /// ```rust
-/// use chrono::{Duration, Utc};
+/// use jiff::{SignedDuration, Timestamp};
 /// use webfang_core::domain::clock::{UtcClock, MockUtcClock};
 ///
-/// let t0 = Utc::now();
+/// let t0 = Timestamp::now();
 /// let mut clock = MockUtcClock::new(t0);
 /// assert_eq!(clock.now(), t0);
 ///
-/// clock.advance(Duration::hours(1));
-/// assert_eq!(clock.now(), t0 + Duration::hours(1));
+/// clock.advance(SignedDuration::from_hours(1));
+/// assert_eq!(clock.now(), t0 + SignedDuration::from_hours(1));
 /// ```
 pub struct MockUtcClock {
-    now: DateTime<Utc>,
+    now: Timestamp,
 }
 
 impl MockUtcClock {
     /// Create a mock clock starting at the given timestamp.
-    pub fn new(now: DateTime<Utc>) -> Self {
+    pub fn new(now: Timestamp) -> Self {
         Self { now }
     }
 
     /// Advance the clock by the given duration.
-    pub fn advance(&mut self, duration: chrono::Duration) {
+    pub fn advance(&mut self, duration: SignedDuration) {
         self.now += duration;
     }
 
     /// Set the clock to a specific timestamp.
-    pub fn set_now(&mut self, now: DateTime<Utc>) {
+    pub fn set_now(&mut self, now: Timestamp) {
         self.now = now;
     }
 }
 
 impl UtcClock for MockUtcClock {
-    fn now(&self) -> DateTime<Utc> {
+    fn now(&self) -> Timestamp {
         self.now
     }
 }
@@ -200,9 +200,9 @@ mod tests {
     #[test]
     fn test_system_utc_clock_returns_now() {
         let clock = SystemUtcClock;
-        let before = Utc::now();
+        let before = Timestamp::now();
         let result = clock.now();
-        let after = Utc::now();
+        let after = Timestamp::now();
         assert!(result >= before && result <= after);
     }
 
@@ -232,23 +232,23 @@ mod tests {
 
     #[test]
     fn test_mock_utc_clock_returns_set_value() {
-        let t0 = Utc::now();
+        let t0 = Timestamp::now();
         let clock = MockUtcClock::new(t0);
         assert_eq!(clock.now(), t0);
     }
 
     #[test]
     fn test_mock_utc_clock_advance() {
-        let t0 = Utc::now();
+        let t0 = Timestamp::now();
         let mut clock = MockUtcClock::new(t0);
-        clock.advance(chrono::Duration::hours(2));
-        assert_eq!(clock.now(), t0 + chrono::Duration::hours(2));
+        clock.advance(SignedDuration::from_hours(2));
+        assert_eq!(clock.now(), t0 + SignedDuration::from_hours(2));
     }
 
     #[test]
     fn test_mock_utc_clock_set_now() {
-        let t0 = Utc::now();
-        let t1 = t0 + chrono::Duration::days(30);
+        let t0 = Timestamp::now();
+        let t1 = t0 + SignedDuration::from_hours(30 * 24);
         let mut clock = MockUtcClock::new(t0);
         clock.set_now(t1);
         assert_eq!(clock.now(), t1);

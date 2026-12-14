@@ -172,7 +172,7 @@ jobs:
       base_sha: ${{ steps.scope.outputs.base_sha }}
       head_sha: ${{ steps.scope.outputs.head_sha }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -233,6 +233,40 @@ jobs:
   repo-guards:
     name: Repo guards
     runs-on: ubuntu-latest
+    # It needs the PLAN (#3207): the scope condition on the Cargo steps below
+    # reads `needs.change-scope.outputs.docs_only`, and the dependency is cheap
+    # — `change-scope` compiles one std-only file in <1 s and already fans out
+    # to every other code job.
+    needs: [change-scope]
+    # NO CARGO ON A DOCS-ONLY DIFF (#3207). Nothing in this job was scoped, so a
+    # documentation-only PR paid the whole Cargo bill: measured 350 s on run
+    # 46452578177 while EVERY code job was `skipped`. Guarded with
+    # `!= 'true'`, NOT `== 'false'`: a missing or unreadable output RUNS the
+    # steps, the fail-safe direction, matching the gate's own
+    # `[ "${DOCS_ONLY:-false}" = "true" ]` (#3191). Every cheap shell guard
+    # below keeps running unconditionally.
+    #
+    # PRECONDITION, CHECKED AND NOT ASSUMED (it decides per-step `if:` over a
+    # job-level gate, which would also remove this narrow-scope producer):
+    #   * NOTHING here assumes `cargo fetch --locked` already ran. That fetch
+    #     exists for `cargo tree --offline` and lives in the SAME step as its
+    #     only consumer (`Build graph hygiene harness`); the lint tool is a
+    #     standalone cargo project that resolves its own three crates.
+    #   * the other two cargo users in this job need no registry AND no
+    #     network: `scripts/check_dead_tests.sh` and
+    #     `scripts/check_dependency_direction.sh` run `cargo metadata
+    #     --no-deps`, verified green with an EMPTY CARGO_HOME and
+    #     CARGO_NET_OFFLINE=true, so they stay unconditional and cost ~0.04 s.
+    #   * the three intra-crate steps DO depend on a build — the extractor
+    #     binary `scripts/check_intra_crate_direction.sh` resolves from
+    #     `tools/intra-crate-lint/target/` — so they carry the SAME condition
+    #     instead of being left to fail on `prerequisite-missing:` (they fail
+    #     closed, not skip, when the binary is absent). Their only inputs are
+    #     `crates/webfang_core/src` and its allowlist, and neither can change in
+    #     a docs-only diff: the classifier treats `crates/*`, `scripts/*`,
+    #     `*.rs`, `Cargo.toml` and `Cargo.lock` as NON-docs paths. The verdict
+    #     is therefore unchanged on the diffs where they are skipped, exactly
+    #     like `doc-quality`'s rustdoc on the same diff.
     # fetch-depth: 0 en el checkout de abajo: `check_migration_evidence.sh`
     # verifies that F0's SHA is still an ancestor of HEAD. With the default
     # depth-1 that object does not exist in a PR and the gate would fail on the
@@ -247,7 +281,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -257,28 +291,61 @@ jobs:
       - uses: ./.github/actions/setup-rust-env
         with:
           toolchain: stable
+          # release-plz only for the token-free update guard (#3234): the
+          # property it pins is that `release-plz update` needs no token, and a
+          # guard that SKIPs because the CLI is missing would hide exactly the
+          # regression it exists to catch. Pinned to the version the property
+          # was measured with, installed through the composite's
+          # taiki-e/install-action (release-plz is in its TOOLS.md table).
+          tools: release-plz@0.3.169
           # The cache this job lacked (#3154 S4): the composite the other Rust
           # jobs already use carries it, and this job was left compiling cold —
           # measured at 10.2 min on a stale cache (see the timeout note above).
-          # Saves are main-only, like every other rust-cache in this file: PRs
+          # This is the composite's `Swatinem/rust-cache`, driven by the
+          # `cache-save-if` input below — NOT the tool-binary cache further
+          # down, which is an `actions/cache` pair this job owns itself. Here
+          # saves are main-only, like every other rust-cache in this file: PRs
           # restore main's lineage and never write, so the pool does not scale
           # with open PRs (#1171).
           cache: "true"
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Tool-binary cache (#3154 S4). `tools/intra-crate-lint` is a STANDALONE
-      # cargo project (built with --manifest-path ... --locked), so it compiles
-      # into its OWN `target/` that the workspace-scoped rust-cache above cannot
-      # cover. Deliberately `actions/cache` and NOT a new composite input: the
-      # composite is the prologue every Rust job shares, and this path belongs
-      # to exactly one job. SHA pinned to the same `actions/cache` rev the Miri
-      # sysroot caches in this file use.
-      # Key = the tool's own lockfile + the workspace toolchain pin: either one
-      # moving invalidates the artifacts. restore-keys keeps the previous
-      # generation warm across a lock bump instead of a cold rebuild.
-      # Budget (#1171 RULE above): justified by the 10.2 min cold path, and the
-      # tool's Cargo.lock is 895 bytes — no heavy dependency tree to cache.
-      - name: Cache the intra-crate lint tool build
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+      # Tool-binary cache (#3154 S4, split into restore/save in #3208).
+      # `tools/intra-crate-lint` is a STANDALONE cargo project (built with
+      # --manifest-path ... --locked), so it compiles into its OWN `target/`
+      # that the workspace-scoped rust-cache above cannot cover. Deliberately
+      # this pair and NOT a new composite input: the composite is the prologue
+      # every Rust job shares, and this path belongs to exactly one job.
+      #
+      # WHY THE PLAIN ACTION IS NOT ENOUGH. `actions/cache@<sha>` re-runs a
+      # RESTORE as its main step, so calling it again after the build restores
+      # archive bytes nobody reads. `restore` + `save` are paired instead:
+      # restore before the build, save after it, and `save` only uploads. Both
+      # are subactions of the SAME repository, so the 40-hex SHA already pinned
+      # here for `actions/cache` (the Miri sysroot caches in this file use it)
+      # serves all three — no new pin family, no new digest to verify.
+      #
+      # KEY EXISTS IS NOT A FAILURE. `actions/cache` does not fail on a key that
+      # is already stored: it logs "Unable to reserve cache" and its post step
+      # still succeeds. So the `cache-hit` guard on the save step is NOT there
+      # to prevent a red job — it skips a pointless upload of bytes that are
+      # already stored (same key = same content by construction, the key IS the
+      # lockfile + toolchain hash).
+      #
+      # KEY AND REFS. Key = the tool's own lockfile + the workspace toolchain
+      # pin: either one moving invalidates the artifacts. restore-keys keeps the
+      # previous generation warm across a lock bump instead of a cold rebuild.
+      # The RESTORE is unconditional across refs, main included — main is the
+      # only branch that writes, so if it did not also read it would compile
+      # cold forever. Only the SAVE is main-only (#1171 RULE above: PRs never
+      # write, so the pool does not scale with open PRs).
+      # Budget: justified by the 10.2 min cold path, and the tool's Cargo.lock
+      # is 895 bytes — no heavy dependency tree to cache.
+      # Docs-only skip (#3207): caching a build that will not happen is pure
+      # restore/save overhead, so both halves carry the build's own condition.
+      - name: Restore intra-crate-lint cache
+        id: lint-cache
+        if: needs.change-scope.outputs.docs_only != 'true' || (github.event_name != 'pull_request' && github.event_name != 'merge_group')
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: tools/intra-crate-lint/target
           key: intra-crate-lint-${{ runner.os }}-${{ hashFiles('tools/intra-crate-lint/Cargo.lock') }}-${{ hashFiles('rust-toolchain.toml') }}
@@ -292,10 +359,30 @@ jobs:
       # decides).
       # --locked: the tool commits its own Cargo.lock, and a build that
       # re-resolves would make CI depend on the registry's current state.
+      # Docs-only skip (#3207): a docs-only diff cannot touch a `.rs` file or a
+      # `Cargo.toml` (the classifier's docs predicate excludes both), so this
+      # build would be paid for a tree it cannot describe. The three consumers of
+      # the binary below carry the same condition, and it now also covers the
+      # guard-coverage mutation run: that step runs on every push, docs-only or
+      # not, and it cannot start without the binary, so the build must run there
+      # even on a docs-only diff.
       - name: Build the intra-crate lint tool
+        if: needs.change-scope.outputs.docs_only != 'true' || (github.event_name != 'pull_request' && github.event_name != 'merge_group')
         run: cargo build --manifest-path tools/intra-crate-lint/Cargo.toml --locked
       - name: Intra-crate lint tool tests
+        if: needs.change-scope.outputs.docs_only != 'true'
         run: cargo test --manifest-path tools/intra-crate-lint/Cargo.toml --locked
+      # AFTER the build, because that is what populates `target/`: a save placed
+      # before it would upload the pre-build tree (or nothing) and keep the
+      # cache cold forever. `cache-hit != 'true'` is an upload-skip, not an
+      # error guard (see the note on the restore step): a key that is already
+      # stored is not a failure, it is a no-op upload.
+      - name: Save intra-crate-lint cache
+        if: (needs.change-scope.outputs.docs_only != 'true' || (github.event_name != 'pull_request' && github.event_name != 'merge_group')) && github.ref == 'refs/heads/main' && steps.lint-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: tools/intra-crate-lint/target
+          key: intra-crate-lint-${{ runner.os }}-${{ hashFiles('tools/intra-crate-lint/Cargo.lock') }}-${{ hashFiles('rust-toolchain.toml') }}
       # Regression guard for Wave 3 (#402): all tests must be crate-local.
       # Fails if anyone re-adds a .rs file under root tests/ (dead test).
       - name: Dead test detection
@@ -426,6 +513,12 @@ jobs:
       # registry packages of this lockfile. It is a DOWNLOAD, not a build, and
       # `--locked` fails loudly if the lockfile has drifted from the manifests.
       - name: Build graph hygiene harness
+        # Docs-only skip (#3207): this is the job's only registry download
+        # (~100 MiB of .crate archives for the 658 registry packages of this
+        # lockfile). Nothing else in the job consumes the fetched sources — the
+        # consumer `cargo tree --offline` is the next line of THIS step, so the
+        # fetch and its only reader skip together.
+        if: needs.change-scope.outputs.docs_only != 'true'
         run: |
           cargo fetch --locked
           bash scripts/test_build_graph.sh
@@ -445,7 +538,14 @@ jobs:
       - name: Seed recipe coherence semantics harness
         run: bash scripts/test_seed_recipe_coherence.sh
 
+      # Docs-only skip (#3207): the gate resolves the extractor binary built
+      # above and fails CLOSED (`prerequisite-missing:`) when it is absent — it
+      # never falls back to a weaker scanner. So it cannot outlive the build;
+      # it moves with it. Safe by construction on that diff: the gate reads
+      # `crates/webfang_core/src` plus its allowlist, and a docs-only diff can
+      # change neither.
       - name: Intra-crate direction gate (strict)
+        if: needs.change-scope.outputs.docs_only != 'true'
         run: INTRA_CRATE_MODE=strict bash scripts/check_intra_crate_direction.sh
       # The SEMANTICS of the gate above, executed. Before this step existed the
       # gate's own behaviour was pinned by nothing in CI: the four fail-open
@@ -456,6 +556,7 @@ jobs:
       # rows, the lateral blind spot that is deliberately preserved). Offline,
       # no repo state touched.
       - name: Intra-crate direction gate semantics harness
+        if: needs.change-scope.outputs.docs_only != 'true'
         run: bash scripts/test_intra_crate_direction.sh
       # The golden set that real_tree.rs asserts is paired with the tree BY
       # CONTRACT: refreshed in the same commit that changes
@@ -651,6 +752,13 @@ jobs:
       # explicit --tag for frozen pre-migration tags, new tags rejected.
       - name: Release signature identity semantics
         run: bash scripts/test_verify_release_signatures.sh
+      # Release workflow shape: release.yml only runs on a tag push or a manual
+      # dispatch, so nothing on main, on a PR or in the merge queue can see it
+      # break. Measured (round 6): deleting the cosign signing step, removing
+      # `id-token: write`, or changing the macOS image left every gate GREEN.
+      # Text-parse, no cargo, no network.
+      - name: Release workflow shape (signing surface and macOS leg)
+        run: bash scripts/test_release_workflow_shape.sh
       # Semantics harness for the CI Health close path (slice4-branch-guard):
       # proves on a fake gh that the shared close_mine closes exactly the
       # labeled tracking issues, skips unlabeled lookalikes visibly, treats an
@@ -1068,6 +1176,17 @@ jobs:
       # ejection/timeout distinctly. Offline: fake `gh`, no network.
       - name: Merge-queue semantics harness
         run: bash scripts/test_merge_when_green_queue.sh
+      # Default-path landing wait (#3402). On a base protected by a merge
+      # queue, `gh pr merge --<strategy>` does not merge: it ENQUEUES and exits
+      # 0 while the PR stays OPEN. The script used to print "merged." and
+      # delete the head branch right there, which ejected the queue entry and
+      # closed the PR WITHOUT merging (observed on #3407). It now waits for
+      # state=MERGED before any cleanup, keeps the branch when the PR closes
+      # unmerged (exit 3) or the merge has not landed by the deadline (exit 4).
+      # Offline: fake `gh` + fake `git`, no network, no cargo, mktemp only.
+      # ~20s, because the order assertions cross the real poll interval.
+      - name: Queued-default landing wait harness
+        run: bash scripts/test_merge_when_green_queued_default.sh
       # merge_group ref harness: the queue ref is
       # `refs/heads/gh-readonly-queue/<base>/pr-<n>-<sha>`, not the PR head.
       # Also pins the `refs/heads/` strip in mutants.yml. Offline.
@@ -1338,6 +1457,20 @@ jobs:
       # or unwired harness still reds a PR. The executing step's NAME states its
       # mode and its log repeats it, so no reader has to guess whether mutations
       # ran.
+      # Runs on every event, docs-only included: it reads workflow YAML only, so
+      # it is cheap enough to keep in narrow scope, and a job that adopts a local
+      # action before checkout fails in 4 seconds in CI instead of at runtime.
+      # Wired HERE and not only into pre-commit because
+      # `scripts/test_guard_coverage.sh` (the meta-guard below) demands that every
+      # guard be reachable from a workflow, justfile or mise task (#3149 PR 5).
+      - name: Local-action ordering guard (#3187)
+        timeout-minutes: 2
+        run: bash scripts/check_local_action_order.sh
+      # Its own harness, for the same reason (#1707 shape): a guard whose negative
+      # controls never run in CI can rot into a guard that always passes.
+      - name: Local-action ordering guard semantics harness (#3187)
+        timeout-minutes: 2
+        run: bash scripts/tests/test_local_action_order.sh
       - name: Guard coverage meta-guard (--no-mutation, pull_request + merge_group)
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
@@ -1382,6 +1515,49 @@ jobs:
         run: bash scripts/check_migration_evidence.sh
       - name: Migration evidence semantics harness
         run: bash scripts/test_migration_evidence.sh
+      # release-plz resolves each package's tag against the tree of the last `v*` tag.
+      # A crate that joined the workspace after that tag is absent from the
+      # reconstructed tree and the run dies in `workspace_package` before
+      # `release = false` is consulted (#3222). The guard accepts a per-package
+      # `git_tag_name` or a tag that already contains the crate, and fails closed
+      # otherwise — except on a pull request targeting a `release/*` or
+      # `support/*` line, where only the ancestry half is relaxed (see the
+      # step's env: switch below); every other event stays strict. Wired in
+      # the same PR as its harness.
+      - name: release-plz coherence
+        env:
+          # The resolved PR base, exposed through env: (never spliced into
+          # run:), following the Plan step above. Only a pull request whose
+          # base is a release/* or support/* line relaxes tag ancestry: such
+          # a base legitimately lacks the highest tag resolved on main. The
+          # head ref never feeds this switch, and push, merge_group and
+          # workflow_dispatch stay strict.
+          COHERENCE_RELAX_TAG_ANCESTRY: ${{ github.event_name == 'pull_request' && (startsWith(github.event.pull_request.base.ref, 'release/') || startsWith(github.event.pull_request.base.ref, 'support/')) }}
+        run: |
+          if [ "$COHERENCE_RELAX_TAG_ANCESTRY" = "true" ]; then
+            python3 scripts/check_release_plz_coherence.py --allow-non-ancestor-tag .
+          else
+            python3 scripts/check_release_plz_coherence.py .
+          fi
+      - name: release-plz coherence semantics harness
+        run: bash scripts/test_release_plz_coherence.sh
+      # `release-plz update` must reach its verdict with NO GitHub token (#3234):
+      # 55 of the 56 `Release-plz PR` reds between 2026-11-25 and 2026-12-02 carry
+      # the same `cannot find package "webfang_sandbox_wrapper" in workspace`
+      # first error line, and that cause reproduces with no token in the
+      # environment. The guard clones into a throwaway mktemp directory, runs the
+      # CLI with GITHUB_TOKEN/GH_TOKEN unset, and fails when the source tree
+      # moves; `--require-cli` turns an absent CLI into a failure instead of a
+      # skip (S2), so a broken installation can never hide behind the tolerance.
+      # Producer and consumer carry the SAME condition, and the harness is wired
+      # in the same PR: the guard-coverage meta-guard above refuses a wired guard
+      # whose harness no workflow runs (#1707 shape).
+      - name: release-plz token-free update guard (#3234)
+        if: needs.change-scope.outputs.docs_only != 'true'
+        run: bash scripts/check_release_plz_token_free_update.sh --require-cli
+      - name: release-plz token-free update guard semantics harness (#3234)
+        if: needs.change-scope.outputs.docs_only != 'true'
+        run: bash scripts/tests/test_check_release_plz_token_free_update.sh
       # Semantic harnesses for two policy guards. `check-topology.sh` decides
       # the branch topology of every PR (an enforcing required check), and
       # `check_intra_crate_direction.sh` decides the intra-crate layering:
@@ -1390,6 +1566,11 @@ jobs:
       - name: Branch topology semantics harness
         run: bash scripts/test_topology.sh
       - name: Intra-crate allowlist semantics harness
+        # Same extractor dependency as the two steps above (it drives the real
+        # gate over fixture trees): measured `prerequisite-missing:` with
+        # `tools/intra-crate-lint/target/` absent, i.e. it cannot run without
+        # the build step (#3207).
+        if: needs.change-scope.outputs.docs_only != 'true'
         run: bash scripts/test_intra_crate_allowlist.sh
 
       # Semantics harness for the #3133 S3 pre-commit guard, which fails when an
@@ -1426,7 +1607,7 @@ jobs:
           sudo apt-get clean
           df -h /
 
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
@@ -1447,13 +1628,13 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
         with:
           components: clippy
-      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266
         with:
           # PRs restore main's cache lineage; only main saves — pool must not scale with open PRs (#1171)
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -1481,7 +1662,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       # The trace analyzer harness builds the analyze_trace binary on demand;
@@ -1526,7 +1707,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-rust-env
@@ -1564,7 +1745,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Merge-when-green wait bounds semantics harness
@@ -1581,23 +1762,23 @@ jobs:
     needs: [change-scope]
     if: ${{ needs.change-scope.outputs.run_code_jobs == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
       # Per-step restore deadline (#2805): a slow cache restore once consumed
-      # ~11 of this job's 12-minute budget (run 43601529904), and the job-level
+      # ~11 of this job's budget, then 12 minutes (run 43601529904), and the job-level
       # timeout then cancelled the tests step AND the if: failure() JUnit
       # upload — a mystery cancellation with nothing left to diagnose. GitHub
       # gives steps their own timeout-minutes, so the deadline lives HERE: a
       # slow restore becomes a fast, attributable failure of this step and the
       # JUnit upload still runs. A normal restore is ~25s (run 43974537791),
       # so 5 minutes is a ~12x margin over the healthy path.
-      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266
         timeout-minutes: 5
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -1608,7 +1789,7 @@ jobs:
       # repository's pin (mise.toml): the first version with `flaky-result`
       # (#2306). Building it needs Rust >= 1.91 (its MSRV since 0.9.129),
       # exactly what rust-toolchain.toml pins.
-      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
         with:
           tool: nextest@0.9.131
       - name: Pre-build test binary
@@ -1649,7 +1830,7 @@ jobs:
         # attempt with its own output as <flakyFailure>/<rerunFailure>. Upload
         # it only when the job failed: green runs never need it.
         if: failure()
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           # This job runs on ubuntu-latest; the flake evidence of #2387 lives on
           # the platform lanes (test-crossplatform), which carry their own
@@ -1690,11 +1871,11 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # SC-11: the `tool:` input is pinned. This action's DEFAULT tool set is
@@ -1704,7 +1885,7 @@ jobs:
       # repository's pin (mise.toml): the first version with `flaky-result`
       # (#2306). Building it needs Rust >= 1.91 (its MSRV since 0.9.129),
       # exactly what rust-toolchain.toml pins.
-      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
         with:
           tool: nextest@0.9.131
       # NOTE: no model download here. test-full runs zero AI inference (all
@@ -1736,7 +1917,7 @@ jobs:
         # #2387: same diagnosability contract as test-core — the all-features
         # lane's flaky conversions must carry their own attempt-1 output too.
         if: failure()
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: nextest-junit-all-features
           path: target/nextest/ci/junit.xml
@@ -1825,7 +2006,7 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest]
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
@@ -1836,11 +2017,22 @@ jobs:
       # repository's pin (mise.toml): the first version with `flaky-result`
       # (#2306). Building it needs Rust >= 1.91 (its MSRV since 0.9.129),
       # exactly what rust-toolchain.toml pins.
-      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
         with:
           tool: nextest@0.9.131
+      # The pre-built child MUST carry the same feature set as the test crates
+      # below (`--features crash-injection`). The crash matrix arms through
+      # `WEBFANG_CRASH_AT`, and only a build with the feature reads that
+      # variable: the feature-off build ships `crash_points` stubs, so the
+      # child ignores the spec and exits 0. A crash point that never armed is
+      # indistinguishable from a clean run, which is exactly what this lane
+      # reported on main (#3210, `unix_wait_status(0)`) while `test-core` —
+      # which pre-builds WITH the feature — stayed green.
+      # Keep this list in sync with the `--features` of the nextest step it
+      # feeds; `test-full` and the nightly carry their full seven-feature spec
+      # here for the same reason.
       - name: Pre-build test binary
-        run: cargo build -p webfang_cli --bin webfang
+        run: cargo build -p webfang_cli --bin webfang --features crash-injection
       # ONE invocation for the whole default-feature surface: the lib unit
       # tests, the binaries' unit tests and the integration/behavioral
       # targets. `--tests` selects the targets BY KIND, so cargo SKIPS the
@@ -1863,7 +2055,7 @@ jobs:
         # finally carries the evidence S1 of #2387 exists to produce. Per-OS
         # artifact name: the matrix runs two jobs.
         if: failure()
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: nextest-junit-${{ matrix.os }}
           path: target/nextest/ci/junit.xml
@@ -1934,13 +2126,13 @@ jobs:
   # MEASURE it (2-3 runs). With that number: promote, or fall back to
   # schedule-only, or justify the GB.
   #
-  # EXIT CONDITION (same shape as test-crossplatform above): this job is NON
-  # REQUIRED while it proves itself — a runner-image or mingw/cmake
+  # STATUS (#3135): this job is NON-REQUIRED. A runner-image or mingw/cmake
   # incompatibility unrelated to a PR must not be able to redden every PR.
-  # Promote it into `gate`'s needs only after 20 consecutive green runs, AND
-  # only if the measured cost is acceptable. It is a lint, so unlike the
-  # timing lane its failures are deterministic and safe to gate on — once
-  # proven.
+  # There is no counter and no recorded cost measurement in the repo, so
+  # there is no automatic promotion condition to satisfy: promoting this
+  # lint into `gate`'s needs is an owner decision that must be preceded by
+  # a recorded cost measurement. Its failures are deterministic, so once
+  # promoted it is safe to gate on.
   #
   # Path-gated by `needs_crossplatform`, the same fail-closed detector
   # (scripts/ci_crossplatform_scope.sh) that gates the crossplatform lane: a
@@ -1958,7 +2150,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
@@ -1998,6 +2190,23 @@ jobs:
           CC: x86_64-w64-mingw32-gcc
           CXX: x86_64-w64-mingw32-g++
         run: cargo clippy --target x86_64-pc-windows-gnu -p webfang_core --tests --locked -- -D warnings -W clippy::cognitive_complexity -W clippy::too_many_lines
+      # Pilot (#3426 follow-up): the same cross-lint over webfang_benchmark's
+      # tests. The benchmark crate carries Linux-only constants
+      # (UPDATES_PER_COMMIT / REPORTED_READS_SCALE, used only inside the
+      # cfg(target_os = "linux") test) that the Windows lane compiled without
+      # their uses until PR #3426 gated them; -D warnings makes that class
+      # fail here instead of surfacing only on the advisory Windows lane.
+      # Baseline before this step: the webfang_core-only lint above ran
+      # ~3m16s on main (run 48432748164). The first run of this step pays a
+      # cold cross-compile of the benchmark graph — measure it separately
+      # from the warm cost, and record both in the PR.
+      - name: Type-check benchmark tests under cfg(windows) [pilot]
+        env:
+          CC_x86_64_pc_windows_gnu: x86_64-w64-mingw32-gcc
+          CXX_x86_64_pc_windows_gnu: x86_64-w64-mingw32-g++
+          CC: x86_64-w64-mingw32-gcc
+          CXX: x86_64-w64-mingw32-g++
+        run: cargo clippy --target x86_64-pc-windows-gnu -p webfang_benchmark --tests --locked -- -D warnings -W clippy::cognitive_complexity -W clippy::too_many_lines
 
   # ============================================================================
   # TEST RELEASE PROVENANCE (L1) — Behavioral acceptance matrix for
@@ -2015,7 +2224,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
@@ -2044,7 +2253,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
@@ -2056,7 +2265,7 @@ jobs:
       # repository's pin (mise.toml): the first version with `flaky-result`
       # (#2306). Building it needs Rust >= 1.91 (its MSRV since 0.9.129),
       # exactly what rust-toolchain.toml pins.
-      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
         with:
           tool: nextest@0.9.131
       - name: Compile proof (webfang_cli with console under unstable cfg)
@@ -2078,7 +2287,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       # SC-11: both tools are pinned, and both pins are LOAD-BEARING rather than
@@ -2089,10 +2298,10 @@ jobs:
       # non-zero on a denied warning — without `-D warnings` that exit code is 0,
       # which is the SC-01/SC-07 defect itself. A silent bump of either binary
       # changes the verdict of the gate, so the version is stated here.
-      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
         with:
           tool: cargo-deny@0.20.2
-      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
         with:
           tool: cargo-audit@0.22.2
       - name: Advisories + licenses + bans + sources
@@ -2136,11 +2345,11 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Rustdoc (links + missing_docs)
@@ -2165,7 +2374,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
@@ -2183,6 +2392,20 @@ jobs:
           "$RUNNER_TEMP/obscura/obscura" --version | grep -qx 'obscura 0.2.7'
       - name: Build webfang CLI
         run: cargo build -p webfang_cli --bin webfang --locked
+
+      - name: Prove the browser backend refuses private ranges (#3179)
+        env:
+          # Points the in-crate E2E at the pinned binary. The declaration is
+          # deliberately ABSENT here: Obscura's own guard must refuse these
+          # ranges, so setting OBSCURA_ALLOW_PRIVATE_NETWORK would defeat the
+          # test. The step below sets it for the loopback fixture instead.
+          WEBFANG_OBSCURA_E2E_BIN: ${{ runner.temp }}/obscura/obscura
+        run: |
+          set -euo pipefail
+          # This job installs no nextest, so the in-crate target runs under the
+          # plain libtest harness. One thread keeps the fixture server and the
+          # child-process assertions independent.
+          cargo test -p webfang_core --lib issue_3179 --locked -- --test-threads=1
       - name: Exercise hybrid against the controlled fixture
         env:
           OBSCURA_BIN: ${{ runner.temp }}/obscura/obscura
@@ -2224,7 +2447,8 @@ jobs:
             --js-strategy hybrid \
             --obscura-binary "$OBSCURA_BIN" \
             --trace-file "$RUNNER_TEMP/webfang-trace.jsonl" \
-            -o "$RUNNER_TEMP/webfang-out"
+            -o "$RUNNER_TEMP/webfang-out" \
+            2> "$RUNNER_TEMP/webfang-stderr.log"
           # The marker exists ONLY after JavaScript runs: a static fallback
           # would still exit 0 but would not contain it.
           grep -R -q 'OBSCURA_RENDERED_MARKER_HYBRID_7Q4' "$RUNNER_TEMP/webfang-out"
@@ -2232,6 +2456,11 @@ jobs:
           # page; both events are structured fields in the JSONL trace.
           grep -q 'obscura_variant_checked' "$RUNNER_TEMP/webfang-trace.jsonl"
           grep -q 'Layer 2 returned' "$RUNNER_TEMP/webfang-trace.jsonl"
+          # #3179 criterion 2: this run declares the relaxation, so it must
+          # announce it on BOTH sinks — the structured trace and stderr —
+          # naming the layer it disables. Silence is the forbidden outcome.
+          grep -q 'browser_private_network_relaxed' "$RUNNER_TEMP/webfang-trace.jsonl"
+          grep -q 'private-network guard is relaxed' "$RUNNER_TEMP/webfang-stderr.log"
 
   # ============================================================================
   # FINAL GATE: the ONLY required check produced by this workflow.
@@ -2259,6 +2488,10 @@ jobs:
           # Beside RUN_CODE_JOBS on purpose: doc-quality's narrow-scope verdict
           # is the one that depends on the PLAN and not on the code partition.
           DOCS_ONLY: ${{ needs.change-scope.outputs.docs_only }}
+          # `coverage` is the ONE code producer that runs in narrow scope, and
+          # only on a push: its `if:` starts with `event_name == 'push' ||` so
+          # the next PR has a base report to compare against.
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           # Path-aware gate semantics: full scope requires every producer to
           # succeed; narrow scope (run_code_jobs=false) requires only the
@@ -2269,9 +2502,12 @@ jobs:
           # the skipped
           # code producers
           # (fmt, clippy, code-quality, test-core, test-full,
-          # test-release-provenance, obscura-hybrid, coverage) must be `skipped`
+          # test-release-provenance, obscura-hybrid) must be `skipped`
           # — skipped non-applicable producers are explicitly allowed only from
           # change-scope, and any failure/cancelled result still fails.
+          # `coverage` is the exception on a push: it is expected to SUCCEED
+          # there, because its own `if:` keeps it running so the next PR has a
+          # base report (see the job's comment). Everywhere else it must skip.
           echo "$RESULTS"
           SCOPE_RESULT="$(echo "$RESULTS" | jq -r '."change-scope".result')"
           if [ "$SCOPE_RESULT" != "success" ]; then
@@ -2308,8 +2544,12 @@ jobs:
             done
             for job in fmt clippy code-quality test-core test-full test-release-provenance obscura-hybrid coverage; do
               r="$(echo "$RESULTS" | jq -r --arg j "$job" '.[$j].result')"
-              if [ "$r" != "skipped" ]; then
-                echo "::error::Non-applicable code producer '$job' must be skipped in narrow scope (result=$r)."
+              expected=skipped
+              if [ "$job" = "coverage" ] && [ "${EVENT_NAME:-}" = "push" ]; then
+                expected=success
+              fi
+              if [ "$r" != "$expected" ]; then
+                echo "::error::Non-applicable code producer '$job' must be $expected in narrow scope (result=$r)."
                 exit 1
               fi
               done
@@ -2446,16 +2686,16 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # The compatibility harness runs `cargo nextest` per combo; `cargo hack`
       # comes from the same install step. Both are version-pinned (SC-11).
-      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
         with:
           # SC-11: both entries pinned. `tool:` accepts a comma-separated
           # `name@version` list, so a single install step still covers both
@@ -2468,6 +2708,19 @@ jobs:
       # matrix. Compile the test targets for the combo that exposed the gap (#737).
       - name: Feature-gated test targets compile (adaptive-selectors)
         run: cargo check -p webfang_core --no-default-features --features adaptive-selectors --tests
+      # Phantom dead_code behind a feature: helpers whose only callers sit under
+      # `#[cfg(feature = "chromium")]` read as dead in the default-features build
+      # (the Windows lane's config) — `honest_error` in axtree.rs and
+      # `crawl_then_export_text` in scraping_coverage_test.rs read exactly like
+      # that until their definitions carried the matching cfg (PR #3426). This
+      # step reproduces that config with warnings as errors; `--all-features`
+      # lanes mask it by construction. Informative only: a green here with
+      # nobody reading the log is not evidence it stayed clean (see the
+      # EXIT CONDITION on this job).
+      # No `if: always()`: `cargo hack` failing first is itself a signal worth
+      # keeping distinct — a masked new step would hide WHICH combo broke.
+      - name: cfg-only dead_code without chromium (mcp tests, default features)
+        run: cargo clippy -p webfang_mcp --tests -- -D warnings
       # Per-combo runtime probes: build + behavioral crawl + resume round-trip +
       # exit-contract gates (65) for default, no-default, chromium, mcp and full
       # feature sets. Advisory only (not in `gate` needs). The script
@@ -2495,11 +2748,11 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build MCP server
@@ -2623,7 +2876,7 @@ jobs:
           - group: domain
             filter: "-- domain::"
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       # Miri nightly pin (#991): nightly-2026-08-27 was the last known-good
@@ -2639,7 +2892,7 @@ jobs:
           toolchain: nightly-2026-08-27
           components: miri
       - name: Cache Miri sysroot
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/miri
           key: miri-sysroot-${{ runner.os }}-2026-08-27
@@ -2709,7 +2962,7 @@ jobs:
       # has the highest rustup precedence (see the `miri` job rationale).
       RUSTUP_TOOLCHAIN: nightly-2026-08-27
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       # See the Miri nightly pin rationale in the `miri` job above (#991).
@@ -2718,7 +2971,7 @@ jobs:
           toolchain: nightly-2026-08-27
           components: miri
       - name: Cache Miri sysroot
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/miri
           key: miri-sysroot-${{ runner.os }}-2026-08-27
@@ -2822,7 +3075,7 @@ jobs:
           - group: content
             filter: "-- infrastructure::obsidian:: -- infrastructure::converter:: -- infrastructure::downloader::cookie_bridge:: -- infrastructure::downloader::spa_detector:: -- infrastructure::downloader::wreq_downloader:: -- infrastructure::downloader::obscura_downloader:: -- infrastructure::downloader::chromiumoxide_downloader::"
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       # See the Miri nightly pin rationale in the `miri` job above (#991).
@@ -2831,7 +3084,7 @@ jobs:
           toolchain: nightly-2026-08-27
           components: miri
       - name: Cache Miri sysroot
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/miri
           key: miri-sysroot-${{ runner.os }}-2026-08-27
@@ -2876,18 +3129,53 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # Coverage IS a gate producer now (`gate.needs`): a floor miss must red CI
-    # Gate. The gate fails on an UNEXPECTED `skipped`, so a producer listed in
-    # `needs:` that does not run for an event reddens that event — `merge_group`
-    # would red every queue entry and `schedule` the nightly. Both events are
-    # therefore included deliberately, and the nightly pays one instrumented
-    # workspace run as the price of a floor that actually blocks (#3105).
-    # INVARIANT: a gate producer must run for EVERY event this workflow
-    # triggers. `on.push.branches` lists main AND develop, so a ref-filtered
-    # push branch would leave `coverage` skipped on the other one — and the
-    # gate fails on an unexpected `skipped`, which would turn that branch's CI
-    # Gate permanently red. The push condition is therefore unfiltered.
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule' || github.event_name == 'push'
-    needs: [test-full]
+    # Gate. The gate fails on an UNEXPECTED `skipped`, so this job must be
+    # EVALUATED for every event the workflow triggers, and it may skip ONLY
+    # where the gate's narrow branch expects exactly `skipped` (#3105).
+    #
+    # A PUSH IS UNCONDITIONAL — THE ONE EXEMPTION. This job also runs on push
+    # "so the base commit always has a coverage report for PR comparisons"
+    # (see the header above: docs.codecov.com/docs/error-reference#
+    # missing-base-report). That report is consumed by the NEXT pull request, so
+    # a skipped push leaves a hole no later run fills: the next PR compares
+    # against a commit that has no report at all. MEASURED, not assumed — a
+    # docs-only push yields `docs_only=true` and `run_code_jobs=false`, so the
+    # plan condition alone WOULD skip it. Hence `event_name == 'push' ||` below.
+    # The push clause is also unfiltered by branch: `on.push.branches` lists
+    # main AND develop, so filtering would leave the other branch's CI Gate
+    # permanently red on an unexpected `skipped`.
+    #
+    # EVERY OTHER EVENT FOLLOWS THE PLAN. A docs-only pull_request — and a
+    # docs-only `merge_group` batch, whose diff is the UNION of the batched PRs
+    # — measures `docs_only=true` and `run_code_jobs=false`, so the job SKIPS
+    # and the gate's narrow branch requires exactly that. The wording this
+    # comment used to carry ("`merge_group` would red every queue entry" /
+    # "both events are therefore included deliberately" in full scope) was an
+    # unverified claim: no planner line resolves `merge_group` to FULL scope,
+    # and the measurement says a docs-only queue batch skips coverage BY DESIGN.
+    # The nightly is what keeps the floor blocking — `schedule` is a non-diff
+    # event, so it always yields `run_code_jobs=true`.
+    #
+    # PARALLEL, NOT BEHIND `test-full` (#3206). This job consumed NOTHING from
+    # `test-full` — no `actions/download-artifact`, no artifact reference, no
+    # shared file — so `needs: [test-full]` bought pure serialization: on run
+    # 46442634172 `coverage` (1163 s) started only after the last code test job
+    # ended, so a whole instrumented workspace run sat on the critical path
+    # instead of overlapping it. It needs the PLAN, not the tests: the scope
+    # condition below is what keeps it skippable in a docs-only PR.
+    #
+    # THE `if:` IS MANDATORY, NOT COSMETIC. `coverage` is a `gate.needs`
+    # producer, and the gate's NARROW branch requires it to be exactly
+    # `skipped` on a docs-only diff (the gate lists the skipped code producers
+    # by name). Behind `needs: [test-full]` that `skipped` was INHERITED;
+    # `needs: [change-scope]` removes the inheritance source, so the condition
+    # has to say it. An event list WITHOUT the plan condition would RUN the job
+    # on every docs-only PR and red a required check.
+    # scripts/test_ci_gate_structure.sh (assertion 8) pins the plan half of
+    # that shape, because the failure mode is one edit away and arrives as a
+    # red required check, not as a log line.
+    if: github.event_name == 'push' || (needs.change-scope.outputs.run_code_jobs == 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule'))
+    needs: [change-scope]
     env:
       # Same rationale as mutants.yml:53-54 (which already sets this): coverage is a
       # single-use build, so rustc's incremental bookkeeping is pure overhead - and
@@ -2897,7 +3185,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       # Official nextest coverage setup: llvm-cov needs the LLVM tools.
@@ -2991,7 +3279,7 @@ jobs:
           cargo llvm-cov report --lcov | tail -5
           echo "Coverage report generated successfully"
       - name: Upload to Codecov
-        uses: codecov/codecov-action@f9fe539f5290016afa014f8ef31597d3a61c2dea
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: lcov.info
@@ -3030,14 +3318,14 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266
         with:
           save-if: false # nightly-only, always cold; never evicts the PR/main cache pool
-      - uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
         with:
           tool: nextest@0.9.131
       # #2337: same contract and same spec as test-full (full rationale in
@@ -3058,7 +3346,7 @@ jobs:
         # failure() unreliable — always() guarantees the artifact lands on a
         # red run, and the file is ~KB on a green one.
         if: always()
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: nextest-junit-flake-nightly
           path: target/nextest/flake-nightly/junit.xml

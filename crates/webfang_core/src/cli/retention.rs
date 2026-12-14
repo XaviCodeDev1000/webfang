@@ -18,9 +18,11 @@
 use std::path::Path;
 use std::time::SystemTime;
 
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::application::crawl_options::CrawlOptions;
+#[cfg(all(test, feature = "persistence"))]
+use crate::infrastructure::persistence::{create_pool, prune_older_than, setup_schema};
 
 /// What one retention pass removed. `files_removed` counts pruned files
 /// (directories are not counted); `db_rows_removed` counts deleted rows
@@ -37,6 +39,20 @@ impl RetentionOutcome {
     }
 }
 
+/// The cutoff instant `--retention-days N` measures against.
+///
+/// Pure, so an absurd day count can be asserted without a filesystem or a
+/// clock. The multiply saturates into the widest seconds value an `i64` holds
+/// and the subtraction lands on the earliest representable instant, which is
+/// the whole contract of this conversion: an absurd request must degrade,
+/// never panic and never overflow.
+pub(crate) fn retention_days_to_cutoff(days: u64) -> Timestamp {
+    let clamped = i64::try_from(days.saturating_mul(86_400)).unwrap_or(i64::MAX);
+    Timestamp::now()
+        .checked_sub(SignedDuration::from_secs(clamped))
+        .unwrap_or(Timestamp::MIN)
+}
+
 /// Apply `--retention-days` at the end of a run. Disabled (`0`) returns
 /// immediately and performs no I/O — the default must be zero-cost.
 pub(crate) async fn apply_retention(opts: &CrawlOptions) -> RetentionOutcome {
@@ -44,7 +60,9 @@ pub(crate) async fn apply_retention(opts: &CrawlOptions) -> RetentionOutcome {
     if days == 0 {
         return RetentionOutcome::default();
     }
-    let cutoff = Utc::now() - Duration::days(i64::try_from(days).unwrap_or(i64::MAX / 86_400));
+    // An absurd `--retention-days` saturates at the oldest timestamp we can
+    // represent (everything is older than it) instead of overflowing.
+    let cutoff = retention_days_to_cutoff(days);
 
     let files_removed = prune_exports(&opts.export.output_dir, cutoff).await;
     let db_rows_removed = prune_vault_db(opts, cutoff).await;
@@ -68,7 +86,7 @@ pub(crate) async fn apply_retention(opts: &CrawlOptions) -> RetentionOutcome {
     );
     if !opts.export.quiet {
         println!(
-            "Retention: {} archivo(s) y {} fila(s) de la vault DB purgados (> {} días).",
+            "Retention: {} file(s) and {} row(s) purged from the vault DB (> {} days).",
             outcome.files_removed, outcome.db_rows_removed, days
         );
     }
@@ -77,7 +95,7 @@ pub(crate) async fn apply_retention(opts: &CrawlOptions) -> RetentionOutcome {
 
 /// Prune files under `root` (recursive) whose mtime is older than `cutoff`,
 /// then prune directories left empty (the root itself is never removed).
-async fn prune_exports(root: &Path, cutoff: DateTime<Utc>) -> u64 {
+async fn prune_exports(root: &Path, cutoff: Timestamp) -> u64 {
     if !root.exists() {
         return 0;
     }
@@ -97,7 +115,7 @@ async fn prune_exports(root: &Path, cutoff: DateTime<Utc>) -> u64 {
 /// Depth-first walk: children first (so an emptied parent can be pruned),
 /// files by mtime, directories by emptiness. `is_root` guards the export
 /// root itself — it always survives.
-fn prune_dir(dir: &Path, cutoff: DateTime<Utc>, removed: &mut u64, is_root: bool) {
+fn prune_dir(dir: &Path, cutoff: Timestamp, removed: &mut u64, is_root: bool) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         tracing::warn!(dir = %dir.display(), "retention: output dir unreadable; skipping subtree");
         return;
@@ -109,7 +127,10 @@ fn prune_dir(dir: &Path, cutoff: DateTime<Utc>, removed: &mut u64, is_root: bool
         };
         if meta.is_dir() {
             prune_dir(&path, cutoff, removed, false);
-        } else if meta.modified().is_ok_and(|m| m < SystemTime::from(cutoff)) {
+        } else if meta
+            .modified()
+            .is_ok_and(|m| SystemTime::try_from(cutoff).is_ok_and(|cutoff| m < cutoff))
+        {
             match std::fs::remove_file(&path) {
                 Ok(()) => {
                     *removed += 1;
@@ -133,7 +154,7 @@ fn prune_dir(dir: &Path, cutoff: DateTime<Utc>, removed: &mut u64, is_root: bool
 /// compiles the SQLite stack; without it no DB can exist and this is a
 /// silent `0` (the release binary ships without `persistence`).
 #[cfg(feature = "persistence")]
-async fn prune_vault_db(opts: &CrawlOptions, cutoff: DateTime<Utc>) -> u64 {
+async fn prune_vault_db(opts: &CrawlOptions, cutoff: Timestamp) -> u64 {
     use crate::infrastructure::autotuning::{env_db_path, resolve_db_path};
 
     let db_path = resolve_db_path(opts.elastic.db_path.as_deref(), env_db_path());
@@ -147,7 +168,8 @@ async fn prune_vault_db(opts: &CrawlOptions, cutoff: DateTime<Utc>) -> u64 {
             return 0;
         },
     };
-    match crate::infrastructure::persistence::prune_older_than(&pool, &cutoff.to_rfc3339()).await {
+    let cutoff = crate::domain::timestamp::rfc3339_offset(cutoff);
+    match crate::infrastructure::persistence::prune_older_than(&pool, &cutoff).await {
         Ok(n) => n,
         Err(e) => {
             tracing::warn!(error = %e, db = %db_path.display(), "retention: vault DB prune failed; continuing");
@@ -157,155 +179,12 @@ async fn prune_vault_db(opts: &CrawlOptions, cutoff: DateTime<Utc>) -> u64 {
 }
 
 #[cfg(not(feature = "persistence"))]
-async fn prune_vault_db(_opts: &CrawlOptions, _cutoff: DateTime<Utc>) -> u64 {
+async fn prune_vault_db(_opts: &CrawlOptions, _cutoff: Timestamp) -> u64 {
     0
 }
 
+// Unit tests live in `retention_tests.rs`, wired below so the module path
+// of every test is unchanged.
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs::File;
-    use std::time::Duration;
-
-    /// Age a file's mtime into the past via std (`File::set_times`,
-    /// stable since 1.75) — no extra dev-dependency needed.
-    fn age_file(path: &Path, days_ago: u64) {
-        let f = File::options()
-            .append(true)
-            .open(path)
-            .expect("open for times");
-        let past = SystemTime::now() - Duration::from_secs(days_ago * 86_400);
-        f.set_times(std::fs::FileTimes::new().set_modified(past))
-            .expect("set mtime");
-    }
-
-    fn cutoff_days_ago(days_ago: u64) -> DateTime<Utc> {
-        Utc::now() - chrono::Duration::days(days_ago as i64)
-    }
-
-    #[test]
-    fn old_files_pruned_recent_kept_root_survives() {
-        let tmp = tempfile::TempDir::new().expect("tmp");
-        let root = tmp.path().join("out");
-        std::fs::create_dir_all(root.join("run-1")).expect("dir");
-        std::fs::write(root.join("run-1/old.md"), "old").expect("old");
-        std::fs::write(root.join("run-1/fresh.md"), "fresh").expect("fresh");
-        age_file(&root.join("run-1/old.md"), 30);
-
-        let removed = prune_dir_and_count(&root, cutoff_days_ago(7));
-        assert_eq!(removed, 1, "only the aged file is pruned");
-        assert!(!root.join("run-1/old.md").exists());
-        assert!(root.join("run-1/fresh.md").exists(), "recent file survives");
-        assert!(root.exists(), "the export root itself is never removed");
-    }
-
-    /// Drive [`prune_exports`] synchronously through its blocking body.
-    fn prune_dir_and_count(root: &Path, cutoff: DateTime<Utc>) -> u64 {
-        let mut removed = 0_u64;
-        prune_dir(root, cutoff, &mut removed, true);
-        removed
-    }
-
-    #[test]
-    fn emptied_directories_are_removed_but_never_the_root() {
-        let tmp = tempfile::TempDir::new().expect("tmp");
-        let root = tmp.path().join("out");
-        std::fs::create_dir_all(root.join("stale")).expect("dir");
-        std::fs::write(root.join("stale/a.md"), "a").expect("file");
-        age_file(&root.join("stale/a.md"), 30);
-
-        let removed = prune_dir_and_count(&root, cutoff_days_ago(7));
-        assert_eq!(removed, 1);
-        assert!(!root.join("stale").exists(), "emptied dir is removed");
-        assert!(root.exists());
-    }
-
-    #[test]
-    fn missing_output_root_is_a_noop() {
-        let removed = prune_dir_and_count(
-            Path::new("/nonexistent/webfang-retention"),
-            cutoff_days_ago(7),
-        );
-        assert_eq!(removed, 0);
-    }
-
-    #[cfg(feature = "persistence")]
-    #[tokio::test]
-    async fn vault_db_rows_older_than_cutoff_are_pruned_children_first() {
-        // `_tmp` holds the TempDir alive: the DB file lives as long as the test.
-        let (_tmp, pool) = test_pool_with_rows().await;
-
-        let removed = crate::infrastructure::persistence::prune_older_than(
-            &pool,
-            &cutoff_days_ago(7).to_rfc3339(),
-        )
-        .await
-        .expect("prune");
-
-        // 1 resource + 1 chunk + 1 note + 1 note_chunk, all aged.
-        assert_eq!(removed, 4, "aged rows across all four tables");
-        let remaining = count_rows(&pool).await;
-        assert_eq!(
-            remaining, 4,
-            "every fresh row survives (resource, chunk, note, note_chunk)"
-        );
-    }
-
-    #[cfg(feature = "persistence")]
-    async fn test_pool_with_rows() -> (
-        tempfile::TempDir,
-        crate::infrastructure::persistence::pool::Pool,
-    ) {
-        let tmp = tempfile::TempDir::new().expect("tmp");
-        let db_path = tmp.path().join("crawl.db");
-        let pool = crate::infrastructure::persistence::create_pool(&db_path, 1).expect("pool");
-        crate::infrastructure::persistence::setup_schema(&pool)
-            .await
-            .expect("schema");
-
-        pool.get()
-            .await
-            .expect("conn")
-            .interact(|c| {
-                c.execute_batch("PRAGMA foreign_keys = ON;")?;
-                c.execute_batch(
-                    "INSERT INTO resources (url, title, status, created_at, updated_at) VALUES \
-                     ('https://old.example/a', 'old', 'ok', '2020-01-01T00:00:00+00:00', '2020-01-01T00:00:00+00:00'),\
-                     ('https://new.example/b', 'new', 'ok', datetime('now'), datetime('now'));\
-                     INSERT INTO chunks (id, resource_url, chunk_index, content, created_at) VALUES \
-                     ('old-chunk', 'https://old.example/a', 0, 'x', '2020-01-01T00:00:00+00:00'),\
-                     ('new-chunk', 'https://new.example/b', 0, 'y', datetime('now'));\
-                     INSERT INTO notes (path, content_hash, mtime_secs, created_at, updated_at) VALUES \
-                     ('/old.md', 'h1', 1, '2020-01-01T00:00:00+00:00', '2020-01-01T00:00:00+00:00'),\
-                     ('/new.md', 'h2', 2, datetime('now'), datetime('now'));\
-                     INSERT INTO note_chunks (note_id, chunk_index, content, created_at) VALUES \
-                     (1, 0, 'x', '2020-01-01T00:00:00+00:00'),\
-                     (2, 0, 'y', datetime('now'));",
-                )
-            })
-            .await
-            .expect("interact")
-            .expect("seed rows");
-        (tmp, pool)
-    }
-
-    #[cfg(feature = "persistence")]
-    async fn count_rows(pool: &crate::infrastructure::persistence::pool::Pool) -> i64 {
-        pool.get()
-            .await
-            .expect("conn")
-            .interact(|c| {
-                c.query_row(
-                    "SELECT (SELECT count(*) FROM resources) + \
-                          (SELECT count(*) FROM chunks) + \
-                          (SELECT count(*) FROM notes) + \
-                          (SELECT count(*) FROM note_chunks)",
-                    [],
-                    |r| r.get::<_, i64>(0),
-                )
-            })
-            .await
-            .expect("interact")
-            .expect("count")
-    }
-}
+#[path = "retention_tests.rs"]
+mod tests;

@@ -24,6 +24,7 @@ fn config_for(
         obsidian_options: Default::default(),
         state_store: None,
         resume: false,
+        dedup_query_policy: crate::domain::url_validation::DedupQueryPolicy::default(),
         cancel: None,
         ai_threshold: 0.5,
         ai_max_chars: 512,

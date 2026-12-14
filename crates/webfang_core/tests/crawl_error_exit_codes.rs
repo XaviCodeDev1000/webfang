@@ -11,14 +11,12 @@
 //!
 //! The CLI's exit code path is:
 //!
-//! 1. `CrawlError::Variant` → `ScraperError` via
-//!    `impl From<CrawlError> for ScraperError` (error.rs:~501-569).
+//! 1. `CrawlError::Variant` → `ScraperError` via `impl From<CrawlError> for ScraperError` (`error/conversions.rs`).
 //! 2. The `ScraperError` is collected as a `(url, error)` failure tuple by
 //!    `scrape_phase` / `run_batch`.
-//! 3. `report_phase` (cli/orchestrator.rs) and `batch_exit_code`
-//!    (cli/orchestrator.rs) fold the failure tuple into one of the `CliExit`
-//!    variants in `cli/error.rs`.
-//! 4. `impl Termination for CliExit` (cli/error.rs:149) maps each `CliExit`
+//! 3. `report_phase` and `batch_exit_code` (`cli/exit_codes.rs`) fold the
+//!    failure tuple into one of the `CliExit` variants in `cli/error.rs`.
+//! 4. `impl Termination for CliExit` (`cli/error.rs`) maps each `CliExit`
 //!    variant to the documented `EXIT_*` constant.
 //!
 //! **Severity contract (#537):** exit-code routing is severity-aware. When a

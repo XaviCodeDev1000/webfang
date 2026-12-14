@@ -209,7 +209,7 @@ impl McpHandler {
         // G2 (RC-1 slice 4): optional pre-fetch pacing through the SAME
         // shared token-bucket implementation the crawl engine and the CLI
         // scrape phase use — `SharedRateLimiter` built from the same two
-        // inputs `rate_limiter_config` (engine.rs:152) consumes: the
+        // inputs `rate_limiter_config` (in `engine.rs`) consumes: the
         // caller's `delay_ms` as refill period and the budget model's
         // independent burst tier. No second limiter implementation.
         // `None`/0 → unthrottled: no bucket, zero overhead (the default,
@@ -238,7 +238,7 @@ impl McpHandler {
                     },
                     Err(e) => {
                         // Degrade to unthrottled with a WARN — the
-                        // container precedent (container.rs:608).
+                        // container precedent (in `container.rs`).
                         // Unreachable in practice: the bucket rejects
                         // only a zero period (clamped to 1 ms) or zero
                         // burst.

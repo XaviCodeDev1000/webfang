@@ -10,8 +10,8 @@
 //! The embedding slot (#1462) mirrors the completion path: resolve the
 //! selected (or default embedding-capable) provider, construct the remote
 //! adapter, and verify the served dimension with a startup probe. Every
-//! resolved embedding provider is remote — ADR-0004 step 6 removed the local
-//! ONNX pool, and with it the `local_onnx` kind.
+//! resolved embedding provider is remote — the local ONNX pool is gone, and
+//! with it the `local_onnx` kind.
 
 use std::sync::Arc;
 
@@ -58,7 +58,7 @@ pub use proxy::build_llm_provider_with_registry;
 /// Sync and probe-free: returns `Ok(None)` only when no embedding provider is
 /// configured at all, and `Ok(Some(config))` when an `OpenAiCompatible`
 /// provider must be constructed + probed by [`build_embedding_provider`].
-/// There is no local arm: ADR-0004 step 6 removed the ONNX pool, and the
+/// There is no local arm: the ONNX pool is gone, and the
 /// `local_onnx` kind with it.
 ///
 /// # Errors
@@ -113,7 +113,7 @@ pub async fn build_embedding_provider(
         .await
 }
 
-/// ADR-0021: same as [`build_embedding_provider`] with the proxy catalog.
+/// Same as [`build_embedding_provider`] with the `[[proxies]]` proxy catalog.
 ///
 /// # Errors
 ///
@@ -221,13 +221,13 @@ pub async fn build_embedding_provider_with_registry(
 /// separately from `CrawlOptions::embedding_provider` so no caller has to fake
 /// a `CrawlOptions` to reuse the embedding builder.
 ///
-/// **Absent means local, never the registry default (#1981).** The vault
+/// **Absent means no Tier 2 provider, never the registry default (#1981).** The vault
 /// slot's own contract — no `--embedding-provider` → first embedding-capable
 /// provider in config order — must not leak into Tier 2. A provider the
 /// operator enabled for vault search would otherwise be adopted for DOM
 /// inspection, which is the cross-domain egress #1977 forbids, and the consent
 /// gate below would fire over a path the operator never opened. So `None`
-/// resolves to the local pool `--ai` serves, with no config lookup and no dial.
+/// resolves to no Tier 2 provider at all, with no config lookup and no dial.
 ///
 /// # Errors
 ///
@@ -240,8 +240,8 @@ pub async fn build_tier2_embedding_provider(
     providers: &ProvidersConfig,
     offline: bool,
 ) -> Result<Option<Arc<RemoteEmbeddingAdapter>>, CliExit> {
-    // Absent id: the local pool serves Tier 2, nothing leaves the machine, and
-    // no provider is consulted — an explicit id is the only way into a remote
+    // Absent id: no Tier 2 provider, nothing leaves the machine, and no
+    // provider is consulted — an explicit id is the only way into a remote
     // Tier 2 slot (#1981).
     let Some(id) = tier2_provider else {
         return Ok(None);
@@ -253,7 +253,7 @@ pub async fn build_tier2_embedding_provider(
         ..Default::default()
     };
     // Resolution only, no I/O. An explicit id that resolves is a remote
-    // endpoint by construction: ADR-0004 step 6 removed the local pool, so
+    // endpoint by construction: the local ONNX pool is gone, so
     // there is no arm left that could serve this slot without egress.
     if resolve_embedding_config(&resolve_opts, providers)?.is_none() {
         return Err(CliExit::ConfigError(format!(
@@ -644,7 +644,7 @@ mod tests {
         );
         assert!(
             !message.contains("local model"),
-            "the message must not send the operator to a local model removed in 3.0.0: {message}"
+            "the message must not send the operator to a local model: {message}"
         );
         assert!(
             message.contains("--offline"),

@@ -6,7 +6,7 @@
 //! REAL cause with the correct exit code, instead of a generic
 //! "recompile with the feature" message.
 //!
-//! # What changed in ADR-0004 paso 6
+//! # What changed with the local-stack removal
 //!
 //! This file used to pin TWO ONNX-era error types, both of which are gone
 //! with the local model stack:
@@ -24,7 +24,7 @@
 //!
 //! What SURVIVES — and is what this file now pins — is the shape of the
 //! failure: `--clean-ai` without a resolvable remote embedding provider
-//! answers `CliExit::ConfigError` (exit 78) with a Spanish message naming
+//! answers `CliExit::ConfigError` (exit 78) with a message naming
 //! `--embedding-provider`, and the ERROR never tells the operator to rebuild
 //! with a Cargo feature that no longer exists. (The paso-5 ANNOUNCEMENT still
 //! mentions the removed feature on purpose — that is the whole point of an

@@ -1,5 +1,5 @@
-//! Declarative spec-property tables for the schema bridge (ADR-002 slice 4,
-//! #940): the per-tool `SpecProperty` rows that anchor each tool's
+//! Declarative spec-property tables for the schema bridge (#940): the
+//! per-tool `SpecProperty` rows that anchor each tool's
 //! spec-backed parameters to their [`OptionSpec`] entries. Pure data — the
 //! rendering lives in the parent `schema_bridge` module.
 
@@ -30,7 +30,8 @@ const fn prop(name: &'static str, spec: &'static OptionSpec) -> SpecProperty {
     }
 }
 
-/// `crawl_site`: every parameter overlaps the crawler spec group.
+/// `crawl_site`: every spec-backed parameter overlaps the crawler spec group
+/// (`session_pool`/`checkpoint_dir` stay MCP-only).
 pub const CRAWL_SITE_PROPERTIES: &[SpecProperty] = &[
     prop("url", &crawler::URL),
     prop("max_depth", &crawler::MAX_DEPTH),

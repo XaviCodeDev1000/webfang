@@ -134,7 +134,11 @@ impl ScopedHttpClient {
 /// The seed is filtered PER URL through RFC domain and path matching instead of
 /// copied wholesale, and the filtered copy is what the operation accumulates the
 /// site's cookies in; a seed for one host therefore cannot leak to another.
-fn operation_jar(seed: Option<&Jar>, url: &str) -> Arc<Jar> {
+///
+/// `pub(crate)` because the CLI's wreq fetch stack mints the same jar for an
+/// operation-scoped run (#3161): the two consumers of "one operation, one jar"
+/// share THIS rule rather than each keeping a copy that can drift apart.
+pub(crate) fn operation_jar(seed: Option<&Jar>, url: &str) -> Arc<Jar> {
     let jar = Jar::default();
     if let Some(seed) = seed {
         // `Jar::matches` answers the question a REQUEST asks: which cookies

@@ -30,12 +30,14 @@ fn categorize_http() {
     let err = CrawlError::Http {
         status: 404,
         url: "https://example.com".into(),
+        retry_after_ms: None,
     };
     assert_eq!(CrawlErrorCategory::from(&err), CrawlErrorCategory::Http);
 
     let err = CrawlError::TransientHttp {
         status: 503,
         url: "https://example.com".into(),
+        retry_after_ms: None,
     };
     assert_eq!(CrawlErrorCategory::from(&err), CrawlErrorCategory::Http);
 }
@@ -47,6 +49,7 @@ fn categorize_waf_status_as_waf() {
         let err = CrawlError::Http {
             status,
             url: "https://example.com".into(),
+            retry_after_ms: None,
         };
         assert_eq!(
             CrawlErrorCategory::from(&err),
@@ -57,6 +60,7 @@ fn categorize_waf_status_as_waf() {
         let err = CrawlError::TransientHttp {
             status,
             url: "https://example.com".into(),
+            retry_after_ms: None,
         };
         assert_eq!(
             CrawlErrorCategory::from(&err),
@@ -72,6 +76,7 @@ fn categorize_other_http_status_as_http() {
         let err = CrawlError::Http {
             status,
             url: "https://example.com".into(),
+            retry_after_ms: None,
         };
         assert_eq!(
             CrawlErrorCategory::from(&err),

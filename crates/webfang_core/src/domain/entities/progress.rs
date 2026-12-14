@@ -343,7 +343,7 @@ impl ProgressState {
         }
     }
 
-    /// Get current URL being processed (first non-completed/non-pending)
+    /// Get the first URL in an active status (Fetching, Extracting or Downloading).
     pub fn current_url(&self) -> Option<&str> {
         self.urls
             .iter()

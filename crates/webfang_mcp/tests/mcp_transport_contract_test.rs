@@ -4,7 +4,8 @@
 //!
 //! Root cause of both reported items: the Streamable HTTP transport answers
 //! protocol-shape problems at the **HTTP** layer, before any JSON-RPC dispatch.
-//! This suite pins exactly which of those answers belong to `rmcp 1.8.0` so the
+//! This suite pins exactly which of those answers belong to the pinned
+//! `rmcp` so the
 //! boundary stops being re-litigated, and closes the two items with evidence
 //! instead of a code change.
 //!
@@ -12,16 +13,19 @@
 //!
 //! - **P5-1** — the reported `422` for an unknown JSON-RPC method is NOT a
 //!   missing method-not-found implementation: it is rmcp's stateful session gate
-//!   (`tower.rs:1149/1160` → `server_side_http.rs:164-169`), which fires for any
+//!   (rmcp's `StreamableHttpService` session gate in
+//!   `transport/streamable_http_server/tower.rs` and `server_side_http.rs`),
+//!   which fires for any
 //!   session-less POST whose message is not `initialize`. The probe in the issue
 //!   never handshook. Inside an established session the same method DOES produce
-//!   `-32601` (`handler/server.rs:329`; our `McpHandler` does not override
+//!   `-32601` (`handler/server.rs`; our `McpHandler` does not override
 //!   `on_custom_request`). [`unknown_method_on_live_session_is_jsonrpc_32601`]
 //!   proves it.
-//! - **P5-2** — a JSON-RPC 1.0 body is answered `415` because rmcp maps **every**
-//!   body-deserialization failure to `UNSUPPORTED_MEDIA_TYPE`
-//!   (`server_side_http.rs:170-186`), including the missing `jsonrpc:"2.0"`
-//!   discriminator. Framework-owned; pinned, not fixed.
+//! - **P5-2** — a JSON-RPC 1.0 body is answered `400` with rmcp's own `-32600`
+//!   protocol error. rmcp 3.9.0 mapped **every** body-deserialization failure to
+//!   `UNSUPPORTED_MEDIA_TYPE` (415) including the missing `jsonrpc:"2.0"`
+//!   discriminator; rmcp 3.12.1 recognizes the version-less envelope instead
+//!   (`modelcontextprotocol/rust-sdk#1464`). Framework-owned; pinned, not fixed.
 //!
 //! Every test here is a **characterization** test: it passes against the current
 //! build and documents the framework boundary. The webfang-side defect it exposes
@@ -43,7 +47,8 @@ use wreq::Client;
 const JSONRPC_METHOD_NOT_FOUND: i64 = -32601;
 
 /// The exact `Accept` value a spec-compliant MCP client must send: rmcp rejects
-/// anything that does not contain BOTH media types (`tower.rs:1018-1031`).
+/// anything that does not contain BOTH media types (rmcp's
+/// `StreamableHttpService` in `transport/streamable_http_server/tower.rs`).
 const MCP_ACCEPT: &str = "application/json, text/event-stream";
 
 /// POST one JSON-RPC body and return `(status, raw body text)`.
@@ -71,17 +76,6 @@ async fn post_rpc(
     let status = resp.status().as_u16();
     let text = resp.text().await.expect("response body should read");
     (status, text)
-}
-
-/// Start a server and complete the MCP handshake, returning the session id.
-///
-/// Every "framework owns this answer" claim below is only meaningful once the
-/// session gate is passed, so the handshake is the suite's shared prologue.
-async fn live_session() -> (String, Client, String, tokio::task::JoinHandle<()>) {
-    let (base_url, handle) = start_test_server().await;
-    let client = Client::new();
-    let session_id = init_session(&client, &base_url).await;
-    (base_url, client, session_id, handle)
 }
 
 // ============================================================================
@@ -133,7 +127,7 @@ async fn control_tools_list_on_live_session_returns_result() {
 /// P5-1 evidence: inside an established session an unknown JSON-RPC method is a
 /// proper `-32601` protocol error over HTTP 200.
 ///
-/// This is rmcp's own default `on_custom_request` (`handler/server.rs:329`);
+/// This is rmcp's own default `on_custom_request` (`handler/server.rs`);
 /// webfang supplies no method-dispatch layer of its own, so there is nothing to
 /// fix here — only a contract to pin.
 #[tokio::test]
@@ -204,15 +198,17 @@ async fn sessionless_unknown_method_is_framework_400_before_jsonrpc() {
 // ============================================================================
 
 /// P5-2 evidence: a JSON-RPC 1.0 body (no `jsonrpc` discriminator) is answered
-/// `415` by rmcp, not a protocol error.
+/// `400` with rmcp's own `-32600` protocol error.
 ///
-/// `expect_json` (`server_side_http.rs:170-186`) funnels **every**
-/// deserialization failure — malformed JSON, unknown shape, and the missing
-/// `jsonrpc:"2.0"` version alike — into `UNSUPPORTED_MEDIA_TYPE`. 400 would be
-/// the semantically better code; it is not ours to change without a translation
-/// layer, and the approved design rules that out.
+/// rmcp 3.9.0 funnelled **every** deserialization failure — malformed JSON,
+/// unknown shape, and the missing `jsonrpc:"2.0"` version alike — into
+/// `UNSUPPORTED_MEDIA_TYPE` (415). rmcp 3.12.1 recognizes the version-less
+/// envelope as what it is and answers `400`/`-32600`
+/// (`modelcontextprotocol/rust-sdk#1464`). 400 is the semantically better code,
+/// and the S5 ruling on that bump accepts it here rather than adding a
+/// translation layer, which the approved design rules out.
 #[tokio::test]
-async fn jsonrpc_1_0_body_is_framework_415_deserialize_error() {
+async fn jsonrpc_1_0_body_is_framework_400_protocol_error() {
     let (base_url, client, _session_id, _handle) = live_session().await;
 
     // JSON-RPC 1.0: id/method/params and no `jsonrpc` field at all.
@@ -220,19 +216,22 @@ async fn jsonrpc_1_0_body_is_framework_415_deserialize_error() {
     let (status, text) = post_rpc(&client, &base_url, None, &legacy).await;
 
     assert_eq!(
-        status, 415,
-        "a version-less (1.0) body must surface rmcp's deserialize rejection as 415, got {status}: {text}"
+        status, 400,
+        "a version-less (1.0) body must surface rmcp's -32600 protocol error as 400, got {status}: {text}"
     );
     assert!(
-        text.contains("fail to deserialize request body"),
-        "the 415 must carry rmcp's own deserialization wording so the ownership is \
-         auditable, got: {text}"
+        text.contains("\"code\":-32600"),
+        "the 400 must carry rmcp's own -32600 so the ownership is auditable, got: {text}"
+    );
+    assert!(
+        text.contains("unrecognized JSON-RPC message"),
+        "the error must name the unrecognized envelope, got: {text}"
     );
 }
 
 /// Framework gate, same boundary as P5-2: without an `Accept` naming BOTH media
-/// types the request is rejected `406` before anything is parsed
-/// (`tower.rs:1018-1031`).
+/// types the request is rejected `406` before anything is parsed (rmcp's
+/// `StreamableHttpService` in `transport/streamable_http_server/tower.rs`).
 #[tokio::test]
 async fn accept_gate_rejects_406_when_both_media_types_are_not_advertised() {
     let (base_url, client, _session_id, _handle) = live_session().await;
@@ -256,8 +255,9 @@ async fn accept_gate_rejects_406_when_both_media_types_are_not_advertised() {
 }
 
 /// Framework gate: a non-`application/json` Content-Type is rejected `415` by the
-/// header check itself — a *different* 415 from the deserialize one in
-/// [`jsonrpc_1_0_body_is_framework_415_deserialize_error`], which is why the body
+/// header check itself — the one 415 left at this boundary since the version-less
+/// body became rmcp's `400`/`-32600`
+/// ([`jsonrpc_1_0_body_is_framework_400_protocol_error`]), which is why the body
 /// wording is asserted too.
 #[tokio::test]
 async fn content_type_gate_rejects_415_when_not_application_json() {
@@ -280,6 +280,6 @@ async fn content_type_gate_rejects_415_when_not_application_json() {
     );
     assert!(
         text.contains("Content-Type must be application/json"),
-        "the header-gate 415 must be distinguishable from the deserialize 415, got: {text}"
+        "the header-gate 415 must be distinguishable from the protocol 400, got: {text}"
     );
 }

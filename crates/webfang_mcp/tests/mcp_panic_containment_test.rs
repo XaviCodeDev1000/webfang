@@ -8,9 +8,9 @@
 //! `StreamableHttpService`:
 //!
 //! rmcp's `StreamableHttpService::spawn_session_worker`
-//! (`transport/streamable_http_server/tower.rs:665`) runs the MCP handler
-//! inside `tokio::spawn`, and rmcp 1.8.0 contains no `catch_unwind` anywhere
-//! (`grep -rn catch_unwind rmcp-1.8.0/src` → no hits). A panic raised inside a
+//! (in `transport/streamable_http_server/tower.rs`) runs the MCP handler
+//! inside `tokio::spawn`, and the pinned rmcp contains no `catch_unwind`
+//! on that path. A panic raised inside a
 //! tool therefore never unwinds the HTTP request future: it unwinds the
 //! session-worker task, `svc.waiting()` is dropped, the session closes, and
 //! the client is left holding a transport that answers nothing. `CatchPanicLayer`
@@ -19,8 +19,9 @@
 //!
 //! What the suite pins:
 //!
-//! - a panicking `tools/call` answers HTTP 200 with a JSON-RPC **result**
-//!   carrying `isError: true` (not a dropped stream, not a protocol error);
+//! - a panicking `tools/call` answers HTTP 200 with a JSON-RPC **error**
+//!   (`-32603`) carrying the shared contained-panic message (not a dropped
+//!   stream, and not a `result` with `isError: true`);
 //! - a FOLLOWING `tools/call` on the SAME session id still succeeds — the
 //!   regression this issue is about;
 //! - the panic payload never reaches the client;

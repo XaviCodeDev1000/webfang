@@ -5,8 +5,9 @@ pub(super) fn addr(s: &str) -> IpAddr {
 }
 
 /// Hand-built policy for defense-in-depth tests: the guard must hold
-/// even when a `NetworkPolicy` bypassed serde validation, so these
-/// fixtures are constructed directly, never parsed.
+/// even when a `NetworkPolicy` bypassed serde validation, so the policy
+/// is constructed directly rather than deserialized (only the CIDR
+/// strings go through `CidrBlock::parse`).
 pub(super) fn hand_built_policy(cidrs: &[&str]) -> NetworkPolicy {
     hand_built_policy_with_hosts(cidrs, &[])
 }

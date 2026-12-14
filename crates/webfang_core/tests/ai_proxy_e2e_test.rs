@@ -1,6 +1,6 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
-//! Integration test: AI egress through an explicit forward proxy (ADR-0021 Slice 4, #2551).
+//! Integration test: AI egress through an explicit forward proxy (Slice 4, #2551).
 //!
 //! The wiremock server plays the forward proxy. For `http://` destinations the
 //! client speaks absolute-form (`POST http://ai.invalid/v1/embeddings`), so the
@@ -190,7 +190,7 @@ async fn ambient_proxy_env_is_ignored_for_ai_egress() {
 }
 
 /// The proxy's loopback permit is its own opt-in: without it the declaration is
-/// rejected at startup (exit 78, Spanish diagnostic) and the proxy observes
+/// rejected at startup (exit 78) and the proxy observes
 /// zero requests — the socket never exists.
 #[tokio::test]
 async fn configured_proxy_without_loopback_opt_in_is_rejected_before_dial() {

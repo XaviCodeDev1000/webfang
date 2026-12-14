@@ -247,7 +247,8 @@ struct ScrapeContext<'a> {
         Option<std::sync::Arc<dyn crate::domain::fingerprint_repository::FingerprintRepository>>,
     /// Token bucket gating every scrape-phase fetch (#P4-4).
     ///
-    /// `None` means "no `--delay-ms` was asked for": no bucket is built and
+    /// `None` means neither `--delay-ms` nor `--jitter-ms` was asked for:
+    /// no bucket is built and
     /// the per-URL path performs no await at all, so the unthrottled run
     /// keeps its exact pre-fix cost and cadence.
     rate_limiter: Option<SharedRateLimiter>,

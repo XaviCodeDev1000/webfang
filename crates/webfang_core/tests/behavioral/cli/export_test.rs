@@ -45,8 +45,8 @@ const PAGE_HTML: &str = r#"
 /// Semantic JSON assertions instead of snapshots on purpose: the header embeds
 /// a `created_at` timestamp that is non-deterministic by design.
 ///
-/// `--export-format vector` needs `--clean-ai` (preflight #796) and, since
-/// ADR-0004 retired the local ONNX stack, `--clean-ai` needs a CONFIGURED
+/// `--export-format vector` needs `--clean-ai` (preflight #796);
+/// the local ONNX stack is retired, so `--clean-ai` needs a CONFIGURED
 /// REMOTE embedding provider. The provider is the test's own wiremock
 /// endpoint (`common::embeddings`), so the test is hermetic: no endpoint, no
 /// credential and no network beyond the loopback interface.

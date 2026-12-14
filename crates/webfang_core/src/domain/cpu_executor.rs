@@ -2,7 +2,7 @@
 //!
 //! Defines the [`CpuExecutorPort`] trait (`dispatch` + `dispatch_resource`)
 //! and the [`ProcessedChunk`] DTO so `application::elastic_ingestion` depends
-//! on this port instead of `infrastructure::bridge` (ADR-0012-B 3.E).
+//! on this port instead of `infrastructure::bridge` (#994).
 //!
 //! # Third-party types in `domain/` — accepted deliberately
 //!
@@ -12,11 +12,11 @@
 //! the [`downloader_factory`](crate::domain::downloader_factory) and
 //! [`ssrf_guard`](crate::domain::ssrf_guard) modules.
 //!
-//! This is a known, accepted leak, not an oversight: the ADR-0010 intra-crate
+//! This is a known, accepted leak, not an oversight: the intra-crate
 //! direction gate (`scripts/check_intra_crate_direction.sh`) only inspects
 //! `crate::<layer>::…` paths, so it cannot see third-party leakage at all. A
 //! join-handle alternative would force `Future` into the trait; `oneshot` is
-//! the minimal async seam for the Tokio→Rayon crossing (ADR-0012-B §1.4).
+//! the minimal async seam for the Tokio→Rayon crossing.
 //! Do not read a green gate as "the domain layer is framework-free".
 
 use crate::domain::text_chunker::ByteSpan;
@@ -25,16 +25,17 @@ use tokio::sync::oneshot;
 
 /// One chunk of cleaned content produced by the CPU executor.
 ///
-/// Domain-owned DTO (ADR-0012-B 3.E); `infrastructure::bridge` re-exports it
+/// Domain-owned DTO; `infrastructure::bridge` re-exports it
 /// so infra-internal consumers keep compiling unchanged.
 ///
-/// `embedding` is `None` until the orchestrator's async ONNX layer wires
-/// inference (Decision 5); the sync CPU bridge ships text extraction only.
+/// `embedding` is `None` on the sync CPU-bridge path; the async
+/// semantic-cleaner path fills it from the run's `EmbeddingPort`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProcessedChunk {
     /// Cleaned, visible text for this chunk.
     pub content: String,
-    /// 384-dim embedding once ONNX inference is wired; `None` until then.
+    /// Embedding vector when produced by the semantic cleaner; `None` on the
+    /// CPU-bridge path.
     pub embedding: Option<Vec<f32>>,
     /// Byte spans of this chunk inside the text it was segmented from
     /// (#2429 AC2). `None` for the CPU path, whose text extraction has no

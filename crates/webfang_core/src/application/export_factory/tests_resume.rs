@@ -1,5 +1,5 @@
-//! Resume/cancellation tests: SC7/E8 drain ordering and P8-6 (ADR-0016
-//! §4) failed-record re-drive semantics.
+//! Resume/cancellation tests: SC7/E8 drain ordering and P8-6
+//! failed-record re-drive semantics.
 
 use super::tests_common::RecordStore;
 use super::tests_common::*;
@@ -17,6 +17,24 @@ fn test_process_results_resume_mode_tracks_urls() {
     let processed = export_urls(&[content], &temp_dir, ExportFormat::Jsonl);
 
     assert_eq!(processed.len(), 1);
+}
+
+/// #3339: `for_store` derives the dedup identity from the store itself, so a
+/// caller cannot hand it a policy that disagrees with the store's keys.
+/// The one-argument construction is the compile-time proof: there is no
+/// parameter left to mismatch.
+#[test]
+fn issue_3339_for_store_derives_dedup_policy_from_the_store() {
+    let dir = TempDir::new().unwrap();
+    let store = RecordStore::new("derive.test")
+        .with_state_dir(dir.path().to_path_buf())
+        .with_dedup_query_policy(crate::domain::url_validation::DedupQueryPolicy::Keep);
+    let ctx = ResumeContext::for_store(&store);
+    assert_eq!(
+        ctx.dedup_query_policy,
+        crate::domain::url_validation::DedupQueryPolicy::Keep
+    );
+    assert_eq!(ctx.dedup_query_policy, store.dedup_query_policy());
 }
 
 // =========================================================================
@@ -43,7 +61,7 @@ fn cancellation_drains_in_flight_item_and_persists_honest_statuses() {
             token_ref.cancel();
         }
     };
-    let ctx = ResumeContext::new(&ctx_store)
+    let ctx = ResumeContext::for_store(&ctx_store)
         .with_resume(false)
         .observing_cancel(&token)
         .with_persist_observer(&observer);
@@ -106,7 +124,7 @@ fn resume_after_cancellation_re_drives_non_committed_exactly_once() {
                 token_ref.cancel();
             }
         };
-        let ctx = ResumeContext::new(&ctx_store_a)
+        let ctx = ResumeContext::for_store(&ctx_store_a)
             .with_resume(false)
             .observing_cancel(&token)
             .with_persist_observer(&observer);
@@ -133,7 +151,7 @@ fn resume_after_cancellation_re_drives_non_committed_exactly_once() {
 
     // Resume rerun: Committed 'a' skips; 'b' re-drives fresh - once.
     let ctx_store_b = store.clone();
-    let second = ResumeContext::new(&ctx_store_b).with_resume(true);
+    let second = ResumeContext::for_store(&ctx_store_b).with_resume(true);
     process_results(
         &[
             make_scraped_content("https://cancel2.test/a", "A", "alpha content"),
@@ -158,7 +176,7 @@ fn resume_after_cancellation_re_drives_non_committed_exactly_once() {
 }
 
 // =========================================================================
-// P8-6 (ADR-0016 §4): failed records re-drive; the classified error
+// P8-6: failed records re-drive; the classified error
 // survives crash + resume and is cleared on success.
 // =========================================================================
 
@@ -200,7 +218,7 @@ fn p86_failed_record_is_redriven_and_error_cleared_on_success() {
     // Resume rerun: the failed record is not committed-proven, so the
     // gate re-drives it and success commits it, clearing the error.
     let ctx_store = store.clone();
-    let ctx = ResumeContext::new(&ctx_store).with_resume(true);
+    let ctx = ResumeContext::for_store(&ctx_store).with_resume(true);
     let processed = process_results(
         &[make_scraped_content(url, "A", "alpha content")],
         dir.path().to_path_buf(),
@@ -236,7 +254,7 @@ fn p86_repeated_failure_stays_nonadvanced_and_redrives_again() {
     // Run 1: invalid (empty) content fails validation — SC6 records the
     // classified failure and the run continues.
     let ctx_store_1 = store.clone();
-    let ctx_1 = ResumeContext::new(&ctx_store_1).with_resume(true);
+    let ctx_1 = ResumeContext::for_store(&ctx_store_1).with_resume(true);
     process_results(
         &[make_scraped_content(url, "Bad", "")],
         dir.path().to_path_buf(),
@@ -266,7 +284,7 @@ fn p86_repeated_failure_stays_nonadvanced_and_redrives_again() {
     // Run 2 (--resume): the failed page re-drives; good content commits
     // and clears the stale error.
     let ctx_store_2 = store.clone();
-    let ctx_2 = ResumeContext::new(&ctx_store_2).with_resume(true);
+    let ctx_2 = ResumeContext::for_store(&ctx_store_2).with_resume(true);
     process_results(
         &[make_scraped_content(
             url,

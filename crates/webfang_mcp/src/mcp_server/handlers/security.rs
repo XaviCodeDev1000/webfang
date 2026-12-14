@@ -99,7 +99,7 @@ impl McpHandler {
             for evidence in &verdict.evidences {
                 tracing::info!(
                     provider = %evidence.provider,
-                    tier = %evidence.tier.label_es(),
+                    tier = %evidence.tier.label(),
                     pattern = %evidence.matched_pattern,
                     source = ?evidence.source,
                     "waf evidence matched pattern (kept off the MCP channel)"
@@ -111,7 +111,7 @@ impl McpHandler {
                 verdict
                     .evidences
                     .iter()
-                    .map(|e| format!("{} (tier: {})", e.provider, e.tier.label_es()))
+                    .map(|e| format!("{} (tier: {})", e.provider, e.tier.label()))
                     .collect::<Vec<_>>()
                     .join("; ")
             };
@@ -220,9 +220,9 @@ fn verify_waf_verdict(
 ///
 /// Empty accumulator (`total_events == 0`, DD-12) → honest Spanish
 /// pre-condition error (`isError:true`, REQ-05). Populated → the snapshot as
-/// pretty JSON via `CallToolResult::success` (REQ-04). A serialization failure
+/// pretty JSON via `provenance::local_text` (REQ-04). A serialization failure
 /// maps to an honest Spanish error, never a panic (REQ-10). Mirrors the
-/// `load_results_from` honest-error pattern in `export.rs`.
+/// `load_session_results` honest-error pattern in `export.rs`.
 fn render_metrics(snapshot: &MetricsSnapshot) -> CallToolResult {
     if snapshot.total_events == 0 {
         return provenance::neutralized_error(
@@ -519,7 +519,7 @@ mod tests {
         let result = render_metrics(&snapshot);
 
         // Serialize exactly as the MCP transport would, then assert the honest
-        // error contract (mirrors export.rs load_results_from_none test).
+        // error contract (mirrors export.rs load_session_results test).
         let json = serde_json::to_value(&result).expect("CallToolResult must serialize");
         assert_eq!(
             json.get("isError").and_then(|v| v.as_bool()),

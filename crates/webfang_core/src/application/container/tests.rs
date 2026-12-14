@@ -79,7 +79,7 @@ fn scrape_downloader_spec_propagates_post_load_wait() {
     }
 }
 
-// --- SSRF guard wiring (ADR-0012 sub-slice 3.C) ---
+// --- SSRF guard wiring (`Container::new` arms the registry) ---
 
 /// Wiring: `Container::new` arms the process-wide SSRF guard registry.
 /// Strict-TDD RED without the step-6b arm (fresh nextest process starts
@@ -133,7 +133,7 @@ async fn test_container_ssrf_guard_arming_is_keep_first() {
     );
 }
 
-// --- Session-pool composition-root seam (ADR-0012-B sub-slice 3.F, #1075) ---
+// --- Session-pool composition-root seam (#1075) ---
 
 /// `build_crawl_session_pool` is the sanctioned place where the domain
 /// `SessionPoolConfig` DTO becomes an `Arc<dyn SessionPort>`. The returned
@@ -148,7 +148,7 @@ fn build_crawl_session_pool_returns_usable_port() {
     );
 }
 
-// --- State-store composition-root seam (ADR-0012-B 3.H, #1097) ---
+// --- State-store composition-root seam (#1097) ---
 
 /// `build_state_store` derives `<state_dir>/<domain>.json` without I/O.
 ///
@@ -195,7 +195,7 @@ fn test_build_state_store_succeeds_even_when_state_dir_is_a_file() {
     );
 }
 
-// --- Sitemap-parser composition-root seam (ADR-0012-B, #1082 follow-up) ---
+// --- Sitemap-parser composition-root seam (#1082 follow-up) ---
 
 /// `build_sitemap_parser` is the sanctioned place where the domain
 /// `SitemapConfig` DTO + TLS profile become an `Arc<dyn SitemapParserPort>`.
@@ -387,7 +387,7 @@ async fn with_llm_port_sets_llm_port() {
     );
 }
 
-// --- Vault note reader port (ADR-0012-B sub-slice 3.I, #1071) ---
+// --- Vault note reader port (#1071) ---
 
 /// In-crate stub reader — proves the seam accepts any
 /// `Arc<dyn VaultNoteReader>` without touching the filesystem.

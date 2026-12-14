@@ -1,4 +1,4 @@
-//! ADR-0021 completion-provider wiring with the `[[proxies]]` catalog.
+//! Completion-provider wiring with the `[[proxies]]` catalog.
 //!
 //! Split from `llm_wire.rs` so the grandfathered parent keeps its net-zero
 //! line budget; the public entry point remains at `llm_wire` via re-export.
@@ -28,8 +28,8 @@ pub fn build_llm_provider_with_registry(
     };
     let config = resolved.map_err(|e| {
         CliExit::ConfigError(format!(
-            "'--extract-with-llm' requiere un provider LLM configurado \
-             con la capacidad `completion` en el archivo de configuración: {e}"
+            "'--extract-with-llm' requires a configured LLM provider \
+             with the `completion` capability in the configuration file: {e}"
         ))
     })?;
 

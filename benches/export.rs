@@ -97,7 +97,7 @@ fn bench_vector_export(
                         "title": c.title,
                         "content": c.content,
                         "metadata": c.metadata,
-                        "timestamp": c.timestamp.to_rfc3339(),
+                        "timestamp": webfang_core::domain::timestamp::rfc3339_offset(c.timestamp),
                     })
                 }).collect::<Vec<_>>(),
             });
@@ -120,7 +120,7 @@ fn bench_vector_export(
                         "title": c.title,
                         "content": c.content,
                         "metadata": c.metadata,
-                        "timestamp": c.timestamp.to_rfc3339(),
+                        "timestamp": webfang_core::domain::timestamp::rfc3339_offset(c.timestamp),
                     })
                 }).collect::<Vec<_>>(),
             });

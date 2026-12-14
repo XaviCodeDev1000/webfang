@@ -185,7 +185,9 @@ fn jq_rank(value: &Value) -> u8 {
     }
 }
 
-/// jq's `sort`/`group_by` ordering: type rank, then value.
+/// Approximates jq's `sort`/`group_by` ordering for the scalar keys this
+/// module groups by: type rank, then numeric or string value (composite
+/// values compare equal).
 fn jq_cmp(left: &Value, right: &Value) -> Ordering {
     jq_rank(left)
         .cmp(&jq_rank(right))

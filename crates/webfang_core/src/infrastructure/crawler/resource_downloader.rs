@@ -107,7 +107,7 @@ pub struct ResourceDownloader {
     config: ResourceDownloadConfig,
 }
 
-/// Port-slice adapter (ADR-0012-B unit 5): the concrete's `download` surface
+/// Port-slice adapter: the concrete's `download` surface
 /// exposed as the domain [`ResourceDownloadPort`]. The semaphore/permit
 /// machinery stays here; `application::elastic_ingestion` consumes the
 /// erased port built at the composition root.

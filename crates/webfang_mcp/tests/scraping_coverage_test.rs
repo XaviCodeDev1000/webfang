@@ -45,9 +45,10 @@ use webfang_mcp::mcp_server::state::McpState;
 // (`init_ssrf_disabled`) and the relative output dir (`RelTempDir`) are
 // shared via `common` (mcp_request/extract_json live there too).
 mod common;
+#[cfg(feature = "chromium")]
+use common::RelTempDir;
 use common::{
-    call_tool, init_session_with_name, init_ssrf_disabled, is_tool_error, mount_page_200,
-    tool_text, RelTempDir,
+    call_tool, init_session_with_name, init_ssrf_disabled, is_tool_error, mount_page_200, tool_text,
 };
 
 /// Minimal article HTML that Readability extracts deterministically (mirrors
@@ -102,6 +103,21 @@ async fn ssrf_guards_off() -> webfang_test_utils::EnvGuard {
     ])
 }
 
+/// This suite's request-future timeout, in seconds
+/// (`ServerOptions::request_timeout_secs`).
+///
+/// It is NOT the tool call's budget: #3253 moved that onto each tool
+/// (`handlers::tool_budget`), and `crawl_*`/`crawl_with_sitemap` declare none,
+/// so these calls are unbounded here regardless of this value. What it still
+/// bounds is the router's `TimeoutLayer` — the REQUEST future — and this suite
+/// keeps it large because its sitemap fixtures deliberately name unroutable
+/// targets (`https://external.example/x`) and a forbidden literal
+/// (`http://10.0.0.5/forbidden`) whose connect timeouts the suite then excludes
+/// from the RESULT. What this file asserts is that post-hoc filter, never a
+/// deadline; #3203's 30 s dispatch deadline used to answer it instead, and that
+/// deadline is gone for these tools.
+const SUITE_CALL_BUDGET_SECS: u64 = 600;
+
 // Server prologue — stays local: unlike `common::start_test_server`, this
 // harness declares the SYSTEM temp dir as its export root so absolute
 // `checkpoint_dir` (and `TempDir`) paths under it stay reachable now that
@@ -130,6 +146,9 @@ async fn start_test_server() -> (String, tokio::task::JoinHandle<()>) {
             // #1611 G-18: anonymous operation is an explicit opt-in now,
             // and this suite is one of the places that makes it.
             allow_anonymous: true,
+            // See `SUITE_CALL_BUDGET_SECS`: the unroutable fixtures in this file
+            // outlive the 30 s default request-future timeout by design.
+            request_timeout_secs: SUITE_CALL_BUDGET_SECS,
             ..Default::default()
         },
     );
@@ -216,7 +235,7 @@ async fn test_scrape_url_invalid_url_is_invalid_params() {
     .await;
 
     // #1116: the invalid URL is rejected at the `McpUrl` deserialization
-    // boundary. rmcp 1.8.0 surfaces argument-deserialization failures as a
+    // boundary. rmcp surfaces argument-deserialization failures as a
     // tool-level error (isError:true); a JSON-RPC -32602 is also accepted.
     // The invariant: the call is rejected and never reaches a fetch.
     let rejected_as_protocol_error = resp
@@ -1110,6 +1129,7 @@ fn chrome_present_for_e2e() -> bool {
 /// Crawl one page through the tool, then export the session buffer, returning
 /// the concatenated exported text. Fresh server per call so captures never
 /// leak across runs.
+#[cfg(feature = "chromium")]
 async fn crawl_then_export_text(tool_args: Value, out_name: &str) -> String {
     // Surface engine error logs (fetch failures, guard rejections) in the
     // captured test output; the harness otherwise drops tracing events.

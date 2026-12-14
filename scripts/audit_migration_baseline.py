@@ -17,14 +17,18 @@ The structural fix is taking the facts away from the document:
   * `--check`  verifies that the PRD v2 contains no literal facts, that every
                {{BASELINE.path}} resolves, that it cites no nonexistent RFs,
                that the SHA is still HEAD, an ancestor, or the tree of a
-               squash, and that the DECISIONS the v1 wrote by hand (major,
+               squash — or, when the baseline carries a content fingerprint,
+               that some commit in HEAD's history matches that fingerprint
+               outside the baseline itself — and that the DECISIONS the v1
+               wrote by hand (major,
                backport line, Miri gate, edition flip) are still the ones
                DERIVED from the repo's living policies.
 
 `--check` never compares a counter against a frozen number: counters are F0
 evidence, not a gate over main. It does compare a small set of facts that
 *invalidate decisions* (version, channel, support lines, Miri policy,
-edition). With `TRAIN_OPEN` present that drift is blocking; without the
+edition). With `TRAIN_OPEN` present that drift is blocking; with the marker removed (the F0-F3
+train closed) it is a NOTE; without the
 marker it degrades to a NOTE so the repo does not go red once the train is
 closed.
 
@@ -42,9 +46,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -125,24 +131,128 @@ def git(root: Path, *args: str) -> str:
     return out.strip()
 
 
+def _tree_matches_modulo_baseline(root: Path, sha: str, other: str) -> bool:
+    """True iff `other`'s tree equals the measured tree outside the baseline.
+
+    `--write` freezes the tip ALREADY measured and only afterwards writes
+    baseline.json, so between the SHA's tree and a squash's the only
+    legitimate change is the baseline itself. Any other difference (or a git
+    without that object) stays fail-closed.
+    """
+    rc, changed = git_rc(root, "diff", "--name-only", "-z", sha, other)
+    if rc != 0:
+        return False
+    return all(path == DEFAULT_EVIDENCE for path in changed.split("\0") if path)
+
+
 def head_sha_matches_history(root: Path, sha: str, live_head: str) -> bool:
     """Accepts HEAD, real ancestry, or a SQUASH that preserved the measured tree.
 
     The merge queue uses SQUASH: the PR tip is not an ancestor of main, but its
-    tree does survive the squash. `--write` freezes the tip ALREADY measured and
-    only afterwards writes baseline.json, so between the SHA's tree and the
-    squash's the only legitimate change is the baseline itself. Any other
-    difference (or a git without that object) stays fail-closed.
+    tree does survive the squash (#2889). The squash commit need not be HEAD:
+    once it lands, later commits advance HEAD past it, and comparing only
+    against HEAD then reds every subsequent PR for a baseline that DID
+    migrate. Equivalence is therefore content-based against every commit in
+    HEAD's history — a commit whose tree matches the measured tree modulo the
+    baseline itself counts as the migration. A measured tree no history
+    commit reproduces stays fail-closed (harness case 20).
     """
     if sha == live_head:
         return True
     rc, _ = git_rc(root, "merge-base", "--is-ancestor", sha, live_head)
     if rc == 0:
         return True
-    rc, changed = git_rc(root, "diff", "--name-only", "-z", sha, live_head)
+    if _tree_matches_modulo_baseline(root, sha, live_head):
+        return True
+    # Fast path: one `git log` lists every history tree; an exact tree match
+    # is the common squash shape and costs no per-commit diff.
+    rc, listing = git_rc(root, "log", "--format=%H %T", live_head)
     if rc != 0:
         return False
-    return all(path == DEFAULT_EVIDENCE for path in changed.split("\0") if path)
+    measured_tree = git(root, "rev-parse", f"{sha}^{{tree}}")
+    candidates = []
+    for line in listing.splitlines():
+        parts = line.split()
+        if len(parts) == 2:
+            candidates.append(parts[0])
+            if parts[1] == measured_tree:
+                return True
+    # Baseline-only difference: diff newest-first so a recent squash breaks
+    # the scan immediately; a genuinely unmigrated tree scans all of history
+    # and still fails closed.
+    for candidate in candidates:
+        if _tree_matches_modulo_baseline(root, sha, candidate):
+            return True
+    return False
+
+
+def _git_with_index(root: Path, index_file: str, *args: str) -> tuple[int, str]:
+    """Runs git against a temporary index; the real index is never touched."""
+    if not (root / ".git").exists():
+        return 1, ""
+    env = dict(os.environ)
+    env["GIT_INDEX_FILE"] = index_file
+    try:
+        p = subprocess.run(
+            ["git", "-C", str(root), *args],
+            capture_output=True, text=True, timeout=10, check=False, env=env,
+        )
+        return p.returncode, p.stdout
+    except (OSError, subprocess.SubprocessError):
+        return 1, ""
+
+
+def _content_fingerprint_at(root: Path, rev: str, index_file: str) -> str:
+    """Tree id of `rev`'s tree with the baseline path removed (temporary index).
+
+    Removing the path from the index leaves every other entry untouched, so
+    two trees that differ only in the baseline itself share a fingerprint.
+    A revision predating the baseline path simply has nothing to remove.
+    """
+    rc, _ = _git_with_index(root, index_file, "read-tree", rev)
+    if rc != 0:
+        return ""
+    rc, _ = _git_with_index(
+        root, index_file, "update-index", "--force-remove", "--", DEFAULT_EVIDENCE
+    )
+    if rc != 0:
+        return ""
+    rc, out = _git_with_index(root, index_file, "write-tree")
+    return out.strip() if rc == 0 else ""
+
+
+def content_fingerprint(root: Path, rev: str) -> str:
+    """Fingerprint of a revision's tree outside the baseline ("" if unreadable)."""
+    if not rev:
+        return ""
+    with tempfile.TemporaryDirectory() as td:
+        return _content_fingerprint_at(root, rev, str(Path(td) / "index"))
+
+
+def fingerprint_matches_history(root: Path, fingerprint: str, live_head: str) -> bool:
+    """Newest-first scan for a commit whose tree carries `fingerprint`.
+
+    This never reads the measured commit named by `head_sha`: the fingerprint
+    alone decides, so a clone that lacks that object can still verify a
+    squash-merged baseline. The first match wins; no match after a full
+    scan stays fail-closed.
+    """
+    with tempfile.TemporaryDirectory() as td:
+        index_file = str(Path(td) / "index")
+        if _content_fingerprint_at(root, live_head, index_file) == fingerprint:
+            return True
+        rc, listing = git_rc(root, "log", "--format=%H", live_head)
+        if rc != 0:
+            return False
+        for candidate in listing.splitlines():
+            candidate = candidate.strip()
+            if (
+                candidate
+                and candidate != live_head
+                and _content_fingerprint_at(root, candidate, index_file) == fingerprint
+            ):
+                return True
+    return False
 
 
 def resolve_head_sha(root: Path, explicit: str | None) -> str:
@@ -498,7 +608,7 @@ def collect(root: Path, head_sha: str) -> dict:
     pins = toolchain_pin_facts(root)
     readme = read(root, "README.md")
     quick = quick_facts(root)
-    return {
+    data = {
         "schema": SCHEMA,
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "head_sha": head_sha,
@@ -530,6 +640,17 @@ def collect(root: Path, head_sha: str) -> dict:
         "decision_facts": DECISION_FACTS,
         "banned_literals": BANNED_LITERALS,
     }
+    fingerprint = content_fingerprint(root, head_sha)
+    if fingerprint:
+        data["content_fingerprint"] = fingerprint
+    else:
+        print(
+            "NOTE: the measured commit is not readable in this repository, so no "
+            "content_fingerprint was written; this baseline will depend on the "
+            "measured commit object surviving in every clone that verifies it",
+            file=sys.stderr,
+        )
+    return data
 
 
 # --------------------------------------------------------------------------
@@ -583,13 +704,27 @@ def verify(root: Path, evidence_path: Path, prd_path: Path,
         notes.append(f"{len(defined)} RFs defined, {len(mentioned)} cited, 0 orphans" if not orphan else "incomplete RF index")
 
     # 5. the baseline SHA is still in the history (or in the squash) --------
+    # When the baseline carries a content fingerprint it prevails over
+    # head_sha: the fingerprint scan never reads the measured commit, so a
+    # clone that lacks that object can still verify the squash. Only an
+    # absent field keeps the head_sha logic below: a present but malformed
+    # value (null included) is a format error, never a silent legacy fallback.
     sha = str(ev.get("head_sha", ""))
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         errors.append(f"head_sha is not a full SHA: {sha!r}")
-    elif live_head and not head_sha_matches_history(root, sha, live_head):
+    if "content_fingerprint" in ev:
+        fingerprint = str(ev.get("content_fingerprint"))
+        if not re.fullmatch(r"[0-9a-f]{40}", fingerprint):
+            errors.append(f"content_fingerprint is not a full SHA: {fingerprint!r}")
+        elif live_head and not fingerprint_matches_history(root, fingerprint, live_head):
+            errors.append(
+                f"content_fingerprint {fingerprint[:12]} matches no commit in "
+                f"{live_head[:12]}'s history: the baseline was measured over another tree"
+            )
+    elif re.fullmatch(r"[0-9a-f]{40}", sha) and live_head and not head_sha_matches_history(root, sha, live_head):
         errors.append(
             f"head_sha {sha[:12]} is not HEAD, an ancestor, nor tree-equivalent to "
-            f"{live_head[:12]}: the baseline was measured over another tree"
+            f"any commit in {live_head[:12]}'s history: the baseline was measured over another tree"
         )
     if not live_head:
         errors.append("could not determine the live HEAD (git or MIGRATION_HEAD_SHA)")

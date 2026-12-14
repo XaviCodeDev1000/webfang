@@ -33,14 +33,15 @@ mod commit_session;
 mod factory;
 mod jsonl_index;
 mod record_redrive;
+mod resume_context;
 pub(crate) use ai_plan::{commit_ai_outcomes, plan_ai_chunks};
-pub use commit_session::ResumeContext;
 pub(crate) use commit_session::{CommitSession, ItemDecision};
 pub(crate) use factory::classify_export_failure;
 pub use factory::create_exporter;
 pub use jsonl_index::{
     jsonl_index_report, read_jsonl_checksum_index, JsonlChecksumIndex, JsonlIndexReport,
 };
+pub use resume_context::ResumeContext;
 
 /// Outcome of one item through the export phase.
 enum SingleItemOutcome {
@@ -232,7 +233,7 @@ pub struct ExportOutcome {
 ///
 /// # Returns
 ///
-/// Domain string (e.g., "example.com" from `<https://www.example.com/docs/api/>`)
+/// Host string (e.g., "www.example.com" from `<https://www.example.com/docs/api/>`)
 ///
 /// # Examples
 ///

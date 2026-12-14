@@ -19,7 +19,7 @@ jobs:
       # higher precedence than rust-toolchain.toml (mirrors ci.yml, #750).
       RUSTUP_TOOLCHAIN: nightly
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
 
@@ -58,7 +58,7 @@ jobs:
     # Phase 1: advisory — report warnings but don't block CI
     continue-on-error: true
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
 
@@ -95,7 +95,7 @@ jobs:
           echo "Scope: infrastructure::bridge + infrastructure::network::session_pool + infrastructure::downloader::resource_governor" >> $GITHUB_STEP_SUMMARY
           echo "Status: $JOB_STATUS" >> $GITHUB_STEP_SUMMARY
       - name: Upload TSan output
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: tsan-output
@@ -104,7 +104,7 @@ jobs:
   lsan:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
 

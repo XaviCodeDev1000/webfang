@@ -111,7 +111,6 @@ seed_recipe_profile_dir_name() {
 # in the key would make every seed machine-specific. What the key does carry is
 # `rustc -V` and the resolved toolchain id, which is the semantic anchor.
 seed_recipe_resolve_homes() {
-  local h
   SEED_RECIPE_CARGO_HOME="$(seed_recipe_abs "${CARGO_HOME:-$HOME/.cargo}" "CARGO_HOME")"
   SEED_RECIPE_RUSTUP_HOME=""
   if [ -n "${RUSTUP_HOME:-}" ]; then

@@ -8,6 +8,7 @@ use super::{DEFAULT_MAX_SESSIONS, DEFAULT_SESSION_CAP_WINDOW_SECS};
 use super::MAX_ALLOWED_SESSIONS_CAP;
 use std::net::SocketAddr;
 use std::num::{NonZeroU64, NonZeroUsize};
+use std::path::Path;
 
 /// Configuration for the MCP HTTP server middleware stack.
 ///
@@ -216,4 +217,153 @@ pub fn plaintext_bind_warning(bind: SocketAddr) -> Option<&'static str> {
         return None;
     }
     Some(PLAINTEXT_BIND_WARNING)
+}
+
+// ---------------------------------------------------------------------------
+// Auth token sources (#3195, S1–S3)
+// ---------------------------------------------------------------------------
+
+/// Env twin of `--auth-token-file` (#3195, S1).
+///
+/// Declared here, next to the resolver, so the binary's `#[arg(env = …)]` and
+/// the message that names the surface cannot drift apart.
+pub const AUTH_TOKEN_FILE_ENV: &str = "WEBFANG_MCP_AUTH_TOKEN_FILE";
+
+/// The surface a startup bearer token came from (#3195, S1).
+///
+/// Three surfaces, one credential: `--auth-token`, then its env twin, then the
+/// file. Naming the surface is what lets a refusal say which of them an
+/// operator has to look at, instead of saying "somewhere".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthTokenSource {
+    /// `--auth-token` — the highest precedence.
+    CommandLine,
+    /// `WEBFANG_MCP_AUTH_TOKEN`, the env twin of `--auth-token`.
+    Environment,
+    /// `--auth-token-file` / [`AUTH_TOKEN_FILE_ENV`] — the lowest precedence.
+    File,
+}
+
+impl AuthTokenSource {
+    /// The flag or variable an operator has to look at for this surface.
+    #[must_use]
+    pub fn surface(self) -> &'static str {
+        match self {
+            Self::CommandLine => "--auth-token",
+            Self::Environment => "WEBFANG_MCP_AUTH_TOKEN",
+            Self::File => "--auth-token-file",
+        }
+    }
+}
+
+/// An effective bearer token plus the surface that supplied it (#3195, S1).
+///
+/// The `Debug` impl is hand-written for the reason #1615 F9 gives for
+/// [`ServerOptions`]: a derived one would hand every future
+/// `tracing::debug!(?resolved, …)` the whole secret. `[REDACTED]` keeps the
+/// useful half — which surface won — and drops the credential.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ResolvedAuthToken {
+    /// The credential itself, already trimmed when it came from a file.
+    pub token: String,
+    /// Which surface supplied it.
+    pub source: AuthTokenSource,
+}
+
+impl std::fmt::Debug for ResolvedAuthToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ResolvedAuthToken")
+            .field("token", &REDACTED_CREDENTIAL)
+            .field("source", &self.source)
+            .finish()
+    }
+}
+
+/// Resolve the startup bearer token from the three surfaces (#3195, S1–S3).
+///
+/// Precedence: `--auth-token`, then `WEBFANG_MCP_AUTH_TOKEN`, then
+/// `--auth-token-file`. The file is opened exactly ONCE, here, at startup —
+/// there is no reload and no rotation, deliberately (out of scope, #3195).
+///
+/// # The file is a mount check, not only a source
+///
+/// A configured file is read even when a higher-precedence surface already
+/// supplied a token, and a missing, unreadable or EMPTY file then yields
+/// `Ok(None)` — no token at all, not the flag's value (S2). The path is the
+/// deployment's statement that a secret is mounted there, so falling back to a
+/// stale flag because the mount was not ready would turn a failed mount into a
+/// running server. The caller composes the unchanged fail-closed startup
+/// refusal on that `None`, which is what makes the message identical to the one
+/// a missing token produces.
+///
+/// Surrounding whitespace is trimmed from the file's contents: a secret mounted
+/// by a tool that appends a newline is still a bearer token, and a credential
+/// with the newline attached would never match a client's header.
+///
+/// Nothing here formats the path, the file contents or an `io::Error` into a
+/// message or a log line (S3): the io error text carries the path, and the
+/// path can name a secret mount. A caller may report the SURFACE (a flag
+/// name), never the location.
+///
+/// # Errors
+///
+/// Returns an error when two surfaces supply DIFFERENT tokens. The message
+/// names the winning surface — the one whose value would have been used — and
+/// neither credential.
+pub fn resolve_auth_token(
+    from_command_line: Option<&str>,
+    from_environment: Option<&str>,
+    file: Option<&Path>,
+) -> anyhow::Result<Option<ResolvedAuthToken>> {
+    // `--auth-token` and its env twin reach the binary as ONE clap field, so
+    // the split happens at the argv boundary (`ArgMatches::value_source`) and
+    // arrives here as at most one of the two. Both are accepted so the
+    // precedence is stated — and testable — in one place.
+    let explicit = match (from_command_line, from_environment) {
+        (Some(token), _) => Some((token, AuthTokenSource::CommandLine)),
+        (None, Some(token)) => Some((token, AuthTokenSource::Environment)),
+        (None, None) => None,
+    };
+
+    let Some(path) = file else {
+        return Ok(explicit.map(|(token, source)| ResolvedAuthToken {
+            token: token.to_string(),
+            source,
+        }));
+    };
+
+    // Both failure modes collapse into "no token": an operator does not need
+    // to tell "not mounted" from "unreadable" to fix it, and the distinction
+    // costs a path in the message, which S3 forbids.
+    let contents = std::fs::read_to_string(path).ok();
+    let Some(file_token) = contents.as_deref().map(str::trim).filter(|t| !t.is_empty()) else {
+        return Ok(None);
+    };
+
+    if let Some((token, source)) = explicit {
+        if token != file_token {
+            // Fail closed rather than pick silently: two live credentials for
+            // one server is a misconfiguration, and the winner has to be
+            // named or the operator edits the wrong surface.
+            let conflict = format!(
+                "The bearer token from {} and the token in {} (or its env twin {}) disagree. \
+                 Refusing to start: {} has precedence, so remove the other source or make both \
+                 carry the same token.",
+                source.surface(),
+                AuthTokenSource::File.surface(),
+                AUTH_TOKEN_FILE_ENV,
+                source.surface()
+            );
+            return Err(anyhow::anyhow!(conflict));
+        }
+        return Ok(Some(ResolvedAuthToken {
+            token: token.to_string(),
+            source,
+        }));
+    }
+
+    Ok(Some(ResolvedAuthToken {
+        token: file_token.to_string(),
+        source: AuthTokenSource::File,
+    }))
 }

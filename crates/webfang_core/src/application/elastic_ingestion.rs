@@ -38,7 +38,7 @@ use tracing::{error, info, warn};
 use crate::domain::cpu_executor::{CpuExecutorPort, ProcessedChunk};
 use crate::domain::crawler_port::ResourceDownloadPort;
 use crate::domain::repository::VectorRepository;
-use crate::domain::url_validation::{normalize_url, NormalizeConfig, RemoveQueryParameters};
+use crate::domain::url_validation::{normalize_url, DedupQueryPolicy, NormalizeConfig};
 use crate::domain::Sha256Hex;
 use crate::error::ScraperError;
 
@@ -166,20 +166,12 @@ impl<R: VectorRepository + Send + Sync> ElasticIngestion<R> {
     /// hash matches but the normalized URL differs, ingestion continues.
     async fn is_duplicate(&self, url: &str, hash: &str) -> Result<bool, ScraperError> {
         if let Some(existing_url) = self.repository.resource_exists_by_hash(hash).await? {
-            let canonical_existing = normalize_url(
-                &existing_url,
-                &NormalizeConfig {
-                    strip_www: true,
-                    query_policy: RemoveQueryParameters::All,
-                },
-            );
-            let canonical_current = normalize_url(
-                url,
-                &NormalizeConfig {
-                    strip_www: true,
-                    query_policy: RemoveQueryParameters::All,
-                },
-            );
+            // Vector-repository content dedup, not the crawl frontier's
+            // identity: the query is stripped so two spellings of one resource
+            // do not both land in the store. Named policy, never a literal.
+            let normalized = NormalizeConfig::dedup(DedupQueryPolicy::Drop);
+            let canonical_existing = normalize_url(&existing_url, &normalized);
+            let canonical_current = normalize_url(url, &normalized);
             if canonical_existing == canonical_current {
                 warn!(
                     url = %url,
@@ -849,7 +841,7 @@ mod tests {
     fn test_elastic_ingestion_is_send_and_sync() {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<ElasticIngestion<InMemoryRepo>>();
-        // The bridge field must keep its port type (ADR-0012-B 3.E.2):
+        // The bridge field must keep its port type (`CpuExecutorPort`):
         // an `Arc<dyn CpuExecutorPort>` — `Send + Sync` via the trait's
         // supertraits — so the orchestrator stays shareable across tasks.
         assert_send_sync::<std::sync::Arc<dyn CpuExecutorPort>>();

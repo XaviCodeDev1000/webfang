@@ -1,6 +1,6 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
-//! ADR-0021 Decision 1/2 pin on the profile DIRECT arm: an ambient
+//! The `ClientSecurityProfile::direct` arm, pinned: an ambient
 //! `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` must never participate in routing.
 //!
 //! The CLI reaches this arm only after `build_llm_client` chose a direct

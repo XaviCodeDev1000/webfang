@@ -20,7 +20,7 @@
 //! - the text itself gains ONE line, and only when there is damage to report;
 //! - a clean export's text is EXACTLY what it was before the field existed;
 //! - the tool registry is untouched: adding a field to a RESULT does not add
-//!   a tool (the 36-tool pin lives in `stdio_handshake.rs`).
+//!   a tool (the tool-count pin lives in `tests/common/mcp_contract.rs`).
 //!
 //! Run with:
 //! cargo nextest run -p webfang_mcp --features mcp --test mcp_export_skipped_count_test
@@ -203,8 +203,9 @@ async fn the_structured_count_equals_the_core_index_report() {
 }
 
 /// #2238 (S3): adding a field to a RESULT does not add a tool. The registry
-/// the client sees is still the 36-tool one that `stdio_handshake.rs` pins
-/// over the wire — this assertion is the in-process view of that same pin.
+/// the client sees is still the pinned tool set that `stdio_handshake.rs`
+/// verifies over the wire — this assertion is the in-process view of that
+/// same pin.
 #[test]
 fn the_tool_registry_is_unchanged_by_the_new_result_field() {
     let router = webfang_mcp::mcp_server::handlers::build_tool_router();

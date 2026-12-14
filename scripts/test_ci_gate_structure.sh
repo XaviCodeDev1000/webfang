@@ -24,15 +24,25 @@ set -euo pipefail
 #      (#2559). The local gate reports its own gaps from that table, so a table
 #      that under-describes gate.needs would make the report lie in the same
 #      silence it exists to break.
+#   6b. Every row is CLASSIFIED (#3109): full (named in note-full), partial
+#      (named in note-partial), or an explicit NEVER-TOUCHED exception with
+#      its reason in note-partial. A row with "-" in both lane columns and
+#      no NEVER-TOUCHED marker fails — a job the report prints as not
+#      covered with no reason is the silence the report exists to break.
 #
 #      The lane vocabulary is DERIVED from the dispatcher, never restated: a
 #      hand-maintained copy of "the lanes" is the same drift class as a
 #      hand-maintained producer list, one level down.
+#   7. Guard parity (#3323): every `scripts/*.sh` a TSV-scoped (mirrored) CI
+#      job invokes is also invoked by the local gate, or carries a named
+#      exception with its reason in scripts/check_guard_parity.py. A guard
+#      added to CI without a local mirror — or a stale exception — fails.
 #
 # What this harness does NOT prove: that a row's lane column names the lane that
 # really runs that job's step. Step names are free text, so there is no static
-# mapping to check — this harness pins the job set and the lane vocabulary, and
-# nothing else. The report's LOGIC is pinned behaviourally in
+# mapping to check — this harness pins the job set, the lane vocabulary, and
+# (item 7) the guard inventory per mirrored job: which scripts, not which
+# lane really runs them. The report's LOGIC is pinned behaviourally in
 # scripts/test_ci_fast_gate.sh, but against its OWN fixture table (one assertion
 # per claim: a spaced lane list, `security` partial, `test-core` partial in the
 # code lane and covered in the full lane, notes on every line). A wrong lane
@@ -232,7 +242,7 @@ miri|conditional:continue-on-error: true|nightly FFI lane, job-level continue-on
 miri-infra-fast|conditional:continue-on-error: true|nightly FFI lane, job-level continue-on-error
 miri-infra-slow|conditional:continue-on-error: true|nightly FFI lane, job-level continue-on-error
 flake-detection|conditional:continue-on-error: true|nightly retries-0 flake report, job-level continue-on-error (#2286)
-cfg-windows-lint|conditional:needs_crossplatform == 'true'|planner-gated cfg(windows) cross-lint (#2658 class found by #2732/#2733). The 'promoted to required after 20 consecutive green runs' promise is NOT counted by anything: it is a headstone until a counter exists"
+cfg-windows-lint|conditional:needs_crossplatform == 'true'|planner-gated cfg(windows) cross-lint (#2658 class found by #2732/#2733). NON-REQUIRED, status as-is (#3135): the ci.yml 'promote after 20 consecutive green runs' text is NOT a live condition — nothing counts the streak, no measured-cost record exists in the repo, and the text does not define what a countable run is (skipped-by-the-planner runs included or not), so wiring a counter would invent promotion policy rather than implement the stated one. Promotion needs an owner decision with a recorded cost measurement; until then this entry states the job's actual status, not a promise"
 
 
 while IFS= read -r job; do
@@ -387,6 +397,38 @@ else
   bad "lane(s) in the coverage table that the dispatcher never assigns: $(echo "$COVERAGE_BAD_LANE" | tr '\n' ' ')"
 fi
 
+# --- 6b. every row is classified: full, partial (named), or NEVER-TOUCHED -----
+# Presence in the table (check 6) proves a job is DECLARED; it does not prove
+# the declaration says anything. A row with "-" in both lane columns and a
+# bare description in note-partial (the pre-#3109 `artifact-guards` shape:
+# "the five test_artifact_*.sh producers" — a noun phrase, no reason, no
+# manual command) passed every check while telling the reader nothing about
+# why no lane runs it or what to run by hand. The marker contract is the
+# machine-checkable part: a never-touched row's note-partial must START with
+# `NEVER-TOUCHED`. A partial row must name what is missing (note-partial not
+# "-"), a full row what runs (note-full not "-") — "-" is the column's own
+# no-note marker, never a name.
+CLASSIFICATION_GAPS=""
+while IFS=$'\t' read -r c_job c_full c_partial c_note_full c_note_partial; do
+  case "$c_job" in '' | '#'*) continue ;; esac
+  if [[ "$c_full" == "-" && "$c_partial" == "-" ]]; then
+    case "$c_note_partial" in
+      NEVER-TOUCHED*) ;;
+      *) CLASSIFICATION_GAPS="$CLASSIFICATION_GAPS $c_job(no-lane-no-exception)" ;;
+    esac
+  elif [[ "$c_partial" != "-" && ( -z "${c_note_partial:-}" || "$c_note_partial" == "-" ) ]]; then
+    CLASSIFICATION_GAPS="$CLASSIFICATION_GAPS $c_job(partial-unnamed)"
+  fi
+  if [[ "$c_full" != "-" && ( -z "${c_note_full:-}" || "$c_note_full" == "-" ) ]]; then
+    CLASSIFICATION_GAPS="$CLASSIFICATION_GAPS $c_job(full-unnamed)"
+  fi
+done < "$COVERAGE"
+if [[ -z "$CLASSIFICATION_GAPS" ]]; then
+  ok "every gate.needs job is classified full, partial (named), or NEVER-TOUCHED with a reason (#3109)"
+else
+  bad "coverage rows with neither a lane nor a named exception (or an unnamed full/partial claim):$CLASSIFICATION_GAPS"
+fi
+
 # --- 7. Every scripts/*.sh named in a coverage note must be wired in ci.yml ---
 # The notes are DECLARATIONS of what covers each job. The M4 mutation (F1a
 # review, PR #2926) proved that deleting a harness's invocation from the
@@ -413,6 +455,332 @@ else
   else
     bad "scripts named in coverage notes but not wired in live ci.yml lines:$MISSING_WIRING"
   fi
+fi
+
+# --- 8. A narrow-scope skip is the job's OWN decision -------------------------
+# The gate's narrow branch requires every code producer to be EXACTLY `skipped`
+# on a docs-only diff. A producer that carries its own `if:` can only reach that
+# `skipped` if the condition reads the PLAN's `run_code_jobs`: an event-shaped
+# condition (or a condition that ignores the plan) runs the job regardless of
+# the diff, and a producer with no `if:` at all inherits the skip from another
+# `needs:` entry — the serialization #3206 removed (`coverage` sat behind
+# `needs: [test-full]` and consumed nothing, so its docs-only `skipped` was
+# inherited; once that `needs:` became `[change-scope]`, the inherited skip was
+# gone and every docs-only PR would have gone red on a REQUIRED check).
+#
+# `code-quality` is the accepted remaining inheritance shape: no `if:`, skipped
+# with its own `needs: [clippy]`. What this assertion forbids is the trap shape:
+# a narrow-scope producer that has an `if:` and never reads `run_code_jobs`.
+NARROW_SKIP_UNSCOPED=""
+for job in $(to_set "$SKIP_LIST"); do
+  block="$(awk -v j="  $job:" '
+    $0 == j { inside = 1; next }
+    inside && /^  [a-z][a-z0-9_-]*:/ { exit }
+    inside { print }
+  ' "$CI_YML" | sed 's/[[:space:]]*#.*$//')"
+  if grep -qE '^[[:space:]]*if:' <<<"$block" && ! grep -q 'run_code_jobs' <<<"$block"; then
+    NARROW_SKIP_UNSCOPED="$NARROW_SKIP_UNSCOPED $job"
+  fi
+done
+if [[ -z "$NARROW_SKIP_UNSCOPED" ]]; then
+  ok "every narrow-scope skipped producer with its own if: gates on run_code_jobs"
+else
+  bad "narrow-scope producer(s) with an if: that never reads the plan's run_code_jobs (they can never be 'skipped' on a docs-only diff, so the narrow branch reds):$NARROW_SKIP_UNSCOPED"
+fi
+
+# --- 9. `coverage` keeps running on a push -----------------------------------
+# On `main` a docs-only push skipped `coverage`: its `skipped` was INHERITED from
+# `needs: [test-full]`, which the plan skips. That leaves the next pull request
+# without a base report (codecov's missing-base-report). `coverage.if:` therefore
+# opens with an unconditional push arm, before the plan condition.
+COVERAGE_IF="$(awk -v j="  coverage:" '
+  $0 == j { inside = 1; next }
+  inside && /^  [a-z][a-z0-9_-]*:/ { exit }
+  inside && /^[[:space:]]*if:/ { print; exit }
+' "$CI_YML")"
+if grep -qF "github.event_name == 'push' ||" <<<"$COVERAGE_IF"; then
+  ok "coverage runs on a push without consulting the plan (base report for the next PR)"
+else
+  bad "coverage.if: has no unconditional push arm, so a docs-only push skips it and the next PR has no base report: ${COVERAGE_IF:-<no if: found>}"
+fi
+
+# --- 10. The gate's narrow branch expects that exemption ---------------------
+# `coverage` is a `gate.needs` producer and the gate's narrow branch requires
+# every other code producer to be exactly `skipped`. Without the push exemption
+# the gate would red a REQUIRED check on every docs-only push, which is the
+# combination this branch had to teach the gate about.
+GATE_BLOCK="$(awk '
+  $0 == "  gate:" { inside = 1; next }
+  inside && /^  [a-z][a-z0-9_-]*:/ { exit }
+  inside { print }
+' "$CI_YML")"
+# The needle is assembled from a $ literal so no `$` sits inside single quotes
+# (SC2016): the gate's text is data here, not something to expand.
+DOLLAR='$'
+GATE_EXEMPT="[ \"${DOLLAR}job\" = \"coverage\" ] && [ \"${DOLLAR}{EVENT_NAME:-}\" = \"push\" ]"
+if grep -qF "$GATE_EXEMPT" <<<"$GATE_BLOCK"; then
+  ok "the gate expects coverage to succeed on a push and to skip on every other event"
+else
+  bad "the gate's narrow branch does not exempt coverage on a push, so a docs-only push reds CI Gate on a REQUIRED check"
+fi
+
+# --- 11. The extractor's producer covers every step that needs it ------------
+# `Restore/Build/Save intra-crate-lint` produce
+# `tools/intra-crate-lint/target/debug/intra-crate-lint`. Three steps drive the
+# gate that resolves that binary and fail CLOSED with `prerequisite-missing`
+# when it is absent, and `Guard coverage meta-guard (full mutation run)` starts
+# every wired harness on a push, so it needs the binary too.
+#
+# The scoping (#3207) put the producer and its three consumers behind
+# `docs_only != 'true'` and left the mutation run behind the event condition
+# alone. On a push the plan can resolve `docs_only=true`, so the producer
+# skipped while the mutation run still ran: main went red on 07a917c0 with
+# `prerequisite-missing: intra-crate lint extractor`.
+#
+# What this asserts is the exact contract the job needs, not a general
+# set-inclusion proof: the producer's `if:` keeps the docs-only gate AND carries
+# the mutation run's event window as a disjunct, so the window in which the
+# consumer runs is inside the window in which the producer builds.
+step_if() {
+  awk -v s="      - name: $1" '
+    $0 == s { inside = 1; next }
+    inside && /^      - name: / { exit }
+    inside && /^[[:space:]]*if:/ { sub(/^[[:space:]]*if:[[:space:]]*/, ""); print; exit }
+  ' "$CI_YML"
+}
+# step_body <name> -> that step's own lines, from its `- name:` to the next one.
+# Scoping matters: the Restore and the Save steps carry the same `path:` line, so
+# a whole-file grep cannot tell a Restore-only move from an intact pair. Measured
+# (round 6): a moved Restore path still matched the whole-file assertion, and the
+# harness stayed green.
+step_body() {
+  awk -v s="      - name: $1" '
+    $0 == s { inside = 1; print; next }
+    inside && /^      - name: / { exit }
+    inside { print }
+  ' "$CI_YML"
+}
+MUTATION_WINDOW="github.event_name != 'pull_request' && github.event_name != 'merge_group'"
+PRODUCER_IF="$(step_if 'Build the intra-crate lint tool')"
+MUTATION_IF="$(step_if 'Guard coverage meta-guard (full mutation run)')"
+if grep -qF "docs_only != 'true'" <<<"$PRODUCER_IF" \
+  && grep -qF "|| ($MUTATION_WINDOW)" <<<"$PRODUCER_IF"; then
+  ok "the extractor's producer runs whenever the mutation run executes"
+else
+  bad "the extractor's producer (if: $PRODUCER_IF) does not cover the mutation run's window ($MUTATION_WINDOW): a docs-only push skips the build and the mutation run fails with prerequisite-missing"
+fi
+if [[ "$MUTATION_IF" == "$MUTATION_WINDOW" ]]; then
+  ok "the mutation run keeps its push-only window (not scoped onto docs_only)"
+else
+  bad "the mutation run's if: drifted ($MUTATION_IF): scoping it onto docs_only would stop proving the meta-guard on every docs-only push to main"
+fi
+EXTRACTOR_CONSUMERS_UNSCOPED=""
+for s in 'Intra-crate direction gate (strict)' \
+         'Intra-crate direction gate semantics harness' \
+         'Intra-crate allowlist semantics harness'; do
+  ci="$(step_if "$s")"
+  grep -qF "docs_only != 'true'" <<<"$ci" || EXTRACTOR_CONSUMERS_UNSCOPED="$EXTRACTOR_CONSUMERS_UNSCOPED $s"
+done
+if [[ -z "$EXTRACTOR_CONSUMERS_UNSCOPED" ]]; then
+  ok "every extractor consumer carries the docs-only condition of the build"
+else
+  bad "extractor consumer(s) that do not carry the docs-only condition (they run on a docs-only diff where the producer is allowed to skip):$EXTRACTOR_CONSUMERS_UNSCOPED"
+fi
+
+# --- S1 widened: the whole extractor family, not only its producer ----------
+# Assertion 11 pinned the producer and three consumers. Measured gaps (#3274):
+# `Intra-crate lint tool tests` and the cache Save step carry an `if:` nothing
+# checks, and the Restore key is what decides whether a stale binary is fed to
+# every consumer — flip either and the suite stays green while CI pays for a
+# tree it cannot describe.
+EXTRACTOR_TESTS_IF="$(step_if 'Intra-crate lint tool tests')"
+case "$EXTRACTOR_TESTS_IF" in
+  "needs.change-scope.outputs.docs_only != 'true'")
+    ok "the extractor's own test step keeps its docs-only condition" ;;
+  *)
+    bad "the extractor's test step if: drifted (got '$EXTRACTOR_TESTS_IF'): it must be exactly the docs-only condition" ;;
+esac
+EXTRACTOR_SAVE_IF="$(step_if 'Save intra-crate-lint cache')"
+if grep -qF "github.ref == 'refs/heads/main'" <<<"$EXTRACTOR_SAVE_IF" \
+  && grep -qF "steps.lint-cache.outputs.cache-hit != 'true'" <<<"$EXTRACTOR_SAVE_IF"; then
+  ok "the extractor cache Save step dedupes on cache-hit and stays main-only"
+else
+  bad "the extractor cache Save step if: drifted (got '$EXTRACTOR_SAVE_IF'): an unconditional save uploads the pre-build tree and a save off main poisons the shared key"
+fi
+# The Restore half: same condition as the Build, and the cache PATH is what the
+# consumers read (`tools/intra-crate-lint/target`). An unconditional restore on a
+# docs-only diff would hydrate a tree that the build is allowed to skip.
+RESTORE_IF="$(step_if 'Restore intra-crate-lint cache')"
+if [[ "$RESTORE_IF" == "$PRODUCER_IF" ]]; then
+  ok "the extractor cache Restore carries the producer's condition"
+else
+  bad "the extractor cache Restore if: drifted (got '$RESTORE_IF', producer is '$PRODUCER_IF'): a Restore that runs where the Build may skip hydrates a cache for a tree that was never built"
+fi
+RESTORE_BODY="$(step_body 'Restore intra-crate-lint cache')"
+if printf '%s\n' "$RESTORE_BODY" | grep -qE '^[[:space:]]*path: tools/intra-crate-lint/target$'; then
+  ok "the extractor cache Restore still publishes tools/intra-crate-lint/target"
+else
+  bad "the extractor cache Restore path drifted away from tools/intra-crate-lint/target: the consumers read that directory, so a move silently forces a cold build on every run"
+fi
+
+# --- S1b: the cross-platform matrix is push-only, by design (#2342) ----------
+# Measured (round 4): `merge_group` does NOT run `Tests (windows-latest)` or
+# `Tests (macos-latest)` even when the plan says needs_crossplatform=true, so a
+# Windows-only regression cannot be seen before the commit lands. That is a
+# deliberate decision (#2342: off the PR path), and it is exactly the reason the
+# merge-queue verdict is NOT a substitute for the push verdict for those jobs.
+XPLAT_IF="$(awk '/^  test-crossplatform:$/{f=1;next} f&&/^  [A-Za-z0-9_-]+:$/{exit} f&&/^    if:/{sub(/^    if: */,"");print;exit}' "$CI_YML")"
+XPLAT_EXPECTED="\${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.change-scope.outputs.run_code_jobs == 'true' && needs.change-scope.outputs.needs_crossplatform == 'true' }}"
+if [[ "$XPLAT_IF" == "$XPLAT_EXPECTED" ]]; then
+  ok "the cross-platform matrix stays push-only: merge_group cannot see a Windows-only regression (#2342)"
+else
+  bad "test-crossplatform if: drifted (got '$XPLAT_IF'): widening it to merge_group changes what the merge queue verifies, and dropping push stops main from ever running the Windows lane"
+fi
+
+CACHE_KEYS_PINNED="$(grep -cF "key: intra-crate-lint-\${{ runner.os }}-\${{ hashFiles('tools/intra-crate-lint/Cargo.lock') }}-\${{ hashFiles('rust-toolchain.toml') }}" "$CI_YML" || true)"
+if [[ "$CACHE_KEYS_PINNED" == "2" ]]; then
+  ok "both extractor cache keys hash the tool lockfile and the toolchain"
+else
+  bad "the extractor cache key literal appears $CACHE_KEYS_PINNED time(s), expected 2 (Restore + Save): a key without the lockfile hash feeds every consumer a binary built from another dependency set"
+fi
+
+# --- S7 widened: `continue-on-error` needs an allowlist in EVERY workflow ----
+# Measured (#3274 hole 2, round 3): adding `continue-on-error: true` to a job
+# outside `gate.needs` left every harness green, because assertion 4 constrains
+# gate producers only. `test-crossplatform` is NOT in gate.needs (verified in
+# ci.yml), so its failures never reach CI Gate — which is why a silent advisory
+# flip there is invisible until main is red.
+#
+# Round 4 widened it: the pin used to read `ci.yml` only, so the SAME class was
+# open in the three workflows that decide a release — `release-plz.yml` (the job
+# whose green/red decides whether the mission is done), `pr-validation.yml` (the
+# gate that admits a PR) and the advisory lanes of `mutants.yml` and
+# `sanitizers.yml`. Every entry is keyed by file + job (+ step when the flag sits
+# on a step) and carries the reason it is safe; a NEW one reds this harness.
+# The workflow set is overridable so a self-test can mutate a workflow that is
+# NOT ci.yml and prove this pin still fails closed there.
+WF_ROOT="${CI_GATE_STRUCTURE_WORKFLOWS_DIR:-$SCRIPT_DIR/../.github/workflows}"
+COE_OBSERVED="$(for wf in "$WF_ROOT"/*.yml; do
+  # Honour the CI_GATE_STRUCTURE_YML override: the self-tests mutate ci.yml in a
+  # throwaway copy, and a pin that ignored the copy would stay green on a broken
+  # input (measured: this exact case).
+  path="$wf"
+  [[ "$(basename "$wf")" == "ci.yml" && "$WF_ROOT" == "$SCRIPT_DIR/../.github/workflows" ]] && path="$CI_YML"
+  awk -v f="$(basename "$wf")" '
+    /^  [A-Za-z0-9_.-]+:$/ { job = $0; sub(/^  /, "", job); sub(/:$/, "", job); step = "-" }
+    /^ +- name: / { s = $0; sub(/^ +- name: /, "", s); step = s }
+    /^[[:space:]]*continue-on-error: true/ { printf "%s|%s|%s\n", f, job, step }
+  ' "$path"
+done | sort)"
+COE_ALLOWED="$(sed 's/[[:space:]]*#.*$//' <<'COE_EOF' | grep -v '^$' | sort
+ci.yml|flake-detection|-                     # #2286 report-only lane; red job, green workflow, nothing consumes it
+ci.yml|miri|-                               # #2489 Miri is advisory by design; no gate producer depends on it
+ci.yml|miri-infra-fast|-                    # #2489 same, infra subset
+ci.yml|miri-infra-slow|-                    # #2489 same, slow infra subset
+mutants.yml|mutants-pr-shards|Run mutation testing (shard)   # advisory per shard; the required context is the separate PR-diff job
+mutants.yml|mutants-weekly|Run mutation testing (shard)      # weekly sweep reports only; nothing gates on it
+pr-validation.yml|auto-label-type|-         # the labeler never blocks validation: a skipped label is re-applied by the next event
+release-plz.yml|release-plz-release|Run release-plz   # duplicate-tag 422 after a verified tag; re-decided by scripts/verify-release-tag.sh on the next step
+sanitizers.yml|lsan|LeakSanitizer           # advisory sanitizer lane, off the required path
+sanitizers.yml|miri|Miri on concurrency code   # advisory sanitizer lane, off the required path
+sanitizers.yml|tsan|-                       # advisory sanitizer lane, off the required path
+COE_EOF
+)"
+if [[ "$COE_OBSERVED" == "$COE_ALLOWED" ]]; then
+  ok "every continue-on-error in .github/workflows/ is allowlisted with its reason ($(printf '%s\n' "$COE_ALLOWED" | wc -l) entries across $(printf '%s\n' "$COE_ALLOWED" | cut -d'|' -f1 | sort -u | wc -l) workflows)"
+else
+  bad "continue-on-error drifted from the reasoned allowlist. New without a reason: [$(comm -23 <(printf '%s\n' "$COE_OBSERVED") <(printf '%s\n' "$COE_ALLOWED") | tr '\n' ' ')] Allowlisted but gone: [$(comm -13 <(printf '%s\n' "$COE_OBSERVED") <(printf '%s\n' "$COE_ALLOWED") | tr '\n' ' ')]. Nothing else reds when an advisory silently stops gating"
+fi
+COE_IN_GATE=""
+for j in $(printf '%s\n' "$COE_OBSERVED" | awk -F'|' '$1=="ci.yml"{print $2}'); do
+  case " $GATE_SET " in *" $j "*) COE_IN_GATE="$COE_IN_GATE $j" ;; esac
+done
+if [[ -z "$COE_IN_GATE" ]]; then
+  ok "no advisory job sits inside gate.needs"
+else
+  bad "advisory (continue-on-error) job(s) inside gate.needs:$COE_IN_GATE — the gate would report success while the job it gates is red"
+fi
+
+# --- S7: the release-plz tolerance must not become a green lie ---------------
+# `release-plz.yml` sets continue-on-error on the release command and re-decides
+# on the next step. Measured in a /tmp fixture (round 4): before this pin, ANY
+# non-zero exit with a trusted tag at HEAD printed "known duplicate-tag 422" and
+# exited 0 — a real failure (token revoked after the tag, a retried job, a wrong
+# expected version) went green. The script now requires the tag it verified to
+# be the `v<workspace version>` this tree expects.
+VERIFY_TAG_SH="${CI_GATE_STRUCTURE_VERIFY_TAG:-$SCRIPT_DIR/../scripts/verify-release-tag.sh}"
+# shellcheck disable=SC2016  # the patterns are literal source text, not shell expansions
+if grep -qF 'EXPECTED_TAGS' "$VERIFY_TAG_SH" \
+  && grep -qF 'sort -u)" != "$EXPECTED_TAGS"' "$VERIFY_TAG_SH"; then
+  ok "the release-plz tolerance compares the whole expected tag SET, not any single trusted tag"
+else
+  bad "scripts/verify-release-tag.sh no longer compares the verified tags against the workspace version's expected set: a non-zero release-plz exit would be reported as the duplicate-tag 422 for ANY trusted tag at HEAD (measured green lie, round 4)"
+fi
+
+# --- S8: the nextest flaky policy is a decision, so it is pinned -------------
+# Measured (#3274 hole 1): flipping `.config/nextest.toml` to
+# `flaky-result = "pass"` left all three guards green, and that is the exact
+# mechanism behind main's recent reds: `fail` turns every tolerated retry into
+# a failed run, `pass` turns a real regression that retries into a green one.
+NEXTEST_TOML="${NEXTEST_TOML:-$SCRIPT_DIR/../.config/nextest.toml}"
+NEXTEST_DEFAULT="$(awk '
+  /^\[profile\.default\]/ { inside = 1; next }
+  inside && /^\[/ { exit }
+  inside { print }
+' "$NEXTEST_TOML")"
+if grep -qE '^flaky-result[[:space:]]*=[[:space:]]*"fail"' <<<"$NEXTEST_DEFAULT"; then
+  ok "nextest treats a test that only passes on retry as a failure (flaky-result = \"fail\")"
+else
+  bad "[profile.default] lost flaky-result = \"fail\": every tolerated retry becomes an invisible pass and the nightly lane is the only place a regression shows"
+fi
+if grep -qE '^retries[[:space:]]*=.*count[[:space:]]*=[[:space:]]*2' <<<"$NEXTEST_DEFAULT"; then
+  ok "nextest keeps the two-attempt retry budget the enforcement assumes"
+else
+  bad "[profile.default] retries drifted from count = 2: with 1 attempt flaky-result = \"fail\" reds every transient, with 3+ it hides a second failure behind another retry"
+fi
+FLAKY_OVERRIDES="$(awk '
+  /^\[\[profile\.[A-Za-z0-9_.-]+\.overrides\]\]/ { ov = 1; next }
+  /^\[/ { ov = 0 }
+  ov && /^[[:space:]]*flaky-result[[:space:]]*=/ { print NR ": " $0 }
+' "$NEXTEST_TOML")"
+if [[ -z "$FLAKY_OVERRIDES" ]]; then
+  ok "no per-test flaky-result override exists (the exception list is empty)"
+else
+  bad "per-test flaky-result override(s) found: $FLAKY_OVERRIDES — a per-test exception is an owner decision and must be written here with its issue, never added silently"
+fi
+FLAKY_PROFILES="$(awk '
+  /^\[/ { sec = $0 }
+  /^[[:space:]]*flaky-result[[:space:]]*=/ { print sec " -> " $0 }
+' "$NEXTEST_TOML")"
+FLAKY_PROFILES_EXPECTED='[profile.default] -> flaky-result = "fail"
+[profile.coverage] -> flaky-result = "pass"'
+if [[ "$FLAKY_PROFILES" == "$FLAKY_PROFILES_EXPECTED" ]]; then
+  ok "flaky-result is configured in exactly two profiles, both allowlisted (default fails, coverage passes)"
+else
+  bad "profile-level flaky-result drifted: got [$FLAKY_PROFILES], expected [$FLAKY_PROFILES_EXPECTED]. Coverage is deliberately neutral because it measures lines, not retries; any other profile needs its reason here"
+fi
+
+# --- S9: the relaxed tag-ancestry wiring is a decision, so it is pinned -------
+# The coherence step may relax only the ancestry half, and only for a pull
+# request whose base is a release or support line. An always-true switch
+# would silently disable the ancestry guard on every PR to main, and a
+# non-empty test in the shell would let the string "false" enable the
+# relaxation: both shapes must red here, never pass as wiring drift.
+RELAX_LINE="$(grep -F 'COHERENCE_RELAX_TAG_ANCESTRY:' "$CI_YML" | head -1 || true)"
+if printf '%s' "$RELAX_LINE" | grep -qF "github.event_name == 'pull_request'" \
+  && printf '%s' "$RELAX_LINE" | grep -qF "startsWith(github.event.pull_request.base.ref, 'release/')" \
+  && printf '%s' "$RELAX_LINE" | grep -qF "startsWith(github.event.pull_request.base.ref, 'support/')"; then
+  ok "tag ancestry is relaxed only for pull requests targeting release or support lines"
+else
+  bad "the tag-ancestry relaxation no longer depends on the event and the PR base ref with release/ and support/ prefixes (got: $RELAX_LINE): an always-true or base-blind switch would silently disable the ancestry guard on main"
+fi
+RELEASE_PLZ_YML="$WF_ROOT/release-plz.yml"
+# shellcheck disable=SC2016  # the pattern is literal ci.yml source text, not a shell expansion
+if grep -qF '[ "$COHERENCE_RELAX_TAG_ANCESTRY" = "true" ]' "$CI_YML" \
+  && { [[ ! -f "$RELEASE_PLZ_YML" ]] || ! grep -qF -- '--allow-non-ancestor-tag' "$RELEASE_PLZ_YML"; }; then
+  ok "the coherence step passes the relaxation only on an exact true and release-plz.yml stays strict"
+else
+  bad "the coherence step must compare the switch against \"true\" (a non-empty test would let 'false' enable the relaxation) and release-plz.yml must never pass --allow-non-ancestor-tag"
 fi
 
 # --- 8. the mutants PR planner gate is presence-checked THEN value-checked ---
@@ -452,6 +820,17 @@ if [[ "$fail" -ne 0 ]]; then
   exit 1
 fi
 
+# --- S9: guard parity — mirrored CI guards run locally (#3323) ----------------
+# Item 7 of the contract above. The checker recomputes the per-job script
+# inventory from ci.yml + the coverage TSV and compares it with what the fast
+# gate invokes; a CI guard with no local mirror (and no named exception)
+# fails here instead of surfacing as a CI round after push.
+if python3 "$SCRIPT_DIR/check_guard_parity.py"; then
+  ok "guard parity: every mirrored CI guard runs locally or is excepted by name"
+else
+  bad "guard parity failed (see checker output above)"
+fi
+
 # --- Self-test: every guard must be able to FAIL -----------------------------
 # A structural guard that cannot red is indistinguishable from no guard at
 # all. Each case mutates a THROWAWAY copy (never the repository) and asserts
@@ -463,7 +842,13 @@ fi
 # One level of self-tests is the contract; deeper levels skip them.
 expect_fail() {
   local case_name="$1"
-  if bash "$0" > /dev/null 2>&1; then
+  # One level of self-tests is the contract for EVERY case, not only the intact
+  # one. Without this, a mutation whose anchor has rotted yields a GREEN nested
+  # run that reaches its own self-tests and recurses: measured on a branch that
+  # had rewritten `coverage.if`, the suite stalled 44 minutes spawning one
+  # process every ~3.7 s. `timeout` turns any future hang into a FAIL in
+  # seconds instead of a stalled CI job.
+  if timeout 120 env CI_GATE_STRUCTURE_SELFTEST_DEPTH=1 bash "$0" > /dev/null 2>&1; then
     bad "self-test '$case_name': the harness stayed GREEN on a broken input"
   else
     ok "self-test '$case_name': the harness fails closed"
@@ -546,14 +931,202 @@ sed 's|^\( *run: bash scripts/test_file_size_preflight.sh\)$|#MUT \1|' "$CI_YML"
 export CI_GATE_STRUCTURE_YML="$SELF/ci.yml" CI_FAST_GATE_COVERAGE="$COVERAGE"
 expect_fail "note-named script only wired on a commented-out line"
 
-# Case 11 (check 8, wrong value): the planner condition PRESENT but not pinned
+# Case 11: a narrow-scope producer whose own `if:` stops reading the plan —
+# the exact shape #3206 was written about. `coverage` keeps its event-shaped
+# condition and loses the scope half, so on a docs-only diff it RUNS while the
+# gate's narrow branch requires it to be skipped.
+# Anchor on COVERAGE's own `if:` (its first clause is `push ||`). The bare
+# ` && needs...run_code_jobs == 'true'` fragment does not occur in that line;
+# it only matches `test-crossplatform`, `cfg-windows-lint` and `mcp`, so using
+# it would mutate those jobs and leave `coverage` untouched.
+sed "/^    if: github.event_name == 'push' || (needs.change-scope.outputs.run_code_jobs == 'true'/ s/needs.change-scope.outputs.run_code_jobs == 'true'/true/" "$CI_YML" > "$SELF/ci.yml"
+if cmp -s "$SELF/ci.yml" "$CI_YML"; then
+  bad "self-test 'narrow-scope skip that never reads the plan': the mutation did not apply"
+  exit 1
+fi
+export CI_GATE_STRUCTURE_YML="$SELF/ci.yml" CI_PLAN="$PLAN" \
+  CI_FAST_GATE_COVERAGE="$COVERAGE" CI_FAST_GATE="$FAST_GATE"
+expect_fail "narrow-scope skip that never reads the plan"
+
+unset CI_GATE_STRUCTURE_YML CI_PLAN CI_FAST_GATE_COVERAGE CI_FAST_GATE
+
+# Case 12: a job OUTSIDE gate.needs made advisory. This is #3274 hole 2: the
+# old harness constrained gate producers only, so `test-crossplatform` could
+# turn advisory without one red assertion.
+awk '
+  /^  test-crossplatform:$/ { in_job = 1 }
+  in_job && /^    runs-on:/ { print; print "    continue-on-error: true"; in_job = 0; next }
+  { print }
+' "$CI_YML" > "$SELF/ci.yml"
+if cmp -s "$SELF/ci.yml" "$CI_YML"; then
+  bad "self-test 'continue-on-error outside gate.needs': the mutation did not apply"
+  exit 1
+fi
+export CI_GATE_STRUCTURE_YML="$SELF/ci.yml" CI_PLAN="$PLAN"
+NEXTEST_SELF="$SELF/nextest.toml"
+cp "$NEXTEST_TOML" "$NEXTEST_SELF"
+export NEXTEST_TOML="$NEXTEST_SELF"
+expect_fail "continue-on-error outside gate.needs"
+
+# Case 13: the flaky enforcement flipped to pass (#3274 hole 1).
+sed '22s/flaky-result = "fail"/flaky-result = "pass"/' "$NEXTEST_SELF" > "$SELF/nextest-pass.toml"
+if cmp -s "$SELF/nextest-pass.toml" "$NEXTEST_SELF"; then
+  bad "self-test 'flaky enforcement flipped to pass': the mutation did not apply"
+  exit 1
+fi
+export NEXTEST_TOML="$SELF/nextest-pass.toml"
+expect_fail "flaky enforcement flipped to pass"
+
+# Case 14: a silent per-test exception list appears.
+{ cat "$NEXTEST_SELF"; printf '\n[[profile.default.overrides]]\nfilter = '\''test(known_flaky)'\''\nflaky-result = "pass"\n'; } > "$SELF/nextest-override.toml"
+export NEXTEST_TOML="$SELF/nextest-override.toml"
+expect_fail "per-test flaky-result override"
+
+# Case 15: the extractor cache Save loses its dedupe (uploads the pre-build tree).
+export NEXTEST_TOML="$NEXTEST_SELF"
+sed '/^      - name: Save intra-crate-lint cache$/,/^        if: / s|^        if: .*$|        if: always()|' "$CI_YML" > "$SELF/ci.yml"
+if cmp -s "$SELF/ci.yml" "$CI_YML"; then
+  bad "self-test 'extractor cache Save loses its dedupe': the mutation did not apply"
+  exit 1
+fi
+export CI_GATE_STRUCTURE_YML="$SELF/ci.yml"
+expect_fail "extractor cache Save loses its dedupe"
+
+# Case 16: the extractor's own test step made unconditional on a docs-only diff
+export CI_GATE_STRUCTURE_YML="$CI_YML"
+sed '/^      - name: Intra-crate lint tool tests$/,/^        run: / s|^        if: .*$||' "$CI_YML" | sed '/^$/{N;/^\n        run:/s/^\n//}' > "$SELF/ci.yml"
+if cmp -s "$SELF/ci.yml" "$CI_YML"; then
+  bad "self-test 'extractor test step loses its docs-only condition': the mutation did not apply"
+  exit 1
+fi
+export CI_GATE_STRUCTURE_YML="$SELF/ci.yml"
+expect_fail "extractor test step loses its docs-only condition"
+
+# Case 18: a NEW advisory flag in a workflow that is not ci.yml. release-plz.yml
+# decides the mission's own green/red, so a silent advisory there is the worst
+# case this pin exists for.
+mkdir -p "$SELF/wf"
+cp "$SCRIPT_DIR"/../.github/workflows/*.yml "$SELF/wf/"
+awk '
+  /^  release-plz-pr:$/ { in_job = 1 }
+  in_job && /^    runs-on:/ { print; print "    continue-on-error: true"; in_job = 0; next }
+  { print }
+' "$SCRIPT_DIR/../.github/workflows/release-plz.yml" > "$SELF/wf/release-plz.yml"
+if cmp -s "$SELF/wf/release-plz.yml" "$SCRIPT_DIR/../.github/workflows/release-plz.yml"; then
+  bad "self-test 'new advisory in a non-ci workflow': the mutation did not apply"
+  exit 1
+fi
+export CI_GATE_STRUCTURE_YML="$CI_YML" CI_GATE_STRUCTURE_WORKFLOWS_DIR="$SELF/wf"
+expect_fail "new advisory in a non-ci workflow"
+unset CI_GATE_STRUCTURE_WORKFLOWS_DIR
+unset CI_GATE_STRUCTURE_YML CI_PLAN CI_FAST_GATE_COVERAGE CI_FAST_GATE NEXTEST_TOML
+
+# `bad()` sets `fail=1`. This tail used to print "All ... passed" and `exit 0`
+# regardless, so a red assertion or a red self-test was MASKED: every consumer
+# (repo-guards, the local fast gate, pre-commit) read it as green. Demonstrated
+# on `origin/main` by forcing one `bad()`: 27 assertions, "All ... passed", rc 0.
+# The check MUST stay after the last self-test: it used to sit before cases
+# 19-24, so those six could print `FAIL:` and the harness still exited 0
+# (measured round 6: `FAIL: self-test 'cache path moves away from the
+# consumers'` followed by "All ... passed (59 assertions, 23 self-tests)", rc 0).
+# Case 19: the extractor cache Restore loses the build's condition.
+sed '/^      - name: Restore intra-crate-lint cache$/,/^        uses: / s|^        if: .*$||' "$CI_YML" > "$SELF/ci.yml"
+if cmp -s "$SELF/ci.yml" "$CI_YML"; then
+  bad "self-test 'Restore loses the build condition': the mutation did not apply"
+  exit 1
+fi
+export CI_GATE_STRUCTURE_YML="$SELF/ci.yml"
+expect_fail "Restore loses the build condition"
+
+# Case 20: the cross-platform matrix is widened onto merge_group.
+sed "s|^    if: .*github.event_name == 'push' \|\| github.event_name == 'schedule'|    if: \${{ (github.event_name == 'push' \|\| github.event_name == 'merge_group' \|\| github.event_name == 'schedule'|" "$CI_YML" > "$SELF/ci.yml"
+if cmp -s "$SELF/ci.yml" "$CI_YML"; then
+  bad "self-test 'cross-platform matrix widened onto merge_group': the mutation did not apply"
+  exit 1
+fi
+expect_fail "cross-platform matrix widened onto merge_group"
+
+# Case 21: the retry budget shrinks to one attempt.
+NEXTEST_TOML="${NEXTEST_TOML:-$SCRIPT_DIR/../.config/nextest.toml}"
+sed 's/^retries = { backoff = "exponential", count = 2, delay = "1s" }$/retries = { backoff = "exponential", count = 1, delay = "1s" }/' "$NEXTEST_TOML" > "$SELF/nextest-retries2.toml"
+if cmp -s "$SELF/nextest-retries2.toml" "$NEXTEST_TOML"; then
+  bad "self-test 'retry budget shrinks to one attempt': the mutation did not apply"
+  exit 1
+fi
+export CI_GATE_STRUCTURE_YML="$CI_YML" NEXTEST_TOML="$SELF/nextest-retries2.toml"
+expect_fail "retry budget shrinks to one attempt"
+
+# Case 22: a THIRD profile is granted a different flaky policy.
+{ cat "$NEXTEST_TOML"; printf '\n[profile.sneaky]\nflaky-result = "pass"\n'; } > "$SELF/nextest-third.toml"
+export NEXTEST_TOML="$SELF/nextest-third.toml"
+expect_fail "third profile with its own flaky-result"
+export NEXTEST_TOML="$SCRIPT_DIR/../.config/nextest.toml"
+
+# Case 23: verify-release-tag stops comparing against the workspace version.
+# shellcheck disable=SC2016  # the sed script matches source text containing ${...}
+sed 's/sort -u)" != "\$EXPECTED_TAGS"/sort -u)" != ""/' "$SCRIPT_DIR/../scripts/verify-release-tag.sh" > "$SELF/verify-tag.sh"
+if cmp -s "$SELF/verify-tag.sh" "$SCRIPT_DIR/../scripts/verify-release-tag.sh"; then
+  bad "self-test 'release-plz tolerance loses the expected-tag check': the mutation did not apply"
+  exit 1
+fi
+export CI_GATE_STRUCTURE_VERIFY_TAG="$SELF/verify-tag.sh"
+expect_fail "release-plz tolerance loses the expected-tag check"
+unset CI_GATE_STRUCTURE_VERIFY_TAG
+
+# Case 24: the extractor cache path moves away from the directory consumers read.
+sed 's|^          path: tools/intra-crate-lint/target$|          path: tools/intra-crate-lint/elsewhere|' "$CI_YML" > "$SELF/ci.yml"
+if cmp -s "$SELF/ci.yml" "$CI_YML"; then
+  bad "self-test 'cache path moves away from the consumers': the mutation did not apply"
+  exit 1
+fi
+export CI_GATE_STRUCTURE_YML="$SELF/ci.yml"
+expect_fail "cache path moves away from the consumers"
+unset CI_GATE_STRUCTURE_YML
+
+# Case 25: guard parity loses a wired guard (S9 must go red when the fast
+# gate stops invoking a guard CI runs).
+sed '/check_file_size\.sh/d' "$FAST_GATE" > "$SELF/fast-gate.sh"
+if cmp -s "$SELF/fast-gate.sh" "$FAST_GATE"; then
+  bad "self-test 'guard parity loses a wired guard': the mutation did not apply"
+  exit 1
+fi
+export GUARD_PARITY_GATE="$SELF/fast-gate.sh"
+expect_fail "guard parity loses a wired guard"
+unset GUARD_PARITY_GATE
+
+# Case 26: the relaxed tag-ancestry switch becomes always true.
+sed 's|^          COHERENCE_RELAX_TAG_ANCESTRY:.*$|          COHERENCE_RELAX_TAG_ANCESTRY: true|' "$CI_YML" > "$SELF/ci.yml"
+if cmp -s "$SELF/ci.yml" "$CI_YML"; then
+  bad "self-test 'relaxed tag ancestry becomes always true': the mutation did not apply"
+  exit 1
+fi
+export CI_GATE_STRUCTURE_YML="$SELF/ci.yml"
+expect_fail "relaxed tag ancestry becomes always true"
+unset CI_GATE_STRUCTURE_YML
+
+# Case 27: a declared job with neither a lane nor a NEVER-TOUCHED exception
+# (#3109). Presence in the table is not a classification: stripping fmt to
+# "-" in both lane columns with "-" notes must red check 6b even though
+# every set-equality check in section 6 still passes.
+unset CI_GATE_STRUCTURE_YML CI_PLAN CI_FAST_GATE CI_GATE_STRUCTURE_WORKFLOWS_DIR
+awk -F'\t' 'BEGIN { OFS = "\t" } $1 == "fmt" { $2 = "-"; $3 = "-"; $4 = "-"; $5 = "-" } { print }' "$COVERAGE" > "$SELF/coverage-unclassified.tsv"
+if cmp -s "$SELF/coverage-unclassified.tsv" "$COVERAGE"; then
+  bad "self-test 'coverage row with no lane and no exception': the mutation did not apply"
+  exit 1
+fi
+export CI_FAST_GATE_COVERAGE="$SELF/coverage-unclassified.tsv"
+expect_fail "coverage row with no lane and no NEVER-TOUCHED exception"
+unset CI_FAST_GATE_COVERAGE
+
+
+# Case 28 (check 8, wrong value): the planner condition PRESENT but not pinned
 # to `pull_request`. The job would then run inside the merge queue — the 60-min
 # shard the #3198 change exists to keep out.
 sed "s|^    if: github.event_name == 'pull_request'$|    if: github.event_name == 'push'|" "$MUTANTS_YML" > "$SELF/mutants.yml"
 export CI_GATE_STRUCTURE_MUTANTS_YML="$SELF/mutants.yml"
 expect_fail "mutants-pr-prepare if: names another event"
 
-# Case 12 (check 8, ABSENT): the condition deleted entirely. This is the shape a
+# Case 29 (check 8, ABSENT): the condition deleted entirely. This is the shape a
 # value-only matcher calls "unchanged": the key is gone, so nothing fails and
 # the job runs in the queue and on schedule (#3198).
 awk '
@@ -564,8 +1137,12 @@ awk '
 export CI_GATE_STRUCTURE_MUTANTS_YML="$SELF/mutants.yml"
 expect_fail "mutants-pr-prepare carries no if: at all"
 
-unset CI_GATE_STRUCTURE_YML CI_PLAN CI_FAST_GATE_COVERAGE CI_FAST_GATE \
-  CI_GATE_STRUCTURE_MUTANTS_YML
+unset CI_GATE_STRUCTURE_MUTANTS_YML
 
-echo "All ci_gate_structure checks passed ($PASSED assertions, 12 self-tests)."
+
+if [ "$fail" -ne 0 ]; then
+  echo "FAILED: at least one check or self-test went red; see the FAIL lines above." >&2
+  exit 1
+fi
+echo "All ci_gate_structure checks passed ($PASSED assertions, 28 self-tests)."
 exit 0

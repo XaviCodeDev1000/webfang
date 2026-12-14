@@ -15,8 +15,8 @@ use crate::application::crawl_options::CrawlOptions;
 ///
 /// `wiremock::Request` (0.6.5) carries no timestamp, so `received_requests()`
 /// cannot answer "when did this arrive?". `Respond::respond` runs inside the
-/// mock server's request handler BEFORE the template's `set_delay` is awaited
-/// (`mock_server/hyper.rs:34-51`), so the instant recorded here IS the
+/// mock server's request handler BEFORE the template's `set_delay` is awaited,
+/// so the instant recorded here IS the
 /// server-side arrival time the spacing assertion needs.
 #[derive(Clone)]
 struct Arrivals {

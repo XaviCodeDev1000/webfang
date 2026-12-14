@@ -1,6 +1,6 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
-//! CLI↔MCP parity table generated from OptionsSpec (#940, ADR-002 slice 4).
+//! CLI↔MCP parity table generated from OptionsSpec (#940).
 //!
 //! Proves that EVERY MCP parameter overlapping an OptionsSpec entry advertises
 //! exactly the SSOT rendering ([`OptionSpec::json_schema`]) in its tool's
@@ -181,7 +181,7 @@ const TOOL_TABLES: &[ToolTablesErased] = &[
     ),
 ];
 
-/// Type-erased handle over [`ToolTable`] so the four typed tools can live in
+/// Type-erased handle over [`ToolTable`] so the six typed tools can live in
 /// one iterable slice while keeping their generic schema construction.
 struct ToolTablesErased {
     tool: &'static str,
@@ -447,11 +447,7 @@ fn no_group_overlapping_param_escapes_the_parity_table() {
 ///    `no_group_overlapping_param_escapes_the_parity_table` test would
 ///    catch any overlap with a current MCP param; this catches
 ///    internal-name collisions in the SSOT itself).
-/// 2. The AI group respects the cargo `ai` feature gate the same way
-///    the spec's `active()` does — without the feature, the spec is
-///    still on disk for parity-table completeness, but the runtime
-///    `ai_args` builder emits zero args (matching the pre-migration
-///    derive's all-fields-cfg-gated behavior).
+/// 2. Every AI-group entry is ungated and active in every build.
 #[test]
 fn slice5a_cli_only_groups_cover_their_specs() {
     // CLI-only groups have no MCP wire overlap; assert no internal id
@@ -470,7 +466,7 @@ fn slice5a_cli_only_groups_cover_their_specs() {
         "duplicate spec id across slice 5a groups"
     );
 
-    // AI gating (ADR-0004, slice C): NO entry in the AI group is feature-gated.
+    // AI gating (slice C): NO entry in the AI group is feature-gated.
     //
     // It used to be a pair: everything except the chunk-size guard carried
     // `feature_gate: Some("ai")`. That is gone, and the ungated
@@ -488,7 +484,7 @@ fn slice5a_cli_only_groups_cover_their_specs() {
     expected_ungated.sort_unstable();
     assert_eq!(
         ungated, expected_ungated,
-        "every AI spec must be ungated (ADR-0004 slice C): the semantic cleaner \
+        "every AI spec must be ungated (slice C): the semantic cleaner \
          needs no ONNX build, so no AI flag may disappear from one configuration"
     );
     for entry in AI_GROUP {

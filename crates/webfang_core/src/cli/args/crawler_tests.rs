@@ -29,7 +29,7 @@ fn parse_rate_limit_burst_accepts_positive_values() {
 }
 
 #[test]
-fn parse_rate_limit_burst_rejects_zero_with_spanish_error() {
+fn parse_rate_limit_burst_rejects_zero_with_english_error() {
     // Same "Zero Silent Loss" boundary as --download-concurrency (D1).
     let err = parse_rate_limit_burst("0").unwrap_err();
     assert_eq!(
@@ -39,7 +39,7 @@ fn parse_rate_limit_burst_rejects_zero_with_spanish_error() {
 }
 
 #[test]
-fn parse_rate_limit_burst_non_numeric_fails_closed_with_spanish_error() {
+fn parse_rate_limit_burst_non_numeric_fails_closed_with_english_error() {
     // #1813: the last fail-open arm. A typo'd value used to degrade to the
     // derived default in silence (only a pre-logging note), so the operator
     // got a different request cadence than the one they asked for.
@@ -54,7 +54,7 @@ fn parse_rate_limit_burst_non_numeric_fails_closed_with_spanish_error() {
             .unwrap_or_else(|| panic!("{raw} must be rejected, not defaulted"));
         assert!(
             err.starts_with("--rate-limit-burst") && err.contains("is not a number"),
-            "expected a Spanish not-a-number error for {raw}, got: {err}"
+            "expected an English not-a-number error for {raw}, got: {err}"
         );
     }
 }
@@ -68,7 +68,7 @@ fn parse_rate_limit_burst_non_numeric_fails_closed_with_spanish_error() {
 ///
 /// Matching is case-insensitive and whitespace-tolerant for the same reason
 /// the sibling matches them: `ConcurrencyConfig::from_str` trims and
-/// lowercases before comparing (`domain/config.rs:391-393`), so `AUTO` and
+/// lowercases before comparing, so `AUTO` and
 /// `"  auto  "` are the same request there and must be here too.
 #[test]
 fn parse_rate_limit_burst_accepts_sibling_auto_keyword() {
@@ -129,7 +129,7 @@ fn parse_rate_limit_burst_treats_empty_as_unset() {
 /// cannot be honoured, so it must fail — never silently become the derived
 /// default. `u32::MAX + 1` is the exact value that used to warn and default.
 #[test]
-fn parse_rate_limit_burst_rejects_out_of_u32_range_with_spanish_error() {
+fn parse_rate_limit_burst_rejects_out_of_u32_range_with_english_error() {
     for raw in [
         "4294967296", // u32::MAX + 1
         "99999999999",
@@ -141,7 +141,7 @@ fn parse_rate_limit_burst_rejects_out_of_u32_range_with_spanish_error() {
             .unwrap_or_else(|| panic!("{raw} must be rejected, not defaulted"));
         assert!(
             err.starts_with("--rate-limit-burst") && err.contains("is outside the allowed range"),
-            "expected a Spanish range error for {raw}, got: {err}"
+            "expected an English range error for {raw}, got: {err}"
         );
     }
 }
@@ -175,6 +175,62 @@ fn rate_limit_burst_flag_parses_through_clap() {
     assert_eq!(args.crawler.rate_limit_burst.as_deref(), Some("9"));
 }
 
+/// `--dedup-query-policy` is the additive surface of the ONE dedup identity
+/// (issue #3185, S2/S5): unset it defaults to `drop` — the pre-slice bytes —
+/// and `keep` is the opt-in.
+#[test]
+fn dedup_query_policy_defaults_to_drop() {
+    let args = crate::cli::args::test_support::parse_args_hermetic(&[])
+        .expect("bare invocation must parse");
+    assert_eq!(
+        args.crawler.dedup_query_policy,
+        crate::domain::url_validation::DedupQueryPolicy::Drop,
+        "the flagless run must keep today's identity"
+    );
+    let options = crate::application::crawl_options::CrawlOptions::from(args);
+    assert_eq!(
+        options.crawl.dedup_query_policy,
+        crate::domain::url_validation::DedupQueryPolicy::Drop,
+        "the projection must carry the SAME value, never a second default"
+    );
+}
+
+#[test]
+fn dedup_query_policy_accepts_keep() {
+    let args =
+        crate::cli::args::test_support::parse_args_hermetic(&["--dedup-query-policy", "keep"])
+            .expect("`keep` must parse");
+    assert_eq!(
+        args.crawler.dedup_query_policy,
+        crate::domain::url_validation::DedupQueryPolicy::Keep
+    );
+    let options = crate::application::crawl_options::CrawlOptions::from(args);
+    assert_eq!(
+        options.crawl.dedup_query_policy,
+        crate::domain::url_validation::DedupQueryPolicy::Keep
+    );
+}
+
+/// Anything outside the closed set is rejected at the argv boundary, not
+/// silently degraded to the default (the "Zero Silent Loss" rule).
+#[test]
+fn dedup_query_policy_rejects_values_outside_the_closed_set() {
+    let err =
+        crate::cli::args::test_support::parse_args_hermetic(&["--dedup-query-policy", "banana"])
+            .expect_err("`banana` must be rejected");
+    assert!(
+        err.contains("banana"),
+        "the rejection must name the offending value: {err}"
+    );
+
+    let help = crate::cli::args::test_support::parse_args_hermetic(&["--help"])
+        .expect_err("--help exits through the usage error");
+    assert!(
+        help.contains("--dedup-query-policy") && help.contains("keep"),
+        "help must document the flag and its values: {help}"
+    );
+}
+
 #[test]
 fn parse_max_pages_accepts_valid_value() {
     assert_eq!(parse_max_pages("5"), Ok(5));
@@ -194,6 +250,27 @@ fn parse_max_pages_rejects_zero() {
 fn parse_max_pages_rejects_non_numeric() {
     let err = parse_max_pages("abc").unwrap_err();
     assert_eq!(err, "'abc' is not a valid number for --max-pages");
+}
+
+/// #3434: `--max-retries` is capped at the documented bound (10) through
+/// the spec; zero (single attempt) and the cap itself stay valid.
+#[test]
+fn parse_max_retries_accepts_zero_and_values_up_to_the_cap() {
+    assert_eq!(parse_max_retries("0"), Ok(0));
+    assert_eq!(parse_max_retries("3"), Ok(3));
+    assert_eq!(parse_max_retries("10"), Ok(10));
+}
+
+#[test]
+fn parse_max_retries_rejects_values_above_the_cap() {
+    let err = parse_max_retries("11").unwrap_err();
+    assert_eq!(err, "--max-retries must be <= 10");
+}
+
+#[test]
+fn parse_max_retries_rejects_non_numeric() {
+    let err = parse_max_retries("abc").unwrap_err();
+    assert_eq!(err, "`abc` is not a valid integer");
 }
 
 #[test]
@@ -221,6 +298,6 @@ fn parse_selector_rejects_invalid_css() {
     let err = parse_selector(":::invalid").unwrap_err();
     assert!(
         err.contains("invalid CSS selector"),
-        "expected Spanish invalid-selector message, got: {err}"
+        "expected English invalid-selector message, got: {err}"
     );
 }

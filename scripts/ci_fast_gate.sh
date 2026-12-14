@@ -234,8 +234,10 @@ skip_step() {
   SKIPPED=$((SKIPPED + 1))
   # Recorded, not just counted: the coverage report is the LAST screen, and a
   # step that skipped must not be described there in the present tense as if it
-  # had run (#2559).
-  SKIPPED_STEPS+=("$1")
+  # had run (#2559). The REASON is recorded with the name (#3109): a report that
+  # lists a skipped step without why it skipped cannot be audited from the
+  # last screen, where the coverage declaration is read.
+  SKIPPED_STEPS+=("$1 ($2)")
 }
 
 # --- classify ------------------------------------------------------------------
@@ -304,12 +306,15 @@ if ! bash "$CLASSIFIER" --base-ref "$BASE_REF" --head-ref "$HEAD_REF" \
 fi
 
 # Load only the 14 known keys (never blind-source tool output).
-# Pre-initialised so `set -u`-style readers and shellcheck (SC2154) see
-# real assignments; printf -v below only overwrites them.
-docs_only=false ci_only=false code_changed=false ai_changed=false
+# Every key a lane READS is pre-initialised here, so `set -u`-style readers and
+# the SC2154 check see real assignments; printf -v below only overwrites them.
+# ai_changed and lock_changed are pre-initialised by that printf -v alone: this
+# script reads neither, but both stay in CLASS_KEYS so the 14-key assertion
+# below still proves the classifier emits the whole contract.
+docs_only=false ci_only=false code_changed=false
 mcp_changed=false cli_changed=false core_changed=false crawler_changed=false
 downloader_changed=false tests_changed=false release_changed=false
-lock_changed=false lib_src_changed=false all=false
+lib_src_changed=false all=false
 CLASS_KEYS=(docs_only ci_only code_changed ai_changed mcp_changed cli_changed
   core_changed crawler_changed downloader_changed tests_changed
   release_changed lock_changed lib_src_changed all)
@@ -592,6 +597,17 @@ EOF
   else
     run_baseline_lint_gates
   fi
+  # Local-action ordering (webfang#3187 — the PR that went red in 4 seconds):
+  # the runner resolves a local action's own files BEFORE any step of the calling
+  # job runs, so a job whose first step is `uses: ./.github/actions/*` can never
+  # supply its own source ("Did you forget to run actions/checkout...?"). This is
+  # the lane a `.github/workflows/**`-only change lands in, and the guard is cheap
+  # and offline (bash + awk, no YAML tool), so it runs unconditionally here rather
+  # than behind a change trigger. Its harness rides the CODE lane's guard bank
+  # (lane_fmt_and_guards), because a `scripts/**`-only change classifies as code
+  # and never reaches this lane.
+  run_guard "local action before checkout guard (#3187)" scripts/check_local_action_order.sh \
+    bash scripts/check_local_action_order.sh
   # CI Health close semantics harness (slice4-branch-guard): offline fake-gh
   # proof that the shared close_mine owns all close behavior. Runs only when a
   # file in the close path changed; cheap enough (<1s) to never skip otherwise.
@@ -856,6 +872,19 @@ EOF
   else
     skip_step "merge-when-green wait bounds harness" "no merge-when-green files changed"
   fi
+  # The DEFAULT path's landing wait (#3402): on a merge-queue base
+  # `gh pr merge --<strategy>` only enqueues, so the remote head branch must
+  # not be deleted until the PR reads MERGED. The harness pins the event order
+  # (merge, poll…, ls-remote, delete), the closed-without-merging exit 3 and
+  # the deadline exit 4 — both keeping the branch — and that an invalid
+  # merge-wait timeout fails as a bad arg BEFORE any merge request. Triggered
+  # by the script or its harness. Offline fake `gh` + `git`, no network, no
+  # cargo, ~20s: three cases cross the real 5s poll interval.
+  if grep -Eq '^(scripts/merge-when-green\.sh|scripts/test_merge_when_green_queued_default\.sh)$' "$UNION_TMP" 2>/dev/null || [[ "$CI_HARNESS_MODE" == "always" ]]; then
+    run_step "queued-default landing wait (offline)" bash scripts/test_merge_when_green_queued_default.sh
+  else
+    skip_step "queued-default landing wait" "no merge-when-green files changed"
+  fi
   # The tag ruleset writer must never turn an API failure into "there is no
   # ruleset": that path POSTed a DUPLICATE ruleset on a 500. Offline fake
   # `gh`, no network, <1s.
@@ -880,6 +909,30 @@ EOF
     run_step "dynamic mutant shards harness (offline)" bash scripts/test_ci_mutant_shards.sh
   else
     skip_step "dynamic mutant shards harness" "no ci_mutant_shards files changed"
+  fi
+  # Timeout-mutant aggregator (#3423): the harness extracts the REAL
+  # `mutants-pr` Summarize block from mutants.yml and drives it with
+  # TIMEOUT-only / MISSED / clean shard fixtures. A TIMEOUT outcome is not
+  # "caught" (the test was killed at the ceiling, no verdict), so the
+  # aggregator must count it as a survivor; mutants.yml now counts TIMEOUT
+  # alongside MISSED, and this harness pins that counting (#3423).
+  # Offline, no cargo, <1s.
+  if grep -Eq '^(scripts/test_mutant_timeout\.sh|\.github/workflows/mutants\.yml)$' "$UNION_TMP" 2>/dev/null || [[ "$CI_HARNESS_MODE" == "always" ]]; then
+    run_step "mutant timeout aggregator harness (offline)" bash scripts/test_mutant_timeout.sh
+  else
+    skip_step "mutant timeout aggregator harness" "no mutant timeout harness or mutants workflow changed"
+  fi
+  # Cached zizmor audit (#3109): security was declared partial in the ci
+  # lane, but the cached-only zizmor step lived only in
+  # lane_fmt_and_guards (code/full) — a workflow-only change, the exact
+  # change zizmor audits, never reached it and no skip named the absence.
+  # Same always-mode guard as the shell/workflow steps above: in FULL the
+  # fmt+guards bank already ran it, so this lane names the skip instead of
+  # running the audit twice.
+  if [[ "$CI_HARNESS_MODE" == "always" ]]; then
+    skip_step "zizmor audit (cached only, CI lane)" "already covered by the FULL lane's cached zizmor step"
+  else
+    run_zizmor_cached_only
   fi
 }
 
@@ -1073,10 +1126,26 @@ lane_fmt_and_guards() {
     bash scripts/check_ignored_guard.sh
   run_guard "ignored-test guard semantics harness (#1328)" scripts/test_ignored_guard.sh \
     bash scripts/test_ignored_guard.sh
+  # Empty test targets (#3335): a declared test target that compiles to
+  # zero tests in the default build is a false green no textual inventory
+  # can see (its count is cfg-unaware). Pure text over the tree.
+  run_guard "empty test targets guard (#3335)" scripts/check_empty_test_targets.sh \
+    bash scripts/check_empty_test_targets.sh
   run_guard "concurrency lint gate (#1616 CC-L1/CC-L2)" scripts/check_concurrency_lints.sh \
     bash scripts/check_concurrency_lints.sh
   run_guard "concurrency lint semantics harness (#1616)" scripts/test_concurrency_lints.sh \
     bash scripts/test_concurrency_lints.sh
+  # Local-action ordering (webfang#3187): the runner resolves a local action's
+  # own files BEFORE any step of the calling job runs, so a job whose first step
+  # is `uses: ./.github/actions/*` can never supply its own source. The guard
+  # also runs in the CI lane (that is where a `.github/workflows/**`-only change
+  # lands); this lane carries it because a `scripts/**`-only change classifies as
+  # code and never reaches the CI lane. The harness pins the verdicts and the
+  # fail-closed shapes, so it rides the same bank as the other guard harnesses.
+  run_guard "local action before checkout guard (#3187)" scripts/check_local_action_order.sh \
+    bash scripts/check_local_action_order.sh
+  run_guard "local action order semantics harness (#3187)" scripts/tests/test_local_action_order.sh \
+    bash scripts/tests/test_local_action_order.sh
   # Workflow-level concurrency hygiene (#2775/#2776): a `workflow_dispatch` whose
   # concurrency group has no per-run discriminator may not cancel on that event.
   # Deliberately does NOT demand uniqueness where `cancel-in-progress` is false:
@@ -1129,6 +1198,31 @@ lane_fmt_and_guards() {
   # warn-skip only when the script itself is absent).
   run_guard "orphan snapshot guard" scripts/check_orphan_snapshots.sh \
     bash scripts/check_orphan_snapshots.sh
+  # Guard parity (#3323): guards CI runs in mirrored jobs that the local gate
+  # did not invoke — wired here so scripts/check_guard_parity.py (via
+  # test_ci_gate_structure.sh S9) stays green. Each measured cheap locally;
+  # the measured-expensive or never-local remainder carries named exceptions
+  # in the checker instead.
+  run_guard "migration evidence guard" scripts/check_migration_evidence.sh \
+    bash scripts/check_migration_evidence.sh
+  run_guard "migration evidence semantics harness" scripts/test_migration_evidence.sh \
+    bash scripts/test_migration_evidence.sh
+  run_guard "toolchain drift guard (#2475)" scripts/check_toolchain_drift.sh \
+    bash scripts/check_toolchain_drift.sh
+  run_guard "toolchain drift semantics harness" scripts/test_toolchain_drift.sh \
+    bash scripts/test_toolchain_drift.sh
+  run_guard "external-link workflow semantics harness" scripts/test_external_link_workflow.sh \
+    bash scripts/test_external_link_workflow.sh
+  run_guard "eol semantics harness" scripts/test_eol_line.sh \
+    bash scripts/test_eol_line.sh
+  run_guard "empty test target guard semantics harness" scripts/test_empty_test_targets.sh \
+    bash scripts/test_empty_test_targets.sh
+  run_guard "no-ai-attribution semantics harness" scripts/test_no_ai_attribution.sh \
+    bash scripts/test_no_ai_attribution.sh
+  run_guard "miri lane invariants semantics harness" scripts/test_miri_lane_invariants.sh \
+    bash scripts/test_miri_lane_invariants.sh
+  run_guard "branch topology semantics harness" scripts/test_topology.sh \
+    bash scripts/test_topology.sh
   # Docs version pins (#2017): the same guard the docs lane runs, and it has to
   # run here too — the drift starts on the Cargo.toml side, so a code PR that
   # bumps [workspace.package] version breaks a recipe with no markdown touched
@@ -1224,6 +1318,11 @@ lane_fmt_and_guards() {
     bash scripts/test_release_owner.sh
   run_guard "release signature identity semantics" scripts/test_verify_release_signatures.sh \
     bash scripts/test_verify_release_signatures.sh
+  # Release workflow shape (round 6): release.yml runs only on a tag push or a
+  # manual dispatch, so a deleted signing step, a removed `id-token: write` or a
+  # swapped macOS image used to leave every gate GREEN. Text-parse only.
+  run_guard "release workflow shape" scripts/test_release_workflow_shape.sh \
+    bash scripts/test_release_workflow_shape.sh
   # CI planner semantics (#2282): event -> comparison-SHA contract and the
   # crossplatform table. Hermetic mktemp git trees; no cargo, no network.
   run_guard "CI plan semantics harness (#2282)" scripts/test_ci_plan.sh \
@@ -1286,6 +1385,19 @@ log_nextest_env() {
   echo "fast-gate: nextest env: ${vals:-none (profile=default, width+retries from .config/nextest.toml)}"
 }
 
+# run_default_features_clippy: the no-`--all-features` step (#3443). With no
+# feature flags, cargo activates the `default` feature set of the selected
+# package; --all-features extends the union to every feature. Helpers whose
+# only callers sit under `#[cfg(feature = "chromium")]` are dead in the
+# default build (webfang_mcp's default set, the Windows lane's unit) and
+# live under --all-features, so only this invocation can see their
+# dead_code; -D warnings turns that phantom into a failure pre-push.
+# Shared by every cargo lane (targeted, workspace-scope, FULL) so the three
+# cannot drift into different feature stories.
+run_default_features_clippy() {
+  run_step "clippy default features (webfang_mcp, no chromium)" cargo clippy -p webfang_mcp --tests -- -D warnings
+}
+
 targeted_cargo() {
   log_nextest_env
   local -a pkgs=()
@@ -1301,6 +1413,11 @@ targeted_cargo() {
     echo "fast-gate: code changed outside known crates -> workspace scope"
     run_step "cargo check (workspace, all targets+features)" cargo check --workspace --all-targets --all-features
     run_step "clippy strict (workspace)" cargo clippy --workspace --all-targets --all-features -- -D warnings -W clippy::cognitive_complexity -W clippy::too_many_lines
+    # Unknown package scope inside the code lane: the default-features
+    # build runs unconditionally here (#3443) — "we do not know which crate
+    # changed" widening must include the cfg-only dead_code class, not only
+    # the all-features union.
+    run_default_features_clippy
     run_step "nextest unit (workspace lib)" cargo nextest run --workspace --lib
     run_rustdoc_gate auto
     return 0
@@ -1312,10 +1429,33 @@ targeted_cargo() {
     pkgs+=(webfang_core)
   fi
   echo "fast-gate: targeted packages: ${pkgs[*]}"
-  # shellcheck disable=SC2068
-  run_step "cargo check (-p ${pkgs[*]}, all targets+features)" cargo check $(printf -- '-p %s ' ${pkgs[@]}) --all-targets --all-features
-  # shellcheck disable=SC2068
-  run_step "clippy strict (-p ${pkgs[*]})" cargo clippy $(printf -- '-p %s ' ${pkgs[@]}) --all-targets --all-features -- -D warnings -W clippy::cognitive_complexity -W clippy::too_many_lines
+  # The `-p <pkg>` pairs are built ONCE into an explicit array. Every call site
+  # used to spell `$(printf -- '-p %s ' ${pkgs[@]})` unquoted, relying on word
+  # splitting to fan the output back out into arguments (shellcheck SC2046, and
+  # SC2068 from the unquoted array inside the substitution). The fan-out moved
+  # with the file, so an argument could be added or lost without the call site
+  # showing it. An array is the same argument list, stated instead of implied.
+  local -a pkg_args=()
+  local pkg
+  for pkg in "${pkgs[@]}"; do pkg_args+=(-p "$pkg"); done
+  run_step "cargo check (-p ${pkgs[*]}, all targets+features)" cargo check "${pkg_args[@]}" --all-targets --all-features
+  run_step "clippy strict (-p ${pkgs[*]})" cargo clippy "${pkg_args[@]}" --all-targets --all-features -- -D warnings -W clippy::cognitive_complexity -W clippy::too_many_lines
+  # Default-features lane (#3443): the --all-features steps above mask a class
+  # that only exists in the default build — `dead_code` on helpers whose only
+  # callers sit under `#[cfg(feature = "chromium")]` (the unit the Windows
+  # lane compiles). Cargo semantics (The Cargo Book, feature selection): with
+  # no feature flags, the `default` feature is activated for every selected
+  # package; --all-features extends the union to every feature. So a plain
+  # `-p webfang_mcp` clippy IS the default-features build, and -D warnings
+  # turns the phantom dead_code into a failure here instead of on the runner.
+  # Only when webfang_mcp is among the touched packages; otherwise a NAMED
+  # skip (#3109), never a silent absence — the coverage report must be able
+  # to say this check did not run in this invocation and why.
+  if [[ "$mcp_changed" == "true" ]]; then
+    run_default_features_clippy
+  else
+    skip_step "clippy default features (webfang_mcp, no chromium)" "webfang_mcp not changed in this diff"
+  fi
   if [[ "$cli_changed" == "true" || "$core_changed" == "true" ]]; then
     # Pre-build mirrors ci.yml test-core: behavioral tests resolve the
     # binary via tests/common/cli_harness.rs webfang_path().
@@ -1330,11 +1470,9 @@ targeted_cargo() {
   # `persistence` gates) is compiled out without it, so a targeted -p run
   # discovers 0 tests in those subtrees and fails vacuous-green — and, worse,
   # a clippy run without it sees the gated imports as dead code.
-  # shellcheck disable=SC2068
-  run_step "nextest unit (-p ${pkgs[*]} --lib, all features)" cargo nextest run $(printf -- '-p %s ' ${pkgs[@]}) --all-features --lib
+  run_step "nextest unit (-p ${pkgs[*]} --lib, all features)" cargo nextest run "${pkg_args[@]}" --all-features --lib
   if [[ "$tests_changed" == "true" || "$crawler_changed" == "true" || "$downloader_changed" == "true" || "$cli_changed" == "true" || "$mcp_changed" == "true" ]]; then
-    # shellcheck disable=SC2068
-    run_step "nextest integration (-p ${pkgs[*]} --tests, all features)" cargo nextest run $(printf -- '-p %s ' ${pkgs[@]}) --all-features --tests
+    run_step "nextest integration (-p ${pkgs[*]} --tests, all features)" cargo nextest run "${pkg_args[@]}" --all-features --tests
   else
     skip_step "nextest integration" "no runtime-area flags (crawler/downloader/cli/mcp/tests)"
   fi
@@ -1363,6 +1501,11 @@ lane_full() {
   lane_ci
   run_step "cargo check (workspace, all targets+features)" cargo check --workspace --all-targets --all-features
   run_step "clippy strict (workspace)" cargo clippy --workspace --all-targets --all-features -- -D warnings -W clippy::cognitive_complexity -W clippy::too_many_lines
+  # #3443: this lane claims "nothing skipped", so the default-features
+  # build runs here unconditionally — pre-fix it existed only in the
+  # targeted code lane behind mcp_changed, and the widest lane never saw
+  # the cfg-only dead_code class it exists to catch.
+  run_default_features_clippy
   run_step "pre-build webfang binary" cargo build -p webfang_cli --bin webfang --all-features
   run_step "nextest (workspace, all features)" cargo nextest run --workspace --all-features
   run_rustdoc_gate always

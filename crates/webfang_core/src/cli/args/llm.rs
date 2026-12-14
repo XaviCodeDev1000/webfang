@@ -1,11 +1,11 @@
 //! LLM provider arguments — `--extract-with-llm` and provider selection.
 //!
 //! Parsing stays derive-driven (`FromArgMatches`); command assembly is
-//! spec-built (ADR-002 slice 3); see `cli::spec_command`.
+//! spec-built from the `OptionsSpec` SSOT; see `cli::spec_command`.
 //!
 //! This group is **not** feature-gated: the remote provider port lives in
-//! `webfang_core` unconditionally, and ADR-0004 paso 6 removed the local ONNX
-//! stack that the old `ai` feature used to gate.
+//! `webfang_core` unconditionally, and the local ONNX stack the old `ai`
+//! feature used to gate is gone (`AGENTS.md` § *Semantic cleaning*).
 
 /// LLM extraction arguments.
 #[derive(Debug, Default)]
@@ -28,16 +28,16 @@ pub struct LlmArgs {
     /// capability (config order).
     pub embedding_provider: Option<String>,
 
-    /// Provider id to use for the Tier 2 semantic inspector embedding slot (ADR-0004).
+    /// Provider id to use for the Tier 2 semantic inspector embedding slot.
     ///
     /// `None` leaves the slot empty: Tier 2 does not fall back to the
     /// vault-search provider, and there is no local pool left to serve it
-    /// (ADR-0004 paso 6).
+    /// (the local ONNX pool is gone; every provider is remote).
     /// Separate from `embedding_provider` on purpose: vault search and
     /// Tier 2 repair are distinct privacy domains (issue #1977).
     pub tier2_embedding_provider: Option<String>,
 
-    /// Explicit consent for Tier 2 remote embeddings egress (ADR-0004).
+    /// Explicit consent for Tier 2 remote embeddings egress.
     ///
     /// Required when `--tier2-embedding-provider` is set: every resolved
     /// Tier 2 embedding provider is remote. A hash of `provider_id|base_url`
@@ -77,7 +77,7 @@ impl clap::Args for LlmArgs {
 
 #[cfg(test)]
 mod spec_parity_tests {
-    //! ADR-002 equivalence proof: the hand-derived clap surface of
+    //! OptionsSpec equivalence proof: the hand-derived clap surface of
     //! [`LlmArgs`] must stay in lockstep with the OptionsSpec LLM group.
     //! Written FIRST against the spec-built command so any future spec drift
     //! fails here first.

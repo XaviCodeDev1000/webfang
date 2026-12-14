@@ -103,7 +103,7 @@ pub(super) fn count_documents(file: &mut File) -> ExportResult<usize> {
 ///
 /// A missing bracket means a previous write was interrupted mid-document:
 /// fail closed instead of appending after a torn fragment. No byte is written
-/// before the bracket is found (ADR-0023).
+/// before the bracket is found (no fsync per record — R4-NoFsyncOnWrite, #3000).
 pub(super) fn truncate_at_closing_bracket(
     file: &mut File,
     path: &std::path::Path,

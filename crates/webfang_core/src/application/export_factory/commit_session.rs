@@ -7,87 +7,29 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
-use crate::application::resume::{canonical_key, load_preserving, RunId};
+use crate::application::resume::{canonical_key_with, load_preserving, RunId};
 use crate::domain::page_state::{PageStatus, Stateful};
-use crate::domain::persistence::{
-    DomainRecords, LastError, RawRecord, RecordStoreError, RecordStorePort,
-};
-use crate::domain::record_transition;
+use crate::domain::persistence::{DomainRecords, LastError, RawRecord, RecordStoreError};
+use crate::domain::{record_transition, url_validation::DedupQueryPolicy};
 
 use super::jsonl_index::build_content_hash_index;
 use super::record_redrive::{drive_to_processed, fresh_discovered, now_millis};
+use super::resume_context::ResumeContext;
 use super::ExportOutcome;
-
-/// Per-run resume/commit context handed to the export functions (D5 seams).
-///
-/// Groups the record store, this run's identity, and the skip-policy switch.
-/// With `resume = false` the gate never consults prior history (fresh run
-/// re-drives everything while old records stay preserved — A2/E10).
-pub struct ResumeContext<'a> {
-    pub(crate) store: &'a dyn RecordStorePort,
-    pub(crate) run_id: RunId,
-    pub(crate) resume: bool,
-    pub(crate) cancel: Option<&'a CancellationToken>,
-    /// Test-only observer fired after every record-store save with the
-    /// persisted status (ordering proof: EXPORTED strictly before COMMITTED).
-    pub(crate) persist_observer: Option<&'a dyn Fn(PageStatus)>,
-}
-
-impl<'a> ResumeContext<'a> {
-    /// A context for `store` with a fresh [`RunId`] and no skipping.
-    #[must_use]
-    pub fn new(store: &'a dyn RecordStorePort) -> Self {
-        Self {
-            store,
-            run_id: RunId::new(),
-            resume: false,
-            cancel: None,
-            persist_observer: None,
-        }
-    }
-
-    /// Enable `--resume` semantics: skip ONLY `COMMITTED`-proven records.
-    #[must_use]
-    pub fn with_resume(mut self, resume: bool) -> Self {
-        self.resume = resume;
-        self
-    }
-
-    /// Observe cooperative cancellation between items (drain-before-final-
-    /// persist: the in-flight item always completes its full D3 sequence).
-    #[must_use]
-    pub fn observing_cancel(mut self, token: &'a CancellationToken) -> Self {
-        self.cancel = Some(token);
-        self
-    }
-
-    /// Test-only observer hook for the PR5 crash-matrix ordering proof
-    /// (asserts EXPORTED persists strictly before COMMITTED). Unused until
-    /// the harness lands.
-    #[allow(dead_code)]
-    #[must_use]
-    pub(crate) fn with_persist_observer(mut self, f: &'a dyn Fn(PageStatus)) -> Self {
-        self.persist_observer = Some(f);
-        self
-    }
-}
 
 /// Why an item took a particular route through the export phase.
 pub(crate) enum ItemDecision {
     /// Record proven `COMMITTED` — skip entirely (type-level gate).
     AlreadyCommitted,
-    /// Output flush proven via content-hash membership — promote to
-    /// `COMMITTED` without appending (D3 recovery actions 3–4).
+    /// Output flush proven via content-hash membership (D3 recovery 3–4).
     PromoteFromFlushProof,
-    /// Normal path: append, checkpoint `EXPORTED`, commit.
+    /// Normal: append, checkpoint `EXPORTED`, commit.
     DriveAndCommit,
 }
 
-/// Per-run commit session: the loaded record map plus the content-hash index
-/// of the target output file (D3 recovery seam).
+/// Per-run commit session: the record map plus the output's hash index (D3).
 pub(crate) struct CommitSession<'a> {
     ctx: Option<&'a ResumeContext<'a>>,
     records: DomainRecords,
@@ -116,6 +58,19 @@ impl<'a> CommitSession<'a> {
             driven: HashSet::new(),
             skipped_non_utf8: report.skipped_non_utf8,
         }
+    }
+
+    /// The record key of `url` under THIS session's dedup identity.
+    ///
+    /// With no context there is no store: nothing is ever looked up or persisted
+    /// through this key (every persistence path below returns early on a `None`
+    /// context), so the fallback decides no identity. It exists because the key
+    /// is still computed for the in-memory working map.
+    fn record_key(&self, url: &str) -> String {
+        let policy = self
+            .ctx
+            .map_or_else(DedupQueryPolicy::default, |c| c.dedup_query_policy);
+        canonical_key_with(url, policy)
     }
 
     pub(crate) fn cancelled(&self) -> bool {
@@ -156,7 +111,7 @@ impl<'a> CommitSession<'a> {
         if !ctx.resume {
             return ItemDecision::DriveAndCommit;
         }
-        match self.records.get(&canonical_key(url)) {
+        match self.records.get(&self.record_key(url)) {
             Some(record) => {
                 // Type-level gate: skip ONLY when the record reconciles into
                 // the terminal state through the D2 table (SC2 mechanism).
@@ -194,7 +149,7 @@ impl<'a> CommitSession<'a> {
         output_location: String,
         content_hash: &str,
     ) {
-        let key = canonical_key(url);
+        let key = self.record_key(url);
         let Some(ctx) = self.ctx else { return };
         let Some(record) = self.resolve_flush_proof_record(url, &key, &ctx.run_id) else {
             return;
@@ -293,7 +248,7 @@ impl<'a> CommitSession<'a> {
     /// A never-seen URL gets a fresh DISCOVERED record carrying the failure.
     pub(crate) fn fail_item(&mut self, url: &str, class: crate::error::ErrorClass, message: &str) {
         let Some(ctx) = self.ctx else { return };
-        let key = canonical_key(url);
+        let key = self.record_key(url);
         let record = match self.records.entry(key.clone()) {
             std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::btree_map::Entry::Vacant(entry) => {
@@ -337,7 +292,7 @@ impl<'a> CommitSession<'a> {
         // Crash-injection point: exporter returned (flush ack received)
         // but EXPORTED checkpoint not yet saved - the critical D3 window.
         crate::cli::crash_points::hit(crate::cli::crash_points::POST_FLUSH_PRE_COMMIT);
-        let key = canonical_key(url);
+        let key = self.record_key(url);
         // Drive the record to PROCESSED along its legal chain (fresh URLs
         // enter as DISCOVERED; re-drives resume from their recorded state).
         let existing = self.records.remove(&key);

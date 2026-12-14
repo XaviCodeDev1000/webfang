@@ -9,8 +9,8 @@ fn probe_robots_cache_growth_5k_hosts() {
 
     for i in 0..N {
         // NoRobots is the lightest cached state; Rules entries are strictly
-        // larger and Unreachable adds two fields, so this stays a
-        // conservative lower bound per origin.
+        // larger and Unreachable adds a field, so this stays a conservative
+        // lower bound per origin.
         cache.insert(
             format!("probe-{i}.example.com"),
             init_cache_cell(RobotsCacheEntry::NoRobots),

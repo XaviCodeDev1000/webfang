@@ -32,6 +32,15 @@ where the error is born and derived upward through existing `From` conversions.
 
 Exit-code knowledge stays OUT of the domain. The mapping lives in `cli/error.rs`.
 
+The numeric codes themselves are defined once, as the `EXIT_*` constants in
+`crates/webfang_core/src/cli/error.rs`; this document is the contract those
+constants and helpers are pinned against
+(`matrix_doc_agrees_with_the_class_exit_helpers` for the class defaults,
+`matrix_doc_exit_codes_are_exit_constants` for every family/override row,
+`test_exit_code_constants_values` for the literals). If a row and a constant
+disagree the tests fail and the document is fixed in the same change — there
+is no second authoritative copy of the numbers.
+
 | Class | Default exit |
 |---|---|
 | `TransientRetriable` / `TransientBackoff` | 69 (EX_UNAVAILABLE) |
@@ -53,11 +62,29 @@ Exit-code knowledge stays OUT of the domain. The mapping lives in `cli/error.rs`
 | 6 | DNS failure / TLS failure | PermanentFatal | 69 / 76 | No |
 | 7 | WafChallenge / WafBlocked | PermanentFatal | 71 when EVERY failure is WAF; 77 for the robots.txt rule | No |
 | 8 | Generic indeterminate Network error | TransientRetriable | 69 | Yes, bounded |
+| 8a | `RobotsUnreachable` (robots.txt unreadable: 5xx, network, body read) | TransientBackoff | 69 | Yes, behind a restartable window |
 
 Rationale for #8: indeterminate network errors are overwhelmingly transient in
 practice. Classifying them `InternalFatal` would abort entire runs on routine
 network hiccups — and would make crash-matrix resume testing (Sprint 3-5)
 impossible.
+
+Rationale for #8a: a robots.txt that cannot be READ has not DENIED anything,
+and it is not a WAF block either (#3137, landed in #3156). The verdict is a
+defer — `RobotsDecision::Unreachable { retry_in }`, RFC 9309 §2.3.1.4 — and
+`ScraperError::RobotsUnreachable` classifies `TransientBackoff`, so it takes the
+class default 69 without inverting a single existing row. `RulesDenied` is
+never reused for an unreachable origin, which is what used to mislabel a dead
+origin as `WafBlocked(url, "robots.txt")`. The split by failure mode is the
+protocol's: a definitive 4xx is `NoRobots` (allowed, §2.3.1.3); a 429 stays
+transient, never "no robots". The cell is keyed by ORIGIN (scheme+host+port),
+re-probes after a five-minute TTL, and on the crawl side the unvetted link is
+not queued and the defer is counted in `robots_unreachable`, apart from the
+error total, because a robots outage defers pages, it does not fail them.
+
+Row 8a is sub-numbered rather than inserted as "9": rows 9-34 are cited by
+number from code, tests and this document, and no anchor here authorizes
+renumbering them.
 
 ### Family 2 — Limits / Budgets
 
@@ -139,7 +166,11 @@ Pins: the `ingestion_*` routing tests in `cli/error.rs` and the behavioral
 failure. Treatment:
 
 1. **Primary path:** intercepted at the CLI boundary BEFORE classification →
-   graceful shutdown → `CliExit::Success` (exit 0).
+   graceful shutdown, and the exit code then reports the OPERATOR SIGNAL that
+   stopped the run (D3, #3162; landed in #3176): SIGINT → 130, SIGTERM → 143,
+   SIGHUP → 0 (no distinct code). Exit 0 therefore no longer answers "the run
+   was cancelled"; it answers "SIGHUP stopped it". The signal says how the run
+   ended, never that it succeeded.
 2. **Defensive fallback:** if it ever escapes through an unexpected path,
    `classify() -> InternalFatal` so it can never be retried or silently swallowed
    while the runtime is tearing down.
@@ -162,7 +193,7 @@ carrying partial results (#2338) does not soften the class. Treatment:
 
 | Condition | Exit | Reason |
 |---|---|---|
-| All URLs blocked by robots.txt / WAF | 77 | Caller lacks permission, not a service fault |
+| All URLs blocked by robots.txt rules / WAF | 77 | Caller lacks permission, not a service fault. An UNREACHABLE robots.txt never lands here: it is a defer (row 8a, exit 69), not a denial (#3156) |
 | Every failure is `ScraperError::WafBlocked` (all-WAF run) | 71 | The origin answered and refused; there is no outage to retry (T14, `waf_blocked_exit_when_all_failures_are_waf`) |
 | `connect` / `doctor` endpoint refused by the SSRF guard | 70 | Pre-socket policy refusal, not a network fault; no longer remapped into 69 (T14, `CliExit::SsrfBlocked`) |
 | ExtractionFailed (typed `matches!`) | 65 | Content-quality failure, not network |
@@ -234,7 +265,12 @@ every consumer of `ErrorClass` at the `ScraperError` layer.
     1. `matrix_doc_agrees_with_the_class_exit_helpers` (`src/cli/error.rs`) parses the
        "Default exit codes by class" rows and compares them against the helper, including
        the two classes that must stay unpinned. The document cannot drift from the code.
-    2. The existing DoD tests pin the helper's own values.
+    2. `matrix_doc_exit_codes_are_exit_constants` (`src/cli/error.rs`) parses every
+       exit number in the Family tables and the Typed-overrides table and checks
+       each against the `EXIT_*` constants in `cli/error.rs`, and each constant
+       against the document — a code invented in prose or dropped from the
+       prose fails (#3436).
+    3. The existing DoD tests pin the helper's own values.
     
     If the taxonomy is ever adopted, do it row by row with an exit-code test per site, not
     by rewriting the mapping call-sites in one pass.
@@ -272,7 +308,9 @@ every consumer of `ErrorClass` at the `ScraperError` layer.
        `-32602` and keeps `valid` / `reason` / `reason_code` in the error `data`; it is never a
        success result with a failure body.
     3. **The tool count is derived.** `MCP_TOOL_COUNT` comes from `McpHandler::mcp_tool_count()`
-       (`list_all()`), and the external pin lives in `crates/webfang_mcp/tests/stdio_handshake.rs`
-       — there is no second hardcoded number to drift.
+       (`list_all()`), and the pin literal lives in
+       `crates/webfang_mcp/tests/common/mcp_contract.rs` (`PINNED_TOOL_COUNT`);
+       `crates/webfang_mcp/tests/stdio_handshake.rs` only verifies it over the wire — there is
+       no second hardcoded number to drift.
     4. **Panic containment preserves the cause where the surface allows it.** `handle_completions`
        keeps the original error chain instead of flattening it to its rendering.

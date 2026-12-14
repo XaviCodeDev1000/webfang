@@ -100,7 +100,7 @@ pub fn detect_from_url(url: &str) -> AssetType {
         return detect_from_path(path);
     }
 
-    // Fallback: try to detect from the URL string itself
+    // Fallback: an unparseable URL has no extension to detect.
     AssetType::Unknown
 }
 

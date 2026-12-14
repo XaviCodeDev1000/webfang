@@ -322,7 +322,8 @@ impl VectorRepository for StreamRepository {
                     byte_start: byte_range.map(|r| r.0),
                     byte_end: byte_range.map(|r| r.1),
                     metadata: Value::Null,
-                    timestamp: clock.now().to_rfc3339(),
+                    // Same bytes chrono's `to_rfc3339()` wrote: `+00:00`.
+                    timestamp: crate::domain::timestamp::rfc3339_offset(clock.now()),
                 };
 
                 let line = serde_json::to_string(&record)?;

@@ -19,7 +19,7 @@ pub(super) fn make_ai_chunk(url: &str, title: &str, content: &str) -> crate::dom
         title: title.to_string(),
         content: content.to_string(),
         metadata: HashMap::new(),
-        timestamp: chrono::Utc::now(),
+        timestamp: jiff::Timestamp::now(),
         embeddings: None,
         correlation_id: None,
         _state: std::marker::PhantomData,
@@ -45,7 +45,7 @@ fn ai_resume_does_not_append_chunks_for_committed_urls() {
 
     // Seed run (fresh): urlA drives + commits; exactly one line.
     let seed_store = store.clone();
-    let seed_ctx = ResumeContext::new(&seed_store).with_resume(false);
+    let seed_ctx = ResumeContext::for_store(&seed_store).with_resume(false);
     process_results_with_chunks(
         &[make_ai_chunk(
             "https://resume-ai.test/a",
@@ -62,7 +62,7 @@ fn ai_resume_does_not_append_chunks_for_committed_urls() {
 
     // Resume rerun: urlA is COMMITTED-proven (skip), urlB exports once.
     let resume_store = store.clone();
-    let resume_ctx = ResumeContext::new(&resume_store).with_resume(true);
+    let resume_ctx = ResumeContext::for_store(&resume_store).with_resume(true);
     let processed = process_results_with_chunks(
         &[
             make_ai_chunk("https://resume-ai.test/a", "A", "alpha content"),
@@ -101,7 +101,7 @@ fn ai_fresh_run_exports_all_chunks() {
     let dir = TempDir::new().unwrap();
     let store = RecordStore::new("fresh-ai.test").with_state_dir(dir.path().to_path_buf());
     let ctx_store = store.clone();
-    let ctx = ResumeContext::new(&ctx_store).with_resume(false);
+    let ctx = ResumeContext::for_store(&ctx_store).with_resume(false);
 
     let processed = process_results_with_chunks(
         &[
@@ -143,7 +143,7 @@ fn ai_flush_proof_promotion_does_not_reappend_chunk() {
 
     // Run 1: AI-export commits gamma; one line on disk.
     let first_store = store.clone();
-    let first = ResumeContext::new(&first_store).with_resume(false);
+    let first = ResumeContext::for_store(&first_store).with_resume(false);
     process_results_with_chunks(
         &[make_ai_chunk(
             "https://flush-ai.test/g",
@@ -169,7 +169,7 @@ fn ai_flush_proof_promotion_does_not_reappend_chunk() {
 
     // Resume rerun: PromoteFromFlushProof promotes WITHOUT appending.
     let second_store = store.clone();
-    let second = ResumeContext::new(&second_store).with_resume(true);
+    let second = ResumeContext::for_store(&second_store).with_resume(true);
     process_results_with_chunks(
         &[make_ai_chunk(
             "https://flush-ai.test/g",
@@ -209,7 +209,7 @@ fn ai_export_does_not_commit_a_chunk_it_never_wrote() {
     let dir = TempDir::new().unwrap();
     let store = RecordStore::new("ai-invalid.test").with_state_dir(dir.path().to_path_buf());
     let ctx_store = store.clone();
-    let ctx = ResumeContext::new(&ctx_store).with_resume(false);
+    let ctx = ResumeContext::for_store(&ctx_store).with_resume(false);
 
     // An empty title fails `validate()` — the chunk never reaches
     // the file.
@@ -297,7 +297,7 @@ fn an_invalid_chunk_does_not_mask_a_later_valid_chunk_in_the_export() {
     let dir = TempDir::new().unwrap();
     let store = RecordStore::new("ai-mask.test").with_state_dir(dir.path().to_path_buf());
     let ctx_store = store.clone();
-    let ctx = ResumeContext::new(&ctx_store).with_resume(false);
+    let ctx = ResumeContext::for_store(&ctx_store).with_resume(false);
 
     // Same URL and same content ⇒ the same (url, content_hash). The
     // FIRST chunk is invalid (empty title); the SECOND one is valid.

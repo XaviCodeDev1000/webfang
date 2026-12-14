@@ -1,14 +1,14 @@
 //! Sysinfo-backed [`RamProbePort`](crate::domain::ram_probe_port::RamProbePort)
 //! implementation.
 //!
-//! ADR-0012 sub-slice 3.B-1c: ports the autoscale loop in
+//! This probe ports the autoscale loop in
 //! [`crate::application::crawler::engine::Engine::with_autoscale`] to a
 //! domain-owned seam. The loop no longer reaches into
 //! `infrastructure::downloader::ResourceGovernor` directly; it holds an
 //! `Arc<dyn RamProbePort>` and the production wiring (`cli`, gate-exempt)
 //! injects the probe defined here.
 //!
-//! ADR-0012-B cheap win: the `SystemRamProbe` **type** moved to
+//! The `SystemRamProbe` **type** lives in
 //! [`crate::domain::ram_probe_port`], so the engine machinery can supply its default
 //! probe through [`system_default`](crate::domain::ram_probe_port::system_default)
 //! without naming an infrastructure concrete. This module keeps what actually
@@ -28,7 +28,7 @@ use sysinfo::System;
 
 use crate::domain::ram_probe_port::{RamProbePort, RamUsagePercent, Sealed};
 
-// The type is domain-owned since ADR-0012-B; only its behaviour lives here.
+// The type is domain-owned; only its behaviour lives here.
 // Re-exported so every pre-existing public path and doc link keeps resolving.
 pub use crate::domain::ram_probe_port::SystemRamProbe;
 

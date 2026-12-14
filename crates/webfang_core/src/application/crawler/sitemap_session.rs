@@ -100,6 +100,8 @@ async fn crawl_with_sitemap_session_inner(
             run_label,
         })
         .extra_seeds(extra_seeds)
+        // T15 (#3196): same caller-owned authority as the crawl entry.
+        .cancel_token(options.cancel_token.clone())
         .build()
         .map_err(|err| {
             log_scrape_error(
@@ -328,7 +330,7 @@ mod tests {
     /// pipeline, so every fetched 200 is collected. Rejection accounting
     /// (rejected → no send, no error count) is pinned at task level by
     /// `test_pipeline_rejection_consumes_neither_budget_nor_errors` in
-    /// `crawl_task.rs` instead of forcing an unrepresentable fixture here.
+    /// `crawl_task_fetch_tests.rs` instead of forcing an unrepresentable fixture here.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn sitemap_failed_fetch_does_not_consume_budget() {
         let _entry_off = entry_off();

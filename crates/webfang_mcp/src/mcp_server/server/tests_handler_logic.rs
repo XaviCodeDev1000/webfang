@@ -9,9 +9,10 @@ use webfang_core::di::Container;
 async fn test_handler_builds_with_all_tools() {
     let handler = test_handler().await;
     let tools = handler.tool_router.list_all();
-    // The exact count is pinned EXTERNALLY by `tests/stdio_handshake.rs`
-    // (#1817, #S14): asserting it against a value derived from this same
-    // router would be tautological, so this test checks composition instead.
+    // The exact count is pinned EXTERNALLY in `tests/common/mcp_contract.rs`
+    // and verified over the wire by `tests/stdio_handshake.rs` (#1817, #S14):
+    // asserting it against a value derived from this same router would be
+    // tautological, so this test checks composition instead.
 
     let tool_names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
     assert!(tool_names.contains(&"scrape_url"));

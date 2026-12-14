@@ -14,7 +14,6 @@ pub struct InfraAssumptions {
     pub instance_ram_gb: f64,
     /// Where the price came from (printed verbatim in report headers).
     pub source_url: &'static str,
-    /// ISO retrieval date for `source_url` (printed verbatim).
     /// ISO retrieval date for `source_url`, rendered verbatim into report headers.
     pub retrieved: &'static str,
 }

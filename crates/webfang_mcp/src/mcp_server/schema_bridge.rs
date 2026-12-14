@@ -1,5 +1,5 @@
 //! Schema bridge — MCP tool input schemas derived from the OptionsSpec SSOT
-//! (ADR-002 slice 4, #940).
+//! (issue #940).
 //!
 //! rmcp generates each tool's advertised `inputSchema` from the schemars
 //! derive on its parameter struct, which duplicates bounds and descriptions
@@ -152,7 +152,7 @@ pub fn promote_spec_to_nullable(rendered: &mut Value) {
     }
 }
 
-/// Schemars-derived root object for `P`, mirroring rmcp 1.8's
+/// Schemars-derived root object for `P`, mirroring rmcp 3.12.1's
 /// `validate_and_strip` normalization exactly: top-level `title` and
 /// `description` removed; everything else (including root `$schema`) kept.
 fn derived_root<P: JsonSchema>() -> Map<String, Value> {

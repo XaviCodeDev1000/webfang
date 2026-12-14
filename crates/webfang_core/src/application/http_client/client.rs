@@ -42,11 +42,6 @@ mod client_response;
 /// - Request timeout configuration
 /// - Rate limiting
 /// - URL validation
-/// - TLS fingerprint rotation
-/// - Request timeout configuration
-/// - Rate limiting
-/// - URL validation
-/// - TLS fingerprint rotation
 pub struct HttpClient {
     /// Internal wreq client
     client: Client,
@@ -175,8 +170,6 @@ impl HttpClient {
             record_pacing_wait(&wait_ctx, started.elapsed(), "granted");
         }
 
-        // Track in-flight requests
-
         let result = self.get_inner(url, None).await;
 
         // Report outcome to session pool
@@ -288,7 +281,7 @@ impl HttpClient {
     /// Every non-timeout transport error stays terminal (F-09, #1236):
     /// builder-class errors (unsupported scheme, malformed URL — already
     /// rejected pre-dial in `get`) and connect failures surface after a
-    /// single attempt, mapped by `map_send_error` as before.
+    /// single attempt, mapped by `http_failure` as before.
     async fn send_with_timeout_retry(
         &self,
         url: &str,

@@ -26,12 +26,14 @@ pub mod output;
 // Platform-specific process plumbing: the process-wide Windows console-event
 // source and the UTF-8 console code page (#1808 — XP-S-02 / XP-K-03).
 pub mod platform;
+// Shared Retry-After classification for the page ladder and the LLM stacks (#3311).
+pub mod retry_after;
 pub mod scraper;
 // Markdown chunker — the production `TextChunker` adapter used by the
 // vault-search path (paragraph-aware, character-budgeted).
 pub mod text_chunker;
-// Semantic cleaner over the erased `EmbeddingPort` (ADR-0004 paso 6) — replaces
-// the ONNX-tied implementation that lived in `webfang_ai`.
+// Semantic cleaner over the erased `EmbeddingPort` — replaces the ONNX-tied
+// implementation that lived in `webfang_ai`.
 pub mod semantic_cleaner;
 // Pure SSRF IP validation + redirect policy guard (#703). Shared by the MCP
 // entry-point validator and the `wreq` redirect callbacks.

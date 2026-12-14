@@ -4,7 +4,7 @@
 //! testability. Each command handler is isolated and can be tested
 //! independently.
 //!
-//! The `connect` / `doctor` / `show` subcommands (issue #1933, ADR-0004 step 4)
+//! The `connect` / `doctor` / `show` subcommands (issue #1933)
 //! live in their own files under this module; the shared preflight helper below
 //! stays here because it is used by the main dispatch path, not by a
 //! subcommand.
@@ -12,12 +12,15 @@
 //! `blocks` holds the render blocks `show` and `doctor` SHARE (the effective
 //! embeddings provider and the historical model-profile metadata, issue
 //! #2106): two commands must never disagree about the identity of the run.
+//! `wire_shape` holds the shared render of the five EFFECTIVE wire selectors
+//! (#3173) for exactly the same reason.
 
 mod blocks;
 pub mod connect;
 pub mod doctor;
 pub mod recover;
 pub mod show;
+mod wire_shape;
 
 use crate::application::crawl_options::CrawlOptions;
 use crate::cli::error::CliExit;

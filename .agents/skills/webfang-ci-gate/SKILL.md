@@ -1,10 +1,10 @@
 ---
 name: webfang-ci-gate
-description: "Trigger: ci_fast_gate, local gate, coverage report, pre-commit, identity gate, gate.needs, lane. Run the webfang local CI gate and read its coverage; complement Engram #2980/#2309."
+description: "Trigger: ci_fast_gate, local gate, coverage report, pre-commit, identity gate, PR metadata gates, merge queue, breaking surface, hooks, gate.needs, lane. Run the webfang local gate and the PR/merge runbook; complement Engram #2980/#2309/#2316."
 license: Apache-2.0
 metadata:
   author: webfang
-  version: "1.1"
+  version: "1.2"
 ---
 
 ## Activation Contract
@@ -44,6 +44,45 @@ Skip for read-only exploration.
 | Coverage names a job you touched as NOT covered | run that job's check by hand before push |
 | Identity gate denies the commit | write the manifest with `scripts/worktree_identity.sh` or load direnv; never bypass the hook |
 | Scripts or hooks changed | run the `scripts/tests/` harnesses by hand, alongside the normal gate |
+| Opening or fixing a PR | five metadata gates below; the linked issue must carry `status:approved` first |
+| Merging | `scripts/merge-when-green.sh <PR> --queue`; never `--auto`, `--admin` or a strategy flag |
+
+## PR gates and merge runbook
+
+The required job `Validate PR metadata` enforces five gates:
+
+1. **Linked issue** in the body: `Closes #N` / `Fixes #N` / `Resolves #N`. A partial slice of an
+   umbrella uses `Closes part of #N`: it passes validation and does NOT close the issue (a bare
+   `Closes #N` auto-closes it mid-plan).
+2. **The linked issue carries `status:approved`** before the PR opens. Protected label: never
+   self-approve. If the PR opened first, validation does not re-evaluate on its own:
+   `gh run rerun <id> --failed`.
+3. **Exactly one `type:*` label**, from the map in `scripts/auto_label_type.sh` (`--map` prints
+   it), applied from the PR title by the auto-label job.
+4. **Conventional branch name**; the regex lives in `pr-validation.yml`, never restate it.
+5. **No AI attribution** in any commit of the PR.
+
+Before the PR: the gate GREEN with its coverage read, `git diff --stat main...HEAD` reviewed, one
+`type:*` label, an approved linked issue, English only, `CHANGELOG.md` untouched.
+
+**Merge:** `scripts/merge-when-green.sh <PR> --queue` waits for the required checks, enqueues and
+polls to `MERGED`. The queue is the normal path to `main` (no direct merge); never `--auto`,
+`--admin` or a strategy flag. `BEHIND` is not fatal. Batches are queue groups: same base, disjoint
+files (`scripts/ci_pr_overlap.sh`); the queue does not resolve conflicts.
+
+**Watcher fallback:** on exit 4 with `mergeStateStatus` CLEAN and every required context green in
+the rollup, enqueue with a bare `gh pr merge <N>` and poll to `MERGED`. It replaces the waiting,
+never the verification — an unreported context is the #1011 false-green mode.
+
+**Breaking change:** the `!` must sit on the surface the lander keeps (the commit subject for one
+commit, the PR title for several). `merge-when-green.sh` refuses `type!(scope):` (exit 5) and a
+footer-only `BREAKING CHANGE:`. The `breaking-surface` CI check and the local guard share
+`scripts/breaking_surface_lib.sh`; the merge method is read from `.github/merge-queue.json`.
+
+**Hooks:** `git config core.hooksPath scripts/githooks` on a fresh clone; `pre-commit` = identity +
+static guards + review, `pre-push` = review + main-push gate. Wait for CI with `gh run list
+--workflow=ci.yml …`, never `gh run watch` under a short timeout; a timed-out push may have landed
+(verify with `git ls-remote`).
 
 ## Execution Steps
 
@@ -60,8 +99,11 @@ for jobs you touched, and the hand-run checks performed for NOT-covered jobs.
 
 ## References
 
-- `references/sources.md` — Engram #2980/#2309 queries + local sources of truth.
+- `references/sources.md` — Engram #2980/#2309/#2316 queries + local sources of truth.
 - `../../../scripts/ci_fast_gate.sh` — lane-aware local gate.
 - `../../../scripts/ci_fast_gate_coverage.tsv` — coverage declaration mirrored to `gate.needs`.
 - `../../../scripts/test_ci_gate_structure.sh` — drift guard (TSV ↔ `gate.needs`).
 - `../../../scripts/githooks/identity-gate.sh` — fail-closed first gate in `pre-commit`.
+- `../../../scripts/merge-when-green.sh`, `../../../scripts/ci_pr_overlap.sh`,
+  `../../../scripts/auto_label_type.sh`, `../../../scripts/breaking_surface_lib.sh`,
+  `../../../.github/workflows/pr-validation.yml` — PR gates, batching, labels, breaking surface.

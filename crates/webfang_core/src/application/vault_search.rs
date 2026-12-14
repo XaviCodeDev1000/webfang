@@ -9,7 +9,7 @@
 //! Concrete application struct (following the `ElasticIngestion` pattern).
 //! Injects domain ports (`EmbeddingPort`, `NoteRepository`, `TextChunker`,
 //! `VaultNoteReader`) — no dependency on `webfang_ai` concrete types and no
-//! direct infrastructure calls (ADR-0012-B sub-slice 3.I, #1071).
+//! direct infrastructure calls (#1071).
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -30,7 +30,7 @@ pub struct VaultSearchResult {
     pub note_path: String,
     /// The matching chunk's text content.
     pub content: String,
-    /// Cosine similarity score (0.0 to 1.0).
+    /// Cosine similarity score (-1.0 to 1.0).
     pub score: f32,
     /// Zero-based chunk index within the note.
     pub chunk_index: i64,

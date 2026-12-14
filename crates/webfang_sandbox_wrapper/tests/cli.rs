@@ -1,6 +1,6 @@
 //! Observable behaviour of the sandbox wrapper binary.
 //!
-//! Both tests use ephemeral shell fixtures (no real browser, no real
+//! These tests use ephemeral shell fixtures (no real browser, no real
 //! arapuca, no cgroup access) and exercise the compiled binary through its
 //! process boundary. Environment overrides are restored by `EnvGuard`.
 //!

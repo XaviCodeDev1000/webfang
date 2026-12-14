@@ -139,7 +139,7 @@ impl crate::domain::exporter::Exporter for JsonlExporter {
         let line = self.serialize_line(&document)?;
         let session = self.session()?;
         // D3 step-1: export() returns only after the writer's OS-level flush
-        // ack \u2014 the ack IS the durability barrier for the record-store save
+        // ack — the ack IS the durability barrier for the record-store save
         // that follows in the commit protocol.
         session
             .append_blocking(format!("{line}\n").as_bytes())
@@ -179,7 +179,7 @@ mod tests {
     use tempfile::TempDir;
 
     // The pinned field name lives in the domain, because the application layer
-    // reads it too and ADR-0010 forbids reaching outward into infrastructure
+    // reads it too and the intra-crate direction gate forbids reaching outward
     // to get it. Re-exported from `infrastructure::export`.
     use crate::domain::exporter::CHECKSUM_FIELD;
 
@@ -264,7 +264,7 @@ mod tests {
         metadata: std::collections::HashMap<String, String>,
     ) -> DocumentChunkValidated {
         use crate::domain::Validated;
-        use chrono::Utc;
+        use jiff::Timestamp;
         use uuid::Uuid;
 
         crate::domain::DocumentChunkValidated {
@@ -273,7 +273,7 @@ mod tests {
             title: title.to_string(),
             content: content.to_string(),
             metadata,
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
             embeddings: None,
             correlation_id: None,
             _state: std::marker::PhantomData::<Validated>,
@@ -588,7 +588,7 @@ mod tests {
     #[test]
     fn test_webfang_metadata_extra_metadata_key_order_sorted() {
         use crate::domain::Validated;
-        use chrono::Utc;
+        use jiff::Timestamp;
         use uuid::Uuid;
 
         // Non-alphabetical insertion order: HashMap preserves no order here.
@@ -612,7 +612,7 @@ mod tests {
             title: "Order Pin".to_string(),
             content: "hello world content here".to_string(),
             metadata: meta,
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
             embeddings: None,
             correlation_id: None,
             _state: std::marker::PhantomData::<Validated>,

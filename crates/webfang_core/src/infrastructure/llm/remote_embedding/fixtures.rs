@@ -1,5 +1,5 @@
 //! Shared arrange fixtures for the `remote_embedding` tests — extracted
-//! verbatim from the in-file `tests` mod (ADR-0021 Slice 1 headroom under the
+//! verbatim from the in-file `tests` mod (headroom under the
 //! descending file-size ratchet; pure move, no assertion changed). The
 //! parent's `tests` module glob-imports this one.
 

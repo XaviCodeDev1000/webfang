@@ -57,7 +57,7 @@
 //! single deny list.
 
 // Re-exports of the pure policy this module's own bodies consume. The canonical
-// home of that surface is `crate::domain::ssrf_guard` (ADR-0012 sub-slice 3.C);
+// home of that surface is `crate::domain::ssrf_guard`;
 // everything outside this module imports it from there, so nothing here is
 // `pub`. `DISABLE_REDIRECT_GUARD_ENV` stays `pub(crate)` because crate tests in
 // other modules set it before building clients; the rest have in-module
@@ -406,7 +406,7 @@ impl crate::domain::ssrf_guard::SsrfGuard for crate::domain::ssrf_guard::Default
         let dest = &profile.destination;
         // Stage 3b: the redirect stop always carries the DESTINATION policy.
         // Allowing a private CIDR for the proxy hop never opens literal
-        // redirects into that CIDR (ADR-0021 Decision 2).
+        // redirects into that CIDR — destination and proxy are distinct domains.
         let builder = builder
             .redirect(redirect_policy_with_policy(
                 dest.allow_loopback,
@@ -415,7 +415,7 @@ impl crate::domain::ssrf_guard::SsrfGuard for crate::domain::ssrf_guard::Default
             // #2500 pin: ambient HTTP_PROXY/HTTPS_PROXY/ALL_PROXY stay
             // ignored on every client. The explicit config-only declaration
             // is attached AFTER this call, so the environment never
-            // participates in routing (ADR-0021 Decision 1/2).
+            // participates in routing: the proxy is explicit and per provider.
             .no_proxy();
         let builder = match profile.via_proxy {
             // The matcher was built once at `ValidatedProxy` construction from

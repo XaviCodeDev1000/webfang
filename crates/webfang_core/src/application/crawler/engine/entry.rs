@@ -88,9 +88,9 @@ pub async fn crawl_site(config: CrawlerConfig) -> Result<CrawlResult, CrawlError
 ///
 /// Same crawl semantics as [`crawl_site`], but the raw body of each fetched
 /// page is handed to the sink before link extraction discards it.
-/// [`CrawlResult`] carries metadata only, so this is the only way for a caller
-/// to obtain crawl content without a second HTTP round-trip — the gap that
-/// made `--batch` write zero files (#631).
+/// [`CrawlResult`] carries metadata only, so this is the dedicated capture
+/// shim; [`crawl_site_with_options`] also accepts a sink via
+/// [`EngineOptions::content_sink`].
 ///
 /// # Errors
 ///
@@ -138,6 +138,8 @@ fn build_crawl_session(
     content_sink: Option<Arc<dyn CrawlContentSink>>,
     downloader_factory: Option<Arc<dyn DownloaderFactory>>,
     correlation_id: CorrelationId,
+    // T15 (#3196): the caller's cancellation authority, `None` = mint one.
+    cancel_token: Option<tokio_util::sync::CancellationToken>,
 ) -> Result<CrawlSession, CrawlError> {
     let run_label = config.seed_url.host_str().unwrap_or("seed").to_string();
     let seed_url = config.seed_url.as_str().to_string();
@@ -159,6 +161,7 @@ fn build_crawl_session(
             root: correlation_id.clone(),
             run_label,
         })
+        .cancel_token(cancel_token)
         .build()
         .map_err(|err| {
             log_scrape_error_with_cause(
@@ -222,10 +225,15 @@ async fn crawl_site_inner(
             session_pool_enabled: false,
             autoscale_enabled: false,
             ignore_robots,
+            // #3161: the legacy entry has no operator scope; `Shared` keeps the
+            // client-level jar it has always used.
+            cookie_jar_scope: crate::domain::JarScope::Shared,
         },
         content_sink,
         None,
         correlation_id,
+        // No caller-owned authority on this legacy entry: the run mints one.
+        None,
     )?;
     session.begin();
     let mut engine = Engine::from_session(session)?;
@@ -368,6 +376,9 @@ async fn crawl_site_with_options_inner(
         options.content_sink.clone(),
         options.downloader_factory.clone(),
         correlation_id,
+        // T15 (#3196): a caller that owns a cancellation authority (the MCP
+        // dispatch) hands it in, so the fetch path can observe it.
+        options.cancel_token.clone(),
     )?;
 
     session.begin();

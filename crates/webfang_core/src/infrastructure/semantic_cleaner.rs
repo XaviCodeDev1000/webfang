@@ -1,8 +1,8 @@
-//! Semantic cleaner implementation — Infrastructure layer (ADR-0004 step 6).
+//! Semantic cleaner implementation — Infrastructure layer.
 //!
 //! Implements the sealed [`SemanticCleaner`] domain trait on top of an erased
 //! [`EmbeddingPort`], replacing the ONNX-tied implementation that lived in
-//! `webfram_ai` (deleted in ADR-0004 step 6). The cleaner itself holds no
+//! `webfram_ai`, deleted with the local ONNX stack. The cleaner itself holds no
 //! inference concerns: it extracts text, chunks by paragraph, embeds through
 //! the port, and filters by relevance — the port decides whether the backend
 //! is a remote OpenAI-compatible endpoint or any future local stack.
@@ -32,7 +32,7 @@ mod text;
 use relevance::{distances_to_centroid, warn_aggressive_filter, z_score_filter};
 use text::{extract_text_content, split_into_chunks};
 
-/// Semantic cleaner over an erased [`EmbeddingPort`] (ADR-0004 step 6).
+/// Semantic cleaner over an erased [`EmbeddingPort`].
 ///
 /// Cloneable: the cloned cleaner shares the same port `Arc`.
 #[derive(Clone)]
@@ -105,7 +105,7 @@ impl SemanticCleanerImpl {
     ///
     /// Scores each chunk's distance to the mean-pooled centroid of all
     /// embeddings and drops statistical outliers (Z-score adaptive
-    /// thresholding, ported verbatim from the pre-ADR-0004 implementation,
+    /// thresholding, ported verbatim from the implementation it replaced,
     /// #648). Emits a `warn!` when more than half of the chunks are
     /// discarded — possible over-aggressive threshold or an off-topic page.
     fn filter_by_relevance(
@@ -377,6 +377,35 @@ mod tests {
         }
     }
 
+    /// #3010/S3: every test double in this module hands back its own type
+    /// through `as_any`, checked through the one shared domain helper. A double
+    /// added here without an entry below is visible in review; omitting
+    /// `as_any` altogether is already a compile error, because the method is
+    /// required.
+    #[test]
+    fn as_any_downcasts_each_embedding_double() {
+        use crate::domain::embedding_port::downcast_to;
+
+        let fake = FakeEmbeddingPort::counting();
+        let rejecting = RejectingDimensionPort {
+            calls: AtomicUsize::new(0),
+        };
+        let mock = MockEmbeddingPort::new();
+
+        assert!(
+            downcast_to::<FakeEmbeddingPort>(&fake).is_some(),
+            "FakeEmbeddingPort must hand back its own type"
+        );
+        assert!(
+            downcast_to::<RejectingDimensionPort>(&rejecting).is_some(),
+            "RejectingDimensionPort must hand back its own type"
+        );
+        assert!(
+            downcast_to::<MockEmbeddingPort>(&mock).is_some(),
+            "MockEmbeddingPort must hand back its own type"
+        );
+    }
+
     #[tokio::test]
     async fn clean_returns_chunks_with_embeddings() {
         // Every chunk produced from real HTML must come out of the filter
@@ -518,7 +547,7 @@ mod tests {
         }
     }
 
-    // ADR-0004 S8: one `embed_batch` call batch over total contents (never
+    // One `embed_batch` call batches over total contents (never
     // one `embed` per chunk — `embed` stays untouched by the cleaner).
     #[tokio::test]
     async fn embed_uses_single_embed_batch() {
@@ -533,7 +562,7 @@ mod tests {
         assert_eq!(port.batch_calls(), 1);
     }
 
-    // ADR-0004 bisection: a batch failure (e.g. HTTP 413 from a large payload)
+    // Bisection: a batch failure (e.g. HTTP 413 from a large payload)
     // is recovered by splitting the batch until the offending content is isolated.
     #[tokio::test]
     async fn embed_bisects_batch_on_failure() {

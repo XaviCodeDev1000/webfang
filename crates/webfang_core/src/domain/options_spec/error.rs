@@ -1,4 +1,4 @@
-//! Error taxonomy for spec-driven option validators (ADR-002).
+//! Error taxonomy for spec-driven option validators (the options spec).
 //!
 //! Every error a spec-driven validator can raise, with the exact
 //! user-facing wording attached at the definition site. Re-exported from

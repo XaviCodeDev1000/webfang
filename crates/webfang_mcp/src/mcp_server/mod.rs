@@ -18,6 +18,9 @@
 #[macro_use]
 pub mod macros;
 pub mod auth;
+/// Which registered tools this build advertises without the cargo feature their
+/// body needs, and the structured error that says so (#3296, T10 E14).
+pub mod feature_gate;
 pub mod handlers;
 pub mod metrics;
 // Crate-internal: the id-echoing panic containment layer and the JSON-RPC
@@ -56,6 +59,9 @@ use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use webfang_core::di::ContainerExt;
 
+use self::handlers::call_cancel::Supervised;
+use self::handlers::ToolDeadlines;
+
 pub use state::McpState;
 
 /// Number of tools the registry advertises in this process.
@@ -63,8 +69,10 @@ pub use state::McpState;
 /// DERIVED from the router itself (#1817, #S14): the figure is never written
 /// down twice, so it cannot drift from the registry it describes. Every caller
 /// that has to agree with the registry — the binaries' about text, the
-/// provenance gate — reads it from here; the EXTERNAL pin a human audits lives
-/// in `tests/stdio_handshake.rs`, where a missing or extra tool fails.
+/// provenance gate — reads it from here; the pin literal a human audits lives
+/// in `tests/common/mcp_contract.rs` (`PINNED_TOOL_COUNT`), and
+/// `tests/stdio_handshake.rs` verifies it over the wire, where a missing or
+/// extra tool fails.
 ///
 /// The env-gated panic probe (`WEBFANG_MCP_TEST_PANIC_TOOL`, #1626 PC-3) is
 /// included only when it is registered, which requires a development build.
@@ -80,7 +88,7 @@ pub fn mcp_tool_count() -> usize {
 /// binaries to avoid code duplication. The AI wiring that used to run inside
 /// this function (and block the MCP `initialize` handshake behind the hf_hub
 /// model resolution) was performed lazily by [`spawn_ai_wiring`] after the
-/// server starts serving (#759); since ADR-0004 paso 6 that wiring is a
+/// server starts serving (#759); that wiring is now a
 /// no-op, because the local ONNX stack it resolved is gone.
 ///
 /// # Errors
@@ -143,14 +151,14 @@ pub fn build_mcp_state(
         .with_export_roots(export_roots))
 }
 
-/// Lazy AI port wiring — a NO-OP since ADR-0004 paso 6 (#759).
+/// Lazy AI port wiring — a NO-OP since the local stack was removed (#759).
 ///
 /// The wiring this function used to start was ONNX-only: it resolved a
 /// local Granite model through `hf_hub` and injected the cleaner's shared
-/// engine + tokenizer as the vault-search embedding port. ADR-0004 paso 6
-/// removes that whole stack (the `webfang_ai` crate and the `ai` Cargo
-/// feature), so there is no local pool left to warm up and nothing to
-/// inject.
+/// engine + tokenizer as the vault-search embedding port. That stack is
+/// gone — the `webfang_ai` crate and the `ai` Cargo feature it needed no
+/// longer exist — so there is no local pool left to warm up and nothing
+/// to inject.
 ///
 /// The function is KEPT — with the same name, the same signature and the same
 /// call sites — because the two MCP binaries call it unconditionally and
@@ -163,18 +171,18 @@ pub fn build_mcp_state(
 /// would be a NEW capability in the default build (the daemon would start
 /// answering these tools where it has always answered "not available"), and
 /// the daemon has no per-run argv to resolve a provider id with. That is a
-/// product decision beyond ADR-0004's removal scope.
+/// product decision beyond the local-stack removal scope.
 pub fn spawn_ai_wiring(_container: Arc<webfang_core::application::container::Container>) {}
 
 /// The DOM inspector every MCP server instance ships with (#1294 NS-01).
 ///
-/// `McpState::inspector` defaults to `None` (`state.rs:164`) and no MCP
-/// composition root ever set one, while the scrape handlers pass
-/// `state.inspector.as_deref()` straight into the scrape use case
-/// (`handlers/scraping.rs:155`). The CLI has wired [`DefaultDomInspector`] in
-/// production since that port landed (`webfang_cli/src/main.rs:428`), so every
-/// CSS-selector diagnostic — the DOM structure report and the near-miss
-/// suggestions — silently degraded to "no diagnostics" for MCP clients only.
+/// `McpState::inspector` defaults to `None` in `McpState::new`; both MCP
+/// binaries set it via `with_inspector(default_dom_inspector())`, and the
+/// scrape handlers pass `state.inspector.as_deref()` straight into the
+/// scrape use case. The CLI has wired [`DefaultDomInspector`] in production
+/// since that port landed, so MCP clients get the same CSS-selector
+/// diagnostics (DOM structure report and near-miss suggestions) as CLI
+/// clients.
 ///
 /// One shared constructor keeps both transports on the same implementation, the
 /// way [`build_shared_downloader`] keeps the asset-download policy shared.
@@ -203,6 +211,22 @@ pub struct McpHandler {
     /// `Mcp-Session-Id` binds it, and dropping the handler (a closed session, a
     /// keep-alive-reaped one, a disconnected client) releases the session's jar.
     session_cookies: session_cookies::SessionCookieScope,
+    /// Where ONE tool call's budget comes from (#3203, T15b; #3253).
+    ///
+    /// The number is the TOOL's own declaration (`handlers::tool_budget`), never
+    /// one server-wide value: `crawl_site` legitimately runs for minutes and
+    /// `validate_url` for microseconds, so a single number ends the crawl — the
+    /// regression #3253 fixes. The only global input is the documented
+    /// `WEBFANG_MCP_TOOL_DEADLINE_SECS` override, which caps or disables the
+    /// table without replacing it.
+    ///
+    /// Enforcement stays in [`McpHandler::call_tool`] — the single dispatch
+    /// choke point — and stays cooperative: `server.rs` still mounts
+    /// `ServerOptions::request_timeout_secs` as a `tower_http::TimeoutLayer`,
+    /// and its own comment records why that cannot be the whole answer: the
+    /// layer bounds the REQUEST future, and once rmcp has answered with an SSE
+    /// stream the tool keeps running past it.
+    tool_deadlines: ToolDeadlines,
 }
 
 impl McpHandler {
@@ -212,6 +236,7 @@ impl McpHandler {
             state,
             tool_router: handlers::build_tool_router(),
             session_cookies: session_cookies::SessionCookieScope::default(),
+            tool_deadlines: ToolDeadlines::from_environment(),
         }
     }
 
@@ -244,7 +269,24 @@ impl McpHandler {
             state,
             tool_router,
             session_cookies: session_cookies::SessionCookieScope::default(),
+            tool_deadlines: ToolDeadlines::from_environment(),
         }
+    }
+
+    /// Replace the resolved per-tool budgets for this handler (#3253).
+    ///
+    /// A builder step rather than a constructor argument on purpose: both
+    /// constructors keep their signatures, so every existing composition —
+    /// stdio, the HTTP root, the test services — keeps compiling and resolves
+    /// its budgets the same way, from the table plus the environment override.
+    ///
+    /// The seam exists for tests that must arm a budget the shipped defaults do
+    /// not declare (`crawl_*` is unbounded on purpose): `ToolDeadlines::
+    /// with_override` states it without mutating the process environment.
+    #[must_use]
+    pub fn with_tool_deadlines(mut self, deadlines: ToolDeadlines) -> Self {
+        self.tool_deadlines = deadlines;
+        self
     }
 }
 
@@ -343,6 +385,10 @@ impl ServerHandler for McpHandler {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
         let tool_name = request.name.clone();
+        // T15 (#3196): the request's own cancellation token. rmcp fires it when
+        // the client sends `notifications/cancelled`; until this slice nothing
+        // read it, so a dropped call kept crawling.
+        let call_cancel = context.ct.clone();
         // Bind this call to the MCP session it arrived on, once per handler.
         // The transport put the HTTP request's parts in the extensions, which is
         // the only place the `Mcp-Session-Id` header is visible from a tool. A
@@ -352,12 +398,46 @@ impl ServerHandler for McpHandler {
             .bind(&context.extensions, &self.state.container)
             .await;
         let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
-        match AssertUnwindSafe(self.tool_router.call(tcc))
-            .catch_unwind()
+        // The dispatch runs INSIDE the call's cancellation scope: a tool that
+        // starts a run reads the token there and stops before its next fetch
+        // (cooperative, never an abort — #3145 S7).
+        //
+        // #3296 (T10 E14): a tool whose BODY needs a cargo feature this build
+        // was compiled without answers from HERE, before the body is entered —
+        // and inside the same supervision as any other dispatch, so the
+        // cancellation/deadline/panic envelope is identical. Why the dispatch
+        // choke point and not the handler: the answer is a fact about the
+        // binary, the same for every gated tool, and asking before the body
+        // means a call that cannot succeed never spends an SSRF check, a rate
+        // limit token or a network round trip. `feature_gate` owns the rows;
+        // this match keeps zero knowledge of which tools they are. The gate is
+        // also asked before argument deserialization (rmcp parses inside
+        // `tool_router.call`): no argument can make an uncompiled feature work,
+        // so that is the answer the caller needs first.
+        let dispatch = AssertUnwindSafe(async {
+            if let Some(gate) = feature_gate::blocking_gate(&tool_name) {
+                return Ok(gate.error_result().into());
+            }
+            self.tool_router.call(tcc).await
+        })
+        .catch_unwind();
+        // #3253: the budget belongs to the tool that is about to run, not to the
+        // server that hosts it. An undeclared tool answers `None` here, which is
+        // the pre-#3203 behaviour; `tests/mcp_tool_budget_registry_test.rs` is
+        // what keeps that from being a silent gap.
+        let deadline = self.tool_deadlines.deadline_for(&tool_name);
+        match handlers::call_cancel::scope_dispatch(call_cancel, &tool_name, deadline, dispatch)
             .await
         {
-            Ok(result) => result,
-            Err(payload) => {
+            Supervised::Answered(Ok(result)) => result,
+            // #3203 S3: the deadline has its own answer, so "we ran out of
+            // time" is never reported as a tool failure and never as a client
+            // cancellation (`notifications/cancelled` answers whatever the
+            // tool itself produced).
+            Supervised::DeadlineExceeded { deadline } => Err(
+                handlers::call_cancel::deadline_exceeded_error(&tool_name, deadline),
+            ),
+            Supervised::Answered(Err(payload)) => {
                 tracing::error!(
                     tool = %tool_name,
                     panic.payload = %render_panic_payload(payload.as_ref()),
@@ -393,102 +473,5 @@ impl ServerHandler for McpHandler {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// #1294 NS-01: the helper must hand out the REAL inspector, not a stub.
-    ///
-    /// `NoOpInspector` answers every suggestion with an empty vec, so a
-    /// non-empty near-miss list is what separates "wired" from "wired with
-    /// something that does nothing". The per-binary tests check the wiring; this
-    /// checks the thing being wired.
-    #[test]
-    fn default_dom_inspector_reports_near_miss_suggestions() {
-        let inspector = default_dom_inspector();
-        let document = scraper::Html::parse_document(
-            r#"<html><body>
-                   <div class="article-body"><p class="article-title">content</p></div>
-                 </body></html>"#,
-        );
-
-        let suggestions = inspector.suggest(&document, ".article-body");
-        assert!(
-            !suggestions.is_empty(),
-            "the production inspector must produce selector suggestions"
-        );
-        assert!(
-            inspector.inspect(&document).element_count > 0,
-            "the production inspector must produce a non-empty DOM report"
-        );
-    }
-
-    /// #1120: the server composition root must never hand out the legacy
-    /// unbounded (`usize::MAX`) downloader — the cache bound is the same
-    /// budget-derived value the CLI orchestrator uses.
-    #[test]
-    fn build_shared_downloader_is_bounded() {
-        use webfang_core::adapters::downloader::asset_cache_capacity;
-        use webfang_core::domain::budget::{
-            detector::SystemDetector, BudgetModel, BudgetOverrides,
-        };
-
-        let downloader = build_shared_downloader().expect("downloader builds");
-        let expected = asset_cache_capacity(
-            BudgetModel::build(BudgetOverrides::default(), &SystemDetector)
-                .asset()
-                .get(),
-        );
-
-        assert_ne!(
-            downloader.asset_cache_capacity(),
-            usize::MAX,
-            "long-lived server must not use the unbounded legacy cache"
-        );
-        assert_eq!(downloader.asset_cache_capacity(), expected);
-    }
-
-    /// #1300: BOTH transports share one composition root, so the stdio
-    /// server gets the same bounded shared downloader as HTTP — the #1120
-    /// pool churn cannot return on any transport that composes through the
-    /// helper. Export roots and the documented inspector boundary are
-    /// pinned alongside.
-    #[tokio::test]
-    async fn build_mcp_state_shares_bounded_downloader_and_export_roots() {
-        let container = std::sync::Arc::new(build_container().await.expect("container boots"));
-        let roots = vec![std::path::PathBuf::from("/tmp/webfang-test-export-roots")];
-
-        let state = build_mcp_state(container, roots.clone()).expect("state composes");
-
-        let downloader = state
-            .downloader
-            .as_ref()
-            .expect("composition root must inject the shared bounded downloader");
-        assert_ne!(
-            downloader.asset_cache_capacity(),
-            usize::MAX,
-            "long-lived server must not use the unbounded legacy cache"
-        );
-        assert_eq!(state.allowed_export_roots, roots.into());
-        // The inspector is intentionally not wired here: MCP production
-        // wiring is #1294 (NS-01 / slice D) for both transports.
-        assert!(state.inspector.is_none());
-    }
-
-    /// Contract guard for #1123: `build_container` propagates the typed
-    /// construction error as `Err` instead of aborting the process with a
-    /// `panic!`. Against the pre-fix signature (`-> Container`) this test does
-    /// not compile (`is_ok` does not exist on `Container`) — that compile
-    /// failure on main is the reproduction evidence that the panic-as-error
-    /// handling contract existed. The panic itself is defensive: probes with
-    /// hostile proxy env vars showed `Container::from_config` cannot fail from
-    /// the binaries' default config, so no runtime repro is reachable.
-    #[tokio::test]
-    async fn build_container_returns_result_and_boots_with_default_config() {
-        let result = build_container().await;
-        assert!(
-            result.is_ok(),
-            "default config must produce a valid container, got Err: {:?}",
-            result.err().map(|e| e.to_string())
-        );
-    }
-}
+#[path = "mod_tests.rs"]
+mod tests;

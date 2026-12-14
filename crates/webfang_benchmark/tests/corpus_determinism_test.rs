@@ -12,7 +12,7 @@ use std::net::TcpStream;
 
 use webfang_benchmark::corpus;
 
-/// One raw HTTP/1.1 GET over a fresh connection; returns (status_code, full_header_block).
+/// One raw HTTP/1.1 GET over a fresh connection; returns (status_code, full raw response).
 fn raw_get(base_url: &str, path: &str) -> (u16, String) {
     let url = url::Url::parse(&format!("{base_url}{path}")).expect("test url parses");
     let host = url.host_str().expect("host");

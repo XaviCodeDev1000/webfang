@@ -51,9 +51,9 @@ pub fn check_elastic_sink(opts: &CrawlOptions) -> Result<(), CliExit> {
         return Ok(());
     }
     Err(CliExit::ConfigError(
-        "--elastic requiere un destino de vectores: este binario fue compilado sin la \
-             feature `persistence` (sink SQLite); use --output-vectors <ruta> o un binario \
-             compilado con persistencia"
+        "--elastic requires a vector destination: this binary was built without the \
+             feature `persistence` (SQLite sink); use --output-vectors <path> or a binary \
+             built with persistence"
             .into(),
     ))
 }
@@ -65,8 +65,8 @@ pub fn check_elastic_sink(opts: &CrawlOptions) -> Result<(), CliExit> {
 pub fn check_db_path_requires_elastic(opts: &CrawlOptions) -> Result<(), CliExit> {
     if opts.elastic.db_path.is_some() && !opts.elastic.enabled {
         return Err(CliExit::ConfigError(
-            "--db-path solo tiene efecto junto con --elastic; ejecuta con --elastic para \
-                 persistir en la base de datos SQLite, o quita --db-path"
+            "--db-path only has an effect together with --elastic; run with --elastic to \
+                 persist to the SQLite database, or drop --db-path"
                 .into(),
         ));
     }
@@ -94,7 +94,7 @@ pub fn check_db_path_requires_elastic(opts: &CrawlOptions) -> Result<(), CliExit
 /// This gate used to answer twice: once for a build that carried the local
 /// inference stack, once for a build that did not — the second arm told the
 /// operator to compile a configuration that no longer exists, an instruction
-/// nobody can follow. ADR-0004 paso 6 removed that local stack, so there is
+/// nobody can follow. That local stack is gone, so there is
 /// exactly ONE question left ("did the operator ask for vectors without
 /// asking for the thing that produces them?"), and the sibling gate
 /// (`orchestrator::output_vectors_gate`) has already answered it the same
@@ -109,8 +109,8 @@ pub fn check_export_format_vector(opts: &CrawlOptions) -> Result<(), CliExit> {
 
     warn!("--export-format vector rejected without --clean-ai; no embeddings to export");
     Err(CliExit::DataFormatError(
-        "No hay vectores para exportar: '--export-format vector' requiere \
-         '--clean-ai' para generar embeddings"
+        "There are no vectors to export: '--export-format vector' requires \
+         '--clean-ai' to generate embeddings"
             .to_string(),
     ))
 }
@@ -164,9 +164,9 @@ pub fn check_extract_with_llm(
                 "--extract-with-llm rejected: no usable completion provider"
             );
             Err(CliExit::ConfigError(format!(
-                "'--extract-with-llm' requiere un provider LLM configurado \
-                 con la capacidad `completion`: {e}. Configurá un provider \
-                 en el archivo de configuración o quitá el flag."
+                "'--extract-with-llm' requires a configured LLM provider \
+                 with the `completion` capability: {e}. Configure a provider \
+                 in the configuration file or drop the flag."
             )))
         },
     }
@@ -256,7 +256,7 @@ async fn preflight_get_fallback(client: &wreq::Client, url: &url::Url) -> Prefli
     {
         Ok(resp) if resp.status().is_success() => PreflightResult::Ok,
         Ok(resp) => PreflightResult::Warning(resp.status().as_u16()),
-        Err(e) => PreflightResult::Failed(format!("HEAD y GET fallaron: {e}")),
+        Err(e) => PreflightResult::Failed(format!("HEAD and GET failed: {e}")),
     }
 }
 

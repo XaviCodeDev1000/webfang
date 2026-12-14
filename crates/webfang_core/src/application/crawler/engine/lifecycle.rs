@@ -2,8 +2,8 @@
 //! handler, run cancellation, the run sequence and its drain/summary tail,
 //! extracted verbatim from `engine.rs` (file-size Ola 1, #2584). Inherent
 //! methods of [`Engine`]: the child module reaches the engine's private
-//! fields, and the module stays private — no re-export is needed because
-//! nothing here is part of the crate's public surface.
+//! fields, and the module stays private — the public surface is the `Engine`
+//! methods themselves.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,13 +15,19 @@ use super::crawl_loop::CrawlTaskOutcome;
 use super::Engine;
 use super::{
     PauseWatchdog, ShutdownSignal, TerminationOutcome, FAILED_RUN_DRAIN_GRACE,
-    FETCH_TIMEOUT_PHASES, SHUTDOWN_GRACE_SECS, TERMINATION_REGISTRATION_REJECTED,
+    LADDER_BOUNDARY_MARGIN, TERMINATION_REGISTRATION_REJECTED,
 };
 use crate::application::crawler::ports::TerminationSource;
-use crate::application::crawler::session::{CheckpointAction, CrawlExec};
-use crate::application::rate_limiter::SharedRateLimiter;
+use crate::application::crawler::session::{CheckpointAction, CrawlExec, SessionClose};
 use crate::domain::crawler_port::UrlSource;
+use crate::domain::site::RetryBudget;
 use crate::domain::{CrawlError, CrawlResult, CrawlerConfig};
+
+/// The wait ONE page pays behind another worker's per-host `not_before`
+/// (#3312): the gate's own cap, defined beside the gate so the bound
+/// charges exactly what the gate may sleep — one constant, two readers,
+/// no restatement to drift.
+use crate::application::crawler::origin_floor::SHARED_PER_HOST_WAIT;
 
 impl Engine {
     /// Spawn a signal handler that sets the shutdown flag on SIGINT/SIGTERM
@@ -33,7 +39,8 @@ impl Engine {
     /// is reached through the port. Also fires the cancellation token (#509)
     /// so workers blocked on rate-limit or resource-governor waits abort
     /// instead of hanging. The source only *fires* it: this token stays the
-    /// run's one shutdown authority (ADR-0016).
+    /// run's one shutdown authority — one decision per run, the property
+    /// `tests_termination.rs` asserts.
     ///
     /// A REJECTED registration (the OS refused the handler) is not a
     /// termination event: the run keeps going and waits for an explicit
@@ -82,26 +89,6 @@ impl Engine {
     /// copy keeps the session untouched for its close-path verdicts.
     pub(super) fn cancel_run(&self) {
         self.cancel_token.cancel();
-    }
-
-    /// Clone of the engine's cancellation token (#509).
-    ///
-    /// Fire it to abort workers blocked on rate-limit or resource-governor
-    /// waits and unblock [`run`](Self::run)'s drain — the same effect as a
-    /// signal-driven shutdown, without an OS signal.
-    #[must_use]
-    pub fn cancel_handle(&self) -> CancellationToken {
-        self.cancel_token.clone()
-    }
-
-    /// Adopt a run-scope shared rate limiter (#1428).
-    ///
-    /// Replaces the per-engine bucket `from_session` minted so `--delay-ms`
-    /// paces across the engines of one run instead of granting every engine
-    /// a fresh burst. Must be called before [`run`](Self::run) spawns any
-    /// task, so no worker ever observes the minted bucket.
-    pub(crate) fn set_shared_limiter(&mut self, limiter: SharedRateLimiter) {
-        self.rate_limiter = limiter;
     }
 
     /// Run the crawl loop until completion
@@ -189,10 +176,18 @@ impl Engine {
         // Progress tracking start (issue #356 Fase 4)
         let start = std::time::Instant::now();
 
-        // Bound every worker wait (#509): rate-limit token + both fetch
-        // timeout phases + grace; the post-fetch pipeline rides on the grace
-        // (residual risk documented on `worker_wait_bound`, #2338).
-        let worker_wait_bound = Self::worker_wait_bound(&config_clone);
+        // Bound every worker wait (#509, #3266): one page's whole RETRY LADDER,
+        // taken from the transport that built the downloader (never re-typed
+        // here), plus the pacing wait and a strict margin. The post-fetch
+        // pipeline rides on the ladder slack (residual risk on
+        // `worker_wait_bound`, #2338).
+        let retry_budget = RetryBudget::new(
+            session.transport.max_retries,
+            session.transport.backoff_base_ms,
+            session.transport.backoff_max_ms,
+        )
+        .with_per_host_wait(SHARED_PER_HOST_WAIT);
+        let worker_wait_bound = Self::worker_wait_bound(&config_clone, &retry_budget);
 
         // A stall is captured here and reported after the drain.
         let loop_result = self
@@ -238,9 +233,13 @@ impl Engine {
         // the crawl loop, and the close decision executed inside
         // `CrawlSession::finish` (P6-2). `shutdown()` performs no checkpoint
         // I/O, so no handle needs neutralizing here (issue #1823).
+        // #3314: a run carrying transient-attempt counts is never fully
+        // completed — deleting its checkpoint would silently reset the
+        // counts `--resume` must carry across the boundary.
         let completed_fully = !self.shutdown.load(std::sync::atomic::Ordering::SeqCst)
             && !self.scheduler.has_pending_work()
-            && !self.collector.is_full(self.config.max_pages);
+            && !self.collector.is_full(self.config.max_pages)
+            && !self.scheduler.has_transient_attempts();
         let close = session
             .finish(completed_fully, async || {
                 self.build_checkpoint_state().await
@@ -248,8 +247,10 @@ impl Engine {
             .await;
 
         // Collect results via mpsc channel — now all Senders are dropped,
-        // so the receiver worker will drain and terminate.
-        let summary = self.collect_result_summary().await;
+        // so the receiver worker will drain and terminate. A panicked
+        // collector worker destroyed the pages it owned, so the run FAILS
+        // instead of reporting an empty success (#3163).
+        let summary = self.collect_result_summary().await?;
         let total_pages = summary.total_pages;
         let errors = summary.errors;
 
@@ -257,23 +258,44 @@ impl Engine {
         self.log_crawl_summary(total_pages, errors, start);
         // P6-2: the session close carries the run label and the F-01
         // verdict so `--trace-file` shows what happened to resume state.
-        // NOTE: distinct message from the canonical `crawl completed`
-        // summary above — the benchmark aggregator keys on that message
-        // and a second line with the same message but fewer numeric
-        // fields breaks its parse (P6-2 slice 1 CI).
+        self.log_session_close(&close, total_pages);
+
+        Ok(summary)
+    }
+
+    /// Emit the session close event for a decided close (#3163).
+    ///
+    /// Extracted from [`run`](Self::run) so the event itself is testable:
+    /// the checkpoint count an operator reads has to include the close-time
+    /// write, which happens inside `CrawlSession::finish` and outside the
+    /// engine's own counter.
+    ///
+    /// NOTE: the message stays distinct from the canonical `crawl completed`
+    /// summary — the benchmark aggregator keys on that message and a second
+    /// line with the same message but fewer numeric fields breaks its parse
+    /// (P6-2 slice 1 CI).
+    pub(super) fn log_session_close(&self, close: &SessionClose, total_pages: usize) {
         let checkpoint_action = match close.action {
             CheckpointAction::Delete => "deleted",
             CheckpointAction::Write => "wrote",
+            // #3163: a failed close-time write is its own outcome. The old
+            // shape reported "wrote" for it, so a run whose resume state never
+            // reached the disk looked exactly like one that saved correctly.
+            CheckpointAction::WriteFailed => "failed",
             CheckpointAction::Skip => "skipped",
         };
         info!(
             run_label = %close.run_label,
             checkpoint_action = %checkpoint_action,
+            // Counted together with the engine's own failed saves: the close
+            // write belongs to the verdict, and the engine's counter alone
+            // paired `checkpoint_action = "failed"` with
+            // `checkpoint_save_failures = 0` in the same event (#3163).
+            checkpoint_save_failures = self.checkpoint_write_failures()
+                + usize::from(close.action == CheckpointAction::WriteFailed),
             total_pages = total_pages,
             "crawl session closed"
         );
-
-        Ok(summary)
     }
 
     /// Collect what the run completed and wrap `err` so the partial results
@@ -289,7 +311,22 @@ impl Engine {
     /// message — the benchmark aggregator keys on that message and a failed
     /// run must not look like a completed one.
     pub(super) async fn fail_run_with_partials(&mut self, err: CrawlError) -> CrawlError {
-        let partial = self.collect_result_summary().await;
+        let partial = match self.collect_result_summary().await {
+            Ok(partial) => partial,
+            // The partial results died with the collector worker: the run is
+            // already failing, and this must not turn into a second silent
+            // empty summary (#3163).
+            Err(collector_err) => {
+                warn!(
+                    reason = %err,
+                    collector = %collector_err,
+                    "crawl failed and its collected pages were lost"
+                );
+                return CrawlError::Internal(format!(
+                    "{err} — and the collected pages were lost: {collector_err}"
+                ));
+            },
+        };
         warn!(
             collected = partial.total_pages,
             reason = %err,
@@ -301,29 +338,73 @@ impl Engine {
         }
     }
 
-    /// Bound every worker wait (#509): the longest legitimate wait is one fetch
-    /// — connect plus request, each with its own timeout — or a rate-limit
-    /// token (delay_ms), plus grace.
+    /// Bound every worker wait (#509, #3266): ONE page's whole retry ladder,
+    /// plus the pacing wait, plus a strict margin over the ladder.
     ///
-    /// The worker lifecycle is rate-limit wait + fetch + post-fetch pipeline.
-    /// The first two arms are covered above; the pipeline is deliberately NOT
-    /// given its own additive allowance (#2338): it is CPU-bound
-    /// `spawn_blocking` work on an already-fetched body, normally far faster
-    /// than the grace, and inventing a pipeline constant without a
-    /// measurement would be fabrication. The documented residual risk: a
-    /// pipeline that runs longer than the grace is classified as a stall and
-    /// fails the run — surfaced as such by [`Self::stalled`], never silently.
+    /// The longest legitimate wait is not one fetch and not a fixed grace: the
+    /// fetch layer may start `1 + max_retries` attempts, each capped by its own
+    /// timeout, with a wait between them that a `429` can push to the whole
+    /// scraping ceiling. A page that spends that whole budget and is then
+    /// ANSWERED is a slow page, not a wedged worker — and until #3266 this bound
+    /// did not see the ladder at all, so a run that was inside its own retry
+    /// budget was killed as `crawl stalled` (30 s * 2 + 10 s = 70 s here against
+    /// a 127 s ladder at the production defaults).
     ///
-    /// See [`FETCH_TIMEOUT_PHASES`] for why the fetch arm is multiplied rather
-    /// than taken at face value.
-    pub(super) fn worker_wait_bound(config: &CrawlerConfig) -> Duration {
-        Duration::from_secs(
-            config
-                .timeout_secs
-                .max(config.delay_ms / 1000)
-                .saturating_mul(FETCH_TIMEOUT_PHASES)
-                .saturating_add(SHUTDOWN_GRACE_SECS),
-        )
+    /// #3266 fixed the shape and still under-counted the number twice over: the
+    /// sum it read was the exponential `1 + 2 + 4` s, which a 429-heavy page
+    /// never sleeps, and it never charged the 403 UA-rotation request, which
+    /// consumes attempt 0 without `continue`-ing the loop. #3293 bounded
+    /// `Retry-After` and made the real wait computable, so the ladder here is
+    /// `5 * 30 s + 3 * 10 s` = 180 s at production defaults: 4 attempts plus the
+    /// rotation, and waits that are each the larger of the exponential step and
+    /// the header's ceiling.
+    ///
+    /// This is a WALL-CLOCK bound for one page in one run, not a request budget:
+    /// redirect hops inside one attempt, cross-run `--resume` re-drives and the
+    /// MCP one-fetch deadline are outside it (see [`RetryBudget::ladder_ceiling`]).
+    ///
+    /// Every term comes from a single source: the ladder arithmetic is
+    /// [`RetryBudget`]'s, the same rule the downloader sleeps by, and the budget
+    /// itself is the run's transport policy — the exact knobs the downloader was
+    /// built with. This function owns no retry literal.
+    ///
+    /// # What the two retired constants were really covering
+    ///
+    /// The previous shape was `max(timeout_secs, delay_ms/1000) *
+    /// FETCH_TIMEOUT_PHASES + SHUTDOWN_GRACE_SECS` (70 s by default). Both
+    /// constants are gone; neither reasoning died with them.
+    ///
+    /// - `FETCH_TIMEOUT_PHASES = 2` stood for **two SEQUENTIAL timeout phases of
+    ///   ONE attempt**: when it was measured (an unreachable host took 47 s end
+    ///   to end with a 30 s request timeout) the connect cap and the request
+    ///   timeout added up, so the bound had to cover their sum, and a bound of
+    ///   `30 + grace` aborted a whole crawl over one slow address. That shape no
+    ///   longer exists: `.timeout()` is the TOTAL request ceiling and
+    ///   `.connect_timeout()` is nested INSIDE it
+    ///   (`infrastructure/downloader/fetch_router`) — a single attempt can
+    ///   never spend both, so connecting is never added to the ceiling here. The
+    ///   additive dimension that DOES exist is the retry ladder, which this
+    ///   constant never counted: [`RetryBudget::ladder_ceiling`] counts attempts,
+    ///   not phases.
+    /// - `SHUTDOWN_GRACE_SECS = 10` covered three things, and each is now paid
+    ///   for by name. (1) The rate-limit token wait: `config.delay_ms`, added
+    ///   explicitly below because a worker pays pacing once, before its first
+    ///   attempt. (2) The slack between a phase's deadline firing and the worker
+    ///   observing it, which is why the phases were summed rather than taken at
+    ///   face value: it is now covered by [`LADDER_BOUNDARY_MARGIN`] plus the
+    ///   unused tail of every attempt that finished before its ceiling. (3) The
+    ///   post-fetch pipeline: it is deliberately NOT given its own additive
+    ///   allowance (#2338) — it is CPU-bound `spawn_blocking` work on an
+    ///   already-fetched body, normally far faster than the ladder slack it
+    ///   rides on, and inventing a pipeline constant without a measurement would
+    ///   be fabrication. The documented residual risk stands: a pipeline that
+    ///   outlives the whole ladder is classified as a stall and fails the run,
+    ///   surfaced as such by [`Self::stalled`], never silently.
+    pub(super) fn worker_wait_bound(config: &CrawlerConfig, retry: &RetryBudget) -> Duration {
+        retry
+            .ladder_ceiling(Duration::from_secs(config.timeout_secs))
+            .saturating_add(Duration::from_secs(config.delay_ms / 1000))
+            .saturating_add(LADDER_BOUNDARY_MARGIN)
     }
 
     /// Record how this crawl run ended on its own `crawl_site*` span
@@ -362,8 +443,9 @@ impl Engine {
         bound: Duration,
     ) {
         let drained = tokio::time::timeout(bound, async {
-            while let Some(result) = tasks.join_next().await {
-                self.record_completion(result);
+            while let Some(joined) = tasks.join_next_with_id().await {
+                let (id, result) = super::crawl_loop::split_join(joined);
+                self.record_completion(id, result);
             }
         })
         .await
@@ -377,8 +459,9 @@ impl Engine {
                 "task drain timed out — aborting remaining workers"
             );
             tasks.abort_all();
-            while let Some(result) = tasks.join_next().await {
-                self.record_completion(result);
+            while let Some(joined) = tasks.join_next_with_id().await {
+                let (id, result) = super::crawl_loop::split_join(joined);
+                self.record_completion(id, result);
             }
         }
     }

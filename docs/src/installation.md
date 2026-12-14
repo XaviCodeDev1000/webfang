@@ -236,7 +236,7 @@ credential — on every run.
 
 ```powershell
 # 1. Download (PowerShell 5.1+)
-$Version = "v9.2.4"
+$Version = "v12.2.0"
 $Asset   = "webfang-x86_64-pc-windows-msvc.zip"
 Invoke-WebRequest "https://github.com/XaviCodeDev1000/webfang/releases/download/$Version/$Asset" -OutFile $Asset
 Invoke-WebRequest "https://github.com/XaviCodeDev1000/webfang/releases/download/$Version/SHA256SUMS.txt" -OutFile SHA256SUMS.txt
@@ -318,6 +318,42 @@ Both binaries accept `--export-roots <dir>` (repeatable or comma-separated).
 Absolute `output_dir` / `checkpoint_dir` paths in a tool call are rejected
 unless they fall under a declared root — relative paths always work, so you
 only need this when a client passes absolute ones.
+
+#### Sessions and the cookie jar
+
+Both MCP binaries read `WEBFANG_COOKIE_JAR_SCOPE` once, at startup, when
+their container is built — there is no server flag for it, and changing the
+value needs a restart. The startup log states the effective scope and what a
+request without a session id falls back to (`mcp_cookie_jar_scope_resolved`).
+The exact spellings are the ones the [CLI Reference](cli-reference.md) renders
+for the matching CLI flag; the behaviour each value buys is this table:
+
+| Scope | Over HTTP (`webfang-mcp`) | Over stdio (`webfang-mcp-stdio`) |
+| :--- | :--- | :--- |
+| `shared` | Every session uses the one process jar; cookies set by one caller are visible to the next. | The one process jar — the same jar, reached without a session header. |
+| `operation` | A fresh jar per tool call; nothing survives past the call it was made in. | A fresh jar per tool call, exactly as over HTTP. |
+| `session` (default) | One jar per `Mcp-Session-Id`, released when that session ends. A request that carries no session id — the `initialize` call that creates the session, or a stateless transport — falls back to the process jar instead of a fresh one. | Never binds: stdio carries no `Mcp-Session-Id`, so `session` degenerates to the one process jar. |
+
+**The stdio degeneration is the case to plan for.** Under the default
+`session` scope, a long-lived stdio process (for example one spawned by an
+editor that stays open all day) keeps a single jar that never resets while
+the process lives, so cookies accumulate for the whole editor session. The
+deterministic escape is `WEBFANG_COOKIE_JAR_SCOPE=operation`: it bounds the
+jar to a single tool call regardless of transport, because it never depended
+on a session header in the first place.
+
+**A rejected value falls back to `session`, loudly.** An unrecognised scope
+does not stop the server and does not approximate what you meant: it logs
+`mcp_cookie_jar_scope_value_rejected` with the reason and the fallback, then
+runs with the default. A typo in `shared` therefore gets you per-session
+isolation over HTTP — the opposite of the process-wide jar you asked for —
+so check the startup log if cookies behave more isolated than expected.
+Values are matched case-insensitively.
+
+**Migrating from the old process-wide default.** Before the `session`
+default, every transport shared the one jar implicitly. To restore exactly
+that behaviour under either binary, start the server with
+`WEBFANG_COOKIE_JAR_SCOPE=shared`.
 
 ---
 

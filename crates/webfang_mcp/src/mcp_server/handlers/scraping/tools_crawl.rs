@@ -67,6 +67,12 @@ impl McpHandler {
             })?
             .unwrap_or_default();
         let options = webfang_core::application::crawler::EngineOptions {
+            // T15 (#3196): the run adopts a CHILD of this call's cancellation
+            // token, so the client's `notifications/cancelled` propagates down
+            // while the engine's own end-of-run `cancel_run()` fires only the
+            // child and can never cancel the transport's request token.
+            cancel_token: super::super::call_cancel::current_call_cancel_token()
+                .map(|token| token.child_token()),
             js_strategy,
             session_pool_enabled: params.session_pool.unwrap_or(false),
             checkpoint_path: params.checkpoint_dir.as_ref().map(std::path::PathBuf::from),
@@ -244,6 +250,10 @@ impl McpHandler {
                     webfang_core::application::crawler::content_sink::InMemoryContentSink::new(),
                 );
                 let options = webfang_core::application::crawler::EngineOptions {
+                    // T15 (#3196): same caller-owned authority as `crawl_site`
+                    // (a child, for the same reason).
+                    cancel_token: super::super::call_cancel::current_call_cancel_token()
+                        .map(|token| token.child_token()),
                     // No js_strategy/session_pool/checkpoint params on this
                     // tool yet: defaults until the params grow them (same
                     // shape as the `crawl_site` options block otherwise —

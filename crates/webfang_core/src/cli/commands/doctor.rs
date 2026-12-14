@@ -15,7 +15,7 @@
 //! # The provider is the run identity; the profile block is history
 //!
 //! The provider block IS the identity of the run. The `[[model_profiles]]`
-//! metadata is historical — ADR-0004 step 6 retired the local ONNX runtime —
+//! metadata is historical — it describes the retired local ONNX runtime —
 //! and no run consumes it (issue #2106). Reachability is measured by the SAME
 //! preflight the scrape path uses ([`llm_wire::build_embedding_provider`]).
 
@@ -26,7 +26,7 @@ use crate::cli::error::CliExit;
 use crate::cli::llm_wire;
 use crate::domain::model_profile::{
     ModelProfileRegistry,
-    ModelProfilesConfig, // without the profile id (ADR-0004 step 6)
+    ModelProfilesConfig, // metadata only: no run dials a profile
 };
 use crate::domain::providers::{Capability, ProviderConfig, ProviderRegistry, ProvidersConfig};
 
@@ -40,7 +40,7 @@ use crate::domain::providers::{Capability, ProviderConfig, ProviderRegistry, Pro
 /// failure mode for `doctor`.
 ///
 /// The config itself is loaded with the diagnostic policy
-/// [`crate::cli::config::load_config_defaults_or_diag`]: a config the run
+/// [`crate::cli::config::load_diagnostic_defaults_or_exit`]: a config the run
 /// could not load is a hard `ConfigError` naming the file, never a degraded
 /// diagnosis about defaults the operator never wrote.
 pub async fn run(config_path: &Path, args: &SubcommandArgs) -> CliExit {
@@ -59,7 +59,7 @@ pub async fn run(config_path: &Path, args: &SubcommandArgs) -> CliExit {
         providers: providers.clone(),
     });
 
-    match args.provider_id.as_deref() {
+    let exit = match args.provider_id.as_deref() {
         Some(id) => match registry.resolve(id, Capability::Embedding) {
             Ok(provider) => {
                 diagnose_provider(&provider.clone(), args, &profiles, &proxy_registry).await
@@ -81,7 +81,34 @@ pub async fn run(config_path: &Path, args: &SubcommandArgs) -> CliExit {
             },
             Err(_) => diagnose_no_usable_provider(&providers, &proxy_registry),
         },
-    }
+    };
+
+    // #3173: the completion provider was absent from every diagnostic surface.
+    // Reported LAST so the embeddings verdicts above keep reading as one
+    // diagnosis — `Credential:` / `Connection:` belong to the provider block
+    // they follow, and a second provider's block in between would blur that.
+    report_completion_provider(&defaults);
+
+    exit
+}
+
+/// Report the completion provider: which endpoint a run would dial, and the
+/// wire shape it carries (#3173).
+///
+/// It reuses [`super::show::resolve_completion_provider`] and
+/// [`crate::cli::commands::blocks::print_completion_provider_block`], so this
+/// surface cannot drift from `show`. It renders identity only: `doctor` probes
+/// the EMBEDDINGS path, so there is deliberately no credential or reachability
+/// verdict here — reporting one would claim a health nobody measured.
+///
+/// Prints nothing when no provider declares the `completion` capability, which
+/// is what keeps a config without one byte-identical to its pre-slice output.
+fn report_completion_provider(defaults: &crate::cli::config::ConfigDefaults) {
+    let Some(provider) = super::show::resolve_completion_provider(defaults) else {
+        return;
+    };
+    println!("\n=== doctor: completion provider ===\n");
+    crate::cli::commands::blocks::print_completion_provider_block(&provider);
 }
 
 /// No embedding-capable provider resolved. Distinguish "nothing configured"
@@ -139,6 +166,13 @@ async fn diagnose_provider(
     crate::cli::commands::blocks::print_proxy_posture(Some(provider), proxy_registry);
     println!();
     crate::cli::commands::blocks::print_provider_block(provider, args.provider_id.is_some());
+    // The SAME renderer `show` uses (#3173): two diagnostics, one set of
+    // effective wire values, so they cannot disagree about what a request
+    // carries.
+    if super::wire_shape::declares_wire_shape(provider) {
+        println!();
+        super::wire_shape::print_wire_shape(provider);
+    }
     if let Err(exit) = print_profile_and_budget(args, profiles) {
         return exit;
     }
@@ -223,7 +257,7 @@ async fn diagnose_reachability(provider: &ProviderConfig) -> CliExit {
             // `Ok(None)` means the slot produced no remote endpoint at all.
             // It used to also mean "the local ONNX pool serves this provider",
             // and that reading is what made `doctor` exit 0 for a backend that
-            // no longer existed (ADR-0004 step 6). With the `local_onnx` kind
+            // no longer existed. With the `local_onnx` kind
             // gone, an explicit id that resolves to nothing is a config error.
             println!("Connection: the provider did not resolve as a remote embeddings endpoint");
             CliExit::ConfigError(format!(
@@ -247,7 +281,7 @@ async fn diagnose_reachability(provider: &ProviderConfig) -> CliExit {
 /// The budget block keeps ONLY what the run really honours: `--max-chars`
 /// (or `WEBFANG_MAX_CHARS`) and the relevance threshold, each with its
 /// origin. The `[[model_profiles]]` numbers are **historical metadata** —
-/// they describe the local ONNX models ADR-0004 step 6 retired, and no run
+/// they describe the local ONNX models the retired stack served, and no run
 /// consumes them, so they are printed with the profiles and labelled as
 /// history (issue #2106).
 ///
@@ -278,7 +312,7 @@ fn print_profile_and_budget(
     );
 
     let registry = ModelProfileRegistry::new(profiles.clone());
-    println!("\nHistorical model-profile metadata (ADR-0004 step 4):\n");
+    println!("\nHistorical model-profile metadata (no run consumes it):\n");
     crate::cli::commands::blocks::print_historical_profiles(&registry);
     Ok(())
 }

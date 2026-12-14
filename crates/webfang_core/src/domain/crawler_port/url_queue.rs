@@ -1,17 +1,17 @@
-//! URL queue port — domain seam for the discovery queue (ADR-0012-B unit 8).
+//! URL queue port — domain seam for the discovery queue (allowlist, #994).
 //!
 //! `application::crawler::*` consumed the concrete
 //! `infrastructure::crawler::url_queue::UrlQueue` through struct fields, an
 //! `Arc`-shared wiring, and a dead re-export shim. This port inverts the
-//! edge (ADR-0012-B §2.1): application consumes [`UrlQueuePort`], the
+//! edge (trait in domain, concrete in infra): application consumes [`UrlQueuePort`], the
 //! concrete (enqueue-time dedup + priority machinery) stays in
 //! infrastructure, and the composition root
 //! (`application::container::build_url_queue`) names it.
 //!
-//! The surface is exactly the production consumption set
-//! (`push_prioritized`, `snapshot_urls`, `drain_all`); test-only methods
-//! (`push`, `pop`, `len`, `is_empty`, `peek`, `seen_count`, `clear`,
-//! `get_all`) stay on the concrete.
+//! The port surface is `push_prioritized`, `snapshot_urls`,
+//! `snapshot_urls_bounded`, `drain_all`, `len`, `is_empty` and
+//! `query_duplicates_rejected`; other helpers stay on the concrete
+//! `UrlQueue`.
 //!
 //! # Async desugaring
 //!
@@ -57,4 +57,13 @@ pub trait UrlQueuePort: Send + Sync {
 
     /// True when the queue has no pending entries.
     fn is_empty<'a>(&'a self) -> BoxFuture<'a, bool>;
+
+    /// Query-bearing duplicates the frontier rejected under `drop` (#3185, S1).
+    ///
+    /// A synchronous counter read, not part of the async surface: nothing
+    /// waits on it, and the crawl summary reads it once at the end. The default
+    /// keeps external implementors compiling: the counter is diagnostic.
+    fn query_duplicates_rejected(&self) -> usize {
+        0
+    }
 }

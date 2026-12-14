@@ -247,7 +247,10 @@ fn spawn_flush_watch(
     // The flush COMMITTEDs each exported page into the batch-namespace
     // store so the clean close (and a --resume relaunch) skips it (WU4).
     let store = match build_batch_resume_store(opts) {
-        Ok(Some(s)) => Some(crate::cli::scrape_flow::record_store_bridge(&*s)),
+        Ok(Some(s)) => Some(crate::cli::scrape_flow::record_store_bridge(
+            &*s,
+            opts.crawl.dedup_query_policy,
+        )),
         _ => None,
     };
 
@@ -321,7 +324,7 @@ fn spawn_flush_watch(
 async fn flush_batch_sink(sink: &BoundedFileSink) -> Result<(), CliExit> {
     let captured = sink.finish().await.map_err(|e| {
         error!(error = %e, "batch content spool flush failed");
-        CliExit::IoError(format!("No se pudo volcar el contenido capturado: {e}"))
+        CliExit::IoError(format!("Could not dump the captured content: {e}"))
     })?;
 
     if captured == 0 {
@@ -452,7 +455,7 @@ async fn extract_batch_content(
 
     let mut reader = sink.reader().await.map_err(|e| {
         error!(error = %e, "batch capture spool could not be opened");
-        CliExit::IoError(format!("No se pudo leer el contenido capturado: {e}"))
+        CliExit::IoError(format!("Could not read the captured content: {e}"))
     })?;
 
     // Single shared conversion path (P6-2/F-16, #1290): the same helper
@@ -462,7 +465,7 @@ async fn extract_batch_content(
         .await
         .map_err(|e| {
             error!(error = %e, "batch capture spool could not be converted");
-            CliExit::IoError(format!("No se pudo leer el contenido capturado: {e}"))
+            CliExit::IoError(format!("Could not read the captured content: {e}"))
         })?;
 
     Ok((

@@ -7,7 +7,8 @@
 
 //! Pins the MCP tool surface as a reviewable contract (#3098, E14).
 //!
-//! The count-only pin in `stdio_handshake.rs` cannot see a rename (36 stays 36).
+//! The count-only pin in `stdio_handshake.rs` cannot see a rename (a rename
+//! keeps the count).
 //! The recorded fixture in `public_surface_policy_test.rs` does compare names,
 //! but it is regenerated with one command and never asserts a count. And a
 //! route registered twice is invisible to both: rmcp's `ToolRouter` keeps

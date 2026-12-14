@@ -3,7 +3,7 @@
     allow(clippy::unwrap_used, clippy::expect_used, clippy::disallowed_methods)
 )]
 
-//! ADR-0021 Decision 2 pin on the HTTPS tunnel: a guarded client built with a
+//! HTTPS tunnel pin for `ClientSecurityProfile::through_proxy`: a guarded
 //! `through_proxy` profile must open the destination through `CONNECT`.
 //!
 //! wiremock models HTTP/1.1 forward proxying for `http://` destinations

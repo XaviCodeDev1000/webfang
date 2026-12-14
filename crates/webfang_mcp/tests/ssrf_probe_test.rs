@@ -2,9 +2,9 @@
 
 //! SSRF integration probe — the guard tested LIVE with protection ENABLED.
 //!
-//! This is the ONLY MCP integration suite that runs with the SSRF guard ON
-//! (via `start_test_server_ssrf_enabled()`). Every other suite disables it
-//! through `WEBFANG_MCP_DISABLE_SSRF=1` because wiremock binds 127.0.0.1.
+//! One of the MCP integration suites that runs with the SSRF guard ON
+//! (via `start_test_server_ssrf_enabled()`). Several other suites also
+//! call `start_test_server_ssrf_enabled()`.
 //!
 //! Proves #703 Paso 1's "live criterion": IPv4-mapped IPv6 loopback,
 //! cloud-metadata, and CGNAT targets are rejected at the PROTOCOL level —

@@ -9,7 +9,18 @@ use wreq_util::Profile;
 
 use crate::domain::budget::BudgetOverrides;
 use crate::domain::pattern_matching::matches_pattern;
-use crate::domain::ValidUrl;
+use crate::domain::url_validation::DedupQueryPolicy;
+
+mod sitemap_mode;
+
+pub(crate) use sitemap_mode::SitemapConfig;
+
+/// Default transient-failure bound across resumes (#3314): after this
+/// many recorded transient failures a resume settles the URL instead of
+/// re-driving it. The ONE definition — `CrawlerConfig::new` and the
+/// builder both derive their default from it, so the bound cannot drift
+/// between a stated constant and the enforced value.
+pub const DEFAULT_MAX_TRANSIENT_ATTEMPTS: u32 = 3;
 
 /// Default crawl concurrency (3) as a non-zero value — the literal is
 /// checked at compile time; `concurrency: 0` is unrepresentable (#1132).
@@ -20,69 +31,7 @@ const fn default_concurrency() -> NonZeroUsize {
     }
 }
 
-/// Sitemap discovery mode as a type-state (#1162, resto de #1132; adopted #1190).
-///
-/// The single home of the `use_sitemap: bool` + `sitemap_url: Option<String>`
-/// pair — where `false + Some(..)` was silently ignored and
-/// `true + Some("not-a-url")` travelled unchecked into `resolve_sitemap_url`
-/// (an explicit URL passed through without parsing, so it failed late at
-/// fetch/parse time). The pair is deleted: build the mode with
-/// [`SitemapConfig::resolve`] (which parses the explicit URL NOW, at the
-/// domain boundary) and read it through [`CrawlerConfig::sitemap_config`].
-///
-/// Not to be confused with the sitemap-*parser* `SitemapConfig`
-/// (pagination/batch knobs in `crate::domain::crawler_port`): this one is
-/// the domain discovery-mode decision.
-///
-/// `pub(crate)` on purpose: the type lives in the private `site::crawler_config`
-/// module, so a wider visibility would leak through `CrawlerConfig`'s public
-/// interface (`private_interfaces`). Intra-crate consumers resolve it from
-/// the projection (CLI) or match on it from the config (discovery).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum SitemapConfig {
-    /// Sitemap discovery off; the crawler uses DOM link extraction.
-    Disabled,
-    /// Sitemap discovery on; `url` is an explicitly configured sitemap
-    /// ([`ValidUrl`] — scheme-hardened, credentials stripped) or `None` for
-    /// auto-discovery from the seed.
-    Enabled { url: Option<ValidUrl> },
-}
-
-impl SitemapConfig {
-    /// Collapse the raw pair into the validated mode.
-    ///
-    /// An explicit URL always implies intent (mirrors the CLI preflight
-    /// coercion `sitemap_url.is_some() → use_sitemap = true`): it is parsed
-    /// NOW via [`ValidUrl::parse`] instead of failing late in the crawl.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ScraperError::InvalidUrl`](crate::ScraperError::InvalidUrl)
-    /// (user-facing message) when the explicit URL is not a valid http(s) URL.
-    pub(crate) fn resolve(
-        use_sitemap: bool,
-        sitemap_url: Option<&str>,
-    ) -> crate::error::Result<Self> {
-        match (use_sitemap, sitemap_url) {
-            (false, None) => Ok(Self::Disabled),
-            (_, Some(raw)) => {
-                let url = ValidUrl::parse(raw).map_err(|e| {
-                    crate::ScraperError::invalid_url(format!(
-                        "URL de sitemap inválida {raw:?}: {e}"
-                    ))
-                })?;
-                Ok(Self::Enabled { url: Some(url) })
-            },
-            (true, None) => Ok(Self::Enabled { url: None }),
-        }
-    }
-
-    /// Whether sitemap discovery is on.
-    #[must_use]
-    pub(crate) fn is_enabled(&self) -> bool {
-        matches!(self, Self::Enabled { .. })
-    }
-}
+mod matching;
 
 /// Crawler configuration with builder pattern
 ///
@@ -136,6 +85,12 @@ pub struct CrawlerConfig {
     sitemap: SitemapConfig,
     /// Skip robots.txt enforcement.
     pub ignore_robots: bool,
+    /// Honor the site's declared robots.txt `Crawl-delay` (#3138 T2), spacing
+    /// every subsequent request to that origin. OFF by default and OFF unless
+    /// the operator opts in: the directive is widely mis-grouped (Google does
+    /// not support it at all), so honoring a foreign group's value would be a
+    /// silent politeness decision the site never asked for.
+    pub honor_crawl_delay: bool,
     /// TLS/HTTP2 fingerprint emulation preset applied to the crawl HTTP client.
     ///
     /// Threaded from the CLI `--h2-profile` value. Defaults to
@@ -156,6 +111,18 @@ pub struct CrawlerConfig {
     /// still the ceiling a nextest run survives before its own harness kills
     /// it; `build` clamps it to at least `pause_alert_after_secs`.
     pub pause_give_up_after_secs: u64,
+    /// The run's ONE dedup identity query policy (issue #3185, S2).
+    ///
+    /// Read once at the composition root (`Container::new`) and threaded into
+    /// the frontier, the visited set, the resume gate and the record keys the
+    /// export writes. Defaults to [`DedupQueryPolicy::Drop`] — today's bytes.
+    pub dedup_query_policy: DedupQueryPolicy,
+    /// Transient-failure bound across resumes (#3314): a URL whose
+    /// transient failures reach this count is settled at restore and
+    /// never re-driven again. Defaults to
+    /// [`DEFAULT_MAX_TRANSIENT_ATTEMPTS`]; flaky origins may raise it,
+    /// strict budgets may lower it.
+    pub max_transient_attempts: u32,
 }
 
 impl CrawlerConfig {
@@ -182,10 +149,13 @@ impl CrawlerConfig {
             timeout_secs_explicit: false,
             sitemap: SitemapConfig::Disabled,
             ignore_robots: false,
+            honor_crawl_delay: false,
             tls_emulation: Profile::Chrome145,
             budget_overrides: BudgetOverrides::default(),
             pause_alert_after_secs: 300,
             pause_give_up_after_secs: 1800,
+            dedup_query_policy: DedupQueryPolicy::default(),
+            max_transient_attempts: DEFAULT_MAX_TRANSIENT_ATTEMPTS,
         }
     }
 
@@ -197,27 +167,6 @@ impl CrawlerConfig {
     #[must_use]
     pub(crate) fn sitemap_config(&self) -> &SitemapConfig {
         &self.sitemap
-    }
-
-    /// Check if a URL matches the include patterns
-    #[inline]
-    #[must_use]
-    pub fn matches_include(&self, url: &str) -> bool {
-        if self.include_patterns.is_empty() {
-            return true;
-        }
-        self.include_patterns
-            .iter()
-            .any(|pattern| matches_pattern(url, pattern))
-    }
-
-    /// Check if a URL matches the exclude patterns
-    #[inline]
-    #[must_use]
-    pub fn matches_exclude(&self, url: &str) -> bool {
-        self.exclude_patterns
-            .iter()
-            .any(|pattern| matches_pattern(url, pattern))
     }
 }
 
@@ -240,10 +189,13 @@ pub struct CrawlerConfigBuilder {
     timeout_secs_explicit: bool,
     sitemap: SitemapConfig,
     ignore_robots: bool,
+    honor_crawl_delay: bool,
     tls_emulation: Profile,
     budget_overrides: BudgetOverrides,
     pause_alert_after_secs: u64,
     pause_give_up_after_secs: u64,
+    dedup_query_policy: DedupQueryPolicy,
+    max_transient_attempts: u32,
 }
 
 impl CrawlerConfigBuilder {
@@ -263,10 +215,13 @@ impl CrawlerConfigBuilder {
             timeout_secs_explicit: false,
             sitemap: SitemapConfig::Disabled,
             ignore_robots: false,
+            honor_crawl_delay: false,
             tls_emulation: Profile::Chrome145,
             budget_overrides: BudgetOverrides::default(),
             pause_alert_after_secs: 300,
             pause_give_up_after_secs: 1800,
+            dedup_query_policy: DedupQueryPolicy::default(),
+            max_transient_attempts: DEFAULT_MAX_TRANSIENT_ATTEMPTS,
         }
     }
 
@@ -383,6 +338,15 @@ impl CrawlerConfigBuilder {
         self
     }
 
+    /// Honor the site's declared robots.txt `Crawl-delay` (#3138 T2).
+    ///
+    /// Default `false`: the crawl never reads the directive and never waits on
+    /// it unless the operator asks for it.
+    pub fn honor_crawl_delay(mut self, honor: bool) -> Self {
+        self.honor_crawl_delay = honor;
+        self
+    }
+
     /// Set the TLS/HTTP2 fingerprint emulation preset.
     pub fn tls_emulation(mut self, profile: Profile) -> Self {
         self.tls_emulation = profile;
@@ -399,6 +363,24 @@ impl CrawlerConfigBuilder {
     /// before the engine reports it (#2313).
     pub fn pause_alert_after_secs(mut self, secs: u64) -> Self {
         self.pause_alert_after_secs = secs;
+        self
+    }
+
+    /// Set the run's dedup identity query policy (#3185).
+    ///
+    /// THE single value the frontier, the visited set, the resume gate and the
+    /// record keys are all derived from; nothing downstream re-decides it.
+    pub fn dedup_query_policy(mut self, policy: DedupQueryPolicy) -> Self {
+        self.dedup_query_policy = policy;
+        self
+    }
+
+    /// Set the transient-failure bound across resumes (#3314).
+    ///
+    /// At this many recorded transient failures a resume settles the URL
+    /// instead of re-driving it. Default 3.
+    pub fn max_transient_attempts(mut self, bound: u32) -> Self {
+        self.max_transient_attempts = bound;
         self
     }
 
@@ -432,9 +414,12 @@ impl CrawlerConfigBuilder {
             timeout_secs_explicit: self.timeout_secs_explicit,
             sitemap: self.sitemap,
             ignore_robots: self.ignore_robots,
+            honor_crawl_delay: self.honor_crawl_delay,
             tls_emulation: self.tls_emulation,
             budget_overrides: self.budget_overrides,
             pause_alert_after_secs: self.pause_alert_after_secs.max(1),
+            dedup_query_policy: self.dedup_query_policy,
+            max_transient_attempts: self.max_transient_attempts,
             pause_give_up_after_secs: self
                 .pause_give_up_after_secs
                 .max(self.pause_alert_after_secs)
@@ -444,365 +429,4 @@ impl CrawlerConfigBuilder {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Test helper: non-zero literal (the production API is typed on
-    /// `NonZeroUsize`, so a raw `0` cannot even be named at the call site).
-    fn nz(n: usize) -> NonZeroUsize {
-        NonZeroUsize::new(n).expect("test literal is non-zero")
-    }
-
-    #[test]
-    fn test_crawler_config_builder() {
-        let seed = Url::parse("https://example.com").unwrap();
-        let config = CrawlerConfig::builder(seed)
-            .max_depth(5)
-            .max_pages(500)
-            .concurrency(nz(5))
-            .delay_ms(1000)
-            .include_pattern("*.example.com/*".to_string())
-            .exclude_pattern("*/admin/*".to_string())
-            .build();
-
-        assert_eq!(config.max_depth, 5);
-        assert_eq!(config.max_pages, 500);
-        assert_eq!(config.concurrency.get(), 5);
-        assert_eq!(config.delay_ms, 1000);
-        assert_eq!(config.include_patterns.len(), 1);
-        assert_eq!(config.exclude_patterns.len(), 1);
-    }
-
-    // -- Default values for all fields --
-
-    #[test]
-    fn test_all_defaults() {
-        let seed = Url::parse("https://example.com").unwrap();
-        let config = CrawlerConfig::new(seed);
-
-        assert_eq!(config.max_depth, 3);
-        assert_eq!(config.max_pages, 100);
-        assert_eq!(config.concurrency.get(), 3);
-        assert_eq!(config.delay_ms, 500);
-        assert_eq!(
-            config.user_agent,
-            "webfang/2.0.0 (High-Performance Extraction)"
-        );
-        assert_eq!(config.timeout_secs, 30);
-        assert_eq!(config.sitemap_config(), &SitemapConfig::Disabled);
-        assert!(!config.ignore_robots);
-        assert_eq!(config.tls_emulation, Profile::Chrome145);
-        assert!(config.include_patterns.is_empty());
-        assert!(config.exclude_patterns.is_empty());
-        // #2313/#2338 defaults: alert at 5 min, give up at 30 min.
-        assert_eq!(config.pause_alert_after_secs, 300);
-        assert_eq!(config.pause_give_up_after_secs, 1800);
-    }
-
-    // -- pause watchdog thresholds (#2313 / #2338) --
-
-    #[test]
-    fn pause_watchdog_thresholds_are_configurable() {
-        let seed = Url::parse("https://example.com").unwrap();
-        let config = CrawlerConfig::builder(seed)
-            .pause_alert_after_secs(30)
-            .pause_give_up_after_secs(3600)
-            .build();
-
-        assert_eq!(config.pause_alert_after_secs, 30);
-        assert_eq!(config.pause_give_up_after_secs, 3600);
-    }
-
-    #[test]
-    fn pause_give_up_never_builds_below_the_alert_threshold() {
-        let seed = Url::parse("https://example.com").unwrap();
-        let config = CrawlerConfig::builder(seed)
-            .pause_alert_after_secs(60)
-            .pause_give_up_after_secs(10)
-            .build();
-
-        assert_eq!(
-            config.pause_give_up_after_secs, 60,
-            "a give-up earlier than the alert would silence the alert forever"
-        );
-    }
-
-    // -- matches_include tests --
-
-    #[test]
-    fn matches_include_empty_patterns_returns_true() {
-        let seed = Url::parse("https://example.com").unwrap();
-        let config = CrawlerConfig::new(seed);
-        assert!(config.matches_include("https://example.com/anything"));
-    }
-
-    #[test]
-    fn matches_include_host_pattern() {
-        let seed = Url::parse("https://example.com").unwrap();
-        let config = CrawlerConfig::builder(seed)
-            .include_pattern("example.com".to_string())
-            .build();
-
-        assert!(config.matches_include("https://example.com/page"));
-        assert!(!config.matches_include("https://other.com/page"));
-    }
-
-    #[test]
-    fn matches_include_path_pattern() {
-        let seed = Url::parse("https://example.com").unwrap();
-        let config = CrawlerConfig::builder(seed)
-            .include_pattern("/blog/*".to_string())
-            .build();
-
-        assert!(config.matches_include("https://example.com/blog/post"));
-        assert!(!config.matches_include("https://example.com/about"));
-    }
-
-    #[test]
-    fn matches_include_subdomain_wildcard() {
-        let seed = Url::parse("https://example.com").unwrap();
-        let config = CrawlerConfig::builder(seed)
-            .include_pattern("*.example.com/*".to_string())
-            .build();
-
-        assert!(config.matches_include("https://blog.example.com/post"));
-        assert!(!config.matches_include("https://evil.com/page"));
-    }
-
-    #[test]
-    fn matches_include_multiple_patterns() {
-        let seed = Url::parse("https://example.com").unwrap();
-        let config = CrawlerConfig::builder(seed)
-            .include_pattern("/blog/*".to_string())
-            .include_pattern("/docs/*".to_string())
-            .build();
-
-        assert!(config.matches_include("https://example.com/blog/post"));
-        assert!(config.matches_include("https://example.com/docs/guide"));
-        assert!(!config.matches_include("https://example.com/about"));
-    }
-
-    // -- matches_exclude tests --
-
-    #[test]
-    fn matches_exclude_empty_patterns_returns_false() {
-        let seed = Url::parse("https://example.com").unwrap();
-        let config = CrawlerConfig::new(seed);
-        assert!(!config.matches_exclude("https://example.com/anything"));
-    }
-
-    #[test]
-    fn matches_exclude_path_pattern() {
-        let seed = Url::parse("https://example.com").unwrap();
-        let config = CrawlerConfig::builder(seed)
-            .exclude_pattern("/admin/*".to_string())
-            .build();
-
-        assert!(config.matches_exclude("https://example.com/admin/settings"));
-        assert!(!config.matches_exclude("https://example.com/blog/post"));
-    }
-
-    #[test]
-    fn matches_exclude_host_pattern() {
-        let seed = Url::parse("https://example.com").unwrap();
-        let config = CrawlerConfig::builder(seed)
-            .exclude_pattern("cdn.example.com".to_string())
-            .build();
-
-        assert!(config.matches_exclude("https://cdn.example.com/static.js"));
-        assert!(!config.matches_exclude("https://example.com/page"));
-    }
-
-    #[test]
-    fn matches_exclude_multiple_patterns() {
-        let seed = Url::parse("https://example.com").unwrap();
-        let config = CrawlerConfig::builder(seed)
-            .exclude_pattern("/admin/*".to_string())
-            .exclude_pattern("/api/*".to_string())
-            .build();
-
-        assert!(config.matches_exclude("https://example.com/admin/users"));
-        assert!(config.matches_exclude("https://example.com/api/v1/data"));
-        assert!(!config.matches_exclude("https://example.com/blog/post"));
-    }
-
-    // -- Builder with all options --
-
-    #[test]
-    fn builder_all_options() {
-        let seed = Url::parse("https://example.com").unwrap();
-        let config = CrawlerConfig::builder(seed.clone())
-            .max_depth(10)
-            .max_pages(1000)
-            .concurrency(nz(8))
-            .delay_ms(200)
-            .user_agent("custom-bot/1.0".to_string())
-            .timeout_secs(60)
-            .sitemap(
-                SitemapConfig::resolve(true, Some("https://example.com/sitemap.xml"))
-                    .expect("test URL resolves"),
-            )
-            .ignore_robots(true)
-            .tls_emulation(Profile::Chrome131)
-            .include_pattern("/blog/*".to_string())
-            .exclude_pattern("/admin/*".to_string())
-            .build();
-
-        assert_eq!(config.seed_url, seed);
-        assert_eq!(config.max_depth, 10);
-        assert_eq!(config.max_pages, 1000);
-        assert_eq!(config.concurrency.get(), 8);
-        assert_eq!(config.delay_ms, 200);
-        assert_eq!(config.user_agent, "custom-bot/1.0");
-        assert_eq!(config.timeout_secs, 60);
-        match config.sitemap_config() {
-            SitemapConfig::Enabled { url } => assert_eq!(
-                url.as_ref().map(ValidUrl::as_str),
-                Some("https://example.com/sitemap.xml")
-            ),
-            SitemapConfig::Disabled => panic!("explicit mode must enable"),
-        }
-        assert!(config.ignore_robots);
-        assert_eq!(config.tls_emulation, Profile::Chrome131);
-        assert_eq!(config.include_patterns.len(), 1);
-        assert_eq!(config.exclude_patterns.len(), 1);
-    }
-
-    #[test]
-    fn builder_tls_emulation_defaults_to_chrome145_and_is_settable() {
-        let seed = Url::parse("https://example.com").unwrap();
-
-        let default_config = CrawlerConfig::builder(seed.clone()).build();
-        assert_eq!(default_config.tls_emulation, Profile::Chrome145);
-
-        let custom_config = CrawlerConfig::builder(seed)
-            .tls_emulation(Profile::Firefox135)
-            .build();
-        assert_eq!(custom_config.tls_emulation, Profile::Firefox135);
-    }
-
-    #[test]
-    fn builder_include_patterns_bulk() {
-        let seed = Url::parse("https://example.com").unwrap();
-        let patterns = vec![
-            "/blog/*".to_string(),
-            "/docs/*".to_string(),
-            "/guides/*".to_string(),
-        ];
-        let config = CrawlerConfig::builder(seed)
-            .include_patterns(patterns)
-            .build();
-
-        assert_eq!(config.include_patterns.len(), 3);
-    }
-
-    #[test]
-    fn builder_exclude_patterns_bulk() {
-        let seed = Url::parse("https://example.com").unwrap();
-        let patterns = vec!["/admin/*".to_string(), "/internal/*".to_string()];
-        let config = CrawlerConfig::builder(seed)
-            .exclude_patterns(patterns)
-            .build();
-
-        assert_eq!(config.exclude_patterns.len(), 2);
-    }
-
-    // -- CrawlerConfig Debug --
-
-    #[test]
-    fn config_debug_output() {
-        let seed = Url::parse("https://example.com").unwrap();
-        let config = CrawlerConfig::new(seed);
-        let dbg = format!("{config:?}");
-        assert!(dbg.contains("CrawlerConfig"));
-        assert!(dbg.contains("example.com"));
-    }
-
-    // -- CrawlerConfig Clone --
-
-    #[test]
-    fn config_clone_produces_equal_copy() {
-        let seed = Url::parse("https://example.com").unwrap();
-        let config = CrawlerConfig::builder(seed)
-            .max_depth(7)
-            .max_pages(200)
-            .build();
-        let cloned = config.clone();
-
-        assert_eq!(config.max_depth, cloned.max_depth);
-        assert_eq!(config.max_pages, cloned.max_pages);
-        assert_eq!(config.seed_url, cloned.seed_url);
-    }
-
-    #[test]
-    fn builder_clamps_timeout_secs_to_minimum_one() {
-        let seed = Url::parse("https://example.com").unwrap();
-        let config = CrawlerConfig::builder(seed).timeout_secs(0).build();
-        assert_eq!(config.timeout_secs, 1);
-    }
-
-    #[test]
-    fn builder_clamps_max_pages_to_minimum_one() {
-        // Bug #780: max_pages 0 reached ResultsCollector::new(0) →
-        // mpsc::channel(0) panic (SIGABRT). The builder is the last line of
-        // defense for programmatic/config-file paths that bypass CLI parsing.
-        let seed = Url::parse("https://example.com").unwrap();
-        let config = CrawlerConfig::builder(seed).max_pages(0).build();
-        assert_eq!(config.max_pages, 1);
-    }
-
-    /// #1132 reproduction: `concurrency: 0` used to be representable —
-    /// `CrawlerConfig::builder(seed).concurrency(0).build()` compiled and
-    /// produced a config whose zero spawn bound hung the crawl (no clamp
-    /// existed for this field, unlike max_pages/timeout_secs). The field is
-    /// now `NonZeroUsize`: the only way to name the value is through a
-    /// fallible constructor, and 0 is rejected there — the invalid state
-    /// cannot reach `build()` at all.
-    ///
-    /// #1190: the raw pair these tests used to pin is deleted — the
-    /// rejection contract moved end-to-end into the discovery entries
-    /// (`sitemap_discovery` tests drive the invalid/non-http cases
-    /// through `crawl_with_sitemap`, the projection cases through the
-    /// orchestrator build fns). What stays here is the replacement
-    /// surface: absence of the pair is enforced at compile time (any
-    /// reader of the deleted fields or setters fails to build), and
-    /// this test pins that every mode builds only from the boundary.
-    #[test]
-    fn issue_1190_sitemap_modes_build_only_from_boundary() {
-        let seed = Url::parse("https://example.com").unwrap();
-        let off = CrawlerConfig::builder(seed.clone()).build();
-        assert_eq!(off.sitemap_config(), &SitemapConfig::Disabled);
-        assert!(!off.sitemap_config().is_enabled());
-
-        let explicit = CrawlerConfig::builder(seed.clone())
-            .sitemap(
-                SitemapConfig::resolve(true, Some("https://example.com/sitemap.xml"))
-                    .expect("test URL resolves"),
-            )
-            .build();
-        assert!(
-            matches!(
-                explicit.sitemap_config(),
-                SitemapConfig::Enabled { url: Some(_) }
-            ),
-            "explicit resolve must enable with a URL"
-        );
-
-        let auto = CrawlerConfig::builder(seed).auto_sitemap().build();
-        assert!(
-            matches!(auto.sitemap_config(), SitemapConfig::Enabled { url: None }),
-            "auto_sitemap must enable without a URL"
-        );
-    }
-
-    #[test]
-    fn issue_1132_zero_concurrency_is_unrepresentable() {
-        assert!(
-            NonZeroUsize::new(0).is_none(),
-            "0 must not be nameable as a concurrency level"
-        );
-        // The default is non-zero by construction (compile-time literal).
-        let seed = Url::parse("https://example.com").unwrap();
-        assert_eq!(CrawlerConfig::new(seed).concurrency.get(), 3);
-    }
-}
+mod tests;

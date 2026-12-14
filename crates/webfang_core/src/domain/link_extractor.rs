@@ -3,6 +3,7 @@
 //! Defines the contract for extracting links from HTML content.
 //! Infrastructure layer implements this trait.
 
+use crate::domain::url_validation::DedupQueryPolicy;
 use crate::domain::CrawlError;
 
 /// Domain interface for link extraction
@@ -21,12 +22,19 @@ pub trait LinkExtractor: Send + Sync {
     ///
     /// * `html` - HTML content to parse
     /// * `base_url` - Base URL for resolving relative links
+    /// * `policy` - the run's dedup query policy: which of two links that
+    ///   differ only in their query string count as one document (#3185)
     ///
     /// # Returns
     ///
     /// * `Ok(Vec<String>)` - List of extracted, normalized URLs
     /// * `Err(CrawlError)` - Parse or processing error
-    fn extract_links(&self, html: &str, base_url: &str) -> Result<Vec<String>, CrawlError>;
+    fn extract_links(
+        &self,
+        html: &str,
+        base_url: &str,
+        policy: DedupQueryPolicy,
+    ) -> Result<Vec<String>, CrawlError>;
 }
 
 /// Domain service for link processing logic

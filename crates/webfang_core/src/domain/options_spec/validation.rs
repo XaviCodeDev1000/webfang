@@ -1,4 +1,4 @@
-//! Derivation engine over the options spec (ADR-002).
+//! Derivation engine over the options spec (the SSOT for every option).
 //!
 //! The executable surface of [`crate::domain::options_spec`]: spec-driven
 //! validators (`parse_uint`, `check_bound`, `parse_error`) with bounds and
@@ -32,7 +32,7 @@ impl OptionSpec {
     /// Unknown gates fail closed (inactive) until wired here.
     const fn gate_active(gate: &[u8]) -> bool {
         if Self::bytes_eq(gate, b"ai") {
-            // ADR-0004 step 6: the `ai` Cargo feature is GONE, so this gate
+            // The `ai` Cargo feature is GONE, so this gate
             // has a FIXED value. The decision recorded here is `false` — the
             // value the default (feature-off) build already produced — so a
             // spec that still names `ai` stays INACTIVE instead of silently
@@ -206,6 +206,37 @@ impl OptionSpec {
         BoundError::MinViolated { min: 0 }
     }
 
+    /// The declared unsigned-integer default, when the spec carries one.
+    /// Lets downstream surfaces (the normalization pipeline's default
+    /// stage) read the default from the SSOT instead of restating it.
+    #[must_use]
+    pub const fn default_uint(&self) -> Option<u64> {
+        match self.default {
+            Some(super::DefaultValue::Uint(n)) => Some(n),
+            _ => None,
+        }
+    }
+
+    /// The declared boolean default, when the spec carries one. Entries
+    /// whose clap shape is an implicit `SetTrue` declare no default; their
+    /// effective default is `false` (see `default_bool_or_false` callers).
+    #[must_use]
+    pub const fn default_bool(&self) -> Option<bool> {
+        match self.default {
+            Some(super::DefaultValue::Bool(b)) => Some(b),
+            _ => None,
+        }
+    }
+
+    /// The declared string default, when the spec carries one.
+    #[must_use]
+    pub const fn default_str(&self) -> Option<&'static str> {
+        match self.default {
+            Some(super::DefaultValue::Str(s)) => Some(s),
+            _ => None,
+        }
+    }
+
     /// Accepted variants when this option is [`ValueKind::Enum`] (in
     /// declaration order); `None` for every other kind. Lets downstream
     /// surfaces (MCP validation, schema bridge) derive closed value sets
@@ -218,7 +249,7 @@ impl OptionSpec {
         }
     }
 
-    /// JSON Schema fragment describing this option (ADR-002 seam #2).
+    /// JSON Schema fragment describing this option (the MCP-facing seam).
     ///
     /// Consumed by the MCP schema bridge (slice 4) and pinned by tests in
     /// slice 1.

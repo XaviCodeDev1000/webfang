@@ -127,10 +127,9 @@ async fn wired_engine_resolves_repair_through_tier2() {
 /// foreign trait for `Arc<T>` — and `Arc<CountingEmbedder>` would be the
 /// otherwise-natural shape.
 ///
-/// Ungated since ADR-0004 step 6: the fixture needs only the core
-/// `EmbeddingPort` trait, and the test it serves (the Tier 2 slot stays
-/// bound to the port it was handed) is a TYPE-level invariant that
-/// outlived the local ONNX pool.
+/// Gated with the test it serves (`adaptive-selectors`): the fixture needs
+/// only the core EmbeddingPort trait, and the test it serves is a
+/// TYPE-level invariant that outlived the local ONNX pool.
 #[cfg(feature = "adaptive-selectors")]
 struct CountingEmbedder {
     inner: Arc<CountingInner>,
@@ -217,7 +216,7 @@ impl webfang_core::domain::embedding_port::EmbeddingPort for CountingEmbedder {
 /// first if `semantic_inspector` or `EmbeddingSemanticInspector::new`
 /// started resolving its own port.
 ///
-/// The LOCAL pool this test used to model is gone (ADR-0004 step 6); what
+/// The LOCAL pool this test used to model is gone; what
 /// the test still pins is the TYPE separation — the Tier 2 slot and the
 /// vault slot are different types, so the vault slot can never reach the
 /// inspector by accident (issue #1977).
@@ -264,4 +263,22 @@ fn tier2_inspector_stays_bound_to_the_port_it_was_handed() {
     // inspector must not consult it.
     assert!(vault_slot.is_some());
     assert!(outcome.is_ok(), "the Tier 2 call must not error");
+}
+
+/// #3010/S3: the CLI's recording double is one of the tree's implementors, so
+/// it is covered like the rest — `as_any` hands back the implementor's OWN
+/// type. Verbatim the expression the telemetry site
+/// (`print_embedding_summary`, `main/ai.rs`) runs before it reaches for
+/// adapter-specific metrics.
+#[cfg(feature = "adaptive-selectors")]
+#[test]
+fn as_any_downcasts_the_counting_embedder() {
+    use webfang_core::domain::embedding_port::EmbeddingPort as _;
+
+    let port = CountingEmbedder::new(vec![1.0, 0.0]);
+
+    assert!(
+        port.as_any().downcast_ref::<CountingEmbedder>().is_some(),
+        "as_any must return the implementor's own type"
+    );
 }

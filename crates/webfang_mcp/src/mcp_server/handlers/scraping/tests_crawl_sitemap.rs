@@ -100,11 +100,9 @@ async fn crawl_with_sitemap_rejects_internal_sitemap_url() {
     assert_ssrf_rejected(res);
 }
 
-/// Phase 2 (#1429, RED): `crawl_with_sitemap` is session-owned — after
-/// the call, `session_results` holds THIS sitemap run's records so a
+/// Phase 2 (#1429): `crawl_with_sitemap` is session-owned — after the
+/// call, `session_results` holds THIS sitemap run's records so a
 /// subsequent export serves the sitemap run, not a previous run's.
-/// Wiremock sitemap fixture: two pages listed, all served with
-/// article HTML. Fails today (discovery-only: nothing stored).
 #[cfg_attr(miri, ignore)] // wiremock + wreq use btls-sys FFI (unsupported by Miri)
 #[tokio::test]
 #[serial]

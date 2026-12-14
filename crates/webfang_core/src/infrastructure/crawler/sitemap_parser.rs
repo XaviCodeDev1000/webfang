@@ -60,10 +60,10 @@ use tracing::Instrument;
 use url::Url;
 
 // SitemapError, SitemapUrl and the sitemap `Result` alias moved to
-// `domain::crawler_port::sitemap` in the sitemap port slice (ADR-0012-B,
-// follow-up of #1082). Re-exported here so the `infrastructure::crawler`
-// root paths keep resolving unchanged — the repo's blessed move+shim
-// migration (ADR-0012 §6 tradeoff 2).
+// `domain::crawler_port::sitemap` in the sitemap port slice (#1082).
+// Re-exported here so the `infrastructure::crawler` root paths keep
+// resolving unchanged — the repo's blessed move+shim migration pattern
+// keeps the historical paths alive without duplicating the types.
 pub use crate::domain::crawler_port::sitemap::{Result, SitemapError, SitemapUrl};
 
 mod fetch;
@@ -216,7 +216,7 @@ impl SitemapParser {
     }
 }
 
-/// Domain-port implementation (ADR-0012-B sitemap port). The `parse_from_url`
+/// Domain-port implementation for the sitemap port. The `parse_from_url`
 /// logic moved here from the inherent method; the inherent `parse_from_url`
 /// is now a thin wrapper so infrastructure internals and integration-test
 /// call sites keep compiling unchanged.

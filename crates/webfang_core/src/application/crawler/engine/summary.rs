@@ -11,7 +11,7 @@
 use tracing::info;
 
 use super::Engine;
-use crate::domain::{CrawlErrorCategory, CrawlResult};
+use crate::domain::{CrawlError, CrawlErrorCategory, CrawlResult};
 
 impl Engine {
     /// Snapshot the collector and the error counters into a [`CrawlResult`].
@@ -22,8 +22,14 @@ impl Engine {
     ///
     /// Callers must have released the task context first, so every collector
     /// sender is gone and the mpsc drain terminates.
-    pub(super) async fn collect_result_summary(&mut self) -> CrawlResult {
-        let collected_urls = std::mem::take(&mut self.collector).collect().await;
+    ///
+    /// # Errors
+    ///
+    /// Propagates a collector-worker panic: the pages it owned are gone, and a
+    /// summary built from nothing would report a successful empty crawl
+    /// (#3163).
+    pub(super) async fn collect_result_summary(&mut self) -> Result<CrawlResult, CrawlError> {
+        let collected_urls = std::mem::take(&mut self.collector).collect().await?;
         let total_pages = collected_urls.len();
         let errors = self.error_count.load(std::sync::atomic::Ordering::SeqCst);
         let breakdown = self.collect_error_breakdown();
@@ -52,11 +58,11 @@ impl Engine {
         if let Some(stats) = self
             .checkpoint_state
             .as_ref()
-            .and_then(super::checkpoint::resume_stats)
+            .and_then(|cp| super::checkpoint::resume_stats(cp, self.config.max_transient_attempts))
         {
             summary = summary.with_resume(stats);
         }
-        summary
+        Ok(summary)
     }
 
     /// Build the per-category error breakdown map (issue #374).
@@ -71,7 +77,7 @@ impl Engine {
             .collect()
     }
 
-    /// Emit the structured crawl summary (issue #356 Fase 4, error breakdown #374).
+    /// Emit the structured crawl summary (issue #356 Phase 4, error breakdown #374).
     pub(super) fn log_crawl_summary(
         &self,
         total_pages: usize,
@@ -85,6 +91,11 @@ impl Engine {
         } else {
             0.0
         };
+        // #3336: the first surviving canonical key a query duplicate
+        // collapsed into (empty when the run recorded no query collapse),
+        // so the info summary names the survivor the per-instance debug
+        // line already carried.
+        let query_collapse_survivor = self.scheduler.query_collapse_survivor();
         info!(
             total_pages = total_pages,
             succeeded = succeeded,
@@ -109,6 +120,12 @@ impl Engine {
                 .load(std::sync::atomic::Ordering::SeqCst),
             errors_panic = self.error_breakdown[CrawlErrorCategory::Panic.index()]
                 .load(std::sync::atomic::Ordering::SeqCst),
+            // #3185/S1: how much query collapse this crawl performed, so "one
+            // page fetched" and "one page fetched and one dropped" stop being
+            // the same line in the log. A VOLUME metric — a repeated query URL
+            // counts again — never a page count.
+            query_duplicates_rejected = self.scheduler.query_duplicates_rejected(),
+            query_collapse_survivor = query_collapse_survivor.as_deref().unwrap_or(""),
             duration_secs = duration.as_secs(),
             // #1610 (OBS-H7): `duration_secs` is whole seconds, so every run
             // under one second reported 0 and the crawl cost was only

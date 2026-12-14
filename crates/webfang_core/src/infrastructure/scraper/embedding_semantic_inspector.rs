@@ -1,7 +1,7 @@
 //! Embedding-backed Tier 2 semantic inspector — infrastructure layer.
 //!
 //! Implements [`SemanticInspectorPort`] over the erased [`EmbeddingPort`] seam
-//! (ADR-0004). The target text and every DOM fragment go out in ONE
+//! The target text and every DOM fragment go out in ONE
 //! `embed_batch` call; the returned vectors are ranked locally. Symmetric with
 //! [`DefaultDomInspector`](super::dom_inspector::DefaultDomInspector): Tier 1 is
 //! lexical and CPU-bound, Tier 2 asks the embedding port.
@@ -61,8 +61,8 @@ use crate::error::SemanticError;
 
 /// Tier 2 semantic inspector over an erased embedding port.
 ///
-/// The whole type is two fields: which port to ask, and the confidence bar a
-/// candidate must clear. Everything backend-shaped — tokenizer, inference
+/// The type is minimal: which port to ask, the confidence bar a candidate must
+/// clear, and an optional batch cap. Everything backend-shaped — tokenizer, inference
 /// engine, model resolution — belongs to the port implementation, which is why
 /// this type compiles with no ONNX in the graph.
 pub struct EmbeddingSemanticInspector {

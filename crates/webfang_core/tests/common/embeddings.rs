@@ -1,6 +1,6 @@
 //! A fake REMOTE embeddings provider for the CLI's `--clean-ai` path.
 //!
-//! ADR-0004 removed the local ONNX stack, so `--clean-ai` now REQUIRES a
+//! The local ONNX stack is gone, so `--clean-ai` now REQUIRES a
 //! configured REMOTE embedding provider (preflight #796) and `--export-format
 //! vector` requires `--clean-ai`. A test that exercises the vector export
 //! therefore has to PROVIDE one — the two tests that were skipped for that

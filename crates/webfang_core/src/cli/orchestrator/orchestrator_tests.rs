@@ -138,7 +138,7 @@ fn export_config_reads_from_ai_config_not_literals() {
         ..Default::default()
     };
 
-    // Simulate the ExportConfig construction from orchestrator lines 225-239
+    // Mirror the `ExportConfig` construction in `export_phase.rs`
     // This mirrors the actual code pattern — if the literals are still hardcoded,
     // this test would see 0.3/98304/false instead of the opts values.
     let ai_threshold = opts.ai_config.threshold;
@@ -285,7 +285,7 @@ async fn export_phase_reports_inbox_creation_failure() {
     match exit {
         CliExit::ConfigError(msg) => {
             assert!(
-                msg.contains("no se pudo crear el inbox"),
+                msg.contains("could not create the inbox"),
                 "error must name the failed inbox creation, got: {msg}"
             );
         },

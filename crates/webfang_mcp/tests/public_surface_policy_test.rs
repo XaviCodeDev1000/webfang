@@ -70,7 +70,7 @@ const VERSION_PATH: &str = concat!(
 /// Set to `1` to rewrite [`FIXTURE`] from the live surface.
 ///
 /// Record mode exists so the surface can be re-derived mechanically instead of
-/// hand-edited. It NEVER touches [`VERSION_FILE`] — that is the whole point of
+/// hand-edited. It NEVER touches [`VERSION_PATH`] — that is the whole point of
 /// the split above, and it is why re-recording a breaking change leaves this
 /// suite green while `check_mcp_public_surface.sh` stays red until someone
 /// classifies the change and moves the marker.
@@ -364,7 +364,7 @@ fn render(surface: &Surface) -> String {
 // ---------------------------------------------------------------------------
 
 /// In record mode, rewrite the fixture and stop. The version marker is not
-/// touched, by construction — see [`VERSION_FILE`].
+/// touched, by construction — see [`VERSION_PATH`].
 fn record_if_requested() -> bool {
     if std::env::var(RECORD_ENV).as_deref() != Ok("1") {
         return false;

@@ -61,37 +61,14 @@ impl SitemapParser {
                 .await
         } else {
             // [3.8] BatchProcessor: apply crawl budget optimization
-            let optimized_urls = self.batch_processor.apply_crawl_budget(urls, &self.config);
+            let optimized_urls = self.batch_processor.apply_crawl_budget(
+                urls,
+                &self.config,
+                self.config.dedup_query_policy,
+            );
 
             Ok(optimized_urls)
         }
-    }
-
-    /// Parse gzip-compressed sitemap
-    #[allow(dead_code)]
-    async fn parse_gzip_sitemap(&self, bytes: &[u8], base_url: &Url) -> Result<Vec<SitemapUrl>> {
-        use tokio::io::{AsyncReadExt, BufReader};
-        let reader = BufReader::new(bytes);
-        let mut decoder = GzipDecoder::new(reader);
-
-        let mut limited =
-            AsyncReadExt::take(&mut decoder, self.config.max_decompressed_size as u64);
-        let mut decompressed = Vec::new();
-        AsyncReadExt::read_to_end(&mut limited, &mut decompressed).await?;
-
-        if decompressed.len() >= self.config.max_decompressed_size {
-            tracing::warn!(
-                bytes = decompressed.len(),
-                limit = self.config.max_decompressed_size,
-                "gzip decompression hit size limit — possible decompression bomb"
-            );
-            return Err(SitemapError::DecompressedTooLarge(
-                self.config.max_decompressed_size,
-            ));
-        }
-
-        let (urls, _is_index) = self.parse_xml_sitemap(&decompressed, base_url).await?;
-        Ok(urls)
     }
 
     /// Parse XML sitemap (bounded buffered parse over the in-memory body)
@@ -343,3 +320,58 @@ impl SitemapParser {
 #[cfg(test)]
 #[path = "tests_xml.rs"]
 mod tests_xml;
+
+#[cfg(test)]
+mod dedup_policy_tests {
+    use super::*;
+    use crate::domain::crawler_port::SitemapConfig;
+    use crate::domain::url_validation::DedupQueryPolicy;
+
+    const URLSET: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+    <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+        <url><loc>https://example.com/list?page=1</loc></url>
+        <url><loc>https://example.com/list?page=2</loc></url>
+    </urlset>"#;
+
+    async fn parse_urlset_with(policy: DedupQueryPolicy) -> Vec<SitemapUrl> {
+        let config = SitemapConfig::builder()
+            .crawl_budget_enabled(true)
+            .dedup_query_policy(policy)
+            .build();
+        let parser = SitemapParser::with_config(config).unwrap();
+        let base = Url::parse("https://example.com").unwrap();
+        parser
+            .parse_decompressed_body(
+                URLSET.as_bytes(),
+                "https://example.com/sitemap.xml",
+                &base,
+                200,
+                "application/xml",
+                3,
+                &Arc::new(Mutex::new(HashSet::new())),
+                &CorrelationId::new(),
+            )
+            .await
+            .unwrap()
+    }
+
+    #[cfg_attr(
+        miri,
+        ignore = "btls-sys FFI (wreq Client) not supported by Miri: TLS_method"
+    )]
+    #[tokio::test]
+    async fn drop_policy_collapses_query_variants_in_a_sitemap() {
+        let urls = parse_urlset_with(DedupQueryPolicy::Drop).await;
+        assert_eq!(urls.len(), 1);
+    }
+
+    #[cfg_attr(
+        miri,
+        ignore = "btls-sys FFI (wreq Client) not supported by Miri: TLS_method"
+    )]
+    #[tokio::test]
+    async fn keep_policy_keeps_query_variants_in_a_sitemap() {
+        let urls = parse_urlset_with(DedupQueryPolicy::Keep).await;
+        assert_eq!(urls.len(), 2);
+    }
+}

@@ -13,9 +13,6 @@
 //! | bridge.rs (AggressiveProcessor) | clean_html (lol_html) → normalize_whitespace (ASCII state machine) → strip_html_tags (block removal) | Block-level script/style/noscript/svg/math removal via lol_html |
 //! | html_cleaner.rs (MCP) | lol_html element handlers → normalize_whitespace (ASCII state machine) | Tag+CSS-selector removal, attribute stripping, semantic HTML preserved |
 //! | chunker.rs (AI) | strip_html_tags (naive + '\\n' on '>') → split by '\\n\\n' | Sentence-boundary creation for AI tokenization |
-//!
-//! Pipeline 4 (AI Chunker) is in `chunker_regression.rs` — wired
-//! into `webfang_ai` to avoid circular dependency.
 
 use webfang_core::infrastructure::converter::html_cleaner::clean_html;
 
@@ -681,6 +678,20 @@ mod embedding_boundary_regression {
         fn as_any(&self) -> &dyn Any {
             self
         }
+    }
+
+    /// #3010/S3: the capturing double hands back its own type through `as_any`.
+    /// Integration tests cannot see the library's `cfg(test)` helper, so this
+    /// asserts the production expression itself — the same one the telemetry
+    /// site `print_embedding_summary` runs.
+    #[test]
+    fn as_any_downcasts_the_capturing_embedding_port() {
+        let port = CapturingPort::default();
+
+        assert!(
+            port.as_any().downcast_ref::<CapturingPort>().is_some(),
+            "as_any must return the implementor's own type"
+        );
     }
 
     /// #3009: when `legible` finds no article the cleaner degrades to a tag

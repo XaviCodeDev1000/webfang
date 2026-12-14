@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::domain::config::ElasticOverrides;
+
 #[test]
 fn test_default_crawl_limits() {
     let limits = CrawlLimits::default();

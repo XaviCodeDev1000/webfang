@@ -7,6 +7,197 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [12.2.0] - 2026-12-11
+
+
+### 🎉 Added
+
+- Record the Retry-After case on 503 without using it ([#3472](https://github.com/XaviCodeDev1000/webfang/pull/3472))
+
+### 🏗️ Architecture Improvements
+
+- Extract validated_obsidian_uri helper in obsidian handlers ([#3473](https://github.com/XaviCodeDev1000/webfang/pull/3473))
+## [12.1.0] - 2026-12-11
+
+
+### 🎉 Added
+
+- Complete fetch_inner attempt outcomes without behaviour change ([#3468](https://github.com/XaviCodeDev1000/webfang/pull/3468))
+
+### 🔧 Fixed
+
+- Per-abandonment backup slots; a foreign .bak no longer disarms ([#3333](https://github.com/XaviCodeDev1000/webfang/pull/3333)) ([#3387](https://github.com/XaviCodeDev1000/webfang/pull/3387))
+- Cap transient re-drives across resumes ([#3314](https://github.com/XaviCodeDev1000/webfang/pull/3314)) ([#3384](https://github.com/XaviCodeDev1000/webfang/pull/3384))
+- Gate wreq-client retry tests behind btls FFI ignore ([#3459](https://github.com/XaviCodeDev1000/webfang/pull/3459))
+
+### 🔧 Other
+
+- Dedupe honest_error wrappers onto provenance::neutralized_error ([#3461](https://github.com/XaviCodeDev1000/webfang/pull/3461))
+- Drop stale resume divider, pin backup-slot claim and refusal contracts ([#3458](https://github.com/XaviCodeDev1000/webfang/pull/3458))
+
+### 🧪 Testing
+
+- Add empty-checkpoint resume binary test ([#3392](https://github.com/XaviCodeDev1000/webfang/pull/3392)) ([#3399](https://github.com/XaviCodeDev1000/webfang/pull/3399))
+- Add binary e2e for keep query policy ([#3391](https://github.com/XaviCodeDev1000/webfang/pull/3391)) ([#3396](https://github.com/XaviCodeDev1000/webfang/pull/3396))
+## [12.0.1] - 2026-12-11
+
+
+### 📖 Documentation
+
+- Move drop cost enumeration to ADR-0024 ([#3393](https://github.com/XaviCodeDev1000/webfang/pull/3393)) ([#3400](https://github.com/XaviCodeDev1000/webfang/pull/3400))
+
+### 🔧 CI/CD
+
+- Declare gated test targets and wire the empty-target guard ([#3335](https://github.com/XaviCodeDev1000/webfang/pull/3335)) ([#3388](https://github.com/XaviCodeDev1000/webfang/pull/3388))
+
+### 🔧 Fixed
+
+- Count every redirect dial in the trace ([#3315](https://github.com/XaviCodeDev1000/webfang/pull/3315)) ([#3381](https://github.com/XaviCodeDev1000/webfang/pull/3381))
+- Refuse overwrites after a failed pre-migration backup ([#3334](https://github.com/XaviCodeDev1000/webfang/pull/3334)) ([#3386](https://github.com/XaviCodeDev1000/webfang/pull/3386))
+
+### 🧪 Testing
+
+- Add Drop→Keep identity row ([#3390](https://github.com/XaviCodeDev1000/webfang/pull/3390)) ([#3395](https://github.com/XaviCodeDev1000/webfang/pull/3395))
+## [12.0.0] - 2026-12-10
+
+
+### ⚠️ Breaking Changes
+
+- Report the effective provider wire shape in show and doctor ([#3201](https://github.com/XaviCodeDev1000/webfang/pull/3201))
+
+### 🎉 Added
+
+- Report the query collapse and make the dedup policy real (T5, slice 1) ([#3250](https://github.com/XaviCodeDev1000/webfang/pull/3250))
+- Pace crawls with a bounded per-origin floor and opt-in Crawl-delay ([#3138](https://github.com/XaviCodeDev1000/webfang/pull/3138)) ([#3214](https://github.com/XaviCodeDev1000/webfang/pull/3214))
+- Instrument retry outcomes on the page path (#3313 phase 1) ([#3382](https://github.com/XaviCodeDev1000/webfang/pull/3382))
+- Teach the shared floor from 429/503 outcomes ([#3312](https://github.com/XaviCodeDev1000/webfang/pull/3312)) ([#3383](https://github.com/XaviCodeDev1000/webfang/pull/3383))
+
+### 🏗️ Architecture Improvements
+
+- Extract the termination cluster from engine.rs ([#3320](https://github.com/XaviCodeDev1000/webfang/pull/3320)) ([#3374](https://github.com/XaviCodeDev1000/webfang/pull/3374))
+- Pin the safe retention saturation and gate its helpers ([#3377](https://github.com/XaviCodeDev1000/webfang/pull/3377))
+
+### 📖 Documentation
+
+- Correct stale facts and extract runbooks from the router ([#3328](https://github.com/XaviCodeDev1000/webfang/pull/3328))
+- Record why the dedup default stays drop and what it costs ([#3367](https://github.com/XaviCodeDev1000/webfang/pull/3367))
+- Correct stale Rust comments ([#3427](https://github.com/XaviCodeDev1000/webfang/pull/3427))
+
+### 📦 Dependencies
+
+- Bump rmcp to 3.12.1 and migrate chrono to jiff ([#3340](https://github.com/XaviCodeDev1000/webfang/pull/3340))
+
+### 🔧 Fixed
+
+- Answer a feature-gated tool with a structured code ([#3332](https://github.com/XaviCodeDev1000/webfang/pull/3332))
+- Gate cfg-only helpers to stop phantom dead_code ([#3426](https://github.com/XaviCodeDev1000/webfang/pull/3426))
+- Refuse to overwrite a store whose abandoned bytes were never backed up ([#3316](https://github.com/XaviCodeDev1000/webfang/pull/3316))
+- Bound the scraping Retry-After and bill the request the bound never charged ([#3318](https://github.com/XaviCodeDev1000/webfang/pull/3318))
+- Fail loudly on lost pages, poisoned locks and failed checkpoints ([#3163](https://github.com/XaviCodeDev1000/webfang/pull/3163)) ([#3188](https://github.com/XaviCodeDev1000/webfang/pull/3188))
+- Name the path the caller spelled in the abandoned-bytes refusal ([#3358](https://github.com/XaviCodeDev1000/webfang/pull/3358))
+- Derive the one-fetch budget from the ladder worst case ([#3309](https://github.com/XaviCodeDev1000/webfang/pull/3309)) ([#3378](https://github.com/XaviCodeDev1000/webfang/pull/3378))
+- Share one Retry-After parser; date, overflow and zero honoured by decision ([#3311](https://github.com/XaviCodeDev1000/webfang/pull/3311)) ([#3380](https://github.com/XaviCodeDev1000/webfang/pull/3380))
+- Apply the ranked cookie jar scope the flag always promised ([#3319](https://github.com/XaviCodeDev1000/webfang/pull/3319))
+
+### 🔧 Other
+
+- Remove redundant package.homepage ([#3414](https://github.com/XaviCodeDev1000/webfang/pull/3414))
+
+### 🧪 Testing
+
+- Trigger the clean-ai drain row on a content GET ([#3369](https://github.com/XaviCodeDev1000/webfang/pull/3369))
+- Cover every EmbeddingPort implementor as_any downcast ([#3331](https://github.com/XaviCodeDev1000/webfang/pull/3331))
+## [11.0.1] - 2026-12-04
+
+
+### 🔧 Fixed
+
+- Cover the retry ladder in the no-progress bound ([#3266](https://github.com/XaviCodeDev1000/webfang/pull/3266)) ([#3271](https://github.com/XaviCodeDev1000/webfang/pull/3271))
+## [11.0.0] - 2026-12-03
+
+
+### ⚠️ Breaking Changes
+
+- Report configuration the system did not apply ([#3168](https://github.com/XaviCodeDev1000/webfang/pull/3168))
+
+### 🎉 Added
+
+- Read the auth token from a file and pin the four auth behaviours ([#3195](https://github.com/XaviCodeDev1000/webfang/pull/3195)) ([#3202](https://github.com/XaviCodeDev1000/webfang/pull/3202))
+- Give a tool call a deadline it can honour ([#3203](https://github.com/XaviCodeDev1000/webfang/pull/3203)) ([#3253](https://github.com/XaviCodeDev1000/webfang/pull/3253))
+- Honour call cancellation in the tool dispatch ([#3196](https://github.com/XaviCodeDev1000/webfang/pull/3196)) ([#3197](https://github.com/XaviCodeDev1000/webfang/pull/3197))
+- Refuse private browser targets by range and announce the relaxation ([#3179](https://github.com/XaviCodeDev1000/webfang/pull/3179)) ([#3189](https://github.com/XaviCodeDev1000/webfang/pull/3189))
+
+### 📖 Documentation
+
+- Repoint the infrastructure citations at sources that still exist ([#3164](https://github.com/XaviCodeDev1000/webfang/pull/3164))
+- Repoint the application citations at sources that still exist ([#3167](https://github.com/XaviCodeDev1000/webfang/pull/3167))
+- Repoint the domain citations at sources that still exist ([#3166](https://github.com/XaviCodeDev1000/webfang/pull/3166))
+- Close the citation sweep in cli and webfang_mcp ([#3165](https://github.com/XaviCodeDev1000/webfang/pull/3165))
+- Close the citation sweep and correct the index sentence ([#3175](https://github.com/XaviCodeDev1000/webfang/pull/3175))
+
+### 🔧 Fixed
+
+- Decode the charset label the way servers actually write it ([#3194](https://github.com/XaviCodeDev1000/webfang/pull/3194))
+- Drop the retired ADR reference from the operator notices ([#3160](https://github.com/XaviCodeDev1000/webfang/pull/3160))
+## [10.0.0] - 2026-12-01
+
+
+### ⚠️ Breaking Changes
+
+- Bump workspace to Rust 1.100.0 and finish F1 ([#3072](https://github.com/XaviCodeDev1000/webfang/pull/3072))
+- Move wreq to supported release line ([#3073](https://github.com/XaviCodeDev1000/webfang/pull/3073))
+- Truthful resume notice and exit 64 on an --output mismatch ([#3106](https://github.com/XaviCodeDev1000/webfang/pull/3106))
+- Exit 130 on SIGINT and 143 on SIGTERM when an operator signal stops the run ([#3176](https://github.com/XaviCodeDev1000/webfang/pull/3176))
+- Unreachable robots.txt fails closed with a typed Unreachable verdict ([#3156](https://github.com/XaviCodeDev1000/webfang/pull/3156))
+- Default the cookie jar scope to session (T2b) ([#3146](https://github.com/XaviCodeDev1000/webfang/pull/3146))
+- Deny the reserved ranges is_forbidden_ip was missing ([#3186](https://github.com/XaviCodeDev1000/webfang/pull/3186))
+- Compile the crash-injection harness only behind its feature ([#3180](https://github.com/XaviCodeDev1000/webfang/pull/3180))
+
+### ⚡ Performance
+
+- One state read per update instead of two ([#3113](https://github.com/XaviCodeDev1000/webfang/pull/3113))
+
+### 🎉 Added
+
+- Harden subprocess sandboxing, AI boundaries and persistence ([#3051](https://github.com/XaviCodeDev1000/webfang/pull/3051))
+- Scoped tenant paths and bounded download resources ([#3058](https://github.com/XaviCodeDev1000/webfang/pull/3058))
+- Measured RSS from VmRSS with declared cost fallback ([#3066](https://github.com/XaviCodeDev1000/webfang/pull/3066))
+- Announce the SSRF entry hatch scope once per run ([#3088](https://github.com/XaviCodeDev1000/webfang/pull/3088))
+- Extra_body and query_extra_body for OpenAI-compatible providers ([#3093](https://github.com/XaviCodeDev1000/webfang/pull/3093))
+- Add --cookie-jar-scope with shared and operation ([#3102](https://github.com/XaviCodeDev1000/webfang/pull/3102))
+- Typed response_format_mode and max_tokens_parameter ([#3116](https://github.com/XaviCodeDev1000/webfang/pull/3116))
+- Make semantic-cleaning degradation visible end to end ([#3122](https://github.com/XaviCodeDev1000/webfang/pull/3122))
+- Isolate cookie jars per MCP session ([#3127](https://github.com/XaviCodeDev1000/webfang/pull/3127))
+
+### 🏗️ Architecture Improvements
+
+- Recover Miri coverage from crawler gates ([#3060](https://github.com/XaviCodeDev1000/webfang/pull/3060))
+- Recover Miri coverage from remaining converter gates ([#3062](https://github.com/XaviCodeDev1000/webfang/pull/3062))
+- Recover Miri coverage from sitemap gates ([#3065](https://github.com/XaviCodeDev1000/webfang/pull/3065))
+- Recover Miri coverage from MCP and integration gates ([#3068](https://github.com/XaviCodeDev1000/webfang/pull/3068))
+
+### 📖 Documentation
+
+- The 21-file ADR corpus contradicts itself and the code — retire it into a routing index ([#3144](https://github.com/XaviCodeDev1000/webfang/pull/3144))
+
+### 🔧 CI/CD
+
+- Prove sandbox paths on macOS and Windows ([#3078](https://github.com/XaviCodeDev1000/webfang/pull/3078))
+- Restore green main for release-plz, the LLM docs artifact and cross-platform tests ([#3112](https://github.com/XaviCodeDev1000/webfang/pull/3112))
+
+### 🔧 Fixed
+
+- Gate interpreter-limited downloader tests ([#3071](https://github.com/XaviCodeDev1000/webfang/pull/3071))
+- Resume must not treat dispatched pages as durably processed ([#3086](https://github.com/XaviCodeDev1000/webfang/pull/3086))
+- Cut the retry backoff when the run shuts down; force the exit on the second signal ([#3145](https://github.com/XaviCodeDev1000/webfang/pull/3145))
+- Make the session jar bound a guarantee, not a claim ([#3132](https://github.com/XaviCodeDev1000/webfang/pull/3132)) ([#3174](https://github.com/XaviCodeDev1000/webfang/pull/3174))
+
+### 🧪 Testing
+
+- Pin the 36-tool MCP contract by name ([#3100](https://github.com/XaviCodeDev1000/webfang/pull/3100))
+- Remove flaky server-side floor assertion from jitter pacing ([#3047](https://github.com/XaviCodeDev1000/webfang/pull/3047))
+- Pin wreq 0.16.0 resolver, cookie and retry invariants ([#3089](https://github.com/XaviCodeDev1000/webfang/pull/3089))
+- Name the recorded directory with the platform separator ([#3120](https://github.com/XaviCodeDev1000/webfang/pull/3120)) ([#3124](https://github.com/XaviCodeDev1000/webfang/pull/3124))
 ## [9.2.4] - 2026-11-25
 
 

@@ -120,6 +120,12 @@ case "${1:-}" in
         ;;
       merge)
         printf '%s\n' "$strategy" >> "$state/merged"
+        # Model the real post-merge state (#3402): after a successful merge
+        # GitHub reports state=MERGED (mergeStateStatus stays UNKNOWN for a
+        # closed PR, per #1970). The script's post-merge confirmation poll
+        # depends on this transition.
+        jq -n '{state: "MERGED", mergeStateStatus: "UNKNOWN"}' > "$state/pr-state.json.tmp"
+        mv "$state/pr-state.json.tmp" "$state/pr-state.json"
         ;;
       *) echo "fake gh: unhandled pr $sub" >&2; exit 99 ;;
     esac
