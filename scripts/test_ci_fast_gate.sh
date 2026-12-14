@@ -392,7 +392,7 @@ make_fixture() {
     test_mcp_surface_wiring.sh test_merge_when_green_breaking.sh \
     test_merge_when_green_queued_default.sh \
     test_ci_merge_when_green.sh test_apply_tag_ruleset.sh test_ci_metrics.sh \
-    test_ci_mutant_shards.sh test_file_size.sh test_file_size_preflight.sh \
+    test_ci_mutant_shards.sh test_mutant_timeout.sh test_file_size.sh test_file_size_preflight.sh \
     test_file_size_done.sh test_split_tests.sh \
     test_bug_discovery_report.sh \
     test_docs_claims.sh test_docs_claims_wiring.sh \
@@ -760,6 +760,29 @@ has "$GATE_OUT" "PASS: compatibility harness semantics (offline)" \
   "B52: the FULL lane runs the compatibility harness"
 has "$GATE_OUT" "PASS: target isolation guard semantics (offline)" \
   "B52: the FULL lane runs the target-isolation harness"
+# #3443: the FULL lane must run the no-`--all-features` clippy for
+# webfang_mcp (default features, no chromium) — the cfg-only dead_code class
+# the all-features steps mask by construction. Pre-fix this step existed only
+# in targeted_cargo behind mcp_changed, so the widest lane never ran it.
+has "$GATE_OUT" "PASS: clippy default features (webfang_mcp, no chromium)" \
+  "#3443: the FULL lane runs the default-features clippy step"
+has "$GATE_OUT" '$ cargo clippy -p webfang_mcp --tests -- -D warnings' \
+  "#3443: the default-features step is exact (no --all-features on that invocation)"
+# #3109: a step that SKIPs in the FULL lane must be named, with its reason, on
+# the coverage report's declaration line — the last screen — not only in the
+# SKIP line that scrolled past. Pre-fix the report named steps but dropped
+# the reasons the skip itself printed, so "already covered elsewhere" and
+# "no platform modules changed" were unverifiable from the report.
+if grep "declaration, not a measurement:" "$GATE_OUT" | grep -qF "shell syntax/shellcheck (CI lane) (already covered by the FULL lane's pinned lint)"; then
+  ok "#3109: the FULL-lane shellcheck skip is named with its reason in the coverage report"
+else
+  bad "#3109: the coverage report does not name the FULL-lane shellcheck skip with its reason"
+fi
+if grep "declaration, not a measurement:" "$GATE_OUT" | grep -qF "windows platform cross-target type-check (no platform modules changed)"; then
+  ok "#3109: the FULL-lane windows-platform skip is named with its reason in the coverage report"
+else
+  bad "#3109: the coverage report does not name the FULL-lane windows-platform skip with its reason"
+fi
 # The control: the cheap CI lane runs the same harness when it is triggered.
 D="$(make_fixture b52-ci main real)"
 printf '# touched\n' >>"$D/scripts/ci_path_classifier.sh"
@@ -912,6 +935,18 @@ has "$GATE_OUT" "  no lane covers these, ever: toolchain (no local equivalent)" 
   "#2559: a job NO lane covers is called out separately, with its reason"
 lacks "$GATE_OUT" "no lane covers these, ever: security" \
   "#2559: a partially covered job is never listed as never covered"
+# #3443/#3109 (code lane, this run): when webfang_mcp did not change, the
+# default-features clippy does not run — and that omission must be a NAMED
+# skip on this run's coverage declaration line, never a silent absence.
+# Pre-fix the step was behind a bare `if mcp_changed` with no else, so a
+# core-only diff produced no line at all for the check that catches
+# cfg-only dead_code. Asserted HERE, on the code-lane run's output, before
+# the later cases overwrite GATE_OUT.
+if grep "declaration, not a measurement:" "$GATE_OUT" | grep -qF "clippy default features (webfang_mcp, no chromium) (webfang_mcp not changed in this diff)"; then
+  ok "#3443: the code lane names the untaken default-features step in the coverage report"
+else
+  bad "#3443: the coverage report does not name the skipped default-features step (code lane)"
+fi
 
 # The same table, a different lane: the report is lane-aware, not a constant,
 # and `test-core` is FULL in the full lane (workspace nextest).
@@ -932,6 +967,12 @@ has "$GATE_OUT" "fast-gate coverage vs gate.needs (lanes: ci)" \
   "#2559: the CI lane prints its own coverage report"
 has "$GATE_OUT" "  partial here: security (the cached zizmor audit runs; cargo deny never does)" \
   "#2559: the CI lane reports the zizmor half of the security job as partial"
+# #3109: that declaration was a lie before — the ci lane never reached the
+# cached zizmor step (it lived only in the code/full guard bank), so a
+# workflow-only change got no zizmor run and no named skip. The step must
+# now appear in this lane's output as a PASS or a named SKIP.
+has "$GATE_OUT" "zizmor audit (cached" \
+  "#3109: the CI lane reaches the cached zizmor step (run or named skip)"
 
 # The docs lane covers almost nothing, and says so instead of staying silent.
 # `change-scope` is covered there (the classifier runs in every lane) and every
