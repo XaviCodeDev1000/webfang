@@ -208,6 +208,15 @@ impl CompressionHandler {
             .map_err(|e| CompressionError::DecompressionFailed(e.to_string()))?;
 
         if decompressed.len() >= self.max_decompressed_size {
+            // #3509: the silent rejection was invisible to operators — a
+            // legitimate-looking feed that decompresses past the cap looked
+            // exactly like a network failure. One warn here covers all four
+            // formats, every decoder delegates to `read_bounded`.
+            tracing::warn!(
+                limit_bytes = self.max_decompressed_size,
+                observed_bytes = decompressed.len(),
+                "decompression size limit exceeded"
+            );
             return Err(CompressionError::SizeLimitExceeded(
                 self.max_decompressed_size,
             ));
@@ -246,6 +255,13 @@ impl Default for CompressionHandler {
         Self::new()
     }
 }
+
+// Trace-capture child of the bounded-read suite (#3509 S10): declared as a
+// top-level sibling of `tests` so the fixtures below are shared, not
+// duplicated. Tests here assert on the emitted WARN, not on decode results.
+#[cfg(test)]
+#[path = "compression_handler_trace_tests.rs"]
+mod trace_tests;
 
 #[cfg(test)]
 mod tests {
@@ -362,13 +378,13 @@ mod tests {
     // `>=` is the only overflow signal: exactly `max` decompressed bytes is
     // rejected, and accepted payloads are at most `max - 1` bytes.
 
-    fn patterned_bytes(n: usize) -> Vec<u8> {
+    pub(super) fn patterned_bytes(n: usize) -> Vec<u8> {
         // Non-uniform pattern: a truncated decode differs in content, not
         // only in length, so byte equality below catches silent truncation.
         (0..n).map(|i| ((i * 37 + 11) % 251) as u8).collect()
     }
 
-    async fn encode_payload(format: CompressionType, data: &[u8]) -> Vec<u8> {
+    pub(super) async fn encode_payload(format: CompressionType, data: &[u8]) -> Vec<u8> {
         use async_compression::tokio::bufread::{
             BrotliEncoder, DeflateEncoder, GzipEncoder, ZstdEncoder,
         };
@@ -398,7 +414,7 @@ mod tests {
         out
     }
 
-    async fn decode_payload(
+    pub(super) async fn decode_payload(
         handler: &CompressionHandler,
         format: CompressionType,
         content: &[u8],
@@ -412,7 +428,7 @@ mod tests {
         }
     }
 
-    const BOUNDED_READ_FORMATS: [CompressionType; 4] = [
+    pub(super) const BOUNDED_READ_FORMATS: [CompressionType; 4] = [
         CompressionType::Gzip,
         CompressionType::Deflate,
         CompressionType::Brotli,
