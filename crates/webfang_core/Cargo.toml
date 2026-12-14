@@ -132,7 +132,7 @@ aho-corasick = { workspace = true }
 whatlang = { workspace = true }
 url-normalize = { workspace = true }
 secrecy = { workspace = true }
-age = "0.11"
+age = "0.12"
 
 # HTML to Markdown (single engine: htmd — #2360 dropped html-to-markdown-rs)
 syntect = { workspace = true }
