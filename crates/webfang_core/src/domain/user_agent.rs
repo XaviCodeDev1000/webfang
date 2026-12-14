@@ -41,29 +41,29 @@ pub trait UserAgentProvider: Send + Sync {
     fn load(&self) -> Vec<String>;
 
     /// Hardcoded fallback agents (pure, no IO).
+    ///
+    /// The default delegates to the single canonical pool
+    /// ([`fallback_agents`]) so the trait path can never diverge from the
+    /// inherent `UserAgentCache::fallback_agents` (the historical 3-entry
+    /// default without the Firefox and `(KHTML, like Gecko)` entries is
+    /// gone, #3491).
     fn fallback_agents(&self) -> Vec<String> {
-        vec![
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36".to_string(),
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36".to_string(),
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36".to_string(),
-        ]
+        fallback_agents()
     }
 
     /// Pick a random UA from the pool (pure helper).
     fn pick_random(&self, pool: &[String]) -> Option<String> {
-        if pool.is_empty() {
-            return None;
-        }
-        use rand::Rng;
-        let idx = rand::rng().random_range(0..pool.len());
-        pool.get(idx).cloned()
+        get_random_user_agent_from_pool(pool)
     }
 }
 
-/// Free-function fallback agents (domain pure, no trait object needed).
+/// The canonical user-agent fallback pool (pure, no trait object needed).
 ///
-/// Mirrors `infrastructure::user_agent::UserAgentCache::fallback_agents` so
-/// `application` can import from `domain` without violating inward-only.
+/// This is the SINGLE definition of the fallback pool (#3491): the inherent
+/// `infrastructure::user_agent::UserAgentCache::fallback_agents` and the
+/// `UserAgentProvider` trait default both delegate here, so every access
+/// path returns the same 7-entry list. Keeping it hardcoded keeps every
+/// fetch path offline and makes the rotation pool deterministic in tests.
 #[must_use]
 pub fn fallback_agents() -> Vec<String> {
     vec![
@@ -77,16 +77,45 @@ pub fn fallback_agents() -> Vec<String> {
     ]
 }
 
-/// Pick a random UA from a slice (free function, domain pure).
+/// The canonical random- UA picker (pure, domain-owned).
+///
+/// Single definition of the picker (#3491): the infrastructure and
+/// `http_client::factory` copies are re-exports of this function, and the
+/// `UserAgentProvider::pick_random` default delegates to it.
+///
+/// # Arguments
+///
+/// * `pool` - Slice of user agent strings
+///
+/// # Returns
+///
+/// `Some` with a randomly selected user agent string, or `None` when the
+/// pool is empty (#1109: the old unguarded `random_range(0..0)` + index
+/// panicked and aborted the calling task).
+///
+/// # Examples
+///
+/// ```
+/// use webfang_core::domain::user_agent::get_random_user_agent_from_pool;
+///
+/// let agents = vec!["Chrome/131".to_string(), "Firefox/123".to_string()];
+/// let ua = get_random_user_agent_from_pool(&agents).expect("non-empty pool");
+/// assert!(ua == "Chrome/131" || ua == "Firefox/123");
+/// ```
 #[must_use]
-pub fn get_random_user_agent_from_pool(pool: &[String]) -> String {
+pub fn get_random_user_agent_from_pool(pool: &[String]) -> Option<String> {
     use rand::Rng;
     if pool.is_empty() {
-        return String::new();
+        return None;
     }
-    let idx = rand::rng().random_range(0..pool.len());
-    pool[idx].clone()
+    let index = rand::rng().random_range(0..pool.len());
+    Some(pool[index].clone())
 }
+
+#[cfg(test)]
+#[cfg(test)]
+#[path = "user_agent_tests.rs"]
+mod defaults_tests;
 
 #[cfg(test)]
 mod tests {
