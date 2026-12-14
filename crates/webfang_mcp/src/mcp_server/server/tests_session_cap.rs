@@ -258,21 +258,21 @@ async fn the_shed_carries_retry_after_for_the_configured_window() {
     );
 }
 
-/// The user-facing sentence is Spanish, unlike the transport-neutral
-/// English containment message (`PANIC_CONTAINED_MESSAGE`), and it makes
+/// The user-facing sentence is English, like the transport-neutral
+/// containment message (`PANIC_CONTAINED_MESSAGE`), and it makes
 /// no promise the cap cannot keep: it must not claim a wait in SECONDS,
 /// because the wait is one window.
 #[test]
-fn session_cap_user_message_is_spanish_and_promises_no_wait() {
-    let has_spanish_char = SESSION_CAP_USER_MESSAGE
+fn session_cap_user_message_is_english_and_promises_no_wait() {
+    let has_accented_char = SESSION_CAP_USER_MESSAGE
         .chars()
         .any(|c| matches!(c, 'ñ' | 'á' | 'é' | 'í' | 'ó' | 'ú'));
     assert!(
-        SESSION_CAP_USER_MESSAGE.contains("Límite") && has_spanish_char,
-        "the operator-facing sentence must be Spanish, got: {SESSION_CAP_USER_MESSAGE}"
+        SESSION_CAP_USER_MESSAGE.contains("MCP session limit reached") && !has_accented_char,
+        "the operator-facing sentence must be English, got: {SESSION_CAP_USER_MESSAGE}"
     );
     assert!(
-        !SESSION_CAP_USER_MESSAGE.contains("segundos"),
+        !SESSION_CAP_USER_MESSAGE.contains("seconds"),
         "the wait is one admission window (300s by default), not seconds: \
          {SESSION_CAP_USER_MESSAGE}"
     );

@@ -141,7 +141,7 @@ async fn store_session_results_enforces_the_budget_from_the_state() {
 
     let message = session_budget_message(&overflow);
     assert!(
-        message.contains("presupuesto"),
+        message.contains("session result budget"),
         "the message states what happened: {message}"
     );
     assert!(

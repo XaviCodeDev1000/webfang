@@ -32,7 +32,7 @@ use webfang_core::application::vault_search::{SyncSummary, VaultSearchResult, Va
 use webfang_core::domain::DocumentChunk;
 use webfang_core::infrastructure::obsidian::{detect_vault, VaultFsReader};
 
-/// Build an honest tool error (`isError:true`) carrying a Spanish message.
+/// Build an honest tool error (`isError:true`) carrying a English message.
 ///
 /// Unavailable-AI message that reports the runtime state of the daemon.
 ///
@@ -50,9 +50,9 @@ use webfang_core::infrastructure::obsidian::{detect_vault, VaultFsReader};
 /// `WEBFANG_EMBEDDING_PROVIDER` env var.
 fn ai_unavailable(feature: &str) -> String {
     format!(
-        "funcionalidad no disponible: {feature}. Requiere un provider de embeddings \
-         remoto configurado: pasá '--embedding-provider <id>' (o exportá \
-         WEBFANG_EMBEDDING_PROVIDER) con un provider configurado en el archivo de config."
+        "feature unavailable: {feature}. Requires a configured remote embedding \
+         provider: pass '--embedding-provider <id>' (or export \
+         WEBFANG_EMBEDDING_PROVIDER) with a provider configured in the config file."
     )
 }
 
@@ -124,11 +124,11 @@ impl McpHandler {
             return Ok(provenance::neutralized_error(&err.to_string()));
         }
 
-        // REQ-02: absent cleaner (no provider configured) -> honest Spanish
+        // REQ-02: absent cleaner (no provider configured) -> honest English
         // error.
         let Some(cleaner) = self.state.container.cleaner() else {
             return Ok(provenance::neutralized_error(&ai_unavailable(
-                "limpieza semántica con IA",
+                "AI semantic cleaning",
             )));
         };
 
@@ -138,7 +138,7 @@ impl McpHandler {
             Ok(resp) => resp,
             Err(e) => {
                 return Ok(provenance::neutralized_error(&format!(
-                    "no se pudo obtener la página: {e}"
+                    "could not fetch the page: {e}"
                 )))
             },
         };
@@ -146,7 +146,7 @@ impl McpHandler {
             Ok(docs) => docs,
             Err(e) => {
                 return Ok(provenance::neutralized_error(&format!(
-                    "error al limpiar el contenido: {e}"
+                    "error cleaning the content: {e}"
                 )))
             },
         };
@@ -167,7 +167,7 @@ impl McpHandler {
             Ok(json) => json,
             Err(e) => {
                 return Ok(provenance::neutralized_error(&format!(
-                    "error al serializar la respuesta: {e}"
+                    "error serializing the response: {e}"
                 )))
             },
         };
@@ -201,17 +201,17 @@ impl McpHandler {
         // Check all three required ports are available.
         let Some(embedding) = self.state.container.embedding_port() else {
             return Ok(provenance::neutralized_error(&ai_unavailable(
-                "búsqueda semántica en Obsidian",
+                "semantic search in Obsidian",
             )));
         };
         let Some(repo) = self.state.container.note_repository() else {
             return Ok(provenance::neutralized_error(
-                "funcionalidad no disponible: no hay repositorio de notas configurado. Verifica la configuración de persistencia.",
+                "feature unavailable: no note repository configured. Check the persistence configuration.",
             ));
         };
         let Some(chunker) = self.state.container.text_chunker() else {
             return Ok(provenance::neutralized_error(&ai_unavailable(
-                "chunker de texto",
+                "text chunker",
             )));
         };
 
@@ -271,12 +271,12 @@ impl McpHandler {
                 match serde_json::to_string(&envelope) {
                     Ok(json) => Ok(provenance::local_text(&json)),
                     Err(e) => Ok(provenance::neutralized_error(&format!(
-                        "error al serializar la respuesta: {e}"
+                        "error serializing the response: {e}"
                     ))),
                 }
             },
             Err(e) => Ok(provenance::neutralized_error(&format!(
-                "error en la búsqueda semántica: {e}"
+                "error in semantic search: {e}"
             ))),
         }
     }

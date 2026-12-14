@@ -5,7 +5,7 @@
 //! `validate_url_no_ssrf` used to collapse five distinct failures into one
 //! shape: `-32602 invalid_params` with `data: None`. That made a transient DNS
 //! outage indistinguishable from a caller aiming at internal infrastructure,
-//! and the only way to tell them apart was to parse Spanish message text. This
+//! and the only way to tell them apart was to parse human-facing message text. This
 //! suite pins the machine-readable half of the replacement decision table —
 //! the JSON-RPC `code` plus the `data.reason` slug:
 //!

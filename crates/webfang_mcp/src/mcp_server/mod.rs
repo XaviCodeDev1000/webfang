@@ -163,8 +163,8 @@ pub fn build_mcp_state(
 /// The function is KEPT — with the same name, the same signature and the same
 /// call sites — because the two MCP binaries call it unconditionally and
 /// because the AI TOOLS are registered in every configuration: `semantic_cleaner`
-/// and `search_obsidian` keep answering with their honest Spanish
-/// "funcionalidad no disponible" error, exactly as a non-`ai` build always
+/// and `search_obsidian` keep answering with their honest English
+/// "feature unavailable" error, exactly as a non-`ai` build always
 /// did. The tool list and the provenance wrapping are therefore unchanged.
 ///
 /// Wiring the remote `EmbeddingPort` into the daemon is NOT done here: it

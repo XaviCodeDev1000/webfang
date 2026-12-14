@@ -173,7 +173,7 @@ fn build_state(
 /// or `WEBFANG_MCP_MAX_SESSIONS` is a misconfiguration and NOT a mode: clamping
 /// it to 1 in silence is how `CategoryLimits` used to hide one, and reading it
 /// as "never release" would turn the cap into a lifetime lockout. Both fail
-/// fast with a Spanish operator message instead.
+/// fast with a English operator message instead.
 ///
 /// The upper bound is the same discipline applied to MAGNITUDE rather than to
 /// zero: `SessionCap` pre-reserves its deque to the accepted maximum, so an
@@ -184,17 +184,17 @@ fn build_state(
 fn require_positive_max_sessions(raw: usize) -> Result<NonZeroUsize> {
     if raw > MAX_ALLOWED_SESSIONS_CAP {
         return Err(anyhow::anyhow!(
-            "El límite de sesiones no puede superar {MAX_ALLOWED_SESSIONS_CAP} (recibido: {raw}). Defina --max-sessions o WEBFANG_MCP_MAX_SESSIONS con un valor dentro del rango."
+            "The session limit cannot exceed {MAX_ALLOWED_SESSIONS_CAP} (received: {raw}). Set --max-sessions or WEBFANG_MCP_MAX_SESSIONS to a value within the range."
         ));
     }
     NonZeroUsize::new(raw).ok_or_else(|| {
         anyhow::anyhow!(
-            "El límite de sesiones debe ser mayor que 0 (recibido: {raw}). Defina --max-sessions o WEBFANG_MCP_MAX_SESSIONS con un valor positivo."
+            "The session limit must be greater than 0 (received: {raw}). Set --max-sessions or WEBFANG_MCP_MAX_SESSIONS to a positive value."
         )
     })
 }
 
-/// Spanish warning for a window shorter than rmcp's session keep-alive: a slot
+/// English warning for a window shorter than rmcp's session keep-alive: a slot
 /// is released one window after its admission, so a window shorter than the
 /// session's maximum life no longer bounds the number of LIVE sessions — it
 /// bounds the creation rate instead, while the session map keeps growing until
@@ -203,7 +203,7 @@ fn require_positive_max_sessions(raw: usize) -> Result<NonZeroUsize> {
 /// leaves the operator believing a cap is on when it is not bounding anything
 /// that matters.
 const SHORT_WINDOW_WARNING: &str =
-    "La ventana del límite de sesiones es más corta que el keep-alive de sesión de rmcp: el límite ya no acota las sesiones vivas, solo la tasa de creación. Aumente --session-cap-window-secs o WEBFANG_MCP_SESSION_CAP_WINDOW_SECS.";
+    "The session limit window is shorter than rmcp's session keep-alive: the limit no longer bounds live sessions, only the creation rate. Increase --session-cap-window-secs or WEBFANG_MCP_SESSION_CAP_WINDOW_SECS.";
 
 /// Window counterpart of [`require_positive_max_sessions`]: zero would mean
 /// "a slot is never released", silently converting the cap into a permanent one
@@ -212,7 +212,7 @@ const SHORT_WINDOW_WARNING: &str =
 fn require_positive_session_cap_window(raw: u64) -> Result<NonZeroU64> {
     let window = NonZeroU64::new(raw).ok_or_else(|| {
         anyhow::anyhow!(
-            "La ventana del límite de sesiones debe ser mayor que 0 segundos (recibido: {raw}). Defina --session-cap-window-secs o WEBFANG_MCP_SESSION_CAP_WINDOW_SECS con un valor positivo."
+            "The session limit window must be greater than 0 seconds (received: {raw}). Set --session-cap-window-secs or WEBFANG_MCP_SESSION_CAP_WINDOW_SECS to a positive value."
         )
     })?;
 
@@ -229,11 +229,11 @@ fn require_positive_session_cap_window(raw: u64) -> Result<NonZeroU64> {
     Ok(window)
 }
 
-/// Spanish warning printed when the operator explicitly asks for anonymous
+/// English warning printed when the operator explicitly asks for anonymous
 /// operation (#1611, G-18): the mode is legitimate, but it should never be
 /// mistaken for a hardened deployment.
 const ANONYMOUS_START_WARNING: &str =
-    "El servidor MCP acepta peticiones sin token en loopback. Cualquier proceso local puede usar todas las herramientas. Defina --auth-token (o WEBFANG_MCP_AUTH_TOKEN) en cualquier despliegue compartido.";
+    "The MCP server accepts tokenless requests on loopback. Any local process can use all the tools. Set --auth-token (or WEBFANG_MCP_AUTH_TOKEN) on any shared deployment.";
 
 /// Parse `argv`, keeping WHERE the bearer token came from (#3195, S1).
 ///
@@ -359,10 +359,11 @@ async fn main() -> Result<()> {
     // error). A construction failure propagates as a
     // typed error to the supervisor: stderr message + exit code, never a
     // panic backtrace (#1123).
-    let container =
-        Arc::new(build_container().await.map_err(|e| {
-            anyhow::anyhow!("No se pudo crear el contenedor del servidor MCP: {e}")
-        })?);
+    let container = Arc::new(
+        build_container()
+            .await
+            .map_err(|e| anyhow::anyhow!("Could not create the MCP server container: {e}"))?,
+    );
 
     // Shared composition root (#1300) + the DOM inspector this binary ships
     // (#1294 NS-01). The bounded shared Downloader comes from `build_mcp_state`

@@ -126,19 +126,19 @@ fn validated_obsidian_uri(params: &BuildObsidianUriParams) -> Result<String, Str
 /// prefix: the severity had to be faked INSIDE a success envelope because the
 /// envelope itself said "success". The prefix is now dropped — the envelope
 /// carries the severity, and repeating it in the text would be a second,
-/// weaker copy of the same signal. The Spanish wording is otherwise unchanged.
+/// weaker copy of the same signal. The English wording is otherwise unchanged.
 fn dispatch_outcome_to_result(
     uri: &str,
     outcome: Result<DispatchStatus, String>,
 ) -> CallToolResult {
     match outcome {
         Ok(DispatchStatus::Dispatched) => {
-            provenance::local_text(&format!("Abriendo en Obsidian: {uri}"))
+            provenance::local_text(&format!("Opening in Obsidian: {uri}"))
         },
         Ok(DispatchStatus::HandlerFailed) => provenance::neutralized_error(&format!(
-            "El manejador de URI falló (Obsidian puede no estar instalado). URI: {uri}"
+            "The URI handler failed (Obsidian may not be installed). URI: {uri}"
         )),
-        Err(e) => provenance::neutralized_error(&format!("error al abrir Obsidian: {e}")),
+        Err(e) => provenance::neutralized_error(&format!("error opening Obsidian: {e}")),
     }
 }
 
@@ -319,8 +319,8 @@ mod tests {
         );
         let text = result_text(&res);
         assert!(
-            text.contains("El manejador de URI falló"),
-            "the Spanish reason must reach the agent, got: {text}"
+            text.contains("The URI handler failed"),
+            "the English reason must reach the agent, got: {text}"
         );
         assert!(
             !text.contains('\u{26a0}'),
@@ -334,11 +334,11 @@ mod tests {
     fn dispatch_start_failure_is_a_tool_error() {
         let res = dispatch_outcome_to_result(
             "obsidian://open?vault=MyVault&file=note",
-            Err("no se encontró el manejador".to_string()),
+            Err("handler not found".to_string()),
         );
         assert_eq!(res.is_error, Some(true), "a spawn failure is an error");
         assert!(
-            result_text(&res).contains("no se encontró el manejador"),
+            result_text(&res).contains("handler not found"),
             "the underlying reason must survive"
         );
     }
@@ -353,7 +353,7 @@ mod tests {
         );
         assert_ne!(res.is_error, Some(true), "a dispatched URI is not an error");
         assert!(
-            result_text(&res).contains("Abriendo en Obsidian"),
+            result_text(&res).contains("Opening in Obsidian"),
             "the success message must survive"
         );
     }

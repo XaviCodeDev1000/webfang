@@ -4,7 +4,7 @@ use super::*;
 /// REQ-MCP-EXPORT-05 (re-pointed to the session source, #1290): when the
 /// session holds no results — no crawl has run, or its extraction produced
 /// nothing — the loader must return an honest `CallToolResult::error`
-/// (isError:true) carrying the Spanish "no hay resultados" message —
+/// (isError:true) carrying the English "no results available to export" message —
 /// never a fake success, never a silently empty file.
 #[test]
 fn load_session_results_empty_session_is_honest_error() {
@@ -13,7 +13,7 @@ fn load_session_results_empty_session_is_honest_error() {
         load_session_results(&session_results).expect_err("an empty session must be an error");
 
     // Serialize exactly as the MCP transport would, then assert the honest
-    // error contract: isError:true plus the Spanish message.
+    // error contract: isError:true plus the English message.
     let json = serde_json::to_value(&err).expect("CallToolResult must serialize");
     assert_eq!(
         json.get("isError").and_then(|v| v.as_bool()),
@@ -28,8 +28,8 @@ fn load_session_results_empty_session_is_honest_error() {
         .and_then(|t| t.as_str())
         .unwrap_or_default();
     assert!(
-        text.contains("no hay resultados disponibles para exportar"),
-        "honest Spanish no-results error expected, got: {text}"
+        text.contains("no results available to export"),
+        "honest English no-results error expected, got: {text}"
     );
 }
 

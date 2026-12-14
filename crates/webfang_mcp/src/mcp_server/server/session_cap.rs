@@ -54,7 +54,7 @@ pub const DEFAULT_SESSION_CAP_WINDOW_SECS: u64 = 300;
 /// `Instant` is 16 bytes, so
 /// `--max-sessions 1000000000` reserves ~16 GB at startup and aborts the
 /// process with a raw allocator failure — before the fail-fast checks next to
-/// it could say anything in Spanish. 100 000 is three orders of magnitude
+/// it could say anything at all. 100 000 is three orders of magnitude
 /// above any real fleet (the default is 64) while capping the reservation at
 /// ~1.6 MB, so a fat-fingered magnitude is an error message instead of a dead
 /// process.
@@ -69,7 +69,7 @@ pub(super) const MCP_SESSION_ID_HEADER: &str = "mcp-session-id";
 /// `operation` field of every event this cap emits — the resource it governs.
 pub(super) const SESSION_OPERATION: &str = "mcp.session.create";
 
-/// Spanish sentence for the operator to hand to whoever is being shed, carried
+/// English sentence for the operator to hand to whoever is being shed, carried
 /// as the `user_message` field of the rejection event (see
 /// `session_cap_middleware` for why it is not an HTTP body).
 /// Says what actually happened, with no promise about the wait: the wait is
@@ -77,7 +77,7 @@ pub(super) const SESSION_OPERATION: &str = "mcp.session.create";
 /// lie for the very configuration the crate ships. The machine-readable half
 /// of the same answer is the `Retry-After` header on the 429.
 pub(super) const SESSION_CAP_USER_MESSAGE: &str =
-    "Límite de sesiones MCP alcanzado. La ventana de admisión está completa; reintente cuando expire la sesión más antigua.";
+    "MCP session limit reached. The admission window is full; retry when the oldest session expires.";
 
 /// Whether `path` addresses the nested MCP endpoint (`/mcp` or `/mcp/…`).
 ///
@@ -309,9 +309,9 @@ impl SessionCap {
 /// Rejection is a 429 with an EMPTY body, exactly like
 /// `rate_limit_middleware`: load shedding is an HTTP-layer answer, and the repo
 /// does not answer it with a JSON-RPC envelope. The reason a client was shed
-/// therefore reaches the operator and not the agent — as the Spanish
+/// therefore reaches the operator and not the agent — as the English
 /// `user_message` field of the event below (tracing field names and event
-/// messages stay English; the sentence a human hands to a user is Spanish).
+/// messages stay English; the sentence a human hands to a user is English).
 ///
 /// The one thing the client IS told is WHEN to come back: a 429 without
 /// `Retry-After` tells an agent nothing, and the honest answer is computable —

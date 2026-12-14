@@ -17,8 +17,8 @@ fn discovered_urls_serialization_failure_is_a_tool_error() {
     );
     let text = result_text(&res);
     assert!(
-        text.contains("no se pudo serializar la lista de URLs"),
-        "the honest Spanish reason must reach the agent, got: {text}"
+        text.contains("could not serialize the URL list"),
+        "the honest English reason must reach the agent, got: {text}"
     );
 }
 

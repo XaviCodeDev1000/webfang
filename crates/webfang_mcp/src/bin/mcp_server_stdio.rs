@@ -365,11 +365,11 @@ where
 /// drop, worker in `read(stdin)`). The crawl-result writer is already drained
 /// by the caller; the OS reaps the rest.
 ///
-/// The user-facing line is Spanish on stderr, matching `CliExit::IoError`'s
+/// The user-facing line is English on stderr, matching `CliExit::IoError`'s
 /// `Termination::report` that this bypasses; stdout stays reserved for JSON-RPC.
 fn exit_transport_death(event: &'static str, detail: &str) -> ! {
     tracing::error!(error = %detail, "mcp stdio transport dead: {event}, shutting down");
-    let message = format!("El servidor MCP por stdio terminó con error: {detail}");
+    let message = format!("The MCP server over stdio exited with error: {detail}");
     eprintln!("Error: {message}");
     std::process::exit(EXIT_IO_ERROR.into());
 }
@@ -428,9 +428,7 @@ async fn main() -> CliExit {
         Ok(container) => Arc::new(container),
         Err(e) => {
             tracing::error!(error = %e, "MCP stdio boot failed: container construction");
-            return CliExit::ConfigError(format!(
-                "No se pudo crear el contenedor del servidor MCP: {e}"
-            ));
+            return CliExit::ConfigError(format!("Could not create the MCP server container: {e}"));
         },
     };
 
@@ -447,9 +445,7 @@ async fn main() -> CliExit {
         Ok(state) => state,
         Err(e) => {
             tracing::error!(error = %e, "MCP stdio boot failed: shared downloader construction");
-            return CliExit::ConfigError(format!(
-                "No se pudo construir el estado del servidor MCP: {e}"
-            ));
+            return CliExit::ConfigError(format!("Could not build the MCP server state: {e}"));
         },
     };
 
@@ -484,7 +480,7 @@ async fn main() -> CliExit {
         Ok(server) => server,
         Err(e) => {
             tracing::error!(error = %e, "mcp stdio serve failed");
-            return CliExit::IoError(format!("No se pudo iniciar el servidor MCP por stdio: {e}"));
+            return CliExit::IoError(format!("Could not start the MCP server over stdio: {e}"));
         },
     };
 
@@ -534,7 +530,7 @@ async fn main() -> CliExit {
     let Some(waiting_result) = session_outcome else {
         let detail = stdout_signal
             .first_error_message()
-            .unwrap_or_else(|| "el cliente cerró la tubería de salida".to_string());
+            .unwrap_or_else(|| "the client closed the output pipe".to_string());
         exit_transport_death("stdout broken pipe: client closed read end", &detail);
     };
 
@@ -543,7 +539,7 @@ async fn main() -> CliExit {
     // aimed at the spawning MCP client (#1108).
     if let Err(e) = waiting_result {
         tracing::error!(error = %e, "mcp server terminated with error");
-        return CliExit::IoError(format!("El servidor MCP por stdio terminó con error: {e}"));
+        return CliExit::IoError(format!("The MCP server over stdio exited with error: {e}"));
     }
 
     CliExit::Success

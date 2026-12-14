@@ -686,7 +686,7 @@ async fn test_export_file_writes_content() {
 }
 
 /// REQ-MCP-EXPORT-05: an empty repository yields an honest CallToolResult::error
-/// (isError:true, Spanish) — never a fake success.
+/// (isError:true, English) — never a fake success.
 #[tokio::test]
 async fn test_export_jsonl_empty_repo_honest_error() {
     let (base_url, _handle, _container_tmp) = start_seeded_server(0).await;
@@ -719,7 +719,7 @@ async fn test_export_jsonl_empty_repo_honest_error() {
 }
 
 /// REQ-MCP-EXPORT-05: export_file with empty content yields an honest
-/// CallToolResult::error (isError:true, Spanish).
+/// CallToolResult::error (isError:true, English).
 #[tokio::test]
 async fn test_export_file_missing_content_honest_error() {
     let (base_url, _handle, _container_tmp) = start_seeded_server(0).await;
@@ -790,7 +790,7 @@ async fn test_export_invalid_format_hard_error() {
 }
 
 /// REQ-MCP-EXPORT-07 (uncreatable output_dir): an output directory that cannot
-/// be created yields an honest CallToolResult::error (isError:true, Spanish) —
+/// be created yields an honest CallToolResult::error (isError:true, English) —
 /// never a fake success. The directory is made uncreatable by routing it
 /// through an existing regular file, so `create_dir_all` fails inside the
 /// exporter (ExporterError::DirectoryCreation) and surfaces via process_results.
@@ -953,7 +953,7 @@ async fn test_scrape_then_metrics_reflects_it_cross_session() {
     });
 }
 
-/// REQ-05: a fresh server with NO recorded scrapes returns an honest Spanish
+/// REQ-05: a fresh server with NO recorded scrapes returns an honest English
 /// pre-condition error (isError:true) — never the legacy canned success JSON.
 #[tokio::test]
 async fn test_metrics_empty_state_honest_error() {
@@ -987,7 +987,7 @@ async fn test_metrics_empty_state_honest_error() {
 // ============================================================================
 
 /// REQ-04: search_obsidian returns an honest `CallToolResult::error`
-/// (isError:true, Spanish) when the vault-search ports are absent.
+/// (isError:true, English) when the vault-search ports are absent.
 ///
 /// `start_test_server` builds a bare `Container` and never wires the
 /// embedding/note/chunker ports (the production wiring resolves a remote
@@ -1060,7 +1060,7 @@ async fn test_semantic_cleaner_invalid_url_is_invalid_params() {
 
 /// REQ-02: with no cleaner injected (bare container),
 /// `semantic_cleaner` returns an honest `CallToolResult::error` (isError:true,
-/// Spanish) for a valid URL — never a protocol error, never a false success,
+/// English) for a valid URL — never a protocol error, never a false success,
 /// and no fetch is attempted.
 #[tokio::test]
 async fn test_semantic_cleaner_without_cleaner_is_honest_error() {
@@ -1411,7 +1411,7 @@ async fn semantic_cleaner_with_cleaner_success() {
 }
 
 /// REQ-MCP-AI-02: `search_obsidian` without vault/index returns an honest
-/// `CallToolResult::error` (isError:true, Spanish).
+/// `CallToolResult::error` (isError:true, English).
 ///
 /// Never needed a cached model — the daemon has no vault ports wired, so the
 /// tool degrades honestly. The `ignore` it carried described a dependency

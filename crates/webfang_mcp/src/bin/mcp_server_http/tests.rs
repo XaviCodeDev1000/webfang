@@ -67,12 +67,12 @@ async fn http_composition_root_keeps_the_export_roots_contract() {
     );
 }
 
-/// #1611 F6: a zero cap fails fast at the argv boundary with a Spanish
+/// #1611 F6: a zero cap fails fast at the argv boundary with an English
 /// message naming both configuration surfaces. The old `CategoryLimits`
 /// clamp made a zero limit silently mean 1 and hid the misconfiguration —
 /// pinning the refusal is what keeps that from coming back here.
 #[test]
-fn zero_session_cap_is_refused_with_a_spanish_message() {
+fn zero_session_cap_is_refused_with_an_english_message() {
     let err = require_positive_max_sessions(0)
         .expect_err("a cap of zero must be refused, not clamped")
         .to_string();
@@ -102,7 +102,7 @@ fn zero_session_cap_is_refused_with_a_spanish_message() {
 /// aborts the process with a raw allocator message — the exact failure the
 /// fail-fast discipline above exists to prevent, arriving one step later.
 #[test]
-fn an_absurd_session_cap_is_refused_with_a_spanish_message() {
+fn an_absurd_session_cap_is_refused_with_an_english_message() {
     let err = require_positive_max_sessions(MAX_ALLOWED_SESSIONS_CAP + 1)
         .expect_err("a cap above the ceiling must be refused, not accepted")
         .to_string();
@@ -131,7 +131,7 @@ fn an_absurd_session_cap_is_refused_with_a_spanish_message() {
 /// Same for the window: zero would mean "never release a slot", i.e. a
 /// lifetime cap nobody asked for.
 #[test]
-fn zero_session_cap_window_is_refused_with_a_spanish_message() {
+fn zero_session_cap_window_is_refused_with_an_english_message() {
     let err = require_positive_session_cap_window(0)
         .expect_err("a zero window must be refused, not clamped")
         .to_string();
@@ -198,12 +198,12 @@ fn capture_logs(f: impl FnOnce()) -> String {
 /// is told: from then on the cap bounds the creation RATE, not the number
 /// of live sessions, and a server that looks capped is not.
 #[test]
-fn a_short_window_warns_in_spanish_that_live_sessions_are_unbounded() {
+fn a_short_window_warns_in_english_that_live_sessions_are_unbounded() {
     let logs = capture_logs(|| {
         require_positive_session_cap_window(1).expect("one second is still valid");
     });
     assert!(
-        logs.contains("sesiones vivas"),
+        logs.contains("live sessions"),
         "the warning must say what stopped being bounded: {logs}"
     );
     assert!(

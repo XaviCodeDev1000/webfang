@@ -10,7 +10,7 @@ use webfang_core::domain::ScrapedContent;
 /// Run a real export of persisted results to the given format.
 ///
 /// Maps operational [`ExporterError`](webfang_core::domain::exporter::ExporterError)s
-/// to an honest `CallToolResult::error` (isError:true, Spanish) and reports the
+/// to an honest `CallToolResult::error` (isError:true, English) and reports the
 /// real written path on success.
 ///
 /// On success a provenance sidecar is written next to the export (PI-9) and its
@@ -54,7 +54,7 @@ pub(super) async fn export_results(
             Ok(export_success_result(count, &path, skipped_non_utf8))
         },
         Ok(Err(e)) => Ok(provenance::neutralized_error(&format!(
-            "error al exportar: {e}"
+            "error exporting: {e}"
         ))),
         Err(join) => {
             tracing::warn!(error = %join, "export_spawn_blocking_join_failed");

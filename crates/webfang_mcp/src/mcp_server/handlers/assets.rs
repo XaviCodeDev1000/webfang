@@ -117,9 +117,9 @@ fn assets_tool_result(
 ) -> CallToolResult {
     match json {
         Ok(content) => provenance::untrusted_text(origin, &content),
-        Err(e) => provenance::neutralized_error(&format!(
-            "no se pudo serializar la respuesta de assets: {e}"
-        )),
+        Err(e) => {
+            provenance::neutralized_error(&format!("could not serialize the assets response: {e}"))
+        },
     }
 }
 
@@ -292,8 +292,8 @@ mod tests {
         );
         let text = result_text(&res);
         assert!(
-            text.contains("no se pudo serializar"),
-            "the honest Spanish reason must reach the agent, got: {text}"
+            text.contains("could not serialize"),
+            "the honest English reason must reach the agent, got: {text}"
         );
         assert!(
             !text.contains("failed to serialize"),
