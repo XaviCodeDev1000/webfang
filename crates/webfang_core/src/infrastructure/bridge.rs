@@ -228,7 +228,7 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     } else if let Some(s) = payload.downcast_ref::<String>() {
         s.clone()
     } else {
-        "tipo de pánico desconocido (no es String ni &str)".to_string()
+        "unknown panic payload type (neither String nor &str)".to_string()
     }
 }
 

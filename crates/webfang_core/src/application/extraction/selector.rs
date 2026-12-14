@@ -167,7 +167,7 @@ pub(super) fn needs_table_context(tag: &str) -> bool {
 /// [`SelectorErrorKind::InvalidSelector`] diagnostic for debugging; only this
 /// sanitized message reaches the user.
 pub(super) fn invalid_selector_message(selector: &str) -> String {
-    format!("selector CSS inválido: '{selector}' — se usó el HTML completo como fallback")
+    format!("invalid CSS selector '{selector}': full HTML used as fallback")
 }
 
 pub(super) fn fallback(

@@ -60,7 +60,7 @@ impl TextChunker for MarkdownChunker {
     fn chunk_text(&self, text: &str) -> Result<Vec<TextChunk>, SemanticError> {
         if text.trim().is_empty() {
             return Err(SemanticError::Tokenize(
-                "el texto a segmentar está vacío".to_string(),
+                "text to chunk is empty".to_string(),
             ));
         }
 

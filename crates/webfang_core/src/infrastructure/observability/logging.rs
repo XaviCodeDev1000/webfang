@@ -172,12 +172,12 @@ pub fn init_json_logging_dual(
             .json();
 
         subscriber.with(json_layer).try_init().map_err(|e| {
-            ScraperError::Config(format!("no se pudo instalar el subscriber de logging: {e}"))
+            ScraperError::Config(format!("failed to install the logging subscriber: {e}"))
         })?;
         Ok(log_guard)
     } else {
         subscriber.try_init().map_err(|e| {
-            ScraperError::Config(format!("no se pudo instalar el subscriber de logging: {e}"))
+            ScraperError::Config(format!("failed to install the logging subscriber: {e}"))
         })?;
         Ok(LogGuard::no_op())
     }
@@ -217,14 +217,14 @@ mod tests {
         // deliberately installs a global subscriber: alphabetically it sorts
         // first, and under parallel scheduling the install race can go either
         // way. Both outcomes are contract-correct (#1814): `Ok` on a fresh
-        // process, or the typed Spanish conflict error when a global
+        // process, or the typed English conflict error when a global
         // subscriber already exists. Any OTHER error is a real regression and
         // still fails this assertion.
         match init_json_logging("info", None, "test-app") {
             Ok(_guard) => {},
             Err(err) => assert!(
                 err.to_string()
-                    .contains("no se pudo instalar el subscriber de logging"),
+                    .contains("failed to install the logging subscriber"),
                 "the only acceptable failure is the typed subscriber conflict, got: {err}"
             ),
         }
@@ -246,14 +246,14 @@ mod tests {
         // Act
         let result = init_json_logging_dual("info", false, false, None, "subscriber-conflict");
 
-        // Assert: a typed Config error naming the failure, in Spanish.
+        // Assert: a typed Config error naming the failure, in English.
         let Err(err) = result else {
             panic!("init must fail when a global subscriber is already installed");
         };
         assert!(
             err.to_string()
-                .contains("no se pudo instalar el subscriber de logging"),
-            "error must name the subscriber failure in Spanish, got: {err}"
+                .contains("failed to install the logging subscriber"),
+            "error must name the subscriber failure in English, got: {err}"
         );
     }
 
