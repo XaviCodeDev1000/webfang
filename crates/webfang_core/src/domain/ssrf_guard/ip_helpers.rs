@@ -137,7 +137,22 @@ pub fn is_ipv6_teredo(v6: &Ipv6Addr) -> bool {
 /// fail to parse as plain IPs and are treated as non-literals.
 #[must_use]
 pub fn is_forbidden_literal_host(host: &str) -> bool {
-    parse_ip_literal(host).is_some_and(|ip| is_forbidden_ip(&ip))
+    forbidden_ip_literal(host).is_some()
+}
+
+/// The parsed address when `host` is a literal IP in a forbidden range —
+/// the address-carrying form of [`is_forbidden_literal_host`] (#3438).
+///
+/// Entry validators that must name the offending IP in their refusal
+/// (the MCP pre-check) call this instead of re-spelling
+/// `parse_ip_literal(host).filter(is_forbidden_ip)`. Unlike
+/// [`seed_guard_refusal`](super::seed_guard_refusal) this verdict carries
+/// no entry-guard env hatch: it is the pure parse-plus-deny-list verdict,
+/// so a caller layer keeps its own kill-switch instead of inheriting the
+/// core entry layer's.
+#[must_use]
+pub fn forbidden_ip_literal(host: &str) -> Option<IpAddr> {
+    parse_ip_literal(host).filter(is_forbidden_ip)
 }
 
 /// Parameterized literal-host verdict (#1462): [`is_forbidden_literal_host`]

@@ -91,6 +91,11 @@ impl Engine {
         } else {
             0.0
         };
+        // #3336: the first surviving canonical key a query duplicate
+        // collapsed into (empty when the run recorded no query collapse),
+        // so the info summary names the survivor the per-instance debug
+        // line already carried.
+        let query_collapse_survivor = self.scheduler.query_collapse_survivor();
         info!(
             total_pages = total_pages,
             succeeded = succeeded,
@@ -120,6 +125,7 @@ impl Engine {
             // the same line in the log. A VOLUME metric — a repeated query URL
             // counts again — never a page count.
             query_duplicates_rejected = self.scheduler.query_duplicates_rejected(),
+            query_collapse_survivor = query_collapse_survivor.as_deref().unwrap_or(""),
             duration_secs = duration.as_secs(),
             // #1610 (OBS-H7): `duration_secs` is whole seconds, so every run
             // under one second reported 0 and the crawl cost was only

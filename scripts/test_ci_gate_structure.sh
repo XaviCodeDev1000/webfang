@@ -230,7 +230,7 @@ miri|conditional:continue-on-error: true|nightly FFI lane, job-level continue-on
 miri-infra-fast|conditional:continue-on-error: true|nightly FFI lane, job-level continue-on-error
 miri-infra-slow|conditional:continue-on-error: true|nightly FFI lane, job-level continue-on-error
 flake-detection|conditional:continue-on-error: true|nightly retries-0 flake report, job-level continue-on-error (#2286)
-cfg-windows-lint|conditional:needs_crossplatform == 'true'|planner-gated cfg(windows) cross-lint (#2658 class found by #2732/#2733). The 'promoted to required after 20 consecutive green runs' promise is NOT counted by anything: it is a headstone until a counter exists"
+cfg-windows-lint|conditional:needs_crossplatform == 'true'|planner-gated cfg(windows) cross-lint (#2658 class found by #2732/#2733). NON-REQUIRED, status as-is (#3135): the ci.yml 'promote after 20 consecutive green runs' text is NOT a live condition — nothing counts the streak, no measured-cost record exists in the repo, and the text does not define what a countable run is (skipped-by-the-planner runs included or not), so wiring a counter would invent promotion policy rather than implement the stated one. Promotion needs an owner decision with a recorded cost measurement; until then this entry states the job's actual status, not a promise"
 
 
 while IFS= read -r job; do
@@ -748,6 +748,29 @@ else
   bad "profile-level flaky-result drifted: got [$FLAKY_PROFILES], expected [$FLAKY_PROFILES_EXPECTED]. Coverage is deliberately neutral because it measures lines, not retries; any other profile needs its reason here"
 fi
 
+# --- S9: the relaxed tag-ancestry wiring is a decision, so it is pinned -------
+# The coherence step may relax only the ancestry half, and only for a pull
+# request whose base is a release or support line. An always-true switch
+# would silently disable the ancestry guard on every PR to main, and a
+# non-empty test in the shell would let the string "false" enable the
+# relaxation: both shapes must red here, never pass as wiring drift.
+RELAX_LINE="$(grep -F 'COHERENCE_RELAX_TAG_ANCESTRY:' "$CI_YML" | head -1 || true)"
+if printf '%s' "$RELAX_LINE" | grep -qF "github.event_name == 'pull_request'" \
+  && printf '%s' "$RELAX_LINE" | grep -qF "startsWith(github.event.pull_request.base.ref, 'release/')" \
+  && printf '%s' "$RELAX_LINE" | grep -qF "startsWith(github.event.pull_request.base.ref, 'support/')"; then
+  ok "tag ancestry is relaxed only for pull requests targeting release or support lines"
+else
+  bad "the tag-ancestry relaxation no longer depends on the event and the PR base ref with release/ and support/ prefixes (got: $RELAX_LINE): an always-true or base-blind switch would silently disable the ancestry guard on main"
+fi
+RELEASE_PLZ_YML="$WF_ROOT/release-plz.yml"
+# shellcheck disable=SC2016  # the pattern is literal ci.yml source text, not a shell expansion
+if grep -qF '[ "$COHERENCE_RELAX_TAG_ANCESTRY" = "true" ]' "$CI_YML" \
+  && { [[ ! -f "$RELEASE_PLZ_YML" ]] || ! grep -qF -- '--allow-non-ancestor-tag' "$RELEASE_PLZ_YML"; }; then
+  ok "the coherence step passes the relaxation only on an exact true and release-plz.yml stays strict"
+else
+  bad "the coherence step must compare the switch against \"true\" (a non-empty test would let 'false' enable the relaxation) and release-plz.yml must never pass --allow-non-ancestor-tag"
+fi
+
 
 echo
 if [[ "$fail" -ne 0 ]]; then
@@ -1029,7 +1052,17 @@ export GUARD_PARITY_GATE="$SELF/fast-gate.sh"
 expect_fail "guard parity loses a wired guard"
 unset GUARD_PARITY_GATE
 
-# Case 26: a declared job with neither a lane nor a NEVER-TOUCHED exception
+# Case 26: the relaxed tag-ancestry switch becomes always true.
+sed 's|^          COHERENCE_RELAX_TAG_ANCESTRY:.*$|          COHERENCE_RELAX_TAG_ANCESTRY: true|' "$CI_YML" > "$SELF/ci.yml"
+if cmp -s "$SELF/ci.yml" "$CI_YML"; then
+  bad "self-test 'relaxed tag ancestry becomes always true': the mutation did not apply"
+  exit 1
+fi
+export CI_GATE_STRUCTURE_YML="$SELF/ci.yml"
+expect_fail "relaxed tag ancestry becomes always true"
+unset CI_GATE_STRUCTURE_YML
+
+# Case 27: a declared job with neither a lane nor a NEVER-TOUCHED exception
 # (#3109). Presence in the table is not a classification: stripping fmt to
 # "-" in both lane columns with "-" notes must red check 6b even though
 # every set-equality check in section 6 still passes.
@@ -1047,5 +1080,5 @@ if [ "$fail" -ne 0 ]; then
   echo "FAILED: at least one check or self-test went red; see the FAIL lines above." >&2
   exit 1
 fi
-echo "All ci_gate_structure checks passed ($PASSED assertions, 25 self-tests)."
+echo "All ci_gate_structure checks passed ($PASSED assertions, 26 self-tests)."
 exit 0

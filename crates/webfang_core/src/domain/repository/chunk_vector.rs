@@ -77,9 +77,7 @@ impl VectorRepository for MultiVectorRepository {
     ) -> Pin<Box<dyn Future<Output = Result<String, ScraperError>> + Send + 'a>> {
         Box::pin(async move {
             if self.repos.is_empty() {
-                return Err(ScraperError::persistence(
-                    "no hay sinks de vectores registrados",
-                ));
+                return Err(ScraperError::persistence("no vector sinks are registered"));
             }
             let mut first_url: Option<String> = None;
             let mut first_err: Option<ScraperError> = None;
@@ -104,9 +102,7 @@ impl VectorRepository for MultiVectorRepository {
             match first_url {
                 Some(u) => Ok(u),
                 None => Err(first_err.unwrap_or_else(|| {
-                    ScraperError::persistence(
-                        "todos los sinks de vectores fallaron al guardar el recurso",
-                    )
+                    ScraperError::persistence("all vector sinks failed to save the resource")
                 })),
             }
         })
@@ -123,9 +119,7 @@ impl VectorRepository for MultiVectorRepository {
     ) -> Pin<Box<dyn Future<Output = Result<(), ScraperError>> + Send + 'a>> {
         Box::pin(async move {
             if self.repos.is_empty() {
-                return Err(ScraperError::persistence(
-                    "no hay sinks de vectores registrados",
-                ));
+                return Err(ScraperError::persistence("no vector sinks are registered"));
             }
             let mut any_ok = false;
             let mut first_err: Option<ScraperError> = None;
@@ -153,9 +147,7 @@ impl VectorRepository for MultiVectorRepository {
                 Ok(())
             } else {
                 Err(first_err.unwrap_or_else(|| {
-                    ScraperError::persistence(
-                        "todos los sinks de vectores fallaron al guardar el chunk",
-                    )
+                    ScraperError::persistence("all vector sinks failed to save the chunk")
                 }))
             }
         })

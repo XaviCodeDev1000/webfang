@@ -1492,9 +1492,25 @@ jobs:
       # reconstructed tree and the run dies in `workspace_package` before
       # `release = false` is consulted (#3222). The guard accepts a per-package
       # `git_tag_name` or a tag that already contains the crate, and fails closed
-      # otherwise. Wired in the same PR as its harness.
+      # otherwise — except on a pull request targeting a `release/*` or
+      # `support/*` line, where only the ancestry half is relaxed (see the
+      # step's env: switch below); every other event stays strict. Wired in
+      # the same PR as its harness.
       - name: release-plz coherence
-        run: python3 scripts/check_release_plz_coherence.py .
+        env:
+          # The resolved PR base, exposed through env: (never spliced into
+          # run:), following the Plan step above. Only a pull request whose
+          # base is a release/* or support/* line relaxes tag ancestry: such
+          # a base legitimately lacks the highest tag resolved on main. The
+          # head ref never feeds this switch, and push, merge_group and
+          # workflow_dispatch stay strict.
+          COHERENCE_RELAX_TAG_ANCESTRY: ${{ github.event_name == 'pull_request' && (startsWith(github.event.pull_request.base.ref, 'release/') || startsWith(github.event.pull_request.base.ref, 'support/')) }}
+        run: |
+          if [ "$COHERENCE_RELAX_TAG_ANCESTRY" = "true" ]; then
+            python3 scripts/check_release_plz_coherence.py --allow-non-ancestor-tag .
+          else
+            python3 scripts/check_release_plz_coherence.py .
+          fi
       - name: release-plz coherence semantics harness
         run: bash scripts/test_release_plz_coherence.sh
       # `release-plz update` must reach its verdict with NO GitHub token (#3234):
@@ -2082,13 +2098,13 @@ jobs:
   # MEASURE it (2-3 runs). With that number: promote, or fall back to
   # schedule-only, or justify the GB.
   #
-  # EXIT CONDITION (same shape as test-crossplatform above): this job is NON
-  # REQUIRED while it proves itself — a runner-image or mingw/cmake
+  # STATUS (#3135): this job is NON-REQUIRED. A runner-image or mingw/cmake
   # incompatibility unrelated to a PR must not be able to redden every PR.
-  # Promote it into `gate`'s needs only after 20 consecutive green runs, AND
-  # only if the measured cost is acceptable. It is a lint, so unlike the
-  # timing lane its failures are deterministic and safe to gate on — once
-  # proven.
+  # There is no counter and no recorded cost measurement in the repo, so
+  # there is no automatic promotion condition to satisfy: promoting this
+  # lint into `gate`'s needs is an owner decision that must be preceded by
+  # a recorded cost measurement. Its failures are deterministic, so once
+  # promoted it is safe to gate on.
   #
   # Path-gated by `needs_crossplatform`, the same fail-closed detector
   # (scripts/ci_crossplatform_scope.sh) that gates the crossplatform lane: a

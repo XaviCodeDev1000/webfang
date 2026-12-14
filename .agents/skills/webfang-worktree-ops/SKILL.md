@@ -51,7 +51,9 @@ intelligence tools appear to resolve to `main`. Skip for trivial in-place edits.
 - `scripts/sweep_orphan_targets.sh` is dry-run by default. Its live registry is the
   `CARGO_TARGET_DIR` declarations in live worktrees' `.envrc`, never worktree root paths. It
   protects the four reserved identities, uses `lsof` and newest-file mtime, and rechecks all guards
-  at delete time. `--execute` requires `SWEEP_CONFIRM_TOKEN` from the owner; never run it ad hoc.
+  at delete time. `--execute` requires `SWEEP_CONFIRM_TOKEN` from the owner
+  (a WebFang-local confirmation defined by the sweep scripts themselves, not a
+  requirement of codedb or any external tool); never run it ad hoc.
 - **Residue classification is by exact commit identity, never by inference.** A worktree is a
   removable residue only when it is clean **and** its branch's PR is `MERGED` **and** the PR's
   recorded `headRefOid` is exactly the worktree's current `HEAD` **and** the PR is not
@@ -82,7 +84,8 @@ intelligence tools appear to resolve to `main`. Skip for trivial in-place edits.
 | Proxy mismatch | Verify the owner attestation and its three conditions (`../../../docs/worktree-identity-exception.md`); if any fails, hard stop |
 | Commit denied by identity gate | Write the manifest with `scripts/worktree_identity.sh`; load direnv in non-interactive shells. Never bypass the hook |
 | Orphan target dirs after merges | Run the sweep dry-run; reserve the four identities; execute only with explicit owner token |
-| Merge landed | Classify first (Residue Classification below), then run post-merge cleanup from main (verify MERGED + head-match → ff-only sync → remove worktree → delete branch → prune → remove target dir by ownership) |
+| Orphan codedb indexes (`~/.codedb/projects`) | Dry-run `scripts/sweep_orphan_codedb_indexes.sh` (add `--path <abs-removed>` right after a merge); execute only with explicit owner token; a dir without `project.txt` is never a candidate |
+| Merge landed | Classify first (Residue Classification below), then run post-merge cleanup from main (verify MERGED + head-match → ff-only sync → remove worktree → delete branch → prune → remove target dir by ownership → sweep codedb indexes) |
 | Unknown: residue or live work? | Run the Residue Classification protocol and emit the audit CSV before touching anything; clean alone proves nothing, and `git cherry` / content-diff alone decide nothing |
 | Operated outside worktree / unexpected stash | Contamination protocol: stop + report, no corrective action |
 
@@ -97,6 +100,11 @@ intelligence tools appear to resolve to `main`. Skip for trivial in-place edits.
 6. On merge: classify with the Residue Classification protocol (audit CSV first), then run the
    post-merge cleanup runbook from main; remove the target dir by ownership
    (standalone `rm` with the literal absolute path, after a moving-window liveness check).
+   Before removing the worktree, confirm no codegraph daemon is bound to its path
+   (`codegraph daemons` is interactive — check, don't script it). After removal, reclaim the
+   codedb index it stranded outside the tree: dry-run
+   `scripts/sweep_orphan_codedb_indexes.sh --path <abs-removed-worktree>`, read the candidates,
+   and execute only with the owner token (`SWEEP_CONFIRM_TOKEN`).
 7. To reclaim space, run `scripts/sweep_orphan_targets.sh` in dry-run and read the JSON report;
    execute only after explicit owner authorization and `SWEEP_CONFIRM_TOKEN`.
 

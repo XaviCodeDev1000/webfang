@@ -30,8 +30,8 @@ fn text_of(result: &CallToolResult) -> String {
 /// not something derived from a message.
 #[test]
 fn the_code_is_the_stable_machine_readable_slug() {
-    // The core's `DomainError::FeatureGated` is the same condition under the same
-    // name, so this string is a contract two crates share: it may not drift.
+    // The core's live `FeatureGated` variants name the same condition, so
+    // this string is a contract two crates share: it may not drift.
     assert_eq!(FEATURE_GATED_CODE, "feature_gated");
 }
 

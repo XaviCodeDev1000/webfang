@@ -188,7 +188,7 @@ fn hidden_placeholder_help(spec: &OptionSpec) -> &'static str {
 
 /// Typed text parser per spec id. Only ids that must NOT stay a plain
 /// `String` bind here (#1239: `url` hardens at the argv boundary via
-/// `parse_seed_url`; the Spanish error surfaces as a clap usage error,
+/// `parse_seed_url`; the validation error surfaces as a clap usage error,
 /// exit 64, never a panic).
 fn text_binding(id: &str) -> Option<ValueParser> {
     match id {
@@ -238,9 +238,8 @@ fn enum_binding(id: &str) -> Option<ValueParser> {
     }
 }
 
-/// Typed numeric parser per spec id. Custom validators route their bounds
-/// and messages through the spec (single enforcement point); metadata-only
-/// entries bind clap's built-in integer parsers of the EXACT field width.
+/// Typed numeric parser per spec id: custom validators route bounds and
+/// messages through the spec; metadata-only entries bind clap's exact-width parsers.
 fn numeric_binding(id: &str) -> Option<ValueParser> {
     match id {
         "cpu_cores" => Some(str_fn(super::args::export::parse_cpu_cores)),
@@ -251,6 +250,7 @@ fn numeric_binding(id: &str) -> Option<ValueParser> {
         "download_concurrency" => Some(str_fn(super::args::crawler::parse_download_concurrency)),
         "selector" => Some(str_fn(super::args::crawler::parse_selector)),
         "max_depth" => Some(str_fn(super::args::crawler::parse_max_depth)),
+        "max_retries" => Some(str_fn(super::args::crawler::parse_max_retries)),
         "max_chars" => Some(str_fn(super::args::ai::parse_max_chars)),
         "download_timeout" => Some(str_fn(super::args::crawler::parse_download_timeout)),
         "delay_ms"
@@ -261,7 +261,7 @@ fn numeric_binding(id: &str) -> Option<ValueParser> {
         | "checkpoint_interval"
         | "export_checkpoint" => Some(ValueParser::from(clap::value_parser!(u64))),
         "verbose" | "sitemap_depth" => Some(ValueParser::from(clap::value_parser!(u8))),
-        "max_retries" | "retention_days" => Some(ValueParser::from(clap::value_parser!(u32))),
+        "retention_days" => Some(ValueParser::from(clap::value_parser!(u32))),
         _ => None,
     }
 }
@@ -285,7 +285,7 @@ pub(crate) fn export_args(headings: Headings) -> Vec<clap::Arg> {
 /// One slot of the AI layout: either a spec entry or the hand-built
 /// deferred `threshold` arg, positioned exactly where the field is declared.
 /// Mirrors the [`CrawlerSlot`] pattern (slice 2). The manual `threshold` slot
-/// carries the `f32` parser + range check + verbatim Spanish error message
+/// carries the `f32` parser + range check + verbatim error messages
 /// that the spec SSOT does not yet model (see [`options_spec::ai::THRESHOLD`]).
 enum AiSlot {
     Spec(&'static OptionSpec),

@@ -68,7 +68,7 @@ impl ExportFormat {
 /// A raw `u32` accepted any value at the serde boundary; now only versions the
 /// reader understands cross it, via [`TryFrom`]: [`StateVersion::LEGACY`] (`0`,
 /// readable so stale files still reach the `load_or_default` discard path) and
-/// [`StateVersion::CURRENT`]. Anything newer fails fast with a Spanish error
+/// [`StateVersion::CURRENT`]. Anything newer fails fast with an English error
 /// instead of loading as maybe-compatible state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(transparent)]
@@ -96,7 +96,7 @@ impl TryFrom<u32> for StateVersion {
             Ok(Self(raw))
         } else {
             Err(crate::ScraperError::Config(format!(
-                "versión de estado de exportación no soportada: {raw} (versión actual: {})",
+                "unsupported export state version: {raw} (current version: {})",
                 Self::CURRENT.get()
             )))
         }

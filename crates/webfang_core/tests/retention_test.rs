@@ -84,7 +84,7 @@ async fn opt_in_retention_prunes_aged_exports_and_keeps_this_run() {
     );
     insta::assert_snapshot!(
         retention_line(&stdout),
-        @"Retention: 1 archivo(s) y 0 fila(s) de la vault DB purgados (> 7 días)."
+        @"Retention: 1 file(s) and 0 row(s) purged from the vault DB (> 7 days)."
     );
 }
 
@@ -131,6 +131,6 @@ async fn batch_flow_applies_the_same_retention_pass() {
     );
     insta::assert_snapshot!(
         retention_line(&stdout),
-        @"Retention: 1 archivo(s) y 0 fila(s) de la vault DB purgados (> 7 días)."
+        @"Retention: 1 file(s) and 0 row(s) purged from the vault DB (> 7 days)."
     );
 }

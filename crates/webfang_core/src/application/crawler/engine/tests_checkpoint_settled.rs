@@ -13,6 +13,8 @@
 use super::tests_checkpoint::{checkpoint_file_for, checkpoint_session_engine};
 use super::tests_common::{entry_off, session_engine};
 use super::*;
+use crate::domain::downloader_port::DownloadError;
+use crate::domain::CrawlError;
 use url::Url;
 use wiremock::matchers::path;
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -286,5 +288,92 @@ async fn terminal_404_is_settled_and_not_redriven_by_resume() {
     assert_eq!(
         fetches, 1,
         "a terminal 404 must be fetched exactly once across the resume"
+    );
+}
+
+// ── #3467: completion accounting — cancelled never spends, expiry does ──
+
+/// Record one completed worker through the ONE completion path, with a
+/// real JoinSet id minted the way dispatch mints it.
+fn record_one(engine: &mut Engine, url: &str, error: CrawlError) {
+    let mut tasks = tokio::task::JoinSet::new();
+    let handle = tasks.spawn(async {});
+    let id = handle.id();
+    engine.record_completion(id, Ok((url.to_string(), Err(error))));
+}
+
+/// #3467 spend half: a cancellation — bare `CrawlError::Cancelled` or
+/// the boxed download shape a fetcher that does not map it would
+/// produce — is a control signal, never a transient attempt.
+#[tokio::test]
+#[cfg_attr(
+    miri,
+    ignore = "btls-sys FFI (wreq Client via session_engine) not supported by Miri: TLS_method"
+)]
+async fn cancelled_completion_does_not_spend_a_transient_attempt() {
+    let seed = Url::parse("http://127.0.0.1:9/").expect("valid seed URL");
+    let config = CrawlerConfig::builder(seed).build();
+    let mut engine = session_engine(config);
+
+    record_one(
+        &mut engine,
+        "http://127.0.0.1:9/cancelled-bare",
+        CrawlError::Cancelled,
+    );
+    record_one(
+        &mut engine,
+        "http://127.0.0.1:9/cancelled-download",
+        CrawlError::Download(Box::new(DownloadError::Cancelled)),
+    );
+
+    assert!(
+        engine.scheduler.snapshot_transient_attempts().is_empty(),
+        "a cancelled completion must spend no transient attempt: {:?}",
+        engine.scheduler.snapshot_transient_attempts()
+    );
+}
+
+/// #3467 non-regression: a REAL expiry — the ladder waited the honored
+/// backoff out and exhausted — still consumes the attempt, on both the
+/// status (429) and transport (timeout) shapes. The teach half of the
+/// same expiry is pinned by
+/// `crawl_task_gate_tests::a_429_teaches_the_shared_floor_so_the_second_worker_waits`.
+#[tokio::test]
+#[cfg_attr(
+    miri,
+    ignore = "btls-sys FFI (wreq Client via session_engine) not supported by Miri: TLS_method"
+)]
+async fn real_429_expiry_does_consume_the_attempt() {
+    let seed = Url::parse("http://127.0.0.1:9/").expect("valid seed URL");
+    let config = CrawlerConfig::builder(seed).build();
+    let mut engine = session_engine(config);
+
+    let limited = "http://127.0.0.1:9/real-429";
+    record_one(
+        &mut engine,
+        limited,
+        CrawlError::Download(Box::new(DownloadError::Http {
+            status: 429,
+            message: "retries exhausted at status 429".to_string(),
+            retry_after_ms: Some(5000),
+        })),
+    );
+    let timed_out = "http://127.0.0.1:9/real-transport-expiry";
+    record_one(
+        &mut engine,
+        timed_out,
+        CrawlError::Download(Box::new(DownloadError::timeout(30))),
+    );
+
+    let spent = engine.scheduler.snapshot_transient_attempts();
+    assert_eq!(
+        spent.get(limited),
+        Some(&1),
+        "a real 429 expiry must spend the attempt: {spent:?}"
+    );
+    assert_eq!(
+        spent.get(timed_out),
+        Some(&1),
+        "a real transport expiry must spend the attempt: {spent:?}"
     );
 }

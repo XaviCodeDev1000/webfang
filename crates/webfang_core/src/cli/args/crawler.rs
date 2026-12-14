@@ -240,6 +240,17 @@ pub(crate) fn parse_max_depth(s: &str) -> Result<u8, String> {
     u8::try_from(value).map_err(|_| crawler_specs::MAX_DEPTH.parse_error(s).to_string())
 }
 
+/// Validate `--max-retries`: 0 is valid (a single attempt); values above
+/// the documented cap of 10 are rejected (#3434). The cap is the bound
+/// the legacy `Config::validate` already stated; bounds and messages
+/// come from the OptionsSpec, the single enforcement point.
+pub(crate) fn parse_max_retries(s: &str) -> Result<u32, String> {
+    let value = crawler_specs::MAX_RETRIES
+        .parse_uint(s)
+        .map_err(|e| e.to_string())?;
+    u32::try_from(value).map_err(|_| crawler_specs::MAX_RETRIES.parse_error(s).to_string())
+}
+
 #[cfg(test)]
 #[path = "crawler_tests.rs"]
 mod tests;

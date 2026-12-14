@@ -671,7 +671,7 @@ fn validation_gate_parity_same_error_via_env_and_toml() {
     );
     match &via_toml {
         CliExit::ConfigError(msg) => {
-            assert_eq!(msg, "max_pages debe ser mayor que 0");
+            assert_eq!(msg, "max_pages must be greater than 0");
         },
         other => panic!("expected ConfigError, got {other:?}"),
     }

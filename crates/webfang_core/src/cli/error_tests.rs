@@ -102,6 +102,8 @@ fn test_exit_code_constants_values() {
     assert_eq!(EXIT_USAGE_ERROR, 64);
     assert_eq!(EXIT_DATA_ERROR, 65);
     assert_eq!(EXIT_UNAVAILABLE, 69);
+    assert_eq!(EXIT_SSRF_BLOCKED, 70);
+    assert_eq!(EXIT_WAF_BLOCKED, 71);
     assert_eq!(EXIT_IO_ERROR, 74);
     assert_eq!(EXIT_PROTOCOL, 76);
     assert_eq!(EXIT_FORBIDDEN, 77);

@@ -488,7 +488,7 @@ mod export_format_vector_without_clean_ai {
         );
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
-            stderr.contains("No hay vectores para exportar"),
+            stderr.contains("There are no vectors to export"),
             "stderr must carry the Spanish error, got: {stderr}"
         );
         assert_snapshot_redacted(

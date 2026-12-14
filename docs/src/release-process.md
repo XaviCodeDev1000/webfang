@@ -189,25 +189,33 @@ without a matching baseline, `Repo guards` is red on `main` and on **every** PR 
 repair lands on everyone instead of on the release.
 
 The re-freeze therefore travels in the release PR itself, before the merge, next to the §7
-re-approval. The check accepts an **ancestor** baseline and not only an identical one (#2903), so the
-snapshot does not have to be re-measured again on the merge commit.
+re-approval. The check accepts a baseline whose commit is an **ancestor**, not only an identical
+one (#2903), and a fingerprint-carrying baseline also verifies against the squash commit that
+replaced the measured tip, so the snapshot does not have to be re-measured again after the merge.
 
-### Freeze the squash's commit, never the branch tip
+### Freeze with a fingerprint, or anchor to the squash's commit
 
-The obvious choice is wrong and takes a while to notice. `--write` freezes whatever `git rev-parse
-HEAD` returns, and on a Release PR that is the branch tip — a commit the queue will **squash away**.
-It is not in `main`'s history and never will be, so the ancestry check passes exactly once, on the
-squash commit, and then fails on the first PR that touches any other file:
+`--write` freezes whatever `git rev-parse HEAD` returns, and on a Release PR that is the branch
+tip — a commit the queue will squash away and that is not in `main`'s history. A baseline frozen
+by the current `--write` also records a content fingerprint: the tree id of the measured tree
+with the baseline file itself excluded. After the squash, the check matches that fingerprint
+against the commits in HEAD's history and verifies the baseline without ever reading the measured
+commit, so a fresh clone that never received the branch tip still passes.
+
+A baseline without a fingerprint (every baseline frozen before this field existed) keeps the
+older rule: its `head_sha` must be HEAD, an ancestor, or tree-equivalent modulo the baseline
+itself to a commit in history. For those baselines a branch-tip anchor goes red as soon as HEAD
+advances past the squash:
 
 ```text
-head_sha … no es HEAD, ancestro ni equivalente en árbol a …: el baseline fue medido sobre otro árbol
+head_sha … is not HEAD, an ancestor, nor tree-equivalent to …: the baseline was measured over another tree
 ```
 
-Freeze a commit that is already on `main` instead — the release commit the bump landed as — and the
-ancestry check keeps holding for every branch afterwards, because that commit is permanent history.
-The counter-argument is that a PR-merge commit does not exist while the PR is open. Both shapes
-appear, so read the `head_sha` in the diff and ask whether that commit is in `main` before approving
-it.
+`--write` without `--allow-unmerged-anchor` still refuses an anchor that no durable ref reaches,
+fingerprint or not: freeze a commit that is already on `main`, or pass the flag and re-anchor
+after the squash. The counter-argument that a PR-merge commit does not exist while the PR is open
+still applies to fingerprint-less baselines; with a fingerprint, read the written baseline and
+confirm the field is present before approving it.
 
 ### Order it after `release-plz`
 

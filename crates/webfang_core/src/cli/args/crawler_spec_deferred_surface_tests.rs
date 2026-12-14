@@ -351,13 +351,13 @@ fn download_timeout_zero_and_malformed_error_like_timeout_secs() {
 }
 
 /// P4-2 of #1296: `--concurrency` honors the Zero Silent Loss policy —
-/// the old silent clamp 0 -> 1 is now a Spanish usage error at the argv
+/// the old silent clamp 0 -> 1 is now a usage error at the argv
 /// boundary (flag and `WEBFANG_CONCURRENCY` share the parser).
 #[test]
-fn parse_concurrency_rejects_zero_with_spanish_error() {
+fn parse_concurrency_rejects_zero_with_english_error() {
     let err = parse_args_hermetic(&["--concurrency", "0"]).expect_err("zero concurrency rejected");
     assert!(
-        err.contains("--concurrency debe ser >= 1 (usa 'auto' para autodetectar)"),
+        err.contains("--concurrency must be >= 1 (use 'auto' to autodetect)"),
         "got: {err}"
     );
 }

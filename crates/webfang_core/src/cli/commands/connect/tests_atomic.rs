@@ -315,11 +315,11 @@ fn ensure_config_unchanged_refuses_a_config_that_changed_on_disk() {
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     let message = err.to_string();
     assert!(
-        message.contains("cambió en disco"),
+        message.contains("changed on disk"),
         "the refusal must name the drift: {message}"
     );
     assert!(
-        message.contains("connect de nuevo"),
+        message.contains("run connect again"),
         "the refusal must name the retry: {message}"
     );
     assert_eq!(
@@ -384,7 +384,7 @@ fn commit_splice_refuses_to_rename_over_a_config_that_drifted() {
         .expect_err("a drifted config must never be renamed over");
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     assert!(
-        err.to_string().contains("connect de nuevo"),
+        err.to_string().contains("run connect again"),
         "the refusal must name the retry: {err}"
     );
     assert_eq!(

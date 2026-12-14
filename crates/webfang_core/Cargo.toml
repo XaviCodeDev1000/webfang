@@ -123,7 +123,6 @@ heck = { workspace = true }
 sha2 = { workspace = true }
 rand = { workspace = true }
 dirs = { workspace = true }
-num_cpus = { workspace = true }
 uuid = { workspace = true }
 walkdir = { workspace = true }
 fs2 = { workspace = true }

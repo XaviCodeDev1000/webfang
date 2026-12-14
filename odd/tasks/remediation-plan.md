@@ -131,6 +131,8 @@ The `S#` column is kept where the pre-execution plan had one; the status and the
 - `T18` · PR-18 · **FOLDED** · #3201 · folded into T17 by owner decision, no code of its own
 - `T19` · PR-19 · **MERGED** · #3194 · charset label decoded as servers write it
 - `T20` · PR-20 · **MERGED** · #3331 · required `as_any` landed in #3029; PR adds the 10-implementor coverage, CI CLEAN 0/39, native review approved
+
+Owner decisions for `T5`/`T9`/`T18`/`T19` are recorded in `odd/tasks/inventory-t5-t9-t18-t19.md`.
 ## Log
 
 **L1** — Original request, verbatim:

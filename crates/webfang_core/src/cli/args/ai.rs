@@ -110,7 +110,7 @@ pub struct AiArgs {
     /// a value is "the spec default" when the operator typed it.
     pub threshold_explicit: bool,
 
-    /// Reject every embeddings provider (remote or loopback) with exit 78: no local model since 3.0.0
+    /// Reject every embeddings provider (remote or loopback) with exit 78
     ///
     /// UNGATED. There is no local backend to constrain (the local ONNX stack
     /// is gone): the flag is read by the embeddings preflight, which rejects
