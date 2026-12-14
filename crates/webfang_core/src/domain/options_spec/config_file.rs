@@ -64,6 +64,7 @@ pub const CONFIG_FILE_BINDINGS: &[ConfigFileBinding] = &[
     spec("jitter_ms", &super::crawler::JITTER_MS),
     config_only("log_level"),
     spec("use_sitemap", &super::crawler::USE_SITEMAP),
+    spec("sitemap_depth", &super::crawler::SITEMAP_DEPTH),
     spec("obsidian_wiki_links", &super::obsidian::OBSIDIAN_WIKI_LINKS),
     spec("obsidian_tags", &super::obsidian::OBSIDIAN_TAGS),
     spec(

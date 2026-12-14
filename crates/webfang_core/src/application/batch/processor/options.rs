@@ -44,6 +44,7 @@ pub(crate) fn build_per_url_config(
 
     Ok(CrawlerConfig::builder(valid_url.as_url().clone())
         .max_depth(0)
+        .sitemap_depth(base_config.sitemap_depth)
         .max_pages(1)
         .concurrency(base_config.concurrency)
         .delay_ms(base_config.delay_ms)

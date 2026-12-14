@@ -60,6 +60,7 @@ impl From<Args> for crate::application::crawl_options::CrawlOptions {
                 state_dir: args.crawler.state_dir,
                 use_sitemap: args.crawler.use_sitemap,
                 sitemap_url: args.crawler.sitemap_url,
+                sitemap_depth: args.crawler.sitemap_depth,
                 checkpoint_interval: args.crawler.checkpoint_interval,
                 no_checkpoint: args.crawler.no_checkpoint,
                 ignore_robots: args.crawler.ignore_robots,

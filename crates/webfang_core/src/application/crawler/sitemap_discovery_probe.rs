@@ -24,6 +24,7 @@ use url::Url;
 /// # Arguments
 ///
 /// * `base_url` - Base URL of the website
+/// * `sitemap_depth` - Maximum sub-path probing levels (operator `--sitemap-depth`)
 ///
 /// # Returns
 ///
@@ -32,6 +33,7 @@ use url::Url;
 pub(super) async fn discover_sitemap_url(
     base_url: &str,
     client: &wreq::Client,
+    sitemap_depth: usize,
 ) -> Result<String, CrawlError> {
     let base = Url::parse(base_url).map_err(|e| CrawlError::InvalidUrl(e.to_string()))?;
 
@@ -53,7 +55,7 @@ pub(super) async fn discover_sitemap_url(
     }
 
     // 3. Nested sub-path sitemaps for sectioned sites
-    if let Some(url) = probe_subpath_sitemaps(&base, client).await {
+    if let Some(url) = probe_subpath_sitemaps(&base, client, sitemap_depth).await {
         return Ok(url);
     }
 
@@ -218,11 +220,15 @@ async fn probe_head_success(client: &wreq::Client, sitemap_str: &str) -> Option<
 }
 
 /// Build nested sub-path sitemap candidates (e.g. `/docs/sitemap.xml`) and probe
-/// them, honoring the same 3-level depth cap as `crawl_with_subpath_sitemaps`.
-async fn probe_subpath_sitemaps(base: &Url, client: &wreq::Client) -> Option<String> {
+/// them, honoring the configured depth cap as `crawl_with_subpath_sitemaps` does.
+async fn probe_subpath_sitemaps(
+    base: &Url,
+    client: &wreq::Client,
+    sitemap_depth: usize,
+) -> Option<String> {
     let segments: Vec<_> = base.path().split('/').filter(|s| !s.is_empty()).collect();
-    let mut candidates = Vec::with_capacity(segments.len().min(3) * 2);
-    for i in 1..=segments.len().min(3) {
+    let mut candidates = Vec::with_capacity(segments.len().min(sitemap_depth) * 2);
+    for i in 1..=segments.len().min(sitemap_depth) {
         let sub_path = segments[..i].join("/");
         for name in ["sitemap.xml", "sitemap_index.xml"] {
             candidates.push(format!("/{sub_path}/{name}"));

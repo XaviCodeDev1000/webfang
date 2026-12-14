@@ -56,6 +56,7 @@ pub(crate) fn base_crawler_config_builder(
     Ok(CrawlerConfig::builder(opts.url.as_url().clone())
         .max_pages(opts.crawl.max_pages)
         .max_depth(opts.crawl.max_depth)
+        .sitemap_depth(opts.crawl.sitemap_depth)
         .include_patterns(opts.crawl.include_patterns.clone())
         .exclude_patterns(opts.crawl.exclude_patterns.clone())
         .ignore_robots(opts.crawl.ignore_robots)

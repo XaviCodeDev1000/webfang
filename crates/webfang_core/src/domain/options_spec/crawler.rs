@@ -520,7 +520,6 @@ pub const MAX_FILE_SIZE: OptionSpec = OptionSpec {
     feature_gate: None,
     value_delimiter: None,
 };
-
 /// `--download-timeout <DOWNLOAD_TIMEOUT>` — FULLY migrated: bound enforced
 /// through [`OptionSpec::parse_uint`] with verbatim legacy messages (0 would
 /// make wreq apply a 0-second timeout, failing every asset download
@@ -546,8 +545,7 @@ pub const DOWNLOAD_TIMEOUT: OptionSpec = OptionSpec {
     feature_gate: None,
     value_delimiter: None,
 };
-
-/// `--sitemap-depth <SITEMAP_DEPTH>` — metadata-only (no bound today).
+/// `--sitemap-depth <SITEMAP_DEPTH>` — capped at the `u8` parser width.
 pub const SITEMAP_DEPTH: OptionSpec = OptionSpec {
     id: "sitemap_depth",
     value_name: "SITEMAP_DEPTH",
@@ -560,12 +558,14 @@ pub const SITEMAP_DEPTH: OptionSpec = OptionSpec {
     description_override: None,
     help: "Maximum recursion depth for sitemap indexes",
     heading: Some("Sitemap Settings"),
-    kind: ValueKind::uint_unbounded(),
+    kind: ValueKind::uint(NumericPolicy::zero_valid_capped(
+        255,
+        "--sitemap-depth must be <= 255",
+    )),
     visible_aliases: &[],
     feature_gate: None,
     value_delimiter: None,
 };
-
 /// `--checkpoint-interval <CHECKPOINT_INTERVAL>` — metadata-only (0 =
 /// disabled by design, no bound today). Unified via `PersistenceMode` with `--resume`.
 pub const CHECKPOINT_INTERVAL: OptionSpec = OptionSpec {

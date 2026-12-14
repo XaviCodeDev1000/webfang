@@ -84,6 +84,16 @@ fn stage_config_file_crawl(book: &mut FieldBook, config: &ConfigDefaults) -> usi
             n += 1;
         }
     }
+    if let Some(v) = config.sitemap_depth {
+        if try_write(
+            &mut book.sitemap_depth,
+            v,
+            ConfigSource::ConfigFile,
+            "sitemap_depth",
+        ) {
+            n += 1;
+        }
+    }
     // #3432: TOML delivery of `--adaptive-selectors`, staged at
     // ConfigFile rank like every other spec-backed key (the binding is
     // derived from the ADAPTIVE_SELECTORS spec entry).
