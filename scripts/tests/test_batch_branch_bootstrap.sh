@@ -144,8 +144,10 @@ else
     "$HOME/.cache/cargo-target/webfang-main-fixture-$SUFFIX" > "$MAIN_ENVRC"
 fi
 
-# shellcheck disable=SC1090
-set -a; . "$WT/.envrc" 2>/dev/null; set +a
+set -a
+# shellcheck disable=SC1090,SC1091 # $WT/.envrc is written by the bootstrap at runtime (case 3 above)
+. "$WT/.envrc" 2>/dev/null
+set +a
 out="$(bash "$ISOLATION" --root "$WT" 2>&1)"; iso_rc=$?
 if [ "$iso_rc" -eq 0 ] && grep -q 'own-registered-target' <<<"$out"; then
   pass "check_target_isolation.sh accepts the tree the producer bootstrapped"

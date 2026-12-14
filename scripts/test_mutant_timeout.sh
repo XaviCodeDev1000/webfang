@@ -11,8 +11,9 @@
 #
 # This harness drives the REAL aggregator: it extracts the `Summarize
 # survivors` run block of the `mutants-pr` job from mutants.yml (never a
-# copy maintained here), substitutes the GitHub expressions with fixture
-# values, and runs it against synthetic shard-result files. Cases:
+# copy maintained here), supplies the GitHub values as the step env:
+# variables the workflow sets (pinned below against the step's own env:
+# keys), and runs it against synthetic shard-result files. Cases:
 #   TIMEOUT-only shard  -> aggregator must exit non-zero (reds the job)
 #   MISSED shard        -> aggregator must exit non-zero (pre-existing)
 #   clean shard         -> aggregator must exit zero (control)
@@ -64,14 +65,11 @@ if [[ ! -s "$T/aggregator.raw.sh" ]]; then
   exit 2
 fi
 
-# Substitute the GitHub expressions the block reads with fixture values:
-# prepare succeeded with exactly one shard, shards succeeded, PR event.
-sed \
-  -e 's/\${{ needs\.mutants-pr-prepare\.result }}/success/g' \
-  -e 's/\${{ needs\.mutants-pr-prepare\.outputs\.shard_count }}/1/g' \
-  -e 's/\${{ github\.event_name }}/pull_request/g' \
-  -e 's/\${{ needs\.mutants-pr-shards\.result }}/success/g' \
-  "$T/aggregator.raw.sh" >"$T/aggregator.sh"
+# The block reads its GitHub values from the step env (SC-09: no ${{ }}
+# inside run:), so there is nothing to substitute in the text; run_case
+# supplies the fixture values as the same env names the workflow sets
+# (prepare succeeded with exactly one shard, shards succeeded, PR event).
+cp "$T/aggregator.raw.sh" "$T/aggregator.sh"
 
 # The needle is assembled from a $ literal so no $ sits inside single quotes
 # (SC2016): the GitHub expression opener is data here, not an expansion.
@@ -88,6 +86,43 @@ else
   bad "extraction: counting logic not found in the extracted block"
 fi
 
+# --- the step env: names are part of the contract -----------------------------
+# run_case injects PREPARE/EXPECTED/EVENT_NAME/SHARDS_RESULT. Those names are
+# only meaningful if the workflow step actually sets them: renaming or
+# deleting one there would leave this harness green while the real job feeds
+# the aggregator empty values. Pin the step's env: keys, extracted from the
+# workflow itself, to exactly the set run_case injects.
+step_env_keys() {
+  awk '
+    /^  mutants-pr:$/ { in_job = 1; next }
+    in_job && /^  [a-z][a-z0-9_-]*:$/ { in_job = 0 }
+    in_job && /^      - name: Summarize survivors$/ { in_step = 1; next }
+    in_step && /^        env:$/ { in_env = 1; next }
+    in_env && /^          [A-Za-z_][A-Za-z0-9_]*:/ {
+      key = $0; sub(/^[[:space:]]+/, "", key); sub(/:.*$/, "", key); print key; next
+    }
+    in_env && /^        run: \|$/ { exit }
+  ' "$1" | sort | tr '\n' ' '
+}
+EXPECTED_ENV_KEYS="EVENT_NAME EXPECTED PREPARE SHARDS_RESULT "
+ACTUAL_ENV_KEYS="$(step_env_keys "$MUTANTS_YML")"
+if [[ "$ACTUAL_ENV_KEYS" == "$EXPECTED_ENV_KEYS" ]]; then
+  ok "step env: keys match the names run_case injects"
+else
+  bad "step env: keys are [$ACTUAL_ENV_KEYS], expected [$EXPECTED_ENV_KEYS] — a rename in mutants.yml would pass here and starve the real job"
+fi
+
+# Negative case: rename one key and delete another in a throwaway copy; the
+# same extraction must now disagree with the expected set.
+sed -e 's/^          PREPARE:/          PREP_RENAMED:/' -e '/^          EXPECTED:/d' \
+  "$MUTANTS_YML" > "$T/mutants-renamed.yml"
+RENAMED_ENV_KEYS="$(step_env_keys "$T/mutants-renamed.yml")"
+if [[ "$RENAMED_ENV_KEYS" != "$EXPECTED_ENV_KEYS" ]]; then
+  ok "step env: rename/delete in mutants.yml is detected"
+else
+  bad "step env: renamed copy still matches — the env-key assertion cannot see a rename"
+fi
+
 # --- fixture runner --------------------------------------------------------------
 run_case() {
   local name="$1" shard_body="$2" want_rc="$3"
@@ -97,7 +132,8 @@ run_case() {
   local rc=0
   (
     cd "$dir" || exit 127
-    GITHUB_STEP_SUMMARY="$dir/summary.md" bash "$T/aggregator.sh"
+    PREPARE=success EXPECTED=1 EVENT_NAME=pull_request SHARDS_RESULT=success \
+      GITHUB_STEP_SUMMARY="$dir/summary.md" bash "$T/aggregator.sh"
   ) >"$dir/out.log" 2>&1 || rc=$?
   if [[ "$rc" -eq "$want_rc" ]]; then
     ok "$name: aggregator exited $rc as required"
