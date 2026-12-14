@@ -1,6 +1,7 @@
 // ========================================================================
 // merge_budget_overrides (#897 item 1 + review M1 of PR #925)
 // ========================================================================
+use super::defaults::stage_defaults;
 use super::normalization::*;
 use super::normalization_tests_support::*;
 use super::*;
@@ -68,14 +69,16 @@ fn test_overrides(crawl: Option<usize>, asset: Option<usize>) -> BudgetOverrides
 
 #[test]
 fn budget_overrides_default_is_none() {
-    let book = stage_defaults();
+    let book = stage_defaults()
+        .expect("every spec-backed seed resolves against its declared spec default");
     assert_eq!(book.budget_overrides.value.rate_burst, None);
     assert_eq!(book.budget_overrides.source, ConfigSource::Default);
 }
 
 #[test]
 fn burst_zero_rejected_with_english_error() {
-    let mut book = stage_defaults();
+    let mut book = stage_defaults()
+        .expect("every spec-backed seed resolves against its declared spec default");
     let mut args = dummy_args();
     args.crawler.rate_limit_burst = Some("0".to_string()); // bypasses clap parser (programmatic)
     let mut sources = ArgSources::default();
@@ -108,7 +111,8 @@ fn burst_zero_rejected_with_english_error() {
 #[test]
 fn burst_non_numeric_rejected_with_english_error() {
     for raw in ["banana", "1_0", "12x"] {
-        let mut book = stage_defaults();
+        let mut book = stage_defaults()
+            .expect("every spec-backed seed resolves against its declared spec default");
         let mut args = dummy_args();
         args.crawler.rate_limit_burst = Some(raw.to_string());
         let mut sources = ArgSources::default();
@@ -134,7 +138,8 @@ fn burst_non_numeric_rejected_with_english_error() {
 #[test]
 fn burst_auto_keyword_stages_as_not_set() {
     for raw in ["auto", "AUTO", "  auto  "] {
-        let mut book = stage_defaults();
+        let mut book = stage_defaults()
+            .expect("every spec-backed seed resolves against its declared spec default");
         let mut args = dummy_args();
         args.crawler.rate_limit_burst = Some(raw.to_string());
         let mut sources = ArgSources::default();
@@ -192,7 +197,8 @@ fn main_flow_merge_preserves_valid_burst_override() {
 /// is the one the #1813 acceptance criterion names explicitly.
 #[test]
 fn burst_non_numeric_from_env_rejected() {
-    let mut book = stage_defaults();
+    let mut book = stage_defaults()
+        .expect("every spec-backed seed resolves against its declared spec default");
     let mut args = dummy_args();
     args.crawler.rate_limit_burst = Some("banana".to_string());
     let mut sources = ArgSources::default();

@@ -237,6 +237,76 @@ impl OptionSpec {
         }
     }
 
+    /// The declared unsigned-integer default, failing loud when the spec
+    /// declares none or declares a different kind. This is the strict
+    /// counterpart of [`Self::default_uint`] for seed construction: a
+    /// pipeline that must seed from the spec would rather name the broken
+    /// entry (exit 78 at the CLI boundary) than invent a fallback.
+    ///
+    /// # Errors
+    ///
+    /// [`OptionSpecError::MissingDefault`] when no default is declared;
+    /// [`OptionSpecError::DefaultKindMismatch`] when the declared default
+    /// is not an unsigned integer.
+    pub fn require_uint(&self) -> Result<u64, OptionSpecError> {
+        match self.default {
+            Some(super::DefaultValue::Uint(n)) => Ok(n),
+            Some(_) => Err(self.default_kind_mismatch("unsigned integer")),
+            None => Err(OptionSpecError::MissingDefault { id: self.id }),
+        }
+    }
+
+    /// The declared boolean default, failing loud when the spec declares
+    /// none or declares a different kind. Strict counterpart of
+    /// [`Self::default_bool`] for seed construction.
+    ///
+    /// # Errors
+    ///
+    /// [`OptionSpecError::MissingDefault`] when no default is declared;
+    /// [`OptionSpecError::DefaultKindMismatch`] when the declared default
+    /// is not a boolean.
+    pub fn require_bool(&self) -> Result<bool, OptionSpecError> {
+        match self.default {
+            Some(super::DefaultValue::Bool(b)) => Ok(b),
+            Some(_) => Err(self.default_kind_mismatch("boolean")),
+            None => Err(OptionSpecError::MissingDefault { id: self.id }),
+        }
+    }
+
+    /// The declared string default, failing loud when the spec declares
+    /// none or declares a different kind. Strict counterpart of
+    /// [`Self::default_str`] for seed construction.
+    ///
+    /// # Errors
+    ///
+    /// [`OptionSpecError::MissingDefault`] when no default is declared;
+    /// [`OptionSpecError::DefaultKindMismatch`] when the declared default
+    /// is not a string.
+    pub fn require_str(&self) -> Result<&'static str, OptionSpecError> {
+        match self.default {
+            Some(super::DefaultValue::Str(s)) => Ok(s),
+            Some(_) => Err(self.default_kind_mismatch("string")),
+            None => Err(OptionSpecError::MissingDefault { id: self.id }),
+        }
+    }
+
+    /// Build the kind-mismatch error for a strict default read, rendering
+    /// the declared default as kind plus value so the message names the
+    /// conflict instead of just the requirement.
+    fn default_kind_mismatch(&self, expected: &'static str) -> OptionSpecError {
+        let found = match self.default {
+            Some(super::DefaultValue::Uint(n)) => format!("unsigned integer {n}"),
+            Some(super::DefaultValue::Bool(b)) => format!("boolean {b}"),
+            Some(super::DefaultValue::Str(s)) => format!("string \"{s}\""),
+            None => "no default".to_string(),
+        };
+        OptionSpecError::DefaultKindMismatch {
+            id: self.id,
+            expected,
+            found,
+        }
+    }
+
     /// Accepted variants when this option is [`ValueKind::Enum`] (in
     /// declaration order); `None` for every other kind. Lets downstream
     /// surfaces (MCP validation, schema bridge) derive closed value sets

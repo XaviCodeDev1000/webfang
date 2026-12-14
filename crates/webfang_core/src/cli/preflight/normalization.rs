@@ -1,7 +1,5 @@
 //! Config normalization pipeline (stages, cross-field rules, budget overrides).
 
-use std::path::PathBuf;
-
 use tracing::{info, instrument};
 
 use crate::application::crawl_options::CrawlOptions;
@@ -9,9 +7,10 @@ use crate::cli::config::ConfigDefaults;
 use crate::domain::budget::{BudgetOverrides, BurstPermits};
 use crate::domain::config_value::{ConfigSource, ConfigValue};
 use crate::infrastructure::observability::log_scrape_error;
-use crate::{Args, CliExit, ConcurrencyConfig, ExportFormat, OutputFormat};
+use crate::{Args, CliExit};
 
 use super::config_stages::stage_config_file;
+use super::defaults::stage_defaults;
 use super::env_cli_stages::stage_env_cli;
 use super::field_book::{ArgSources, FieldBook, NormalizedConfig};
 
@@ -27,110 +26,6 @@ pub(super) fn try_write<T: Clone>(
         true
     } else {
         false
-    }
-}
-
-/// Seed the book at `Default` rank from the options spec (#3130).
-///
-/// Every contested field that has a spec entry reads its default from
-/// that entry ([`OptionSpec::default_uint`] / `default_bool` /
-/// `default_str`) instead of restating the literal here, so a default
-/// change is one edit in the SSOT. Fields without a usable spec default
-/// keep their literal seed, each with its reason:
-///
-/// - `sitemap_depth`: literal `1`. The spec entry declares `3`, but the
-///   pipeline has always seeded `1`; deriving here would silently change
-///   the seeded value, so the drift is pinned, not papered over.
-/// - `sitemap_url` / `obsidian_tags` / `vault`: spec default is `None`
-///   (absent), which maps to the empty seed below.
-/// - `concurrency`: spec-deferred (custom `ConcurrencyConfig` parser);
-///   `ConcurrencyConfig::default()` is the seed.
-/// - `budget_overrides`: no spec entry; `BudgetOverrides::default()`.
-/// - `use_sitemap`: the spec declares no default because clap's implicit
-///   `SetTrue` default is not introspectable; the effective default is
-///   `false`.
-#[instrument(skip_all, fields(fields_written))]
-pub(super) fn stage_defaults() -> FieldBook {
-    use crate::domain::options_spec::{crawler, export, obsidian};
-    // Typed reads of the spec defaults, with the pre-derivation literals
-    // as fallbacks for entries that declare none. Every fallback value is
-    // the value this function seeded before the derivation, so behavior
-    // is preserved field for field (pinned by the pipeline tests).
-    let uint_or = |spec: &crate::domain::options_spec::OptionSpec, fallback: u64| {
-        spec.default_uint().unwrap_or(fallback)
-    };
-    let bool_or_false =
-        |spec: &crate::domain::options_spec::OptionSpec| spec.default_bool().unwrap_or(false);
-    FieldBook {
-        max_pages: ConfigValue::new(
-            usize::try_from(uint_or(&crawler::MAX_PAGES, 10)).unwrap_or(10),
-            ConfigSource::Default,
-        ),
-        max_depth: ConfigValue::new(
-            u8::try_from(uint_or(&crawler::MAX_DEPTH, 2)).unwrap_or(2),
-            ConfigSource::Default,
-        ),
-        sitemap_depth: ConfigValue::new(1, ConfigSource::Default),
-        sitemap_url: ConfigValue::new(None, ConfigSource::Default),
-        use_sitemap: ConfigValue::new(bool_or_false(&crawler::USE_SITEMAP), ConfigSource::Default),
-        selector: ConfigValue::new(
-            crawler::SELECTOR
-                .default_str()
-                .unwrap_or("body")
-                .to_string(),
-            ConfigSource::Default,
-        ),
-        delay_ms: ConfigValue::new(uint_or(&crawler::DELAY_MS, 1000), ConfigSource::Default),
-        jitter_ms: ConfigValue::new(uint_or(&crawler::JITTER_MS, 0), ConfigSource::Default),
-        timeout_secs: ConfigValue::new(uint_or(&crawler::TIMEOUT_SECS, 30), ConfigSource::Default),
-        concurrency: ConfigValue::new(ConcurrencyConfig::default(), ConfigSource::Default),
-        output: ConfigValue::new(
-            PathBuf::from(export::OUTPUT.default_str().unwrap_or("output")),
-            ConfigSource::Default,
-        ),
-        format: ConfigValue::new(
-            match export::FORMAT.default_str() {
-                Some("json") => OutputFormat::Json,
-                Some("text") => OutputFormat::Text,
-                _ => OutputFormat::Markdown,
-            },
-            ConfigSource::Default,
-        ),
-        export_format: ConfigValue::new(
-            match export::EXPORT_FORMAT.default_str() {
-                Some("vector") => ExportFormat::Vector,
-                Some("auto") => ExportFormat::Auto,
-                _ => ExportFormat::Jsonl,
-            },
-            ConfigSource::Default,
-        ),
-        obsidian_tags: ConfigValue::new(Vec::new(), ConfigSource::Default),
-        obsidian_wiki_links: ConfigValue::new(
-            bool_or_false(&obsidian::OBSIDIAN_WIKI_LINKS),
-            ConfigSource::Default,
-        ),
-        obsidian_relative_assets: ConfigValue::new(
-            bool_or_false(&obsidian::OBSIDIAN_RELATIVE_ASSETS),
-            ConfigSource::Default,
-        ),
-        obsidian_rich_metadata: ConfigValue::new(
-            bool_or_false(&obsidian::OBSIDIAN_RICH_METADATA),
-            ConfigSource::Default,
-        ),
-        vault: ConfigValue::new(None, ConfigSource::Default),
-        quick_save: ConfigValue::new(bool_or_false(&obsidian::QUICK_SAVE), ConfigSource::Default),
-        ignore_waf: ConfigValue::new(bool_or_false(&crawler::IGNORE_WAF), ConfigSource::Default),
-        // #3161: the flag's own declared default, so a run that never mentions
-        // the scope and has no config key projects exactly what clap parsed.
-        cookie_jar_scope: ConfigValue::new(
-            crate::domain::JarScope::default(),
-            ConfigSource::Default,
-        ),
-        adaptive_selectors: ConfigValue::new(
-            bool_or_false(&crawler::ADAPTIVE_SELECTORS),
-            ConfigSource::Default,
-        ),
-        budget_overrides: ConfigValue::new(BudgetOverrides::default(), ConfigSource::Default),
     }
 }
 
@@ -325,9 +220,9 @@ pub fn normalize(
     sources: &ArgSources,
     config: &ConfigDefaults,
 ) -> Result<NormalizedConfig, CliExit> {
-    let mut book = stage_defaults();
+    let mut book = stage_defaults()?;
     let mut total = 0usize;
-    total += stage_config_file(&mut book, config);
+    total += stage_config_file(&mut book, config)?;
     total += stage_env_cli(&mut book, args, sources);
     total += apply_cross_field_rules(&mut book);
     total += stage_budget_overrides(&mut book, args, sources, config)?;
