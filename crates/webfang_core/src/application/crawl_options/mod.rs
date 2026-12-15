@@ -152,6 +152,8 @@ pub struct CrawlLimits {
     pub use_sitemap: bool,
     /// Explicit sitemap URL.
     pub sitemap_url: Option<String>,
+    /// Maximum recursion depth for sitemap indexes.
+    pub sitemap_depth: u8,
     /// Pages between automatic checkpoint saves (0 = disabled).
     pub checkpoint_interval: u64,
     /// Disable checkpoint persistence entirely.
@@ -340,6 +342,7 @@ impl Default for CrawlLimits {
             state_dir: None,
             use_sitemap: false,
             sitemap_url: None,
+            sitemap_depth: 3,
             checkpoint_interval: 100,
             no_checkpoint: false,
             ignore_robots: false,

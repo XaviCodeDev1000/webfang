@@ -215,9 +215,19 @@ async fn crawl_with_sitemap_internal(
     const DEFAULT_BATCH_SIZE: usize = 10_000;
 
     // Auto-discover sitemap URL if not provided
-    let sitemap_url = resolve_sitemap_url(base_url, sitemap, &discovery_client).await?;
+    let sitemap_url = resolve_sitemap_url(
+        base_url,
+        sitemap,
+        &discovery_client,
+        usize::from(config.sitemap_depth),
+    )
+    .await?;
 
-    tracing::info!("Using sitemap: {}", sitemap_url);
+    tracing::info!(
+        sitemap_depth = config.sitemap_depth,
+        "Using sitemap: {}",
+        sitemap_url
+    );
 
     // Create sitemap parser with config (including pagination settings).
     // #323: thread the configured TLS/H2 profile so sitemap XML fetches honor
@@ -245,7 +255,7 @@ async fn crawl_with_sitemap_internal(
             base_url,
             &base,
             parser.as_ref(),
-            3,
+            usize::from(config.sitemap_depth),
             0,
             config.max_depth,
             &discovery_client,
@@ -303,13 +313,14 @@ async fn resolve_sitemap_url(
     base_url: &str,
     sitemap: Option<&ValidUrl>,
     client: &wreq::Client,
+    sitemap_depth: usize,
 ) -> Result<String, CrawlError> {
     let resolved = match sitemap {
         Some(url) => {
             tracing::info!("Sitemap URL provided: {}", url.as_str());
             url.as_str().to_string()
         },
-        None => discover_sitemap_url_for(base_url, client).await?,
+        None => discover_sitemap_url_for(base_url, client, sitemap_depth).await?,
     };
 
     // Entry guard over the resolved sitemap target (#1382): the seed may be a
@@ -326,9 +337,10 @@ async fn resolve_sitemap_url(
 async fn discover_sitemap_url_for(
     base_url: &str,
     client: &wreq::Client,
+    sitemap_depth: usize,
 ) -> Result<String, CrawlError> {
     tracing::info!("Auto-discovering sitemap URL for {}", base_url);
-    match discover_sitemap_url(base_url, client).await {
+    match discover_sitemap_url(base_url, client, sitemap_depth).await {
         Ok(url) => {
             tracing::info!("Discovered sitemap URL: {}", url);
             Ok(url)

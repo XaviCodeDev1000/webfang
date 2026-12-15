@@ -44,6 +44,8 @@ pub struct CrawlerConfig {
     pub seed_url: Url,
     /// Maximum depth to crawl (0 = only seed)
     pub max_depth: u8,
+    /// Maximum recursion depth for sitemap indexes
+    pub sitemap_depth: u8,
     /// Maximum number of pages to crawl
     pub max_pages: usize,
     /// URL patterns to include (glob-style)
@@ -138,6 +140,7 @@ impl CrawlerConfig {
         Self {
             seed_url,
             max_depth: 3,
+            sitemap_depth: 3,
             max_pages: 100,
             include_patterns: Vec::new(),
             exclude_patterns: Vec::new(),
@@ -178,6 +181,7 @@ impl CrawlerConfig {
 pub struct CrawlerConfigBuilder {
     seed_url: Url,
     max_depth: u8,
+    sitemap_depth: u8,
     max_pages: usize,
     include_patterns: Vec<String>,
     exclude_patterns: Vec<String>,
@@ -204,6 +208,7 @@ impl CrawlerConfigBuilder {
         Self {
             seed_url,
             max_depth: 3,
+            sitemap_depth: 3,
             max_pages: 100,
             include_patterns: Vec::new(),
             exclude_patterns: Vec::new(),
@@ -228,6 +233,12 @@ impl CrawlerConfigBuilder {
     /// Set maximum crawl depth
     pub fn max_depth(mut self, depth: u8) -> Self {
         self.max_depth = depth;
+        self
+    }
+
+    /// Set maximum sitemap recursion depth
+    pub fn sitemap_depth(mut self, depth: u8) -> Self {
+        self.sitemap_depth = depth;
         self
     }
 
@@ -403,6 +414,7 @@ impl CrawlerConfigBuilder {
         CrawlerConfig {
             seed_url: self.seed_url,
             max_depth: self.max_depth,
+            sitemap_depth: self.sitemap_depth,
             max_pages: self.max_pages.max(1),
             include_patterns: self.include_patterns,
             exclude_patterns: self.exclude_patterns,

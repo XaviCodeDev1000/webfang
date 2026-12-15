@@ -198,6 +198,7 @@ async fn __main() -> CliExit {
     opts.crawl.max_pages = projected.crawl.max_pages;
     opts.crawl.max_depth = projected.crawl.max_depth;
     opts.crawl.sitemap_url = projected.crawl.sitemap_url;
+    opts.crawl.sitemap_depth = projected.crawl.sitemap_depth;
     opts.crawl.use_sitemap = projected.crawl.use_sitemap;
     opts.crawl.selector = projected.crawl.selector;
     opts.network.delay_ms = projected.network.delay_ms;

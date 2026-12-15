@@ -51,6 +51,7 @@ impl ArgSources {
             "concurrency",
             "use_sitemap",
             "sitemap_url",
+            "sitemap_depth",
             "max_depth",
             "timeout_secs",
             "format",
@@ -208,6 +209,7 @@ impl NormalizedConfig {
         opts.crawl.max_pages = self.max_pages.value;
         opts.crawl.max_depth = self.max_depth.value;
         opts.crawl.sitemap_url = self.sitemap_url.value;
+        opts.crawl.sitemap_depth = self.sitemap_depth.value;
         opts.crawl.use_sitemap = self.use_sitemap.value;
         opts.crawl.selector = self.selector.value;
         opts.network.delay_ms = self.delay_ms.value;

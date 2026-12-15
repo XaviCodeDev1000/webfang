@@ -55,7 +55,9 @@ pub(super) async fn crawl_with_subpath_sitemaps(
         return Ok(Vec::new());
     }
 
-    let all_urls = probe_subpath_sitemaps_for_crawl(base, client, parser, correlation).await;
+    let all_urls =
+        probe_subpath_sitemaps_for_crawl(base, client, parser, correlation, sitemap_max_depth)
+            .await;
 
     if all_urls.is_empty() {
         tracing::warn!(base_url = %base_url, "no sub-path sitemaps found");
@@ -69,19 +71,20 @@ pub(super) async fn crawl_with_subpath_sitemaps(
     }
 }
 
-/// Probe up to 3 sub-path sitemap levels (`/docs`, `/docs/en`, ...) for both
+/// Probe up to `sitemap_max_depth` sub-path levels (`/docs`, `/docs/en`, ...) for both
 /// `sitemap.xml` and `sitemap_index.xml`, returning every parsed URL.
 async fn probe_subpath_sitemaps_for_crawl(
     base: &Url,
     client: &wreq::Client,
     parser: &dyn SitemapParserPort,
     correlation: &CorrelationId,
+    sitemap_max_depth: usize,
 ) -> Vec<SitemapUrl> {
     let segments: Vec<_> = base.path().split('/').filter(|s| !s.is_empty()).collect();
     let mut all_urls = Vec::new();
 
-    // Try up to 3 path levels: /docs, /docs/en, /docs/en/quickstart
-    for i in 1..=segments.len().min(3) {
+    // Try up to the configured path levels: /docs, /docs/en, /docs/en/quickstart
+    for i in 1..=segments.len().min(sitemap_max_depth) {
         let sub_path = segments[..i].join("/");
         for sitemap_name in &["sitemap.xml", "sitemap_index.xml"] {
             let candidate = format!("/{sub_path}/{sitemap_name}");

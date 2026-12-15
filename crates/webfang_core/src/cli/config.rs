@@ -32,6 +32,8 @@ pub struct ConfigDefaults {
     pub log_level: Option<String>,
     /// Whether to use sitemap by default
     pub use_sitemap: Option<bool>,
+    /// Default sitemap recursion depth
+    pub sitemap_depth: Option<u8>,
     /// Default Obsidian wiki-links setting
     pub obsidian_wiki_links: Option<bool>,
     /// Default Obsidian tags (comma-separated string)

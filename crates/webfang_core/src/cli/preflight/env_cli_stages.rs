@@ -90,6 +90,7 @@ fn stage_env_cli_crawl(book: &mut FieldBook, args: &Args, sources: &ArgSources) 
             n += 1;
         }
     }
+    n += stage_sitemap_depth(book, args, sources);
     // #3161: `source_of` is the whole rank question. The clap arg always HAS a
     // value (its declared default is `session`), so only provenance can say
     // whether the operator named a scope or the default fills the gap.
@@ -104,6 +105,18 @@ fn stage_env_cli_crawl(book: &mut FieldBook, args: &Args, sources: &ArgSources) 
         }
     }
     n
+}
+
+fn stage_sitemap_depth(book: &mut FieldBook, args: &Args, sources: &ArgSources) -> usize {
+    let Some(src) = sources.source_of("sitemap_depth") else {
+        return 0;
+    };
+    usize::from(try_write(
+        &mut book.sitemap_depth,
+        args.crawler.sitemap_depth,
+        src,
+        "sitemap_depth",
+    ))
 }
 
 fn stage_env_cli_output(book: &mut FieldBook, args: &Args, sources: &ArgSources) -> usize {

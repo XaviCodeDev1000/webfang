@@ -162,7 +162,6 @@ fn stage_env_cli_writes_cli_obsidian_tags() {
     assert_eq!(book.obsidian_tags.source, ConfigSource::Cli);
     assert_eq!(book.obsidian_tags.value, vec!["scraped", "web-dev", "rust"]);
 }
-
 #[test]
 fn stage_env_cli_environment_then_cli() {
     let mut book = stage_defaults()
@@ -190,7 +189,6 @@ fn cross_field_sitemap_url_implies_use_sitemap_from_any_source() {
     // Via config file
     let mut book = stage_defaults()
         .expect("every spec-backed seed resolves against its declared spec default");
-    let _config = ConfigDefaults { ..dummy_config() };
     // Simulate sitemap_url coming from config stage then cross-field rule
     book.sitemap_url = crate::domain::config_value::ConfigValue::new(
         Some("https://example.com/sitemap.xml".to_string()),
@@ -220,7 +218,6 @@ fn cross_field_sitemap_url_implies_use_sitemap_from_any_source() {
     let _ = apply_cross_field_rules(&mut book3);
     assert!(book3.use_sitemap.value);
 }
-
 #[test]
 fn obsidian_tag_trim_dedup_byte_parity() {
     let mut book = stage_defaults()
@@ -240,7 +237,6 @@ fn obsidian_tag_trim_dedup_byte_parity() {
         vec!["rust".to_string(), "cargo".to_string()]
     );
 }
-
 #[test]
 fn validate_stage_blocks_invalid_max_pages() {
     let mut book = stage_defaults()
@@ -255,7 +251,6 @@ fn validate_stage_blocks_invalid_max_pages() {
         other => panic!("expected ConfigError, got {other:?}"),
     }
 }
-
 #[test]
 fn into_crawl_options_projection_parity() {
     let book = stage_defaults()
@@ -287,7 +282,6 @@ fn into_crawl_options_explicit_concurrency_feeds_budget_override() {
         "explicit --concurrency 2 must reach the engine as a crawl-tier override"
     );
 }
-
 /// CLI wiring verification (issue #1599, slice 4): auto concurrency
 /// (`None`) stages no crawl-tier override, preserving today's
 /// detector-derived behavior exactly.
@@ -301,7 +295,6 @@ fn into_crawl_options_auto_concurrency_preserves_derived_behavior() {
         "auto concurrency must not stage a crawl-tier override"
     );
 }
-
 #[test]
 fn stage_budget_overrides_writes_cli_burst() {
     let mut book = stage_defaults()
@@ -319,7 +312,6 @@ fn stage_budget_overrides_writes_cli_burst() {
         BurstPermits::new(7).ok()
     );
 }
-
 #[test]
 fn stage_budget_overrides_toml_staged_at_config_file_rank_and_cli_outranks() {
     let mut book = stage_defaults()
@@ -347,7 +339,6 @@ fn stage_budget_overrides_toml_staged_at_config_file_rank_and_cli_outranks() {
         BurstPermits::new(6).ok()
     );
 }
-
 /// #3566 phase 2 — every spec-backed seed must equal the default its
 /// `OptionSpec` declares. The book is the pipeline's ground truth, so a
 /// seed that restates a literal instead of deriving it from the spec is
@@ -416,7 +407,6 @@ fn stage_defaults_seeds_match_every_spec_default() {
         "output seed must come from its spec default"
     );
 }
-
 /// #3566 phase 2 — an unknown config-file `format` token must fail loud
 /// (exit 78 naming the field and the token), never degrade to a wildcard
 /// default.
@@ -436,7 +426,6 @@ fn normalize_rejects_an_unknown_config_file_format() {
         other => panic!("expected ConfigError, got: {other:?}"),
     }
 }
-
 /// #3566 phase 2 — same fail-loud rule for the config-file
 /// `export_format` token.
 #[test]
@@ -471,7 +460,6 @@ fn normalize_accepts_valid_config_file_tokens_case_insensitively() {
     assert_eq!(normalized.format.value, crate::OutputFormat::Json);
     assert_eq!(normalized.export_format.value, crate::ExportFormat::Vector);
 }
-
 /// Probe preserved from the independent verifier's E2E runs (#3566 phase
 /// 2): an empty config-file `format` token fails loud instead of taking
 /// the old wildcard default.
@@ -490,4 +478,23 @@ fn normalize_rejects_an_empty_config_file_format() {
         ),
         other => panic!("expected ConfigError, got: {other:?}"),
     }
+}
+#[test]
+fn sitemap_depth_stages_cli_config_file_and_default() {
+    let mut cfg = dummy_config();
+    cfg.sitemap_depth = Some(2);
+    let mut a = dummy_args();
+    a.crawler.sitemap_depth = 1;
+    let mut s = ArgSources::default();
+    s.set("sitemap_depth", ConfigSource::Cli);
+    let cli = normalize(&a, &s, &cfg).expect("ok");
+    assert_eq!(cli.into_crawl_options().crawl.sitemap_depth, 1);
+    let d = dummy_args();
+    let e = ArgSources::default();
+    let file = normalize(&d, &e, &cfg).expect("ok");
+    assert_eq!(file.sitemap_depth.value, 2);
+    let plain = normalize(&d, &e, &dummy_config()).expect("ok");
+    assert_eq!(plain.sitemap_depth.value, 3);
+    let spec = &crate::domain::options_spec::crawler::SITEMAP_DEPTH;
+    assert!(spec.parse_uint("256").is_err());
 }
