@@ -676,7 +676,9 @@ EXIT CODES:
   3    All scrapers failed
   64   Bad CLI arguments (usage error)
   65   Data format error (extraction without usable content)
-  69   Network error, partial success, or SSRF refusal
+  69   Network error or partial success
+  70   Target refused by the SSRF guard
+  71   A WAF/CAPTCHA challenge blocked every target
   74   I/O error
   76   Protocol error
   77   All URLs blocked by robots.txt
