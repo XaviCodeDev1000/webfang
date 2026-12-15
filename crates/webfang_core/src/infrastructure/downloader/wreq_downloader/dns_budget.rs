@@ -106,6 +106,8 @@ impl WreqDownloader {
             cancel: None,
             #[cfg(test)]
             observed_waits_ms: std::sync::Mutex::new(Vec::new()),
+            #[cfg(test)]
+            rotation_pool_override: None,
         }
     }
 }

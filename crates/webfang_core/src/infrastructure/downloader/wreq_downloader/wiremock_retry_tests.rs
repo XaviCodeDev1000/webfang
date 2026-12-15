@@ -115,33 +115,21 @@ async fn test_unified_retry_fires_and_reports_last_status() {
     );
 }
 
-/// Unpinned baseline: the pre-#503 rotation behavior is preserved —
-/// a 403 triggers one retry with the pool agent and succeeds.
+/// Unpinned baseline (#3490): a 403 on the first attempt triggers exactly one
+/// retry whose UA DIFFERS from the first attempt's — regardless of pool order.
 #[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
 #[tokio::test]
 async fn unpinned_user_agent_rotates_pool_agent_on_403() {
     let mock_server = MockServer::start().await;
-    let pool_agent = UserAgentCache::fallback_agents().swap_remove(1);
 
-    // First hit: 403 regardless of UA (consumed once).
-    Mock::given(method("GET"))
-        .and(path("/"))
-        .respond_with(ResponseTemplate::new(403))
-        .up_to_n_times(1)
-        .mount(&mock_server)
-        .await;
-
-    // The rotated retry must arrive with the pool agent.
-    Mock::given(method("GET"))
-        .and(path("/"))
-        .and(RawHeaderEquals {
-            name: "user-agent",
-            value: pool_agent,
-        })
-        .respond_with(ResponseTemplate::new(200).set_body_string("<html>rotated</html>"))
-        .expect(1)
-        .mount(&mock_server)
-        .await;
+    // First hit answers 403; the distinct-UA retry answers 200. The fixture
+    // captures the first attempt's UA at the wire — no pool-index pins.
+    let first_ua = super::test_support::mount_first_attempt_then_distinct_ua(
+        &mock_server,
+        403,
+        ResponseTemplate::new(200).set_body_string("<html>rotated</html>"),
+    )
+    .await;
 
     let downloader = super::test_support::test_downloader();
     let url: Url = mock_server.uri().parse().unwrap();
@@ -152,14 +140,53 @@ async fn unpinned_user_agent_rotates_pool_agent_on_403() {
         .expect("rotated retry succeeds for unpinned downloads");
     assert_eq!(page.status, 200);
     assert_eq!(page.html, "<html>rotated</html>");
+
+    let second_ua = super::test_support::rotated_second_ua(&mock_server, &first_ua).await;
+    assert!(
+        UserAgentCache::fallback_agents().contains(&second_ua),
+        "the rotated UA must come from the fallback pool, got: {second_ua}"
+    );
+}
+
+/// S5 shuffle invariance (#3490): with the pool REVERSED inside the unit
+/// under test (test-only override), a 403 still costs exactly one
+/// distinct-UA retry — semantics must not depend on pool order, which
+/// the old magic-index `get(1)` pick did.
+#[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
+#[tokio::test]
+async fn reversed_pool_still_rotates_to_a_distinct_agent_exactly_once() {
+    let mock_server = MockServer::start().await;
+    let first_ua = super::test_support::mount_first_attempt_then_distinct_ua(
+        &mock_server,
+        403,
+        ResponseTemplate::new(200).set_body_string("<html>rotated</html>"),
+    )
+    .await;
+    let mut reversed = UserAgentCache::fallback_agents();
+    reversed.reverse();
+    assert_ne!(reversed, UserAgentCache::fallback_agents());
+    let downloader = super::test_support::test_downloader_with_rotation_pool(reversed);
+    let url: Url = mock_server.uri().parse().unwrap();
+    let page = downloader
+        .fetch(&url)
+        .await
+        .expect("the reversed pool must still rotate");
+    assert_eq!(
+        (page.status, page.html.as_str()),
+        (200, "<html>rotated</html>")
+    );
+    let second = super::test_support::rotated_second_ua(&mock_server, &first_ua).await;
+    assert!(UserAgentCache::fallback_agents().contains(&second));
 }
 
 /// Issue #1430: an always-403 origin must cost EXACTLY two requests —
-/// one with the default UA, one with the rotated pool agent — and the
+/// one with the first attempt's UA, one with a DISTINCT rotated UA — and the
 /// final error must preserve the last observed status (403).
 /// The rotated retry consumes the attempt: it falls through to the
 /// terminal handling instead of `continue`-ing back to the loop top
 /// (which fired a third, default-UA request against the WAF).
+/// Order-independent since #3490: the rotated UA is asserted distinct from
+/// the first attempt's, never by pool index.
 #[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
 #[tokio::test]
 async fn always_403_costs_exactly_two_requests_and_reports_403() {
@@ -167,7 +194,6 @@ async fn always_403_costs_exactly_two_requests_and_reports_403() {
     use std::sync::{Arc, Mutex};
 
     let mock_server = MockServer::start().await;
-    let pool_agent = UserAgentCache::fallback_agents().swap_remove(1);
     let hits = Arc::new(AtomicUsize::new(0));
     let uas: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let hits_clone = Arc::clone(&hits);
@@ -207,13 +233,14 @@ async fn always_403_costs_exactly_two_requests_and_reports_403() {
         "expected one default-UA and one rotated-UA request"
     );
     assert_ne!(
-        uas[0], pool_agent,
-        "first request must carry the default UA, got: {}",
-        uas[0]
+        uas[0], uas[1],
+        "the second request must carry a rotated UA distinct from the first, got: {:?}",
+        *uas
     );
-    assert_eq!(
-        uas[1], pool_agent,
-        "second request must carry the rotated pool agent"
+    assert!(
+        UserAgentCache::fallback_agents().contains(&uas[1]),
+        "the rotated UA must come from the fallback pool, got: {}",
+        uas[1]
     );
 }
 // ------------------------------------------------------------------

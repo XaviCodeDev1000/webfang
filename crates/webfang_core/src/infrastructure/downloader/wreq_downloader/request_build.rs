@@ -4,6 +4,17 @@
 use super::*;
 use std::sync::Arc;
 
+/// Order-independent distinct-UA pick for the 403 rotation (#3490): the
+/// first pool entry differing from `current`, replacing the magic-index
+/// `agents.get(1)`. `None` when the pool holds no distinct entry (empty,
+/// or its sole entry equals `current`) — the caller then sends NO retry
+/// and fires NO rotation WARN (S6).
+pub(super) fn distinct_rotated_ua<'a>(pool: &'a [String], current: &str) -> Option<&'a str> {
+    pool.iter()
+        .find(|a| a.as_str() != current)
+        .map(String::as_str)
+}
+
 impl WreqDownloader {
     /// Describe the effective User-Agent of a request for tracing (#503):
     /// the request-level override (403 rotation), else the pinned value,
@@ -12,6 +23,18 @@ impl WreqDownloader {
         request_ua
             .or(self.pinned_ua.as_deref())
             .unwrap_or("emulation-default")
+    }
+
+    /// Pool the 403 rotation draws from (#3490): the canonical fallback
+    /// pool, or the test-only override a wiremock test installs to prove
+    /// shuffle / single-entry-pool semantics through the real fetch path.
+    #[allow(clippy::unused_self)]
+    pub(super) fn rotation_pool(&self) -> Vec<String> {
+        #[cfg(test)]
+        if let Some(pool) = &self.rotation_pool_override {
+            return pool.clone();
+        }
+        UserAgentCache::fallback_agents()
     }
 
     #[instrument(skip(self), fields(url = %url, ua = %self.effective_ua(user_agent)))]

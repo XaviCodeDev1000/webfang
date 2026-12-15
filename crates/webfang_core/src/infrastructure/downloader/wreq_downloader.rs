@@ -102,6 +102,9 @@ pub struct WreqDownloader {
     /// production builds carry neither the field nor the cost.
     #[cfg(test)]
     pub(super) observed_waits_ms: std::sync::Mutex<Vec<u64>>,
+    /// Test-only 403-rotation pool override (#3490); `None` in production.
+    #[cfg(test)]
+    pub(super) rotation_pool_override: Option<Vec<String>>,
 }
 
 impl WreqDownloader {
@@ -264,6 +267,8 @@ impl WreqDownloader {
             cancel: None,
             #[cfg(test)]
             observed_waits_ms: std::sync::Mutex::new(Vec::new()),
+            #[cfg(test)]
+            rotation_pool_override: None,
         })
     }
 
@@ -492,55 +497,50 @@ impl WreqDownloader {
             }
 
             // 403: one implicit retry with rotated User-Agent (mirrors HttpClient).
-            // Pinned UA (#503): the operator asked to be identified exactly as
-            // configured, so pool rotation is skipped and the 403 falls through
-            // to normal terminal-error handling.
-            //
-            // IMPORTANT: The rotated-UA retry MUST capture its response and status
-            // so the unified retry loop can correctly handle 429/5xx that the
-            // rotated attempt may return. The old helper `retry_with_rotated_ua`
-            // discarded the non-2xx response, causing 403→429→200 sequences to
-            // fail because the 429 was silently consumed.
+            // Pinned UA (#503) skips rotation entirely. IMPORTANT: capture
+            // the rotated response/status so the unified loop handles a
+            // rotated 429/5xx. Distinct-UA pick is order-independent
+            // (#3490 S5/S6): first pool entry != current effective UA; no
+            // distinct entry ⇒ no retry, no WARN. WARN `ua` = UA sent (S7).
             if last_status == 403 && attempt == 0 && self.pinned_ua.is_none() {
-                let agents = UserAgentCache::fallback_agents();
-                let rotated_ua = agents.get(1).map(String::as_str);
-                warn!(url = %url, status = last_status, "403 Forbidden — retrying with rotated User-Agent");
-                ua_rotated = true;
-                match self
-                    .send_request(url, rotated_ua, operation_jar.as_ref())
-                    .await
-                {
-                    Ok(res) if res.status().is_success() => {
-                        self.log_attempt_outcome(
-                            url,
-                            attempt,
-                            Some(res.status().as_u16()),
-                            "success",
-                            ua_rotated,
-                        );
-                        return self.build_page(res, url).await;
-                    },
-                    Ok(res) => {
-                        // Rotated retry returned non-2xx (e.g., a second
-                        // 403, 429, 500). The rotation CONSUMES the attempt:
-                        // fall through to the unified 429/5xx-or-terminal
-                        // handling below instead of `continue`-ing back to
-                        // the loop top. A bare `continue` re-enters the loop
-                        // and fires another default-UA request for the same
-                        // failure (#1430: always-403 cost 3 requests —
-                        // default, rotated, default — instead of 2,
-                        // amplification against WAFs), and skips the backoff
-                        // sleep a rotated 429/5xx owes. The `attempt == 0`
-                        // guard above stays the single "no rotation spent
-                        // yet" gate — no parallel flag.
-                        last_status = res.status().as_u16();
-                        (signal, verdict, logging_verdict) =
-                            self.retry_after_pair(last_status, url, &res, attempt);
-                    },
-                    Err(e) => {
-                        self.log_attempt_outcome(url, attempt, None, "transport_error", ua_rotated);
-                        return Err(e);
-                    },
+                let agents = self.rotation_pool();
+                let current_ua = self.effective_ua(None);
+                if let Some(rotated_ua) = request_build::distinct_rotated_ua(&agents, current_ua) {
+                    warn!(url = %url, status = last_status, ua = rotated_ua, "403 Forbidden — retrying with rotated User-Agent");
+                    ua_rotated = true;
+                    match self
+                        .send_request(url, Some(rotated_ua), operation_jar.as_ref())
+                        .await
+                    {
+                        Ok(res) if res.status().is_success() => {
+                            self.log_attempt_outcome(
+                                url,
+                                attempt,
+                                Some(res.status().as_u16()),
+                                "success",
+                                ua_rotated,
+                            );
+                            return self.build_page(res, url).await;
+                        },
+                        Ok(res) => {
+                            // Rotated non-2xx: rotation CONSUMES the attempt —
+                            // fall through below, never `continue` (#1430: a
+                            // bare continue re-fires a default-UA request).
+                            last_status = res.status().as_u16();
+                            (signal, verdict, logging_verdict) =
+                                self.retry_after_pair(last_status, url, &res, attempt);
+                        },
+                        Err(e) => {
+                            self.log_attempt_outcome(
+                                url,
+                                attempt,
+                                None,
+                                "transport_error",
+                                ua_rotated,
+                            );
+                            return Err(e);
+                        },
+                    }
                 }
             }
 

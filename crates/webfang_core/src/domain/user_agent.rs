@@ -64,6 +64,14 @@ pub trait UserAgentProvider: Send + Sync {
 /// `UserAgentProvider` trait default both delegate here, so every access
 /// path returns the same 7-entry list. Keeping it hardcoded keeps every
 /// fetch path offline and makes the rotation pool deterministic in tests.
+///
+/// Profile pairing is intentionally mismatched (#3490, S7 — this note is
+/// the single place that settles it): the emulation profile
+/// (`Profile::Chrome145`) pins only the TLS/HTTP2 fingerprint; its default
+/// UA is not in this pool. Pool entries are Chrome 131/132 (no 145 to
+/// match) and non-Chrome Firefox 123, which has no Chrome major at all —
+/// there is no `Profile` → UA mapping to keep in sync. The 403 rotation
+/// is UA-only: it swaps this header, never the TLS/HTTP2 fingerprint.
 #[must_use]
 pub fn fallback_agents() -> Vec<String> {
     vec![
