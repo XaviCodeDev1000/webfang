@@ -310,7 +310,8 @@ before trusting an answer: `codedb <abs-root> status` must report that `root`, w
 Every branch lives in its own **sibling** directory under `~/Projects/Rust/webfang-worktrees/`,
 never inside the repo and never under `/tmp`. The full lifecycle — bootstrap, isolation checks,
 indexes, orphan sweep, post-merge cleanup — is the `webfang-worktree-ops` skill; the history is
-**obs #2307**.
+**obs #2307**. Create+bootstrap in one step via `scripts/worktree_add.sh <abs-sibling> -b
+<type/desc> [base-ref]` — never a bare `git worktree add` (it leaves the tree unisolated).
 
 - **The CWD is the absolute boundary.** Never reach a sibling worktree through `../<other>/`.
 - **One worktree per session.** Never `git checkout`/`switch`, `git stash` (shared `refs/stash`),
