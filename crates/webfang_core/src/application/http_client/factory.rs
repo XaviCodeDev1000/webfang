@@ -155,20 +155,16 @@ pub fn create_http_client() -> Result<Client, ScraperError> {
     create_http_client_with_config(&HttpClientConfig::default())
 }
 
-/// Get random user agent from pool (legacy function)
+/// Get random user agent from pool
+///
+/// Re-export of the single canonical picker in
+/// [`crate::domain::user_agent::get_random_user_agent_from_pool`] (#3491):
+/// the pool and the picker each have exactly one definition and every
+/// access path is a re-export of it.
 ///
 /// Returns `None` for an empty pool (#1109: the old unguarded
 /// `random_range(0..0)` + index panicked and aborted the calling task).
-#[must_use]
-pub fn get_random_user_agent_from_pool(pool: &[String]) -> Option<String> {
-    use rand::Rng;
-    if pool.is_empty() {
-        return None;
-    }
-    let mut rng = rand::rng();
-    let index = rng.random_range(0..pool.len());
-    Some(pool[index].clone())
-}
+pub use crate::domain::user_agent::get_random_user_agent_from_pool;
 
 #[cfg(test)]
 mod tests {

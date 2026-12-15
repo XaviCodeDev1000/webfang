@@ -27,27 +27,22 @@
 pub struct UserAgentCache;
 
 impl UserAgentCache {
-    /// Fallback: hardcoded list updated 2026
-    /// Chrome 131 (Enero 2025) y Chrome 132 (Marzo 2026)
+    /// Fallback pool — delegates to the single canonical definition in
+    /// [`crate::domain::user_agent::fallback_agents`] (#3491).
     ///
-    /// This is the ONLY user-agent source: production rotation
-    /// (`WreqDownloader`) and the `UserAgentProvider` port both read from
-    /// here. Keeping it hardcoded keeps every fetch path offline and makes
-    /// the rotation pool deterministic in tests.
+    /// This inherent method, the `UserAgentProvider` trait impl and the
+    /// domain free fn all return the SAME 7-entry list (pinned by the
+    /// three-path equality test): production rotation (`WreqDownloader`)
+    /// and the `UserAgentProvider` port read one pool. Keeping it hardcoded
+    /// keeps every fetch path offline and makes the rotation pool
+    /// deterministic in tests.
     pub fn fallback_agents() -> Vec<String> {
-        vec![
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36".to_string(),
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36".to_string(),
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36".to_string(),
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36".to_string(),
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36".to_string(),
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:123.0) Gecko/20100101 Firefox/123.0".to_string(),
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:123.0) Gecko/20100101 Firefox/123.0".to_string(),
-        ]
+        crate::domain::user_agent::fallback_agents()
     }
 }
 
-/// Get a random user agent from pool
+/// Random- UA picker — re-export of the single canonical definition in
+/// [`crate::domain::user_agent::get_random_user_agent_from_pool`] (#3491).
 ///
 /// # Arguments
 ///
@@ -68,15 +63,7 @@ impl UserAgentCache {
 /// let ua = get_random_user_agent_from_pool(&agents).expect("non-empty pool");
 /// assert!(ua == "Chrome/131" || ua == "Firefox/123");
 /// ```
-#[must_use]
-pub fn get_random_user_agent_from_pool(pool: &[String]) -> Option<String> {
-    use rand::Rng;
-    if pool.is_empty() {
-        return None;
-    }
-    let index = rand::rng().random_range(0..pool.len());
-    Some(pool[index].clone())
-}
+pub use crate::domain::user_agent::get_random_user_agent_from_pool;
 
 // Domain port shim — preserves `webfang_core::infrastructure::user_agent::*` API
 pub use crate::domain::user_agent::{
@@ -89,6 +76,10 @@ impl crate::domain::user_agent::UserAgentProvider for UserAgentCache {
         Self::fallback_agents()
     }
 }
+
+#[cfg(test)]
+#[path = "user_agent_tests.rs"]
+mod equality_tests;
 
 #[cfg(test)]
 mod tests {
