@@ -31,7 +31,19 @@ mod attribution {
     /// The name comes back and the handshake never completes: the second side
     /// of the pair (#2784), reproducible in process.
     fn closed_loopback() -> std::net::SocketAddr {
-        std::net::SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 9)
+        // Reserve an ephemeral port and release it: the port was ours moments
+        // ago, so nothing of ours is listening on it. A WELL-KNOWN port (the
+        // discard service on 9, for instance) may legitimately be open on the
+        // host, and a connection that is accepted instead of refused changes
+        // the failure path these cases depend on.
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .expect("an ephemeral loopback port can be reserved");
+        let port = listener
+            .local_addr()
+            .expect("the reserved port has an address")
+            .port();
+        drop(listener);
+        std::net::SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), port)
     }
 
     /// A name source that never answers for `target` and answers every other
@@ -151,8 +163,9 @@ mod attribution {
         let err = send_until_the_connect_deadline(&client, &url).await;
 
         let cause = cause_of(err, &url, request_started);
-        assert!(
-            !matches!(cause, NetworkCause::DnsResolution),
+        assert_eq!(
+            cause,
+            NetworkCause::Unknown,
             "without an attempt scope the failure cannot be attributed: {cause:?}"
         );
     }
@@ -183,8 +196,9 @@ mod attribution {
         let client = client_hanging_for("never-asked.test");
 
         let cause = cause_of_scoped_send(&client, &url).await;
-        assert!(
-            !matches!(cause, NetworkCause::DnsResolution),
+        assert_eq!(
+            cause,
+            NetworkCause::ConnectRefused,
             "a resolved name must never be blamed on DNS: {cause:?}"
         );
     }
@@ -222,8 +236,9 @@ mod attribution {
             .expect("the first resolution must start");
         let other = cause_of_scoped_send(&client, &url).await;
 
-        assert!(
-            !matches!(other, NetworkCause::DnsResolution),
+        assert_eq!(
+            other,
+            NetworkCause::ConnectRefused,
             "the request whose name came back must not be blamed on DNS: {other:?}"
         );
         let hung = hung.await.expect("the hung request must not panic");
