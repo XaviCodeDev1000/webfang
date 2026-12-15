@@ -1,3 +1,4 @@
+mod batch_js_strategy_test;
 mod batch_test;
 mod budget_override_test;
 mod checkpoint_determinism_test;

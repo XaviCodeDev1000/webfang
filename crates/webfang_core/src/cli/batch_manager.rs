@@ -109,6 +109,27 @@ fn warn_batch_crawl_flags_ignored(opts: &CrawlOptions) {
 ///
 /// `root_correlation` (#1439) travels onto the [`BatchProcessor`](crate::application::batch::BatchProcessor) so every
 /// per-URL crawl engine of this run shares the one announced identity.
+/// Map the CLI's resolved network/crawl options onto the run's transport
+/// bag (#3489) — the single home of that field mapping, so the two
+/// `BatchManager` construction sites cannot drift apart.
+fn batch_transport_from(
+    opts: &CrawlOptions,
+    tls_emulation: wreq_util::Profile,
+) -> crate::application::batch::BatchTransport {
+    crate::application::batch::BatchTransport {
+        js_strategy: opts.network.js_strategy,
+        tls_emulation,
+        ignore_waf: opts.crawl.ignore_waf,
+        max_retries: opts.network.max_retries,
+        backoff_base_ms: opts.network.backoff_base_ms,
+        backoff_max_ms: opts.network.backoff_max_ms,
+        obscura_binary: opts.network.obscura_binary.clone(),
+        post_load_wait: opts.network.post_load_wait,
+        chrome_binary: opts.network.chrome_binary.clone(),
+        cookie_jar_scope: opts.network.cookie_jar_scope,
+    }
+}
+
 pub(super) async fn prepare_batch_manager(
     opts: &CrawlOptions,
     tls_emulation: wreq_util::Profile,
@@ -127,18 +148,7 @@ pub(super) async fn prepare_batch_manager(
         .with_content_sink(sink.clone())
         .with_correlation(root_correlation.clone())
         .with_downloader_factory(downloader_factory.clone())
-        .with_transport(crate::application::batch::BatchTransport {
-            js_strategy: opts.network.js_strategy,
-            tls_emulation,
-            ignore_waf: opts.crawl.ignore_waf,
-            max_retries: opts.network.max_retries,
-            backoff_base_ms: opts.network.backoff_base_ms,
-            backoff_max_ms: opts.network.backoff_max_ms,
-            obscura_binary: opts.network.obscura_binary.clone(),
-            post_load_wait: opts.network.post_load_wait,
-            chrome_binary: opts.network.chrome_binary.clone(),
-            cookie_jar_scope: opts.network.cookie_jar_scope,
-        });
+        .with_transport(batch_transport_from(opts, tls_emulation));
 
     // WU4 (#2609/#2611): with `--resume`, drop the URLs whose records are
     // COMMITTED-proven in the batch store BEFORE any fetch — a relaunch must
@@ -252,7 +262,8 @@ async fn filter_committed_batch(
         BatchManager::from_urls(kept, crawler_config, budget.batch().nonzero())
             .with_content_sink(sink)
             .with_correlation(root_correlation.clone())
-            .with_downloader_factory(downloader_factory),
+            .with_downloader_factory(downloader_factory)
+            .with_transport(batch_transport_from(opts, tls_emulation)),
     )
 }
 

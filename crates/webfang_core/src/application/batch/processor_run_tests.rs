@@ -7,10 +7,11 @@ fn entry_off() -> webfang_test_utils::EnvGuard {
 }
 
 use super::*;
+use std::sync::atomic::Ordering as AtomicOrdering;
+
 use crate::application::batch::BatchJob;
 use crate::domain::CrawlerConfig;
 use crate::domain::JsStrategy;
-use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 use url::Url;
 
 // =====================================================================
@@ -287,49 +288,6 @@ fn batch_engine_options_transport_scalars_pin_the_audited_policy() {
     );
 }
 
-/// Shared in-flight gauge + six-node star topology (seed + 5 leaves) for
-/// the R2-1 diagnostics: counts every request and the high-water mark of
-/// concurrent responses so the scheduler bound derived from the operator
-/// override is observable end to end.
-struct SixNodeGauge {
-    inflight: Arc<AtomicUsize>,
-    max_inflight: Arc<AtomicUsize>,
-    total_requests: Arc<AtomicUsize>,
-    seed_uri: String,
-}
-
-impl Clone for SixNodeGauge {
-    fn clone(&self) -> Self {
-        Self {
-            inflight: Arc::clone(&self.inflight),
-            max_inflight: Arc::clone(&self.max_inflight),
-            total_requests: Arc::clone(&self.total_requests),
-            seed_uri: self.seed_uri.clone(),
-        }
-    }
-}
-
-impl wiremock::Respond for SixNodeGauge {
-    fn respond(&self, request: &wiremock::Request) -> wiremock::ResponseTemplate {
-        let current = self.inflight.fetch_add(1, AtomicOrdering::SeqCst) + 1;
-        self.max_inflight.fetch_max(current, AtomicOrdering::SeqCst);
-        self.total_requests.fetch_add(1, AtomicOrdering::SeqCst);
-        // Force overlap when the scheduler bound allows parallel fetches,
-        // so an over-broad bound is actually observed by the high-water mark.
-        std::thread::sleep(std::time::Duration::from_millis(30));
-        self.inflight.fetch_sub(1, AtomicOrdering::SeqCst);
-        if request.url.path() == "/" {
-            let links: String = (0..5)
-                .map(|i| format!(r#"<a href="{}/p{i}">n{i}</a>"#, self.seed_uri))
-                .collect();
-            wiremock::ResponseTemplate::new(200)
-                .set_body_string(format!("<html><body>{links}</body></html>"))
-        } else {
-            wiremock::ResponseTemplate::new(200).set_body_string("<html><body>leaf</body></html>")
-        }
-    }
-}
-
 /// Six-node diagnostic (bug R2-1, scope pinned by #1215): with `crawl = 1`
 /// staged as an operator override on the batch base config, the Engine
 /// reached through `BatchProcessor.process_single_url ->
@@ -348,12 +306,7 @@ async fn batch_mode_scrapes_seed_only_with_concurrency_override() {
     };
 
     let server = wiremock::MockServer::start().await;
-    let gauge = SixNodeGauge {
-        inflight: Arc::new(AtomicUsize::new(0)),
-        max_inflight: Arc::new(AtomicUsize::new(0)),
-        total_requests: Arc::new(AtomicUsize::new(0)),
-        seed_uri: server.uri(),
-    };
+    let gauge = crate::application::crawler::test_gauge::SixNodeGauge::new(server.uri());
     wiremock::Mock::given(wiremock::matchers::any())
         .respond_with(gauge.clone())
         .mount(&server)

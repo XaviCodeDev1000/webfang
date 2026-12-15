@@ -91,6 +91,17 @@ fn ladder_records(trace: &std::path::Path) -> (usize, usize) {
     (status_retries, outcomes)
 }
 
+/// Shared arrange for the ladder pins: the fixture, one trace path and
+/// two seed URLs (the ladder route + one healthy page).
+async fn ladder_run(ladder_route: &str) -> (RequestLog, std::path::PathBuf, tempfile::TempDir) {
+    let (base, log) = start_fixture().await;
+    let urls = vec![format!("{base}/{ladder_route}"), format!("{base}/p0")];
+    let out = tempfile::TempDir::new().expect("temp output dir");
+    let trace = out.path().join("trace.jsonl");
+    run_batch_ladder(&trace, &urls, &out).await;
+    (log, trace, out)
+}
+
 /// A 429'd URL is retried through the real ladder: the fixture answers
 /// `/limited` with 429 once (`Retry-After: 0`) and 200 after — the batch
 /// run must produce TWO requests for that path and finish fetched, and the
@@ -99,12 +110,7 @@ fn ladder_records(trace: &std::path::Path) -> (usize, usize) {
 #[cfg_attr(miri, ignore)] // btls/wreq FFI (BoringSSL TLS_method) not supported by Miri
 #[tokio::test]
 async fn batch_traverses_the_ladder_on_429_and_leaves_ladder_records() {
-    let (base, log) = start_fixture().await;
-    let urls = vec![format!("{base}/limited"), format!("{base}/p0")];
-    let out = tempfile::TempDir::new().expect("temp output dir");
-    let trace = out.path().join("trace.jsonl");
-
-    run_batch_ladder(&trace, &urls, &out).await;
+    let (log, trace, _out) = ladder_run("limited").await;
 
     assert!(
         hits(&log, "/limited") >= 2,
@@ -134,12 +140,7 @@ async fn batch_traverses_the_ladder_on_429_and_leaves_ladder_records() {
 #[cfg_attr(miri, ignore)] // btls/wreq FFI (BoringSSL TLS_method) not supported by Miri
 #[tokio::test]
 async fn batch_traverses_the_ladder_on_5xx_and_recovers_the_url() {
-    let (base, log) = start_fixture().await;
-    let urls = vec![format!("{base}/flaky"), format!("{base}/p1")];
-    let out = tempfile::TempDir::new().expect("temp output dir");
-    let trace = out.path().join("trace.jsonl");
-
-    run_batch_ladder(&trace, &urls, &out).await;
+    let (log, trace, _out) = ladder_run("flaky").await;
 
     assert!(
         hits(&log, "/flaky") >= 3,

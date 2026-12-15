@@ -19,6 +19,8 @@ pub mod progress;
 pub(crate) mod session;
 pub mod sitemap_discovery;
 pub mod sitemap_session;
+#[cfg(test)]
+pub(crate) mod test_gauge;
 
 pub use bounded_sink::{BoundedFileSink, BoundedSinkError, CapturedPageReader};
 pub use collector::{ResultsAdapter, ResultsCollector};
