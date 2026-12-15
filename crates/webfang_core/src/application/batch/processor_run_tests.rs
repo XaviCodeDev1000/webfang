@@ -182,7 +182,7 @@ fn batch_engine_options_make_every_knob_source_explicit() {
     let base = CrawlerConfig::builder(Url::parse("https://example.com").unwrap())
         .ignore_robots(true)
         .build();
-    let options = build_batch_engine_options(&base, None, None);
+    let options = build_batch_engine_options(&base, None, None, &BatchTransport::default());
     assert!(
         options.ignore_robots,
         "the batch's robots source is the base config"
@@ -216,7 +216,7 @@ fn batch_engine_options_make_every_knob_source_explicit() {
     );
 
     let sink = Arc::new(crate::application::crawler::content_sink::InMemoryContentSink::new());
-    let options = build_batch_engine_options(&base, Some(sink), None);
+    let options = build_batch_engine_options(&base, Some(sink), None, &BatchTransport::default());
     assert!(
         options.content_sink.is_some(),
         "the processor's shared sink must ride on the options"
@@ -224,7 +224,8 @@ fn batch_engine_options_make_every_knob_source_explicit() {
 
     let enforcing = CrawlerConfig::new(Url::parse("https://example.com").unwrap());
     assert!(
-        !build_batch_engine_options(&enforcing, None, None).ignore_robots,
+        !build_batch_engine_options(&enforcing, None, None, &BatchTransport::default())
+            .ignore_robots,
         "the default config's respect-robots must flow through both ways"
     );
 }
@@ -244,7 +245,7 @@ fn batch_engine_options_make_every_knob_source_explicit() {
 #[test]
 fn batch_engine_options_transport_scalars_pin_the_audited_policy() {
     let base = CrawlerConfig::new(Url::parse("https://example.com").unwrap());
-    let options = build_batch_engine_options(&base, None, None);
+    let options = build_batch_engine_options(&base, None, None, &BatchTransport::default());
 
     // Expected values are literals copied from the audited
     // `crawl_site_inner` TransportPolicy (engine.rs #1369 migration),

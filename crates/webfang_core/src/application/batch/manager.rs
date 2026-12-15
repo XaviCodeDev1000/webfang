@@ -137,6 +137,16 @@ impl BatchManager {
         self
     }
 
+    /// Set the run's operator transport knobs (#3489).
+    ///
+    /// Propagates to the underlying [`BatchProcessor`]; the CLI composition
+    /// root passes the values resolved from `CrawlOptions.network`.
+    #[must_use]
+    pub fn with_transport(mut self, transport: crate::application::batch::BatchTransport) -> Self {
+        self.processor = self.processor.with_transport(transport);
+        self
+    }
+
     /// Create a batch manager from a single batch job
     pub fn with_job(mut self, job: BatchJob) -> Self {
         self.jobs.push(job);

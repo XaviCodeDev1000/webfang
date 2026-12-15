@@ -14,7 +14,7 @@ use tracing::{error, info, warn};
 
 use super::build_batch_resume_store;
 use crate::application::batch::BatchManager;
-use crate::application::crawl_options::{CrawlLimits, CrawlOptions};
+use crate::application::crawl_options::{CrawlLimits, CrawlOptions, NetworkOptions};
 use crate::application::crawler::BoundedFileSink;
 use crate::cli::batch_summary::{enforce_strict_input, input_accounting};
 use crate::cli::discovery_phase::base_crawler_config_builder;
@@ -32,6 +32,41 @@ use crate::CrawlerConfig;
 /// inert flag. Defaults are read from [`CrawlLimits::default`] (the same
 /// source the CLI defaults mirror) rather than hardcoded, so the comparison
 /// cannot rot when defaults move.
+/// The inert network flags of `opts`, as the exact CLI long forms the
+/// operator typed — the exhaustiveness boundary of the batch warning
+/// (#3489 T4). Classified against the honored set (the fields riding
+/// `BatchTransport`, the shared bucket, or the per-URL config); kept pure
+/// and unit-tested so the classification cannot drift from the emission.
+fn inert_network_flags(opts: &CrawlOptions) -> Vec<String> {
+    let d = NetworkOptions::default();
+    let mut inert = Vec::new();
+    if opts.network.user_agent.is_some() {
+        inert.push("--user-agent".to_string());
+    }
+    if opts.network.accept_language != d.accept_language {
+        inert.push("--accept-language".to_string());
+    }
+    if !opts.network.custom_headers.is_empty() {
+        inert.push("--header".to_string());
+    }
+    if !opts.network.initial_cookies.is_empty() {
+        inert.push("--cookie".to_string());
+    }
+    if opts.network.download_images {
+        inert.push("--download-images".to_string());
+    }
+    if opts.network.download_documents {
+        inert.push("--download-documents".to_string());
+    }
+    if opts.network.max_file_size.is_some() {
+        inert.push("--max-file-size".to_string());
+    }
+    if opts.network.download_timeout_secs != d.download_timeout_secs {
+        inert.push("--download-timeout".to_string());
+    }
+    inert
+}
+
 fn warn_batch_crawl_flags_ignored(opts: &CrawlOptions) {
     let defaults = CrawlLimits::default();
     let mut inert = Vec::new();
@@ -44,6 +79,17 @@ fn warn_batch_crawl_flags_ignored(opts: &CrawlOptions) {
     if opts.crawl.use_sitemap || opts.crawl.sitemap_url.is_some() {
         inert.push("--sitemap".to_string());
     }
+    // #3489 (fase 3 T4): the inert list is EXHAUSTIVE against
+    // `CrawlOptions.network` — every network flag batch does not honor is
+    // named here, never silent. The honored set is `BatchTransport`
+    // (js_strategy, TLS profile, ignore_waf, retry ladder, obscura/chrome
+    // binaries, post-load wait, jar scope) plus the pacing scalars the
+    // shared bucket and the per-URL config carry; the remaining ones are
+    // the engine-path policy pinned at #503/#890 (rotating UA, no operator
+    // headers/cookies) and the asset pipeline the batch engine never wires
+    // (documented on `extract_batch_content`). Classification lives in
+    // [`inert_network_flags`], unit-tested against the struct's fields.
+    inert.extend(inert_network_flags(opts));
     if inert.is_empty() {
         info!("Batch mode scrapes each input URL (one page per URL, no crawling)");
     } else {
@@ -80,7 +126,19 @@ pub(super) async fn prepare_batch_manager(
         .await?
         .with_content_sink(sink.clone())
         .with_correlation(root_correlation.clone())
-        .with_downloader_factory(downloader_factory.clone());
+        .with_downloader_factory(downloader_factory.clone())
+        .with_transport(crate::application::batch::BatchTransport {
+            js_strategy: opts.network.js_strategy,
+            tls_emulation,
+            ignore_waf: opts.crawl.ignore_waf,
+            max_retries: opts.network.max_retries,
+            backoff_base_ms: opts.network.backoff_base_ms,
+            backoff_max_ms: opts.network.backoff_max_ms,
+            obscura_binary: opts.network.obscura_binary.clone(),
+            post_load_wait: opts.network.post_load_wait,
+            chrome_binary: opts.network.chrome_binary.clone(),
+            cookie_jar_scope: opts.network.cookie_jar_scope,
+        });
 
     // WU4 (#2609/#2611): with `--resume`, drop the URLs whose records are
     // COMMITTED-proven in the batch store BEFORE any fetch — a relaunch must
@@ -281,3 +339,19 @@ pub(super) fn build_batch_crawler_config(
         .tls_emulation(tls_emulation)
         .build())
 }
+
+/// Test-visible build of the run's engine options from a transport bag —
+/// the same call `BatchProcessor::process_batch_cancellable` makes, exposed
+/// at the CLI layer so the transport-honoring pin (#3489 T3) asserts the
+/// REAL composition path instead of reaching into the application seam.
+#[cfg(test)]
+pub(super) fn engine_options_with_transport(
+    base: &crate::domain::CrawlerConfig,
+    transport: &crate::application::batch::BatchTransport,
+) -> crate::application::crawler::EngineOptions {
+    crate::application::batch::build_batch_engine_options_for_test(base, transport)
+}
+
+#[cfg(test)]
+#[path = "batch_manager_tests.rs"]
+mod tests;

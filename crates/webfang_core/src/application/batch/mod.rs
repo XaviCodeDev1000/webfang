@@ -25,6 +25,9 @@ pub mod spool_export;
 
 pub use input_lines::BatchInputLines;
 pub use manager::{BatchManager, BatchManagerSummary};
+#[cfg(test)]
+pub use processor::build_batch_engine_options_for_test;
+pub use processor::BatchTransport;
 pub use processor::{BatchProcessor, BatchResult};
 
 use std::fmt;
