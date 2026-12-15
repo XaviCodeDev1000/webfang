@@ -5829,7 +5829,7 @@ dependencies = [
 
 [[package]]
 name = "webfang_benchmark"
-version = "12.2.0"
+version = "13.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5847,7 +5847,7 @@ dependencies = [
 
 [[package]]
 name = "webfang_cli"
-version = "12.2.0"
+version = "13.0.0"
 dependencies = [
  "clap",
  "sha2 0.10.9",
@@ -5859,7 +5859,7 @@ dependencies = [
 
 [[package]]
 name = "webfang_core"
-version = "12.2.0"
+version = "13.0.0"
 dependencies = [
  "age",
  "ahash",
@@ -5941,7 +5941,7 @@ dependencies = [
 
 [[package]]
 name = "webfang_mcp"
-version = "12.2.0"
+version = "13.0.0"
 dependencies = [
  "anyhow",
  "axum 0.8.9",
@@ -5972,7 +5972,7 @@ dependencies = [
 
 [[package]]
 name = "webfang_sandbox_wrapper"
-version = "12.2.0"
+version = "13.0.0"
 dependencies = [
  "tempfile",
  "webfang_core",
@@ -5981,7 +5981,7 @@ dependencies = [
 
 [[package]]
 name = "webfang_test_utils"
-version = "12.2.0"
+version = "13.0.0"
 dependencies = [
  "regex",
  "webfang_core",
