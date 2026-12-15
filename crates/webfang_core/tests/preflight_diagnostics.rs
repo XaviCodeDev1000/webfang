@@ -53,6 +53,8 @@ const ALL_EXIT_CODES: &[u8] = &[
     cli_error::EXIT_USAGE_ERROR,
     cli_error::EXIT_DATA_ERROR,
     cli_error::EXIT_UNAVAILABLE,
+    cli_error::EXIT_SSRF_BLOCKED,
+    cli_error::EXIT_WAF_BLOCKED,
     cli_error::EXIT_IO_ERROR,
     cli_error::EXIT_PROTOCOL,
     cli_error::EXIT_FORBIDDEN,
