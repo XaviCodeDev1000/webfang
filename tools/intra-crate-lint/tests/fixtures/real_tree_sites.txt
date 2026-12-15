@@ -1429,8 +1429,9 @@ cli/preflight.rs	271	inline	crate::should_emit_emoji
 cli/preflight/config_stages.rs	5	use	crate::cli::config::ConfigDefaults
 cli/preflight/config_stages.rs	6	use	crate::domain::config_value::ConfigSource
 cli/preflight/config_stages.rs	7	use	crate::domain::options_spec::crawler::MAX_PAGES
-cli/preflight/config_stages.rs	8	use	crate::CliExit
-cli/preflight/config_stages.rs	8	use	crate::ConcurrencyConfig
+cli/preflight/config_stages.rs	8	use	crate::domain::options_spec::BoundError
+cli/preflight/config_stages.rs	9	use	crate::CliExit
+cli/preflight/config_stages.rs	9	use	crate::ConcurrencyConfig
 cli/preflight/defaults.rs	14	use	crate::domain::budget::BudgetOverrides
 cli/preflight/defaults.rs	15	use	crate::domain::config_value::ConfigSource
 cli/preflight/defaults.rs	15	use	crate::domain::config_value::ConfigValue
