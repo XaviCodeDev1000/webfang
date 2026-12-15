@@ -22,7 +22,7 @@ use tokio::sync::Mutex;
 use tracing::debug;
 
 use crate::domain::crawler_port::{UrlQueuePort, UrlSource};
-use crate::domain::url_validation::{dedup_key, DedupQueryPolicy};
+use crate::domain::url_validation::{dedup_key, query_collapse_key, DedupQueryPolicy};
 use crate::domain::DiscoveredUrl;
 
 /// Fixed `ahash` seeds pinning the frontier hash to one deterministic stream
@@ -251,36 +251,35 @@ impl UrlQueue {
     }
 
     /// Report a rejected duplicate, distinguishing a QUERY COLLAPSE from a
-    /// plain repeat.
+    /// plain repeat: a collapse is a rejection whose URL carried a query the
+    /// `drop` policy removed (`/list?page=2` is a page to the operator, `/list`
+    /// to the identity). Plain repeats keep the historical `debug!` line; a
+    /// collapse increments the counter and logs the dropped URL next to the key
+    /// that survived.
     ///
-    /// A collapse is a rejection whose URL carried a query the `drop` policy
-    /// removed: the operator thinks of `/list?page=2` as a page, and the
-    /// identity says it is `/list`. Plain repeats keep the historical `debug!`
-    /// line; a collapse increments the run's counter and logs the dropped URL
-    /// next to the key that survived.
+    /// THE criterion is
+    /// [`query_collapse_key`](crate::domain::url_validation::query_collapse_key),
+    /// the ONE function the survivor decorator also reads — this report and the
+    /// summary's survivor field cannot disagree (pinned by the assert below).
     ///
     /// Per-instance `debug!`, aggregated `info!`: a site whose internal links
     /// all carry `?utm_*` would otherwise emit one operator-visible line per
-    /// duplicate for the whole crawl. The summary carries the count.
-    ///
-    /// Caveat made explicit in the counter's doc: an EXACT repeat of the same
-    /// query URL counts too (the frontier holds hashes of canonical keys, so
-    /// it cannot tell "the same spelling again" from "a new variant").
+    /// duplicate; the summary carries the count. Caveat: an EXACT repeat of the
+    /// same query URL counts too (the frontier holds hashes, so it cannot tell
+    /// "the same spelling again" from "a new variant").
     fn report_duplicate(&self, raw: &str, canonical: &str, url: &DiscoveredUrl) {
-        let is_query_collapse = matches!(self.dedup_query_policy, DedupQueryPolicy::Drop)
-            && url.url.query().is_some()
-            && raw != canonical;
-        if !is_query_collapse {
+        let Some(survivor) = query_collapse_key(&url.url, self.dedup_query_policy) else {
             debug!("Duplicate URL in queue: {}", url.url);
             return;
-        }
+        };
+        debug_assert_eq!(survivor, canonical, "the shared criterion names this key");
         let rejected = self
             .query_duplicates_rejected
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             + 1;
         debug!(
             dropped = %raw,
-            survivor = %canonical,
+            survivor = %survivor,
             rejected_query_duplicates = rejected,
             dedup_query_policy = self.dedup_query_policy.as_str(),
             "dedup query collapse: a query-bearing duplicate was dropped into a key the frontier already holds"

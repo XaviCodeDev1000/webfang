@@ -7,7 +7,8 @@ pub use url_normalize::RemoveQueryParameters;
 mod dedup_policy;
 
 pub use dedup_policy::{
-    dedup_key, normalize_url, DedupQueryPolicy, InvalidDedupQueryPolicy, NormalizeConfig,
+    dedup_key, normalize_url, query_collapse_key, DedupQueryPolicy, InvalidDedupQueryPolicy,
+    NormalizeConfig,
 };
 
 /// Validate and parse a URL string using the `url` crate (RFC 3986 compliant).
