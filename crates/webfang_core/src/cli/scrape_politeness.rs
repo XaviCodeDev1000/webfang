@@ -25,6 +25,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
+use tracing::{info, warn};
 use url::Url;
 
 use crate::application::crawl_options::CrawlOptions;
@@ -32,11 +33,12 @@ use crate::application::crawler::crawl_delay::{
     CrawlDelayPolicy, RobotsCrawlDelay, CRAWL_DELAY_SCOPE,
 };
 use crate::application::crawler::origin_floor::{Origin, PerOriginFloor, ORIGIN_FLOOR_SCOPE};
+use crate::application::progress_observer::ProgressObserver;
 use crate::application::rate_limiter::{
     PacingContext, RateLimitCancelled, RateLimiterConfig, SharedRateLimiter,
 };
 use crate::domain::clock::SystemClock;
-use crate::domain::crawler_port::RobotsPort;
+use crate::domain::crawler_port::{RobotsDecision, RobotsPort};
 use crate::domain::CorrelationId;
 
 /// Build the token bucket that gates the scrape phase (#P4-4).
@@ -148,6 +150,43 @@ pub(super) async fn wait_origin_floor(
     floor
         .until_ready_or_cancel_observed(&origin, &floor_ctx, cancel)
         .await
+}
+
+/// Robots.txt enforcement for one URL — skip disallowed URLs unless
+/// `--ignore-robots`. `Ok(None)` means scraping may proceed; `Ok(Some(()))`
+/// means the URL is disallowed (skipped, not a failure); `Err` is a hard
+/// robots failure. #1329 names the cause; the entry guard already rejected
+/// literal-IP seeds, so a `PolicyRefused` here is defensive, not a robots skip.
+pub(super) async fn enforce_robots(
+    robots: &dyn RobotsPort,
+    ignore_robots: bool,
+    url: &Url,
+    observer: &dyn ProgressObserver,
+) -> Result<bool, crate::error::ScraperError> {
+    if ignore_robots {
+        return Ok(true);
+    }
+    let url_str = url.as_str();
+    let domain = url.host_str().unwrap_or("unknown");
+    match robots.is_allowed(url_str, domain).await {
+        RobotsDecision::Allowed => Ok(true),
+        RobotsDecision::RulesDenied => {
+            info!("Blocked by robots.txt: {}", url_str);
+            observer.on_robots_blocked(url_str).await;
+            Ok(false)
+        },
+        RobotsDecision::Unreachable { retry_in } => {
+            // D4 (#3137): a transient service failure with its OWN error — never a WAF label, never a silent skip. The window rides the error's Display.
+            warn!(url = %url_str, "robots_txt_unreachable_failing_closed");
+            Err(crate::error::ScraperError::robots_unreachable(
+                crate::domain::crawler_port::origin_key(url_str, domain),
+                retry_in.as_secs(),
+            ))
+        },
+        RobotsDecision::PolicyRefused(forbidden) => {
+            Err(crate::error::ScraperError::Network(Box::new(forbidden)))
+        },
+    }
 }
 
 /// Wait the site's declared `Crawl-delay` for `url` (#3506).

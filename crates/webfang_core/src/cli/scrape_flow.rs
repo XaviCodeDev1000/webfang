@@ -17,7 +17,7 @@ use crate::application::progress_observer::ProgressObserver;
 use crate::application::rate_limiter::SharedRateLimiter;
 use crate::application::scrape_single_url;
 use crate::domain::config::ScraperConfig;
-use crate::domain::crawler_port::{RobotsDecision, RobotsPort};
+use crate::domain::crawler_port::RobotsPort;
 use crate::domain::entities::progress::{ScrapeError, ScrapeStatus};
 use crate::domain::{CorrelationId, ScrapedContent};
 use crate::infrastructure::downloader::Downloader;
@@ -313,27 +313,15 @@ async fn scrape_one_url(
     // Robots.txt enforcement — skip disallowed URLs unless --ignore-robots.
     // #1329 names the cause; the entry guard already rejected literal-IP
     // seeds above, so a `PolicyRefused` here is defensive, not a robots skip.
-    if !opts.crawl.ignore_robots {
-        let domain = url.host_str().unwrap_or("unknown");
-        match ctx.robots_fetcher.is_allowed(url_str, domain).await {
-            RobotsDecision::Allowed => {},
-            RobotsDecision::RulesDenied => {
-                info!("Blocked by robots.txt: {}", url_str);
-                observer.on_robots_blocked(url_str).await;
-                return Ok(ScrapePageOutcome::RobotsBlocked);
-            },
-            RobotsDecision::Unreachable { retry_in } => {
-                // D4 (#3137): a transient service failure with its OWN error — never a WAF label, never a silent skip. The window rides the error's Display.
-                warn!(url = %url_str, "robots_txt_unreachable_failing_closed");
-                return Err(crate::error::ScraperError::robots_unreachable(
-                    crate::domain::crawler_port::origin_key(url_str, domain),
-                    retry_in.as_secs(),
-                ));
-            },
-            RobotsDecision::PolicyRefused(forbidden) => {
-                return Err(crate::error::ScraperError::Network(Box::new(forbidden)));
-            },
-        }
+    if !scrape_politeness::enforce_robots(
+        ctx.robots_fetcher,
+        opts.crawl.ignore_robots,
+        url,
+        observer,
+    )
+    .await?
+    {
+        return Ok(ScrapePageOutcome::RobotsBlocked);
     }
 
     // #3506: the declared `Crawl-delay`, waited AFTER the robots probe above

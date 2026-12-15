@@ -29,7 +29,9 @@ pub struct CrawlerArgs {
     pub selector: String,
 
     // ========== Discovery ==========
-    /// Delay between requests in milliseconds
+    /// Delay between requests in milliseconds. On the scrape path it also
+    /// paces each origin — one request per origin per window — alongside
+    /// the run's global token bucket (#3569 phase 2).
     pub delay_ms: u64,
 
     /// Random addition to each paced interval, in milliseconds (#2610).
@@ -205,6 +207,9 @@ pub struct CrawlerArgs {
     /// Honor robots.txt `Crawl-delay`, spacing this crawl's requests to each
     /// origin. OFF by default: the directive is widely mis-grouped and Google
     /// does not support it, so honoring it is always an explicit opt-in.
+    /// Also applies to the scrape phase (#3569 phase 2): the declared value
+    /// is read from the robots probe of each origin and waited before that
+    /// origin's page fetch.
     pub honor_crawl_delay: bool,
 
     /// Skip WAF/CAPTCHA classification (REQ-WAF-07): challenged responses are reported

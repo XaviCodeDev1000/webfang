@@ -178,7 +178,7 @@ Target:
 
 Discovery:
       --delay-ms <DELAY_MS>
-          Delay between requests in milliseconds. On the scrape path it also paces each origin — one request per origin per window — alongside the run's global token bucket (#3569 phase 2).
+          Delay between requests in milliseconds
           
           [env: WEBFANG_DELAY_MS=]
           [default: 1000]
@@ -411,7 +411,7 @@ Competitive Features:
           [env: WEBFANG_IGNORE_ROBOTS=]
 
       --honor-crawl-delay
-          Honor the site's robots.txt Crawl-delay, spacing this crawl's requests to each origin (off by default: the directive is widely mis-grouped and Google does not support it). Also applies to the scrape phase (#3569 phase 2): the declared value is read from the robots probe of each origin and waited before that origin's page fetch.
+          Honor the site's robots.txt Crawl-delay, spacing this crawl's requests to each origin (off by default: the directive is widely mis-grouped and Google does not support it)
           
           [env: WEBFANG_HONOR_CRAWL_DELAY=]
 
