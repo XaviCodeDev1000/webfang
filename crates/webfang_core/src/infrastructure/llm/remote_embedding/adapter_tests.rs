@@ -17,7 +17,7 @@ fn missing_credential_fails_at_construction_not_first_call() {
         .expect("plain test client builds");
     let err = match RemoteEmbeddingAdapter::with_http(cfg, client) {
         Err(e) => e,
-        Ok(_) => panic!("debe fallar en construcción"),
+        Ok(_) => panic!("must fail at construction"),
     };
     assert!(err.to_string().contains("test-remote"), "{err}");
     assert!(matches!(err, ProviderInitError::AuthFailed { .. }));
@@ -37,7 +37,7 @@ fn missing_model_fails_at_construction() {
         .expect("plain test client builds");
     let err = match RemoteEmbeddingAdapter::with_http(cfg, client) {
         Err(e) => e,
-        Ok(_) => panic!("model ausente debe fallar en construcción"),
+        Ok(_) => panic!("a missing model must fail at construction"),
     };
     assert!(err.to_string().contains("test-remote"), "{err}");
     assert!(matches!(err, ProviderInitError::InvalidBaseUrl { .. }));
@@ -56,7 +56,7 @@ fn loopback_base_url_rejected_without_opt_in() {
         .expect("plain test client builds");
     let err = match RemoteEmbeddingAdapter::with_http(cfg, client) {
         Err(e) => e,
-        Ok(_) => panic!("loopback sin opt-in debe fallar en construcción"),
+        Ok(_) => panic!("loopback without opt-in must fail at construction"),
     };
     assert!(
         matches!(err, ProviderInitError::InvalidBaseUrl { .. }),

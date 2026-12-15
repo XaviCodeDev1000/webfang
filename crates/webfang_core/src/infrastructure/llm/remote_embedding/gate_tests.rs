@@ -63,7 +63,7 @@ fn entry_gate_leaves_hostnames_to_the_resolver() {
 
 #[test]
 fn transport_error_surfaces_the_resolver_diagnosis() {
-    // The resolver's Spanish, field-naming diagnosis reaches the operator
+    // The resolver's English, field-naming diagnosis reaches the operator
     // through the transport error: it lives in the source chain, and the
     // top-level Display does not carry it (measured — the chain is
     // "error sending request … → client error (Connect) → dns error →
@@ -76,7 +76,7 @@ fn transport_error_surfaces_the_resolver_diagnosis() {
     }
 
     #[derive(Debug, thiserror::Error)]
-    #[error("el host 'vllm.lan' resolvió a una red privada no declarada en allow_hosts")]
+    #[error("host 'vllm.lan' resolved to a private network not declared in allow_hosts")]
     struct Denied;
 
     let rendered = render_error_chain(&Transport { source: Denied });
