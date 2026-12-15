@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 use crate::cli::config::ConfigDefaults;
 use crate::domain::config_value::ConfigSource;
+use crate::domain::options_spec::crawler::MAX_PAGES;
+use crate::domain::options_spec::BoundError;
 use crate::{CliExit, ConcurrencyConfig};
 
 use super::defaults::{export_format_from_token, output_format_from_token};
@@ -18,23 +20,51 @@ pub(super) fn stage_config_file(
     config: &ConfigDefaults,
 ) -> Result<usize, CliExit> {
     let mut n = 0;
-    n += stage_config_file_crawl(book, config);
+    n += stage_config_file_crawl(book, config)?;
     n += stage_config_file_output(book, config)?;
     n += stage_config_file_obsidian(book, config);
     Ok(n)
 }
 
-fn stage_config_file_crawl(book: &mut FieldBook, config: &ConfigDefaults) -> usize {
+/// Stage the config-file `max_pages` through its spec cap. The `MAX_PAGES`
+/// upper bound is the single truth for every front door: argv/env reach it
+/// through `OptionSpec::parse_uint` and MCP through
+/// `OptionSpec::check_bound`, so the config-file route enforces it here
+/// too. An over-cap TOML value fails loud (exit 78) instead of staging a
+/// page budget the other deliveries would have rejected. The lower bound
+/// deliberately falls through: `max_pages == 0` keeps the long-standing
+/// `validate_stage` rejection (and its exact message) on every channel, so
+/// gate parity across deliveries is unchanged. Returns whether the
+/// rank-guarded write landed.
+fn stage_config_file_max_pages(
+    book: &mut FieldBook,
+    config: &ConfigDefaults,
+) -> Result<bool, CliExit> {
+    let Some(v) = config.max_pages else {
+        return Ok(false);
+    };
+    if let Err(bound @ BoundError::MaxViolated { .. }) =
+        MAX_PAGES.check_bound(u64::try_from(v).unwrap_or(u64::MAX))
+    {
+        return Err(CliExit::ConfigError(format!(
+            "invalid max_pages '{v}': {bound}"
+        )));
+    }
+    Ok(try_write(
+        &mut book.max_pages,
+        v,
+        ConfigSource::ConfigFile,
+        "max_pages",
+    ))
+}
+
+fn stage_config_file_crawl(
+    book: &mut FieldBook,
+    config: &ConfigDefaults,
+) -> Result<usize, CliExit> {
     let mut n = 0;
-    if let Some(v) = config.max_pages {
-        if try_write(
-            &mut book.max_pages,
-            v,
-            ConfigSource::ConfigFile,
-            "max_pages",
-        ) {
-            n += 1;
-        }
+    if stage_config_file_max_pages(book, config)? {
+        n += 1;
     }
     if let Some(v) = config.delay_ms {
         if try_write(&mut book.delay_ms, v, ConfigSource::ConfigFile, "delay_ms") {
@@ -130,7 +160,7 @@ fn stage_config_file_crawl(book: &mut FieldBook, config: &ConfigDefaults) -> usi
             n += 1;
         }
     }
-    n
+    Ok(n)
 }
 
 fn stage_config_file_output(
