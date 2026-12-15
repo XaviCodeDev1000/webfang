@@ -98,7 +98,7 @@ pub(super) async fn record_extraction_fingerprint(
         score_at_failure: hint.score.total,
         failure_count: 1,
         last_seen: jiff::Timestamp::now().as_second(),
-        last_note: Some(hint.message_es.clone()),
+        last_note: Some(hint.message.clone()),
     };
 
     match repo.record_failure(&record).await {

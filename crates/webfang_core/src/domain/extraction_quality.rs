@@ -77,7 +77,7 @@ impl StructuralScore {
         if self.total < cfg.low_score_threshold {
             Some(ExtractionQualityHint {
                 score: self.clone(),
-                message_es: self.message_es(),
+                message: self.message(),
                 fingerprint: None,
             })
         } else {
@@ -85,7 +85,7 @@ impl StructuralScore {
         }
     }
 
-    fn message_es(&self) -> String {
+    fn message(&self) -> String {
         format!(
             "Extraction returned low-quality content (structural score {}/100): possible semantic drift or insufficient content.",
             self.total.round() as i64
@@ -99,7 +99,7 @@ pub struct ExtractionQualityHint {
     /// The structural score that triggered the hint.
     pub score: StructuralScore,
     /// User-facing message.
-    pub message_es: String,
+    pub message: String,
     /// Per-site fingerprint record (populated by Slice B; None in Slice A).
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub fingerprint: Option<FingerprintRecord>,
@@ -164,7 +164,7 @@ mod tests {
     }
 
     #[test]
-    fn extraction_quality_hint_message_es_contains_score() {
+    fn extraction_quality_hint_message_contains_score() {
         let cfg = ErrorHintConfig::default();
         let score = StructuralScore {
             semantic_drift: 0.2,
@@ -174,8 +174,8 @@ mod tests {
             active_factors: 3,
         };
         let hint = score.to_hint(&cfg).expect("hint expected");
-        assert!(hint.message_es.contains("35"));
-        assert!(hint.message_es.contains("low-quality"));
+        assert!(hint.message.contains("35"));
+        assert!(hint.message.contains("low-quality"));
         assert!(hint.fingerprint.is_none());
     }
 }
