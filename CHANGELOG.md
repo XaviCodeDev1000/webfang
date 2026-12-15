@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [14.0.0] - 2026-12-15
+
+
+### ⚠️ Breaking Changes
+
+- Remove WafTier::label_es and rename message_es to message ([#3634](https://github.com/XaviCodeDev1000/webfang/pull/3634))
+
+### 🏗️ Architecture Improvements
+
+- Delete dead http/obsidian/ai fields from legacy Config ([#3638](https://github.com/XaviCodeDev1000/webfang/pull/3638))
+
+### 📖 Documentation
+
+- Correct the DecompressedTooLarge comment pending removal ([#3649](https://github.com/XaviCodeDev1000/webfang/pull/3649))
+- Translate Spanish comments in production sources to English ([#3645](https://github.com/XaviCodeDev1000/webfang/pull/3645))
+
+### 🔧 Fixed
+
+- Enforce the --max-pages cap on config-file values ([#3623](https://github.com/XaviCodeDev1000/webfang/pull/3623))
+- Pick a distinct user agent for the 403 rotation retry ([#3630](https://github.com/XaviCodeDev1000/webfang/pull/3630))
+- Make config-file concurrency fail loud on invalid values ([#3654](https://github.com/XaviCodeDev1000/webfang/pull/3654))
+
+### 🔧 Other
+
+- Drop unused arapuca dependency, check vendored tree in CI ([#3625](https://github.com/XaviCodeDev1000/webfang/pull/3625))
+
+### 🧪 Testing
+
+- Rename tests claiming Spanish over English assertions ([#3626](https://github.com/XaviCodeDev1000/webfang/pull/3626))
 ## [13.0.0] - 2026-12-15
 
 
