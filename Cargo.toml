@@ -29,11 +29,6 @@ webfang_test_utils = { path = "crates/webfang_test_utils" }
 tokio = { version = "1", features = ["full"] }
 tokio-util = "0.7"
 
-# Sandbox (S2): vendored from https://github.com/LeGambiArt/arapuca at
-# commit 2ec2daa224018418cf10e1aa46c989cbebc746b1. All optional features stay
-# off; `microvm` (and its reqwest edge) is deliberately never enabled.
-arapuca = { path = "vendor/arapuca", default-features = false }
-
 # HTTP & Networking
 wreq = { version = "=0.16.0", features = ["gzip", "brotli", "stream", "json", "cookies"] }
 wreq-util = { version = "=0.2.0", features = ["emulation"] }
@@ -195,14 +190,18 @@ expect_used = { level = "deny" }
 # member that silently forgets `[lints] workspace = true` and therefore loses
 # every workspace lint. Deny the class so it cannot slip back in.
 #
-# Two sibling cargo lints are deliberately absent because this workspace's CI
-# job shapes make them produce false errors:
+# Two sibling cargo lints are deliberately absent:
 # - `unused_workspace_dependencies` cannot coexist with the Feature matrix job
 #   (`cargo hack check --each-feature --workspace --no-dev-deps`): dropping
 #   dev-dependencies makes every dev-only workspace entry look uninherited.
-# - `unused_dependencies` flags this tree's one structural case — `arapuca` is
-#   depended on for the binary it builds, not its API — and cargo has no
-#   per-dependency suppression.
+# - `unused_dependencies` stays at cargo's default (`warn`) pending a
+#   separate validation phase against the Feature matrix job: `--each-feature`
+#   can flag deps used only under one feature, so `deny` must be proven
+#   there, not just against `cargo check`. (It was absent before because the
+#   unused `arapuca` path dependency in `webfang_core` tripped it — cargo has
+#   no per-dependency suppression, and cargo never builds a dependency's
+#   binaries, so that edge bought no build at all. The vendored tree is
+#   compile-checked explicitly in the clippy job instead.)
 [workspace.lints.cargo]
 unused_workspace_package_fields = "deny"
 missing_lints_inheritance = "deny"

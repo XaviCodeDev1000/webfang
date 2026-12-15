@@ -1650,6 +1650,13 @@ jobs:
       # Enabling these two lints + the existing -D warnings fails the build on
       # any function above those thresholds. DESCENDING ratchet — never raise.
       - run: cargo clippy --all-targets --all-features -- -D warnings -W clippy::cognitive_complexity -W clippy::too_many_lines
+      # Vendored arapuca is excluded from the workspace, and its
+      # `seccomp_supported` cfg only fires on Linux x86_64/aarch64 — no other
+      # CI job compiles `seccomp.rs` on Linux. Cargo never builds a
+      # dependency's binaries, so this explicit check replaces the old
+      # incidental library compile through webfang_core's unused dependency.
+      - name: Vendored arapuca check (Linux, all targets)
+        run: cargo check --manifest-path vendor/arapuca/Cargo.toml --all-targets
 
   # ============================================================================
   # ARTIFACT GUARDS: the artifact producers are fail-closed and reproducible
