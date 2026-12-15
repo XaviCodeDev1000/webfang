@@ -28,6 +28,9 @@ pub(super) mod retry_after_503_tests;
 #[path = "retry_after_loop_tests.rs"]
 pub(super) mod retry_after_loop_tests;
 #[cfg(test)]
+#[path = "retry_after_per_host_pin_tests.rs"]
+pub(super) mod retry_after_per_host_pin_tests;
+#[cfg(test)]
 #[path = "retry_after_tests.rs"]
 pub(super) mod retry_after_tests;
 #[cfg(test)]
