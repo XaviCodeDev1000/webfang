@@ -3,6 +3,7 @@ use super::*;
 
 use crate::domain::clock::MockClock;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 use url::Url;
 
 /// Declared delay long enough that "did not finish within a 200ms probe" can
@@ -205,6 +206,176 @@ async fn issue_3138_the_crawl_delay_map_stays_bounded() {
         CAPACITY,
         "the bound asserted above is the one the spacing was built with"
     );
+}
+
+/// #3505 / S2: concurrent workers on the same origin stack into consecutive
+/// reserved slots; they must never wake in one burst.
+///
+/// The runtime is current-thread with a PAUSED clock (`start_paused = true`):
+/// virtual time only advances between granted wakes, so each recorded wake is
+/// its reserved slot and consecutive slots are EXACTLY `declared` apart — no
+/// wall-clock margin, zero flakiness. Without slot reservation every worker
+/// reads the same (stale or empty) stamp and all are granted at the same
+/// virtual instant — gap 0, the measured burst of #3505.
+#[tokio::test(start_paused = true)]
+async fn issue_3505_concurrent_workers_never_wake_in_one_burst() {
+    let declared = Duration::from_millis(40);
+    const WORKERS: usize = 4;
+    let clock = MockClock::new(std::time::Instant::now());
+    let spacing = CrawlDelaySpacing::new(clock.handle());
+    let origin = origin_of("https://burst.example.com/page");
+    let wakes = Arc::new(Mutex::new(Vec::new()));
+    let mut handles = Vec::with_capacity(WORKERS);
+    for _ in 0..WORKERS {
+        let spacing = spacing.clone();
+        let origin = origin.clone();
+        let wakes = Arc::clone(&wakes);
+        handles.push(tokio::spawn(async move {
+            let ctx = PacingContext::bare(CRAWL_DELAY_SCOPE);
+            spacing
+                .wait(&origin, declared, &ctx, &CancellationToken::new())
+                .await
+                .expect("an uncancelled token never cancels a granted wait");
+            wakes
+                .lock()
+                .expect("wake recorder poisoned")
+                .push(tokio::time::Instant::now());
+        }));
+    }
+    for handle in handles {
+        handle.await.expect("worker task completed");
+    }
+    let mut instants = wakes.lock().expect("wake recorder poisoned").clone();
+    instants.sort_unstable();
+    for pair in instants.windows(2) {
+        let gap = pair[1].saturating_duration_since(pair[0]);
+        assert_eq!(
+            gap, declared,
+            "consecutive slots must be exactly the declared delay apart"
+        );
+    }
+}
+
+/// #3505: a cancelled reservation is rolled back only while its stamp is
+/// still the latest: the freed window goes back to the value the map held
+/// before the cancelled wait, so the next caller is paced from the ORIGINAL
+/// release instead of from the abandoned wait.
+#[tokio::test]
+async fn issue_3505_a_cancelled_reservation_rolls_back_to_the_previous_release() {
+    let declared = Duration::from_millis(40);
+    let clock = MockClock::new(Instant::now());
+    let spacing = CrawlDelaySpacing::new(clock.handle());
+    let origin = origin_of("https://rollback.example.com/page");
+    let ctx = PacingContext::bare(CRAWL_DELAY_SCOPE);
+
+    // Warm the origin so the next wait has a release to pace from.
+    spacing
+        .wait(&origin, declared, &ctx, &CancellationToken::new())
+        .await
+        .expect("a fresh origin is never paced");
+    let warm = spacing
+        .reserved_release_at(&origin)
+        .expect("the warm wait stamped its release");
+
+    let cancel = CancellationToken::new();
+    let waiter = {
+        let (spacing, origin, cancel) = (spacing.clone(), origin.clone(), cancel.clone());
+        tokio::spawn(async move {
+            let ctx = PacingContext::bare(CRAWL_DELAY_SCOPE);
+            spacing.wait(&origin, declared, &ctx, &cancel).await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    cancel.cancel();
+    assert!(
+        matches!(
+            tokio::time::timeout(Duration::from_secs(1), waiter).await,
+            Ok(Ok(Err(RateLimitCancelled)))
+        ),
+        "a wait cancelled before its window must report the cancellation"
+    );
+    assert_eq!(
+        spacing.reserved_release_at(&origin),
+        Some(warm),
+        "a cancelled reservation must roll the stamp back to the value held before it"
+    );
+
+    // The freed window paces the next caller from the ORIGINAL release: with
+    // the clock advanced past the declared delay the next wait must be granted
+    // at once; a stamp leaked by the abandoned wait would still be pacing.
+    clock.advance(declared);
+    let next = tokio::time::timeout(
+        Duration::from_millis(5),
+        spacing.wait(&origin, declared, &ctx, &CancellationToken::new()),
+    )
+    .await;
+    assert!(
+        matches!(next, Ok(Ok(_))),
+        "the freed window must pace the next caller from the original release, got {next:?}"
+    );
+}
+
+/// #3505: rollback must not erase a LATER reservation. When another worker
+/// stamped on top of the cancelled one, that stamp already accounts for the
+/// cancelled window; erasing it would let the next worker overlap the later
+/// slot — the rollback condition, not the rollback itself, is the race.
+#[tokio::test]
+async fn issue_3505_a_cancelled_reservation_keeps_a_later_reservation() {
+    let declared = Duration::from_millis(40);
+    let clock = MockClock::new(Instant::now());
+    let spacing = CrawlDelaySpacing::new(clock.handle());
+    let origin = origin_of("https://later.example.com/page");
+
+    spacing
+        .wait(
+            &origin,
+            declared,
+            &PacingContext::bare(CRAWL_DELAY_SCOPE),
+            &CancellationToken::new(),
+        )
+        .await
+        .expect("a fresh origin is never paced");
+
+    let cancel_a = CancellationToken::new();
+    let worker_a = {
+        let (spacing, origin, cancel_a) = (spacing.clone(), origin.clone(), cancel_a.clone());
+        tokio::spawn(async move {
+            let ctx = PacingContext::bare(CRAWL_DELAY_SCOPE);
+            spacing.wait(&origin, declared, &ctx, &cancel_a).await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let worker_b = {
+        let (spacing, origin) = (spacing.clone(), origin.clone());
+        tokio::spawn(async move {
+            let ctx = PacingContext::bare(CRAWL_DELAY_SCOPE);
+            spacing
+                .wait(&origin, declared, &ctx, &CancellationToken::new())
+                .await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let after_b = spacing
+        .reserved_release_at(&origin)
+        .expect("B stamped its reservation on top of A's");
+
+    cancel_a.cancel();
+    assert!(
+        matches!(
+            tokio::time::timeout(Duration::from_secs(1), worker_a).await,
+            Ok(Ok(Err(RateLimitCancelled)))
+        ),
+        "A must report the cancellation"
+    );
+    assert_eq!(
+        spacing.reserved_release_at(&origin),
+        Some(after_b),
+        "cancelling A must not erase B's reservation"
+    );
+    worker_b
+        .await
+        .expect("B task completed")
+        .expect("B's wait is granted");
 }
 
 /// A directive that cannot be a wait is not a wait — and never a panic.

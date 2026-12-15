@@ -23,11 +23,13 @@
 //!
 //! # Spacing, not a burst
 //!
-//! State is one `Instant` per origin: the moment the previous request to that
-//! origin was RELEASED. The next request waits `declared` from that instant.
-//! The map is bounded like the floor's (`DEFAULT_CRAWL_DELAY_CAPACITY`,
-//! least-recently-released evicted first) so a crawl discovering a huge number
-//! of origins cannot inflate it.
+//! State is one `Instant` per origin: the instant its NEXT request is
+//! RESERVED to be released. Entering a wait reserves the slot atomically —
+//! `max(now, previous + declared)` — before any await, so concurrent workers
+//! on the same origin stack into consecutive slots instead of reading one
+//! stale stamp and waking in one burst (#3505). The map is bounded like the
+//! floor's (`DEFAULT_CRAWL_DELAY_CAPACITY`, earliest reserved release evicted
+//! first) so a crawl discovering a huge number of origins cannot inflate it.
 //!
 //! # Determinism and cancellation
 //!
@@ -35,22 +37,25 @@
 //! [`MockClock`](crate::domain::clock::MockClock) and advances it instead of
 //! sleeping; production keeps [`SystemClock`](crate::domain::clock::SystemClock).
 //!
-//! A cancelled wait consumes NO spacing window: the release instant is written
-//! only after a wait is GRANTED, so a shutdown while parked on an origin's
-//! delay leaves the origin's state exactly as it was and the next caller is
-//! paced from the ORIGINAL release, not from the abandoned wait. That is the
-//! fetch guard chain's rule — pacing happens before the network is touched, and
-//! a cancelled wait is a skip, never a failed fetch.
+//! A wait that never reaches its grant consumes NO spacing window: the
+//! reservation is rolled back when the wait is cancelled OR dropped while the
+//! reserved stamp is still the abandoned waiter's own — a later worker may
+//! have stamped on top, and that stamp already accounts for the abandoned
+//! window, so it is kept. The next caller is then paced from the value the map
+//! held before the abandoned wait. That is the fetch guard chain's rule —
+//! pacing happens before the network is touched, and an abandoned wait is a
+//! skip, never a failed fetch.
 //!
-//! No lock guard is held across an `.await`: the DashMap read copies the
-//! `Instant` and releases the shard guard before the sleep.
+//! No lock guard is held across an `.await`: the reservation is one
+//! synchronous read-compare-write under a single `Mutex`, released before the
+//! sleep, and the rollback re-acquires it only synchronously.
 
 #![deny(clippy::await_holding_lock)]
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use dashmap::DashMap;
 use tokio_util::sync::CancellationToken;
 
 use super::origin_floor::Origin;
@@ -191,8 +196,12 @@ struct Shared {
     clock: Arc<dyn Clock>,
     /// Cardinality ceiling; see `CrawlDelaySpacing::tracked_origins`.
     capacity: usize,
-    /// Origin → the instant its previous request was released.
-    released_at: DashMap<Origin, Instant>,
+    /// Origin → the instant its next request is reserved to be released.
+    ///
+    /// A plain `Mutex` rather than a sharded map: the reservation is a
+    /// read-compare-write that must be atomic per origin (#3505), and the
+    /// guard is only ever held inside a synchronous statement.
+    reservations: Mutex<HashMap<Origin, Instant>>,
 }
 
 impl CrawlDelaySpacing {
@@ -210,7 +219,7 @@ impl CrawlDelaySpacing {
             shared: Arc::new(Shared {
                 clock,
                 capacity: capacity.max(1),
-                released_at: DashMap::new(),
+                reservations: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -221,7 +230,7 @@ impl CrawlDelaySpacing {
     /// pinned by an exact count instead of a promise.
     #[cfg(test)]
     pub(crate) fn tracked_origins(&self) -> usize {
-        self.shared.released_at.len()
+        self.shared.lock().len()
     }
 
     /// The cardinality ceiling this spacing was built with.
@@ -230,8 +239,17 @@ impl CrawlDelaySpacing {
         self.shared.capacity
     }
 
-    /// Wait until `origin` may be dialed again, `declared` after its previous
-    /// release; abandoning the wait if `cancel` fires first.
+    /// The origin's current stamp (#3505 tests): the instant its next request
+    /// is reserved to be released, or `None` when the origin is untracked.
+    #[cfg(test)]
+    pub(crate) fn reserved_release_at(&self, origin: &Origin) -> Option<Instant> {
+        self.shared.lock().get(origin).copied()
+    }
+
+    /// Wait until `origin` may be dialed again, reserving the slot `declared`
+    /// after the release already on record; abandoning the wait if `cancel`
+    /// fires first — and rolling the reservation back if the wait never gets
+    /// granted.
     pub(crate) async fn wait(
         &self,
         origin: &Origin,
@@ -241,20 +259,21 @@ impl CrawlDelaySpacing {
     ) -> Result<Duration, RateLimitCancelled> {
         let started = std::time::Instant::now();
         let now = self.shared.clock.now();
-        // Synchronous critical section: the shard guard is released at the end
-        // of this statement, and only the copied `Instant` travels into the
-        // sleep below.
-        let last_release = self
-            .shared
-            .released_at
-            .get(origin)
-            .map(|entry| *entry.value());
-        // `declared_spacing` clamps the interval to one day, so the addition
-        // cannot leave the representable range; the fallback keeps it total
-        // without an `unwrap`.
-        let remaining = last_release
-            .map(|last| last.checked_add(declared).unwrap_or(now))
-            .and_then(|ready_at| ready_at.checked_duration_since(now))
+        // Synchronous critical section (#3505): the slot is reserved BEFORE
+        // any await, and the lock is released inside `reserve`, so no guard is
+        // held across the sleep below.
+        let mut guard = ReservationGuard::new(
+            &self.shared,
+            origin,
+            self.shared.reserve(origin, declared, now),
+        );
+        // A stamp at or before `now` means the window is already open and the
+        // wait is granted at once. `declared_spacing` clamps the interval to
+        // one day, so the stamp cannot leave the representable range.
+        let remaining = guard
+            .reservation
+            .stamp
+            .checked_duration_since(now)
             .filter(|left| !left.is_zero());
         let result = match remaining {
             Some(left) => {
@@ -276,10 +295,10 @@ impl CrawlDelaySpacing {
         );
         match result {
             Ok(()) => {
-                // The window is spent ONLY by a granted wait: a cancelled one
-                // leaves the origin's previous release untouched, so the next
-                // caller is paced from it instead of from the abandoned wait.
-                self.shared.record_release(origin);
+                // The reserved stamp IS the release instant: a granted wait
+                // keeps it and the next caller stacks from it (#3505). A
+                // cancelled or dropped wait rolls back instead (the guard).
+                guard.grant();
                 Ok(waited)
             },
             Err(cancelled) => Err(cancelled),
@@ -287,40 +306,127 @@ impl CrawlDelaySpacing {
     }
 }
 
-impl Shared {
-    /// Stamp the origin's release and keep the map under its ceiling.
-    fn record_release(&self, origin: &Origin) {
-        self.released_at.insert(origin.clone(), self.clock.now());
-        self.enforce_capacity();
+/// The slot a waiter reserved: the stamp it wrote, and the stamp the map held
+/// before it — what a wait that never gets granted rolls back to.
+struct Reservation {
+    /// The stamp this waiter wrote: `max(now, previous + declared)`.
+    stamp: Instant,
+    /// The stamp held before this waiter's, `None` when the origin was
+    /// untracked: rollback restores this value, or removes the entry.
+    previous: Option<Instant>,
+}
+
+/// Rolls a reservation back when a wait ends WITHOUT reaching its grant —
+/// cancelled by the token OR dropped mid-sleep (a `tokio::time::timeout`
+/// probe). A granted wait calls [`ReservationGuard::grant`] and the reserved
+/// stamp survives as the release instant.
+struct ReservationGuard<'a> {
+    shared: &'a Shared,
+    origin: &'a Origin,
+    reservation: Reservation,
+    granted: bool,
+}
+
+impl<'a> ReservationGuard<'a> {
+    fn new(shared: &'a Shared, origin: &'a Origin, reservation: Reservation) -> Self {
+        Self {
+            shared,
+            origin,
+            reservation,
+            granted: false,
+        }
     }
 
-    /// Evict least-recently-released origins until the map is back under the
-    /// ceiling.
+    /// Mark the wait as granted: the reserved stamp survives the guard.
+    fn grant(&mut self) {
+        self.granted = true;
+    }
+}
+
+impl Drop for ReservationGuard<'_> {
+    fn drop(&mut self) {
+        if !self.granted {
+            self.shared
+                .release_reservation(self.origin, &self.reservation);
+        }
+    }
+}
+
+impl Shared {
+    /// The reservation map, with a poisoned lock recovered: the instants
+    /// written before a poison are still valid, so the run keeps going
+    /// (AGENTS.md mutex rule — never `.lock().expect()`).
+    fn lock(&self) -> MutexGuard<'_, HashMap<Origin, Instant>> {
+        self.reservations
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Reserve the origin's next release slot BEFORE any await (#3505):
+    /// atomically stamp `max(now, previous + declared)` and hand back the
+    /// reservation, so a wait that never gets granted can roll it back.
+    fn reserve(&self, origin: &Origin, declared: Duration, now: Instant) -> Reservation {
+        let mut reservations = self.lock();
+        let previous = reservations.get(origin).copied();
+        // `checked_add` keeps the stamp total even for an absurd directive;
+        // the fallback to `now` opens the window instead of parking the run.
+        let stamp = previous
+            .map(|prev| prev.checked_add(declared).unwrap_or(now).max(now))
+            .unwrap_or(now);
+        reservations.insert(origin.clone(), stamp);
+        drop(reservations);
+        self.enforce_capacity();
+        Reservation { stamp, previous }
+    }
+
+    /// Roll a reservation back, but ONLY while the map still holds the
+    /// abandoned waiter's own stamp: a later worker may have stamped on top,
+    /// and that stamp already accounts for the abandoned window (#3505).
+    fn release_reservation(&self, origin: &Origin, reservation: &Reservation) {
+        let mut reservations = self.lock();
+        let still_ours = reservations
+            .get(origin)
+            .is_some_and(|current| *current == reservation.stamp);
+        if !still_ours {
+            return;
+        }
+        match reservation.previous {
+            Some(previous) => {
+                reservations.insert(origin.clone(), previous);
+            },
+            None => {
+                reservations.remove(origin);
+            },
+        }
+    }
+
+    /// Evict the origins whose reserved release lies earliest until the map
+    /// is back under its ceiling.
     ///
     /// An evicted origin loses its spacing state and may be dialed immediately
-    /// again: the bound loosens pacing for the coldest origins, never for the
-    /// hot ones this mechanism exists to protect. That trade is stated here
-    /// rather than discovered in production.
+    /// again: the bound loosens pacing for the origins that have sat idle the
+    /// longest, never for the hot ones this mechanism exists to protect — an
+    /// actively waited origin keeps re-stamping its slot to the present, while
+    /// an abandoned one's stamp falls behind. That trade is stated here rather
+    /// than discovered in production.
     fn enforce_capacity(&self) {
+        let mut reservations = self.lock();
         let mut evicted = 0usize;
-        while self.released_at.len() > self.capacity {
-            // The victim is resolved BEFORE the removal: holding a read guard
-            // while taking the write lock for the same shard can deadlock.
-            let victim = self
-                .released_at
+        while reservations.len() > self.capacity {
+            let victim = reservations
                 .iter()
-                .min_by_key(|entry| *entry.value())
-                .map(|entry| entry.key().clone());
+                .min_by_key(|(_, stamp)| *stamp)
+                .map(|(origin, _)| origin.clone());
             let Some(victim) = victim else {
                 break;
             };
-            self.released_at.remove(&victim);
+            reservations.remove(&victim);
             evicted += 1;
         }
         if evicted > 0 {
             tracing::debug!(
                 evicted,
-                tracked = self.released_at.len(),
+                tracked = reservations.len(),
                 capacity = self.capacity,
                 "crawl-delay spacing reached its cardinality bound"
             );
