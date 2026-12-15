@@ -68,19 +68,19 @@ consciously; never compress tests. Depends on: **cli-config-foundations Fase 1 m
 
 - **T1** (S1) — slice A. Route: inline. Inject `Container::downloader_factory()` at the two
   `BatchManager` construction sites (`prepare_batch_manager`, `filter_committed_batch`) +
-  pass-through seam in `application/batch/manager.rs`; re-audit pin #1375. Commit: pending.
+  pass-through seam in `application/batch/manager.rs`; re-audit pin #1375. Commit: `635c023b7`.
 - **T2** (S1) — slice A. Route: inline. wiremock 429/503→200 E2E: multiple requests per
   failed URL, ladder records in the trace (corpus analyzer no longer exits 2 with
   `no classified ladder records in input`), exit/summary per `batch_exit_code`; verify the
   `engine_stall_bound_test` invariant once the batch ladder becomes `fetch_inner`'s.
-  Commit: pending.
+  Commit: `2f4b45f8d`.
 - **T3** (S2) — slice B. Route: inline. Thread `js_strategy` + binaries + `post_load_wait` +
   `ignore_waf` + backoff scalars + `tls_emulation`/`cookie_jar_scope` through
-  CLI → `BatchManager` → `build_batch_engine_options`. Commit: pending.
+  CLI → `BatchManager` → `build_batch_engine_options`. Commit: `2f4b45f8d`.
 - **T4** (S3) — slice B. Route: inline. Exhaustive inert list against `CrawlOptions.network`
   + self-verifying unit test. Commit: pending.
 - **T5** (S4) — slice B. Route: inline. Behavioral + unit + snapshot tests for the chosen
-  outcome. Commit: pending.
+  outcome. Commit: `1ea3ca582` + `2efbd6ae5` (refusal pins + dedup below ratchet).
 
 ## Log
 
@@ -92,3 +92,5 @@ consciously; never compress tests. Depends on: **cli-config-foundations Fase 1 m
   the silent downgrade (green preflight, then `js_strategy: JsStrategy::Static`).
 - **L3** (decisions, user): "Inyectar factory" + "Honrar --js-strategy". Scope correction:
   `--user-agent` effective in batch re-scoped to a follow-up (pinned policy #503/#890).
+- **L4** (evidence, implementation): all 5 tasks done across 4 commits on v14.0.0. Slice A: factory injection (635c023b7) + ladder E2E (1ea3ca582, RED verified by neutering the pass-through — the child exits with the unretried 429). Slice B: BatchTransport + inert-list exhaustiveness with the self-verifying classification sweep (2f4b45f8d) + contract behavioral pins (batch_hybrid/full refuse exit 78 naming --js-strategy; inert --user-agent is named, not silent) + shared SixNodeGauge/ladder_run/batch_transport_from extractions to 8117 duplicated lines, 17 BELOW origin/main's own 8134 (2efbd6ae5). CI deltas anticipated from F2's lessons: strict clippy (-D), help-text source of truth, golden refresh in same commit.
+- **L5** (delivery shape): 4 commits, one PR, ~1200 authored lines — above the ~400 slice guide; cut as TWO recorded work-units (slice A wiring+tests, slice B honor+inert+tests) plus the anti-ratchet refactor, all sequential on one green tree. Reviewer gets the two-hats note in the PR body.
