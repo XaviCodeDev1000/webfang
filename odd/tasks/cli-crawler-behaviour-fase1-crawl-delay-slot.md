@@ -30,10 +30,12 @@ changed lines (M, under the 400 budget).
 
 - **T1** (S1) — route: inline. Reserve the slot in `CrawlDelaySpacing::wait`: atomic
   next-release stamp (`max(now, last_release + declared)`) before the sleep, no lock held
-  during the wait, rollback only when the reserved stamp is still ours. Commit: pending.
+  during the wait, rollback only when the reserved stamp is still ours. Commit:
+  `04cd6fd11` (rebased; pre-rebase `7d7d6b327`).
 - **T2** (S2) — route: inline. Deterministic concurrent-worker test (injected clock, zero
   network, zero long real sleeps) pinning distinct release instants per origin plus one
-  cancellation case proving no window was consumed. Commit: pending.
+  cancellation case proving no window was consumed. Commit: `04cd6fd11` (initial burst
+  test) + `a5d360f84` (paused-clock determinism pin; pre-rebase `be16fd479`).
 
 ## Log
 
@@ -46,7 +48,21 @@ changed lines (M, under the 400 budget).
   limiter, `remaining_budget` recycling) also confirmed unchanged by the 8 newer commits.
 - **L3** (decision): Fase 1 carries no open question from the epic; the four exclusive
   branches (#3488/#3489/#3507/#3506) gate Fases 2-4 only and stay under worker analysis
-  before any decision.- **L4** (slice boundary): delivery slice is 443 authored changed lines across 2 commits
+  before any decision.
+- **L4** (slice boundary): delivery slice is 443 authored changed lines across 2 commits
   (`7d7d6b327` fix + this docs commit); boundary between them is the fix commit alone,
   which native review takes by itself per the high-risk (concurrency) Risk line. Delivery
   shape decided at publish: one PR, both commits, PR title as changelog line.
+- **L5** (evidence, pre-push): the independent verifier blocked the first candidate — the
+  burst test asserted real-time wake separation with zero margin and failed 7/7 in a clean
+  environment (systematic ~0.85 ms shortfall vs the 40 ms directive). Replaced with the
+  paused-clock probe (`a5d360f84`): virtual gaps exact, 5/5 green. Branch rebased onto
+  `origin/main` @ `7a30b75e0` (post-rebase SHAs `04cd6fd11`, `ee84b9025`, `a5d360f84`).
+  Final candidate reviewed under lineage `review-6f0866e9eafdec00` (lenses
+  resilience+reliability, tier high via item-4 escalation): approved, authority burned
+  (`gentle-ai.review-acknowledged/v1`, revision `4a8f89e5…`). Seven advisory findings
+  persisted as follow-ups; none blocks this candidate.
+- **L6** (slice boundary, final): 4 commits / 457 authored changed lines since
+  `origin/main`; the reviewable boundary remains the fix commit `04cd6fd11` alone
+  (approved under `review-6f0866e9eafdec00`); the remaining commits are the paused-clock
+  test pin and the mission records.
