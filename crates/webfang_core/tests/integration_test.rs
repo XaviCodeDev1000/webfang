@@ -19,7 +19,7 @@ fn test_compactnode_role_and_name_preserved() {
 }
 
 #[test]
-fn test_spanish_error_message() {
+fn test_english_error_message() {
     let err = ScraperError::invalid_url("empty URL");
     let msg = err.to_string();
     // User-facing error format
@@ -30,7 +30,7 @@ fn test_spanish_error_message() {
 }
 
 #[test]
-fn test_spanish_http_error() {
+fn test_english_http_error() {
     use webfang_core::error::ScraperError;
 
     let err = ScraperError::http(404, "https://example.com");

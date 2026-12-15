@@ -30,7 +30,7 @@ fn the_wire_names_are_the_documented_ones() {
 }
 
 #[test]
-fn the_user_facing_messages_are_spanish() {
+fn the_user_facing_messages_are_english() {
     let messages: Vec<&str> = NetworkCause::ALL
         .iter()
         .map(|cause| cause.message())

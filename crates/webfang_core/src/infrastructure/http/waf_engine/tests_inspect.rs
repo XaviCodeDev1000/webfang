@@ -239,7 +239,7 @@ fn test_inspect_collects_all_evidences() {
 // ========================================================================
 
 #[test]
-fn test_evidence_chain_spanish_lists_all_evidences() {
+fn test_evidence_chain_lists_all_evidences() {
     let chain = fixtures::two_evidence_verdict(false, EvidenceSource::Body).evidence_chain();
     // Every evidence's provider + pattern + tier label is listed.
     assert!(chain.contains("Cloudflare"), "chain: {chain}");

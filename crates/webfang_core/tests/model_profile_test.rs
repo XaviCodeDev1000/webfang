@@ -312,7 +312,7 @@ fn max_chars_is_derived_from_context_and_chars_per_token() {
 }
 
 #[test]
-fn resolve_unknown_id_fails_with_a_spanish_error() {
+fn resolve_unknown_id_fails_with_an_english_error() {
     let err = defaults()
         .resolve("mistral-7b")
         .expect_err("an id outside the repo-verified set must not resolve");
@@ -361,7 +361,7 @@ fn override_of_an_unknown_id_is_rejected_even_for_a_known_lookup() {
 }
 
 #[test]
-fn invalid_chars_per_token_fails_with_a_spanish_error() {
+fn invalid_chars_per_token_fails_with_an_english_error() {
     let registry = with_override(ModelProfileOverride {
         id: GRANITE_97M_PROFILE_ID.to_string(),
         chars_per_token: Some(0.0),

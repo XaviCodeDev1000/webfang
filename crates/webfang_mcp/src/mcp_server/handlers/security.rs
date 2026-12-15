@@ -106,7 +106,7 @@ impl McpHandler {
                 );
             }
             let summary = if verdict.evidences.is_empty() {
-                String::from("WAF desconocido")
+                String::from("Unknown WAF")
             } else {
                 verdict
                     .evidences
