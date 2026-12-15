@@ -388,9 +388,9 @@ impl WreqDownloader {
                     // the operator asked for. Builder-class invalid requests
                     // (unsupported scheme, malformed URL) map to InvalidUrl ->
                     // PermanentFatal and fail after a single attempt (F-09,
-                    // #1236); mid-body transients (Io::ConnectionReset /
-                    // UnexpectedEof) stay retriable (#649 mid-body transient
-                    // fix).
+                    // #1236). Send-phase only: body-read errors (build_page,
+                    // FetchPhase::Body) return without retry — fixed policy
+                    // (epic #3576 Fase 1 / #2948, rama NO).
                     if matches!(dl_err.classify(), ErrorClass::PermanentFatal) {
                         self.log_attempt_outcome(url, attempt, None, "permanent_error", false);
                         return Err(dl_err);
