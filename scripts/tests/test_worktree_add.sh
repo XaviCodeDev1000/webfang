@@ -21,8 +21,9 @@
 # HERMETIC BY DESIGN: one throwaway git repo + worktrees under a scratch
 # dir in $HOME/.cache (NOT /tmp: the wrapper rightfully refuses /tmp
 # placements, and the happy path must not need an exception). No network.
-# codegraph/codedb/direnv are exercised when present and named-skipped by
-# the wrapper when absent; the artifact assertions hold either way.
+# codegraph/codedb/direnv are exercised when present; a restricted-PATH case
+# pins the tools-absent degradation (named WARNING skips, identity-gate
+# fallback) that CI runners exercise.
 #
 # Usage: bash scripts/tests/test_worktree_add.sh
 set -uo pipefail
@@ -45,6 +46,10 @@ fail() { FAIL=$((FAIL + 1)); echo "FAIL $1"; }
 cleanup() {
   git -C "$SRC" worktree remove --force "$HAPPY" >/dev/null 2>&1 || true
   git -C "$SRC" branch -D "$HAPPY_BRANCH" >/dev/null 2>&1 || true
+  if [ -n "${WT2:-}" ]; then
+    git -C "$SRC" worktree remove --force "$WT2" >/dev/null 2>&1 || true
+    git -C "$SRC" branch -D "$WT2_BRANCH" >/dev/null 2>&1 || true
+  fi
   rm -rf "$SCRATCH"
 }
 trap cleanup EXIT
@@ -54,6 +59,7 @@ mkdir -p "$SRC"
 git -C "$SRC" init -q -b main
 git -C "$SRC" config user.email harness@example.invalid
 git -C "$SRC" config user.name harness
+git -C "$SRC" config commit.gpgsign false
 printf 'scratch\n' >"$SRC/README.md"
 git -C "$SRC" add README.md
 git -C "$SRC" commit -qm init
@@ -165,6 +171,42 @@ expect_refusal "unresolvable base ref refused" "does not resolve" \
   "$SCRATCH/chore-wtadd-base-$SUFFIX" "chore/wtadd-base-$SUFFIX" "no-such-ref-$SUFFIX"
 [ ! -e "$SCRATCH/chore-wtadd-base-$SUFFIX" ] ||
   fail "the base-ref refusal still created the target directory"
+
+# --- case 3: tools-absent happy path (the CI runner shape) -------------------
+# Runners have no direnv/codegraph/codedb. The wrapper must degrade to named
+# WARNING skips — never silent passes — and the identity-gate fallback that
+# sources .envrc must hold without direnv. Restricted PATH, same pattern as
+# the producer harness case 9: symlink only the core tools, omit the three.
+BASH_BIN="$(command -v bash)"
+NODIR="$SCRATCH/no-tools-bin"
+mkdir -p "$NODIR"
+for tool in bash git sed tail mktemp mv cp cmp cat rm dirname basename grep head chmod wc tr awk readlink realpath uname date sha256sum sort; do
+  tool_src="$(command -v "$tool" 2>/dev/null || true)"
+  [ -n "$tool_src" ] && ln -s "$tool_src" "$NODIR/$tool"
+done
+WT2_BRANCH="chore/wtadd-notools-$SUFFIX"
+WT2="$SCRATCH/chore-wtadd-notools-$SUFFIX"
+out2="$(cd "$SRC" && env -i PATH="$NODIR" HOME="$HOME" "$BASH_BIN" "$WRAPPER" "$WT2" -b "$WT2_BRANCH" main 2>&1)"
+rc2=$?
+if [ "$rc2" -eq 0 ] &&
+  grep -q "WARNING: direnv absent" <<<"$out2" &&
+  grep -q "WARNING: codegraph absent" <<<"$out2" &&
+  grep -q "WARNING: codedb absent" <<<"$out2" &&
+  grep -q "verify identity gate ok" <<<"$out2" &&
+  [ -f "$WT2/.envrc" ] && [ -f "$WT2/.worktree-identity" ]; then
+  pass "tools-absent run succeeds with named WARNING skips and the identity-gate fallback"
+else
+  fail "tools-absent run degraded wrongly (rc=$rc2): $(tail -1 <<<"$out2")"
+fi
+
+path_line_ok2=0
+# shellcheck disable=SC2016 # literal $HOME is the artifact text, not a variable
+grep -qxF 'PATH_add $HOME/.local/share/mbx/bin' "$WT2/.envrc" 2>/dev/null && path_line_ok2=1
+if [ "$path_line_ok2" -eq 1 ] && cmp -s "$SRC/.env" "$WT2/.env"; then
+  pass "tools-absent tree still carries the canonical 5-line artifact and main's .env"
+else
+  fail "tools-absent tree artifact/env differs from the canonical producer output"
+fi
 
 # --- summary ----------------------------------------------------------------
 echo ""
