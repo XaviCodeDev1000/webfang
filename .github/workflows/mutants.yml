@@ -478,6 +478,9 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     needs: mutants-weekly
     runs-on: ubuntu-latest
+    # 15 min: same aggregator work as the mutants-pr job — download the shard
+    # artifacts, count the survivors, write the summary.
+    timeout-minutes: 15
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:

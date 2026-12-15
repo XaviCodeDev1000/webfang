@@ -5,9 +5,17 @@ on:
     types: [opened, edited, reopened, synchronize, labeled, unlabeled]
   merge_group:
 
-permissions:
-  pull-requests: read
-  issues: read
+concurrency:
+  # Cancel in-progress: a PR edited twice (retitle, label, push) would
+  # otherwise keep both runs to completion, and the older one can only report
+  # a verdict about a head that no longer exists. Every job here re-reports on the new run — the
+  # labeler rewrites the same label set idempotently, and the two required
+  # checks (`Validate PR metadata`, `breaking-surface`) run against the PR's
+  # current head — so there is nothing an older run can still contribute.
+  # No `workflow_dispatch` trigger here, so rule W1 of
+  # scripts/check_workflow_concurrency_hygiene.sh does not apply.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   # ==========================================================================
@@ -60,6 +68,8 @@ jobs:
     # a new push (the PR would sit on "Expected" forever).
     if: ${{ github.event_name == 'pull_request' && (github.event.action == 'opened' || github.event.action == 'edited') }}
     runs-on: ubuntu-latest
+    # Hang-detector budget: a checkout plus API calls; nothing compiles.
+    timeout-minutes: 5
     permissions:
       # Minimal, exactly as #2126 asks: `contents: read` for the checkout
       # and `pull-requests: write` — the documented permission for "add a
@@ -97,6 +107,9 @@ jobs:
   auto-label-semantics:
     name: Auto-label harness (offline)
     runs-on: ubuntu-latest
+    # Hermetic and offline; the budget is a hang detector, not a
+    # throughput target.
+    timeout-minutes: 5
     permissions:
       contents: read
     steps:
@@ -129,6 +142,10 @@ jobs:
     # Dependabot entry (#3199).
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    # 15 min: full-history checkout (the support-drift step needs it) plus
+    # API reads and bash guards; it pays none of the cold build that
+    # repo-guards does.
+    timeout-minutes: 15
     permissions:
       contents: read
       pull-requests: read
@@ -370,6 +387,8 @@ jobs:
   breaking-surface:
     name: breaking-surface
     runs-on: ubuntu-latest
+    # One checkout, API reads and one bash guard; hang-detector budget.
+    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
