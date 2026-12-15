@@ -271,6 +271,13 @@ REMEDY
 if [[ -z "${CARGO_TARGET_DIR+x}" ]]; then
   {
     echo "error: CARGO_TARGET_DIR is not set — direnv is not loaded for this tree."
+    # The exact line, derived the way the bootstrap derives it: this tree's own
+    # directory name under the reserved cache namespace. A refusal that only
+    # says "write .envrc" leaves the reader to invent the value, and the value
+    # is the whole point (a copied line from another tree points at that
+    # tree's target, which the ownership check refuses two steps later).
+    echo "  $ROOT_CANON/.envrc must carry this exact line, written from THIS tree's own name:"
+    echo "        export CARGO_TARGET_DIR=\$HOME/.cache/cargo-target/$(basename "$ROOT_CANON")"
     echo "  fix: run 'direnv allow' once per worktree (see AGENTS.md § worktree bootstrap),"
     echo "  then re-run this gate from a direnv-loaded shell."
     _noninteractive_remedy

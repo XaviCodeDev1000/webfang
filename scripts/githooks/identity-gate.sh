@@ -68,9 +68,14 @@ MANIFEST="$WORKTREE_ROOT/.worktree-identity"
 RECORDED="$(sed -n '1p' "$MANIFEST" | tr -d '\r\n')"
 [[ "$RECORDED" == "$BRANCH" ]] || deny "branch collision: manifest records '$RECORDED', HEAD is '$BRANCH'"
 
-DECLARED="$(wt_envrc_target "$WORKTREE_ROOT/.envrc")" || deny "no CARGO_TARGET_DIR declaration in this tree's .envrc"
+# The EXACT line a reader must add, derived the way the bootstrap derives it
+# (scripts/check_target_isolation.sh hands out the same string): this tree's own
+# directory name under the reserved cache namespace. Printed verbatim, so the
+# reader has nothing to translate into their own case.
+DECLARATION="export CARGO_TARGET_DIR=\$HOME/.cache/cargo-target/$(basename "$WORKTREE_CANON")"
+DECLARED="$(wt_envrc_target "$WORKTREE_ROOT/.envrc")" || deny "no CARGO_TARGET_DIR declaration in $WORKTREE_ROOT/.envrc — add this exact line, written from THIS tree's own name: $DECLARATION"
 if [[ -z "${CARGO_TARGET_DIR:-}" ]]; then
-    deny "CARGO_TARGET_DIR is unset (direnv did not load). In non-interactive shells run: eval \"\$(direnv export bash)\""
+    deny "CARGO_TARGET_DIR is unset (direnv did not load). $WORKTREE_ROOT/.envrc must carry: $DECLARATION — and in a non-interactive shell make it effective with: eval \"\$(direnv export bash)\""
 fi
 ACTUAL="$(wt_canon "$CARGO_TARGET_DIR")" || deny "cannot canonicalise CARGO_TARGET_DIR"
 [[ "$ACTUAL" == "$DECLARED" ]] || deny "CARGO_TARGET_DIR points to $ACTUAL, this tree declares $DECLARED"
