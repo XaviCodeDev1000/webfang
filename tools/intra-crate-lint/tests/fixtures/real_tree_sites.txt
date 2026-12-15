@@ -1575,10 +1575,8 @@ cli/url_discovery.rs	57	inline	crate::error::ScraperError::SitemapEmpty
 cli/url_discovery.rs	101	inline	crate::domain::result::ResumeStats
 cli/url_discovery.rs	195	inline	crate::domain::CrawlError::PartialRun
 cli/url_discovery.rs	271	inline	crate::application::container::Container::downloader_factory
-config.rs	5	use	crate::domain::config::HttpClientConfig
-config.rs	6	use	crate::domain::config::ScraperConfig
-config.rs	7	use	crate::domain::site::CrawlerConfig
-config.rs	8	use	crate::infrastructure::output::file_saver::ObsidianOptions
+config.rs	5	use	crate::domain::config::ScraperConfig
+config.rs	6	use	crate::domain::site::CrawlerConfig
 di.rs	9	use	crate::config::Config
 di.rs	14	inline	crate::application::container::Container
 domain/asset_downloader_factory.rs	57	use	crate::domain::config::ScraperConfig
