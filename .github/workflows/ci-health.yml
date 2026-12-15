@@ -66,7 +66,7 @@
 #   - Labels: `ci-health` + `automated`. It never touches issues without
 #     `ci-health`.
 #
-# Convention: repo pins actions by tag, so this file follows tags, not SHAs.
+# Convention: every action used in this file is pinned by commit SHA.
 
 name: CI Health Observer
 
