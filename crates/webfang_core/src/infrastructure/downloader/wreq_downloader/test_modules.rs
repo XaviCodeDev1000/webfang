@@ -16,6 +16,9 @@
 pub(super) use super::*;
 
 #[cfg(test)]
+#[path = "body_retry_policy_tests.rs"]
+pub(super) mod body_retry_policy_tests;
+#[cfg(test)]
 #[path = "dial_count_tests.rs"]
 pub(super) mod dial_count_tests;
 #[cfg(test)]
