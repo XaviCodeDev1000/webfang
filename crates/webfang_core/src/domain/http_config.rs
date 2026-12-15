@@ -107,7 +107,7 @@ impl HttpClientConfig {
 
 /// Error returned when an H2/TLS profile name is not recognized.
 ///
-/// The user-facing [`Display`](std::fmt::Display) message is in Spanish and
+/// The user-facing [`Display`](std::fmt::Display) message is in English and
 /// lists the full dynamic catalog of valid options (every
 /// [`wreq_util::Profile`] variant), per the project's user-facing-error
 /// convention.
@@ -225,7 +225,7 @@ mod tests {
     }
 
     #[test]
-    fn test_unknown_profile_error_display_is_spanish() {
+    fn test_unknown_profile_error_display_is_english() {
         let err = HttpClientConfig::profile_from_name("Firefox").unwrap_err();
         let msg = err.to_string();
         assert!(msg.contains("Unknown TLS profile: 'Firefox'"));

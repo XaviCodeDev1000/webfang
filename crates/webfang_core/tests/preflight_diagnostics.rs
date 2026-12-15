@@ -6,7 +6,7 @@
 //!
 //! 1. **An invalid burst fails closed.** `--rate-limit-burst` accepts exactly
 //!    one shape: a `u32` >= 1. `#1813` closed the last fail-open arm, so a
-//!    garbage value now stops the run with a Spanish `CliExit::ConfigError`
+//!    garbage value now stops the run with an English `CliExit::ConfigError`
 //!    (exit 78) instead of degrading to the derived default. Pinned from the
 //!    outside: the run FAILS, stderr names the offending raw value, and the
 //!    validation message appears at DEFAULT verbosity with no `-v` flag. A
@@ -81,12 +81,12 @@ async fn scrape_with_burst(
     spawn_budgeted("scrape_with_burst", command, None).await
 }
 
-/// #1813: a garbage burst FAILS CLOSED with the Spanish validation error at
+/// #1813: a garbage burst FAILS CLOSED with the English validation error at
 /// default verbosity, naming the offending raw value. Before this, the same
 /// input degraded to the hardware-derived default and the only evidence was one
 /// WARN line — the operator got a different request cadence than they asked for.
 #[tokio::test]
-async fn garbage_burst_fails_closed_with_spanish_error() {
+async fn garbage_burst_fails_closed_with_english_error() {
     let (base, _log) = start_fixture().await;
     let out = tempfile::TempDir::new().expect("temp output dir");
 

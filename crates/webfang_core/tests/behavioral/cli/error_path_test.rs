@@ -58,14 +58,14 @@ fn unreachable_host_stderr_mentions_failure() {
 }
 
 // ---------------------------------------------------------------------------
-// Unknown TLS profile → exit 78 (EX_CONFIG), Spanish message
+// Unknown TLS profile → exit 78 (EX_CONFIG), English message
 // ---------------------------------------------------------------------------
 
 /// An unrecognized `--h2-profile` is a configuration error: the run must abort
 /// with exit code 78 (`EX_CONFIG`) and an English user-facing message, before any
 /// network I/O happens.
 #[test]
-fn unknown_h2_profile_exits_78_with_spanish_message() {
+fn unknown_h2_profile_exits_78_with_english_message() {
     // No wiremock / TempDir needed: the profile is rejected inside
     // `build_http_client_config` BEFORE any fetch or output write, so the run is
     // fully hermetic. `cmd()` (not `BehavioralTest`) matches the other
@@ -81,7 +81,7 @@ fn unknown_h2_profile_exits_78_with_spanish_message() {
         .expect("run webfang");
 
     // Semantic invariants (the contract under test): exit 78 (EX_CONFIG) and the
-    // Spanish message. Asserted explicitly so they hold even if the snapshot
+    // English message. Asserted explicitly so they hold even if the snapshot
     // below drifts.
     assert_eq!(
         output.status.code(),
@@ -431,7 +431,7 @@ mod output_vectors_without_clean_ai {
 // ---------------------------------------------------------------------------
 
 /// `webfang --export-format vector` WITHOUT `--clean-ai` must fail fast with
-/// exit 65 (EX_DATA) and a Spanish explanation — never run the scrape and
+/// exit 65 (EX_DATA) and an English explanation — never run the scrape and
 /// drop an invalid `export.json` (`dimensions: null`, `model_name: null`,
 /// documents without `embeddings`) into a RAG pipeline while reporting
 /// success (issue #796).
@@ -479,7 +479,7 @@ mod export_format_vector_without_clean_ai {
             .expect("run webfang");
 
         // Semantic invariants (the contract under test): exit 65 (EX_DATA),
-        // the Spanish message, and — the core invariant — NO export artifact
+        // the English message, and — the core invariant — NO export artifact
         // created anywhere under the output directory.
         assert_eq!(
             output.status.code(),
@@ -489,7 +489,7 @@ mod export_format_vector_without_clean_ai {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             stderr.contains("There are no vectors to export"),
-            "stderr must carry the Spanish error, got: {stderr}"
+            "stderr must carry the English error, got: {stderr}"
         );
         assert_snapshot_redacted(
             "export_format_vector_without_clean_ai_stderr",
@@ -524,7 +524,7 @@ const JS_SHELL_BODY: &str = "<!DOCTYPE html><html><head><title>App</title>\
 /// #706 contract: all-fail extraction runs shift from the misleading network
 /// error (69) to an honest data-format error (65).
 #[tokio::test]
-async fn js_shell_single_page_exits_65_with_spanish_error() {
+async fn js_shell_single_page_exits_65_with_english_error() {
     let t = BehavioralTest::new().await;
 
     Mock::given(method("GET"))

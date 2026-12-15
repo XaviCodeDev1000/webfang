@@ -108,7 +108,7 @@ async fn seed_attempts(server: &MockServer) -> usize {
 /// `NetworkError` and no success listing (contract since #1443;
 // kept here as the fail-fast acceptance pin).
 #[tokio::test]
-async fn dry_run_refused_seed_exits_69_with_spanish_error() {
+async fn dry_run_refused_seed_exits_69_with_english_error() {
     // Arrange: refused seed (the harness disarms only the entry guard, so
     // the dial is attempted and refused).
     let port = closed_loopback_port();
@@ -123,7 +123,7 @@ async fn dry_run_refused_seed_exits_69_with_spanish_error() {
         .arg("--output")
         .arg(out.path());
     let output = common::spawn_budgeted(
-        "dry_run_refused_seed_exits_69_with_spanish_error",
+        "dry_run_refused_seed_exits_69_with_english_error",
         command,
         None,
     )
@@ -147,7 +147,7 @@ async fn dry_run_refused_seed_exits_69_with_spanish_error() {
         "failed preview must print no success listing: {stdout}"
     );
     insta::assert_snapshot!(
-        "dry_run_refused_seed_exits_69_with_spanish_error",
+        "dry_run_refused_seed_exits_69_with_english_error",
         redact_nondeterministic(out.path(), &stderr)
     );
 }

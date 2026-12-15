@@ -27,8 +27,10 @@ use common::{call_tool, init_session, is_tool_error, start_test_server_ssrf_enab
 /// crates/webfang_mcp/src/mcp_server/handlers/security.rs). No JSON-RPC
 /// `error.code` is produced on this path — the handler returns
 /// `Ok(CallToolResult::success(...))` — so we assert on the stable prefix
-/// rather than any localized message text. `label` disambiguates the call site.
-fn assert_waf_blocked(result: &Value, label: &str) {
+/// plus the `(tier: …)` suffix, whose tier label is part of the pinned
+/// contract. `label` disambiguates the call site; `tier` is the expected
+/// `WafTier::label()` the blocked text must carry.
+fn assert_waf_blocked(result: &Value, label: &str, tier: &str) {
     assert!(
         !is_tool_error(result),
         "verify_waf_integrity should succeed: {}",
@@ -39,6 +41,11 @@ fn assert_waf_blocked(result: &Value, label: &str) {
         // carries the provenance envelope plus its one-space indentation.
         tool_text(result).trim().starts_with("WAF blocked:"),
         "{label}, got: {}",
+        tool_text(result)
+    );
+    assert!(
+        tool_text(result).contains(&format!("(tier: {tier})")),
+        "{label}: blocked text must carry the (tier: {tier}) suffix, got: {}",
         tool_text(result)
     );
 }
@@ -143,10 +150,12 @@ async fn tool_verdict_texts_match_the_stable_contract() {
 }
 
 /// One block-verdict row: the arguments plus the label disambiguating the call
-/// site in `assert_waf_blocked`.
+/// site in `assert_waf_blocked` and the `WafTier::label()` the blocked text
+/// must carry as its `(tier: …)` suffix.
 struct BlockCase {
     args: Value,
     label: &'static str,
+    tier: &'static str,
 }
 
 /// Block verdicts: `verify_waf_integrity` answers success (`isError:false`)
@@ -157,6 +166,7 @@ fn block_cases() -> Vec<BlockCase> {
         BlockCase {
             args: json!({ "html": "Just a moment..." }),
             label: "T1 challenge must block",
+            tier: "challenge",
         },
         // Additive context: a bare vendor fingerprint (T2) blocks when a
         // correlated WAF status (403) is supplied.
@@ -167,6 +177,7 @@ fn block_cases() -> Vec<BlockCase> {
                 "content_type": "text/html"
             }),
             label: "T2 fingerprint + WAF status 403 must block",
+            tier: "fingerprint",
         },
     ]
 }
@@ -176,7 +187,7 @@ fn block_cases() -> Vec<BlockCase> {
 async fn waf_block_verdicts_carry_the_stable_prefix() {
     for case in block_cases() {
         let result = call_security_tool("verify_waf_integrity", case.args).await;
-        assert_waf_blocked(&result, case.label);
+        assert_waf_blocked(&result, case.label, case.tier);
     }
 }
 
