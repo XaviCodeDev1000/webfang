@@ -178,6 +178,13 @@ impl CrawlScheduler {
     /// The first canonical key a query-bearing duplicate collapsed into
     /// under `drop` (#3336), or `None` when the run recorded no query
     /// collapse. Read once by the crawl summary.
+    ///
+    /// "First" is first ARRIVAL, not a ranking: the key of the earliest
+    /// query-collapse rejection to reach the cell (epic #3570, S4). Between
+    /// simultaneous collapses of DIFFERENT families that order is
+    /// non-deterministic by design — no key beats another — while every
+    /// variant of one family collapses to the same key, so the value is
+    /// stable there.
     pub(crate) fn query_collapse_survivor(&self) -> Option<String> {
         survivor_queue::survivor_of(&self.query_collapse_survivor)
     }

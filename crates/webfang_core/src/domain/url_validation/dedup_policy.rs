@@ -156,6 +156,48 @@ pub fn dedup_key(url: &str, policy: DedupQueryPolicy) -> String {
     normalize_url(url, &NormalizeConfig::dedup(policy))
 }
 
+/// THE query-collapse criterion, in ONE place (#3336, epic #3570).
+///
+/// Both surfaces that report a query collapse read this function: the
+/// frontier's duplicate report
+/// ([`crate::infrastructure::crawler::UrlQueue`]) and the survivor decorator
+/// (`crawl_scheduler::survivor_queue`). They
+/// therefore cannot drift apart about what counts as a collapse, and the crawl
+/// summary's survivor field and the per-instance `debug!` line can never
+/// disagree about which key survived.
+///
+/// Returns the surviving canonical key when `url` is a query-bearing variant
+/// whose dedup identity under [`DedupQueryPolicy::Drop`] differs from its raw
+/// spelling — the only case where the identity removed a query and collapsed
+/// the variant onto a key the queue already holds. Returns [`None`] under any
+/// other policy, for a query-less URL, or when canonicalizing changes nothing:
+/// the equality check is defensive, because removing a query always changes a
+/// parsed URL's spelling.
+///
+/// # Examples
+///
+/// ```
+/// use webfang_core::domain::url_validation::{query_collapse_key, DedupQueryPolicy};
+/// use url::Url;
+///
+/// let url = Url::parse("https://www.example.com/list?page=2").expect("a URL");
+/// assert_eq!(
+///     query_collapse_key(&url, DedupQueryPolicy::Drop).as_deref(),
+///     Some("https://example.com/list")
+/// );
+/// assert_eq!(query_collapse_key(&url, DedupQueryPolicy::Keep), None);
+/// ```
+#[inline]
+#[must_use]
+pub fn query_collapse_key(url: &url::Url, policy: DedupQueryPolicy) -> Option<String> {
+    if !matches!(policy, DedupQueryPolicy::Drop) || url.query().is_none() {
+        return None;
+    }
+    let raw = url.as_str();
+    let canonical = dedup_key(raw, DedupQueryPolicy::Drop);
+    (raw != canonical).then_some(canonical)
+}
+
 /// What [`normalize_url`] does with the query string, as an intent rather than
 /// a raw `url-normalize` flag (#3185, S2).
 ///
@@ -366,6 +408,31 @@ mod tests {
                 "wire label drifted from as_str"
             );
         }
+    }
+
+    /// THE shared query-collapse criterion (#3336, epic #3570): a
+    /// query-bearing variant under `drop` collapses onto the key the
+    /// frontier's seen set already holds; `keep` never collapses; a
+    /// query-less URL is never a query collapse.
+    #[test]
+    fn query_collapse_key_holds_the_one_criterion() {
+        use url::Url;
+        let collapsing = Url::parse("https://www.example.com/list?page=2").expect("a URL");
+        assert_eq!(
+            query_collapse_key(&collapsing, DedupQueryPolicy::Drop).as_deref(),
+            Some("https://example.com/list"),
+            "the survivor is the canonical key the variant collapsed into"
+        );
+        assert_eq!(
+            query_collapse_key(&collapsing, DedupQueryPolicy::Keep),
+            None,
+            "under `keep` the variant is its own document: no collapse"
+        );
+
+        // A query-less URL is never a query collapse, whatever the policy.
+        let plain = Url::parse("https://example.com/list").expect("a URL");
+        assert_eq!(query_collapse_key(&plain, DedupQueryPolicy::Drop), None);
+        assert_eq!(query_collapse_key(&plain, DedupQueryPolicy::Keep), None);
     }
 
     /// The error carries the offending input and names both legal values.

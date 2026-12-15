@@ -7,17 +7,34 @@
 //! collapsed into. This decorator sits on the [`UrlQueuePort`] the scheduler
 //! hands to seed, sitemap and per-page tasks, delegates every operation to
 //! the real frontier unchanged, and records the canonical key of the FIRST
-//! rejected query duplicate — the same collapse criteria the frontier's own
-//! report uses (`Drop` policy, query-bearing URL, canonical form differs).
+//! rejected query duplicate.
+//!
+//! THE collapse criterion is
+//! [`query_collapse_key`](crate::domain::url_validation::query_collapse_key):
+//! the frontier's own duplicate report reads that same ONE function, so the
+//! summary and the debug line cannot disagree about what counts as a collapse
+//! (epic #3570, S1).
+//!
+//! First-survivor semantics (epic #3570, S4 — a recorded decision, not an
+//! accident): the winner is the first query-collapse REJECTION to reach the
+//! cell with an empty slot, i.e. rejection-completion order across
+//! concurrent tasks. Nothing ranks the racing keys, so between two
+//! simultaneous collapses of DIFFERENT families the recorded key is
+//! NON-DETERMINISTIC by design; within one family every variant collapses
+//! to the same canonical key, so the value is stable there. The pin in
+//! `tests_survivor.rs` orders the arrivals deterministically and asserts the
+//! mechanism — first arrival wins — never a winner picked by timing.
+//!
 //! The engine summary reads the cell once at the end of the run.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use futures::future::BoxFuture;
+use tracing::warn;
 
 use crate::domain::crawler_port::{UrlQueuePort, UrlSource};
-use crate::domain::url_validation::{dedup_key, DedupQueryPolicy};
+use crate::domain::url_validation::{query_collapse_key, DedupQueryPolicy};
 use crate::domain::DiscoveredUrl;
 
 /// The shared first-survivor cell: written by the decorator on the first
@@ -32,11 +49,23 @@ pub(crate) fn new_shared_survivor() -> SharedSurvivor {
 /// Read the recorded survivor.
 ///
 /// A poisoned lock is RECOVERED, never fatal and never silent (AGENTS.md):
-/// `PoisonError::into_inner()` still grants exclusive access.
+/// `PoisonError::into_inner()` still grants exclusive access, and the
+/// recovery emits a structured event naming the lock and the operation, so a
+/// poisoned cell is observable in the trace instead of silently changing
+/// hands (#3570, S3).
 pub(crate) fn survivor_of(cell: &SharedSurvivor) -> Option<String> {
-    cell.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone()
+    let guard = match cell.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            warn!(
+                lock = "query_collapse_survivor",
+                operation = "read",
+                "survivor cell lock poisoned; recovered with PoisonError::into_inner (never fatal, never silent)"
+            );
+            poisoned.into_inner()
+        },
+    };
+    guard.clone()
 }
 
 /// [`UrlQueuePort`] decorator over the real frontier that additionally
@@ -64,23 +93,31 @@ impl SurvivorTrackingQueue {
         }
     }
 
-    /// Record `url`'s canonical key as the survivor when `url` is a
-    /// query-bearing duplicate the `drop` identity removed the query from —
-    /// the frontier report's collapse criteria, reused so the summary and
-    /// the debug line can never disagree about what counts as a collapse.
-    fn record(&self, url: &DiscoveredUrl) {
-        if self.policy != DedupQueryPolicy::Drop || url.url.query().is_none() {
+    /// Record the survivor carried by `collapse`, the ONE shared
+    /// query-collapse criterion
+    /// ([`query_collapse_key`](crate::domain::url_validation::query_collapse_key))
+    /// evaluated once per push: the frontier and this decorator read the same
+    /// function, so the summary and the debug line cannot disagree about what
+    /// counts as a collapse.
+    ///
+    /// First-arrival semantics (see the module docs): the key is kept only
+    /// while the slot is empty, so the winner is the first rejection to arrive
+    /// — never a ranking of the racing keys.
+    fn record(&self, collapse: Option<String>) {
+        let Some(canonical) = collapse else {
             return;
-        }
-        let raw = url.url.as_str();
-        let canonical = dedup_key(raw, DedupQueryPolicy::Drop);
-        if raw == canonical {
-            return;
-        }
-        let mut slot = self
-            .survivor
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        };
+        let mut slot = match self.survivor.lock() {
+            Ok(slot) => slot,
+            Err(poisoned) => {
+                warn!(
+                    lock = "query_collapse_survivor",
+                    operation = "write",
+                    "survivor cell lock poisoned; recovered with PoisonError::into_inner (never fatal, never silent)"
+                );
+                poisoned.into_inner()
+            },
+        };
         if slot.is_none() {
             *slot = Some(canonical);
         }
@@ -95,9 +132,18 @@ impl UrlQueuePort for SurvivorTrackingQueue {
     ) -> BoxFuture<'a, bool> {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
-            let accepted = inner.push_prioritized(url.clone(), source).await;
+            // The ONE criterion, evaluated once per push: `None` for every
+            // URL that cannot collapse (any policy but `drop`, or no query),
+            // so the canonicalization is paid only by query-bearing URLs
+            // under `drop` — and paid once, not again per rejection. The URL
+            // moves into the inner queue with no per-push clone (S5); the
+            // trade-off is one canonicalization for a query-bearing URL that
+            // IS accepted (the first variant of its family), which the old
+            // shape skipped while cloning every single push.
+            let collapse = query_collapse_key(&url.url, self.policy);
+            let accepted = inner.push_prioritized(url, source).await;
             if !accepted {
-                self.record(&url);
+                self.record(collapse);
             }
             accepted
         })
