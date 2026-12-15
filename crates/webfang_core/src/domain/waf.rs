@@ -33,18 +33,6 @@ impl WafTier {
             Self::Fingerprint => "fingerprint",
         }
     }
-
-    /// Legacy alias of [`Self::label`].
-    ///
-    /// The `_es` suffix claimed these labels were Spanish; they are English
-    /// (`"challenge"` / `"fingerprint"`). Kept only so out-of-tree callers
-    /// keep compiling; new code uses [`Self::label`].
-    #[deprecated = "the name claims Spanish but the labels are English; use label()"]
-    #[doc(hidden)]
-    #[must_use]
-    pub const fn label_es(self) -> &'static str {
-        self.label()
-    }
 }
 
 /// Where a piece of WAF evidence was observed (FIX B).
