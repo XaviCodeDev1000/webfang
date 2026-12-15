@@ -243,3 +243,56 @@ fn normalize_precedence_total_order() {
     assert_eq!(normalized.max_pages.value, 10);
     assert_eq!(normalized.max_pages.source, ConfigSource::Cli);
 }
+
+/// The config-file route must enforce the same `MAX_PAGES` bound as the
+/// argv/env/MCP routes: the spec cap is inclusive, so `100_001` fails loud
+/// (exit 78 naming the field, the value and the cap) instead of staging a
+/// page budget the flag front door would have rejected.
+#[test]
+fn normalize_rejects_config_file_max_pages_above_spec_cap() {
+    let config = ConfigDefaults {
+        max_pages: Some(100_001),
+        ..dummy_config()
+    };
+    let err = normalize(&dummy_args(), &ArgSources::default(), &config)
+        .expect_err("config-file max_pages above the spec cap must fail loud");
+    match err {
+        CliExit::ConfigError(msg) => assert!(
+            msg.contains("max_pages") && msg.contains("100001") && msg.contains("100000"),
+            "the error must name the field, the offending value and the cap, got: {msg}"
+        ),
+        other => panic!("expected ConfigError, got: {other:?}"),
+    }
+}
+
+/// Zero pages stays invalid on the config-file route too — rejected at
+/// staging with the spec's lower bound instead of reaching `validate_stage`.
+#[test]
+fn normalize_rejects_config_file_max_pages_zero() {
+    let config = ConfigDefaults {
+        max_pages: Some(0),
+        ..dummy_config()
+    };
+    let err = normalize(&dummy_args(), &ArgSources::default(), &config)
+        .expect_err("config-file max_pages 0 must fail loud");
+    match err {
+        CliExit::ConfigError(msg) => assert!(
+            msg.contains("max_pages") && msg.contains("'0'"),
+            "the error must name the field and the offending value, got: {msg}"
+        ),
+        other => panic!("expected ConfigError, got: {other:?}"),
+    }
+}
+
+/// The inclusive cap itself still stages: only values above it fail.
+#[test]
+fn normalize_accepts_config_file_max_pages_at_spec_cap() {
+    let config = ConfigDefaults {
+        max_pages: Some(100_000),
+        ..dummy_config()
+    };
+    let normalized = normalize(&dummy_args(), &ArgSources::default(), &config)
+        .expect("config-file max_pages at the spec cap must stage");
+    assert_eq!(normalized.max_pages.value, 100_000);
+    assert_eq!(normalized.max_pages.source, ConfigSource::ConfigFile);
+}
