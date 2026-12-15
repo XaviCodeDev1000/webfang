@@ -265,8 +265,11 @@ fn normalize_rejects_config_file_max_pages_above_spec_cap() {
     }
 }
 
-/// Zero pages stays invalid on the config-file route too — rejected at
-/// staging with the spec's lower bound instead of reaching `validate_stage`.
+/// Zero pages stays invalid on the config-file route — and keeps the
+/// long-standing `validate_stage` message byte-identical to the env/CLI
+/// channels. The staging stage owns only the upper cap (the bound the TOML
+/// route bypassed); the lower bound is not re-litigated there, so gate
+/// parity across deliveries is unchanged (gate3 equivalence test).
 #[test]
 fn normalize_rejects_config_file_max_pages_zero() {
     let config = ConfigDefaults {
@@ -276,9 +279,9 @@ fn normalize_rejects_config_file_max_pages_zero() {
     let err = normalize(&dummy_args(), &ArgSources::default(), &config)
         .expect_err("config-file max_pages 0 must fail loud");
     match err {
-        CliExit::ConfigError(msg) => assert!(
-            msg.contains("max_pages") && msg.contains("'0'"),
-            "the error must name the field and the offending value, got: {msg}"
+        CliExit::ConfigError(msg) => assert_eq!(
+            msg, "max_pages must be greater than 0",
+            "zero must keep the shared validate_stage message on every channel"
         ),
         other => panic!("expected ConfigError, got: {other:?}"),
     }

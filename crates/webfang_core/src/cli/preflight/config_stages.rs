@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use crate::cli::config::ConfigDefaults;
 use crate::domain::config_value::ConfigSource;
 use crate::domain::options_spec::crawler::MAX_PAGES;
+use crate::domain::options_spec::BoundError;
 use crate::{CliExit, ConcurrencyConfig};
 
 use super::defaults::{export_format_from_token, output_format_from_token};
@@ -25,13 +26,16 @@ pub(super) fn stage_config_file(
     Ok(n)
 }
 
-/// Stage the config-file `max_pages` through its spec bound. The
-/// `MAX_PAGES` policy is the single truth for every front door: argv/env
-/// reach it through `OptionSpec::parse_uint` and MCP through
+/// Stage the config-file `max_pages` through its spec cap. The `MAX_PAGES`
+/// upper bound is the single truth for every front door: argv/env reach it
+/// through `OptionSpec::parse_uint` and MCP through
 /// `OptionSpec::check_bound`, so the config-file route enforces it here
-/// too. An out-of-range TOML value fails loud (exit 78) instead of staging
-/// a page budget the other deliveries would have rejected. Returns whether
-/// the rank-guarded write landed.
+/// too. An over-cap TOML value fails loud (exit 78) instead of staging a
+/// page budget the other deliveries would have rejected. The lower bound
+/// deliberately falls through: `max_pages == 0` keeps the long-standing
+/// `validate_stage` rejection (and its exact message) on every channel, so
+/// gate parity across deliveries is unchanged. Returns whether the
+/// rank-guarded write landed.
 fn stage_config_file_max_pages(
     book: &mut FieldBook,
     config: &ConfigDefaults,
@@ -39,9 +43,13 @@ fn stage_config_file_max_pages(
     let Some(v) = config.max_pages else {
         return Ok(false);
     };
-    MAX_PAGES
-        .check_bound(u64::try_from(v).unwrap_or(u64::MAX))
-        .map_err(|bound| CliExit::ConfigError(format!("invalid max_pages '{v}': {bound}")))?;
+    if let Err(bound @ BoundError::MaxViolated { .. }) =
+        MAX_PAGES.check_bound(u64::try_from(v).unwrap_or(u64::MAX))
+    {
+        return Err(CliExit::ConfigError(format!(
+            "invalid max_pages '{v}': {bound}"
+        )));
+    }
     Ok(try_write(
         &mut book.max_pages,
         v,
