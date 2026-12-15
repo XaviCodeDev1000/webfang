@@ -104,6 +104,14 @@ fn same_origin_seeds(server: &wiremock::MockServer, count: usize) -> Vec<Url> {
 }
 
 async fn run_scrape(urls: &[Url], opts: &CrawlOptions) -> (usize, usize, usize) {
+    run_scrape_with_cancel(urls, opts, &CancellationToken::new()).await
+}
+
+async fn run_scrape_with_cancel(
+    urls: &[Url],
+    opts: &CrawlOptions,
+    cancel: &CancellationToken,
+) -> (usize, usize, usize) {
     let (results, failures, blocked) = scrape_urls(
         urls,
         &crate::domain::config::ScraperConfig::default(),
@@ -112,7 +120,7 @@ async fn run_scrape(urls: &[Url], opts: &CrawlOptions) -> (usize, usize, usize) 
         None,
         None,
         &crate::domain::CorrelationId::new(),
-        &CancellationToken::new(),
+        cancel,
         &[],
     )
     .await
@@ -158,28 +166,15 @@ async fn scrape_phase_cancelled_run_counts_as_skip_not_block_or_failure() {
     let cancel = CancellationToken::new();
     cancel.cancel();
 
-    let (results, failures, blocked) = scrape_urls(
-        &urls,
-        &crate::domain::config::ScraperConfig::default(),
-        &opts,
-        &crate::application::progress_observer::NoopObserver,
-        None,
-        None,
-        &crate::domain::CorrelationId::new(),
-        &cancel,
-        &[],
-    )
-    .await
-    .expect("setup must succeed");
+    let (scraped, failures, blocked) = run_scrape_with_cancel(&urls, &opts, &cancel).await;
 
-    assert!(
-        results.is_empty(),
-        "a cancelled run fetches nothing, got {} results",
-        results.len()
+    assert_eq!(
+        scraped, 0,
+        "a cancelled run fetches nothing, got {scraped} results"
     );
-    assert!(
-        failures.is_empty(),
-        "a cancelled wait is not a failure, got {failures:?}"
+    assert_eq!(
+        failures, 0,
+        "a cancelled wait is not a failure, got {failures} failures"
     );
     assert_eq!(
         blocked, 0,
@@ -261,32 +256,59 @@ async fn scrape_phase_honors_declared_crawl_delay_per_origin() {
     const DECLARED_MS: u64 = 400;
     const MOCK_LATENCY_MS: u64 = 50;
 
-    let server = wiremock::MockServer::start().await;
-    mount_robots_with_delay(&server, "0.4").await;
-    let seen = mount_page_server(&server, MOCK_LATENCY_MS).await;
-    let urls = same_origin_seeds(&server, 2);
-
-    let mut opts = CrawlOptions::default();
     // No global bucket and no floor period to hide behind: the ONLY thing
     // that can space these two URLs is the declared Crawl-delay.
-    opts.network.delay_ms = 0;
-    opts.network.jitter_ms = 0;
-    opts.crawl.honor_crawl_delay = true;
-    opts.crawl.ignore_robots = false;
+    let (_server, seen, urls, opts) = paced_pair("0.4", MOCK_LATENCY_MS, true).await;
 
-    let (scraped, failed, blocked) = run_scrape(&urls, &opts).await;
-    assert_eq!(scraped, 2, "both seeds must be scraped");
-    assert_eq!(failed, 0, "no seed may fail, got {failed} failures");
-    assert_eq!(blocked, 0, "robots.txt allows everything here");
+    assert_pair_outcome(run_scrape(&urls, &opts).await, "declared pacing");
 
-    let arrivals = seen.lock().unwrap_or_else(PoisonError::into_inner).clone();
-    assert_eq!(arrivals.len(), 2, "one page arrival per seed");
-    let spacing = arrivals[1] - arrivals[0];
+    let (_arrivals, spacing) = two_arrivals(&seen);
     assert!(
         spacing >= Duration::from_millis(DECLARED_MS * 3 / 4),
         "same-origin arrivals must sit at least 0.75x the declared {DECLARED_MS}ms \
          Crawl-delay apart, got {spacing:?} — the scrape path ignored the directive"
     );
+}
+
+/// Shared arrange for the two same-origin pacing pins: one server, robots
+/// with `delay_decimals` declared, two same-origin seeds, global pacing off.
+async fn paced_pair(
+    delay_decimals: &str,
+    latency_ms: u64,
+    honor: bool,
+) -> (
+    wiremock::MockServer,
+    Arc<Mutex<Vec<std::time::Instant>>>,
+    Vec<Url>,
+    CrawlOptions,
+) {
+    let server = wiremock::MockServer::start().await;
+    mount_robots_with_delay(&server, delay_decimals).await;
+    let seen = mount_page_server(&server, latency_ms).await;
+    let urls = same_origin_seeds(&server, 2);
+    let mut opts = CrawlOptions::default();
+    opts.network.delay_ms = 0;
+    opts.network.jitter_ms = 0;
+    opts.crawl.honor_crawl_delay = honor;
+    opts.crawl.ignore_robots = false;
+    (server, seen, urls, opts)
+}
+
+/// Shared measurement: the two page arrivals and their spacing.
+fn two_arrivals(seen: &Arc<Mutex<Vec<std::time::Instant>>>) -> (Vec<std::time::Instant>, Duration) {
+    let arrivals = seen.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    assert_eq!(arrivals.len(), 2, "one page arrival per seed");
+    (arrivals.clone(), arrivals[1] - arrivals[0])
+}
+
+/// Shared assert: two arrivals, none failed, none blocked.
+fn assert_pair_outcome((scraped, failed, blocked): (usize, usize, usize), label: &str) {
+    assert_eq!(scraped, 2, "{label}: both seeds must be scraped");
+    assert_eq!(
+        failed, 0,
+        "{label}: no seed may fail, got {failed} failures"
+    );
+    assert_eq!(blocked, 0, "{label}: robots.txt allows everything here");
 }
 
 /// #3506/S1: the OFF state is structural — without the opt-in the declared
@@ -303,26 +325,12 @@ async fn scrape_phase_does_not_honor_crawl_delay_without_opt_in() {
 
     const MOCK_LATENCY_MS: u64 = 50;
 
-    let server = wiremock::MockServer::start().await;
     // A directive large enough that honoring it would blow any test budget.
-    mount_robots_with_delay(&server, "30").await;
-    let seen = mount_page_server(&server, MOCK_LATENCY_MS).await;
-    let urls = same_origin_seeds(&server, 2);
+    let (_server, seen, urls, opts) = paced_pair("30", MOCK_LATENCY_MS, false).await;
 
-    let mut opts = CrawlOptions::default();
-    opts.network.delay_ms = 0;
-    opts.network.jitter_ms = 0;
-    opts.crawl.honor_crawl_delay = false;
-    opts.crawl.ignore_robots = false;
+    assert_pair_outcome(run_scrape(&urls, &opts).await, "opt-out");
 
-    let (scraped, failed, blocked) = run_scrape(&urls, &opts).await;
-    assert_eq!(scraped, 2, "both seeds must be scraped");
-    assert_eq!(failed, 0, "no seed may fail, got {failed} failures");
-    assert_eq!(blocked, 0, "robots.txt allows everything here");
-
-    let arrivals = seen.lock().unwrap_or_else(PoisonError::into_inner).clone();
-    assert_eq!(arrivals.len(), 2, "one page arrival per seed");
-    let spacing = arrivals[1] - arrivals[0];
+    let (_arrivals, spacing) = two_arrivals(&seen);
     assert!(
         spacing < Duration::from_secs(1),
         "an unopted run must not be paced by the declared Crawl-delay, got {spacing:?}"
@@ -368,9 +376,7 @@ async fn scrape_per_origin_floor_spaces_same_origin_requests() {
     assert_eq!(failed, 0, "no seed may fail, got {failed} failures");
     assert_eq!(blocked, 0, "robots ignored here");
 
-    let arrivals = seen.lock().unwrap_or_else(PoisonError::into_inner).clone();
-    assert_eq!(arrivals.len(), 2, "one page arrival per seed");
-    let spacing = arrivals[1] - arrivals[0];
+    let (_arrivals, spacing) = two_arrivals(&seen);
     assert!(
         spacing >= Duration::from_millis(FLOOR_MS * 3 / 4),
         "same-origin arrivals must sit at least 0.75x the {FLOOR_MS}ms per-origin \

@@ -144,9 +144,7 @@ pub(super) async fn wait_origin_floor(
     let Some(origin) = Origin::of(url) else {
         return Ok(Duration::ZERO);
     };
-    let floor_ctx = PacingContext::bare(ORIGIN_FLOOR_SCOPE)
-        .with_url(url.as_str())
-        .with_correlation(correlation);
+    let floor_ctx = pacing_ctx(ORIGIN_FLOOR_SCOPE, url, correlation);
     floor
         .until_ready_or_cancel_observed(&origin, &floor_ctx, cancel)
         .await
@@ -208,10 +206,21 @@ pub(super) async fn wait_declared_crawl_delay(
     let Some(origin) = Origin::of(url) else {
         return Ok(Duration::ZERO);
     };
-    let delay_ctx = PacingContext::bare(CRAWL_DELAY_SCOPE)
-        .with_url(url.as_str())
-        .with_correlation(correlation);
+    let delay_ctx = pacing_ctx(CRAWL_DELAY_SCOPE, url, correlation);
     policy.wait(&origin, &delay_ctx, cancel).await
+}
+
+/// Shared shape of both waits' pacing context: one scope, the target URL and
+/// the correlation id — the only differences between the floor and the
+/// declared Crawl-delay wait are the scope and the port they ride.
+fn pacing_ctx<'a>(
+    scope: &'static str,
+    url: &'a Url,
+    correlation: &'a CorrelationId,
+) -> PacingContext<'a> {
+    PacingContext::bare(scope)
+        .with_url(url.as_str())
+        .with_correlation(correlation)
 }
 
 #[cfg(test)]
