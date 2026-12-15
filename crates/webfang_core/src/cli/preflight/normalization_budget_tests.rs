@@ -299,3 +299,70 @@ fn normalize_accepts_config_file_max_pages_at_spec_cap() {
     assert_eq!(normalized.max_pages.value, 100_000);
     assert_eq!(normalized.max_pages.source, ConfigSource::ConfigFile);
 }
+
+/// The config-file `concurrency` token is strictly validated at staging,
+/// mirroring the argv parser: a non-numeric token fails loud (exit 78
+/// naming the field and the token) instead of degrading to auto-detect
+/// through the tolerant `ConcurrencyConfig::from` — whose warn fires
+/// before the tracing subscriber exists and is therefore never seen.
+#[test]
+fn normalize_rejects_config_file_concurrency_banana() {
+    let config = ConfigDefaults {
+        concurrency: Some("banana".to_string()),
+        ..dummy_config()
+    };
+    let err = normalize(&dummy_args(), &ArgSources::default(), &config)
+        .expect_err("config-file concurrency 'banana' must fail loud");
+    match err {
+        CliExit::ConfigError(msg) => assert!(
+            msg.contains("concurrency") && msg.contains("banana"),
+            "the error must name the field and the offending token, got: {msg}"
+        ),
+        other => panic!("expected ConfigError, got: {other:?}"),
+    }
+}
+
+/// Zero is rejected on the config-file channel too, mirroring the argv
+/// boundary rule (`--concurrency must be >= 1`): no silent clamp to 1.
+#[test]
+fn normalize_rejects_config_file_concurrency_zero() {
+    let config = ConfigDefaults {
+        concurrency: Some("0".to_string()),
+        ..dummy_config()
+    };
+    let err = normalize(&dummy_args(), &ArgSources::default(), &config)
+        .expect_err("config-file concurrency 0 must fail loud");
+    match err {
+        CliExit::ConfigError(msg) => assert!(
+            msg.contains("concurrency") && msg.contains(">= 1"),
+            "the error must name the field and the lower bound, got: {msg}"
+        ),
+        other => panic!("expected ConfigError, got: {other:?}"),
+    }
+}
+
+/// Valid tokens keep staging exactly as before: `auto` enacts the rank
+/// guard at ConfigFile rank, explicit values land, and values above the
+/// shared ceiling clamp identically to the flag channel.
+#[test]
+fn normalize_accepts_config_file_concurrency_auto_and_values() {
+    let ceiling = crate::domain::budget::clamp::MAX_CONCURRENCY_CEILING;
+    for (token, expected) in [("auto", None), ("5", Some(5)), ("999", Some(ceiling))] {
+        let config = ConfigDefaults {
+            concurrency: Some(token.to_string()),
+            ..dummy_config()
+        };
+        let normalized = normalize(&dummy_args(), &ArgSources::default(), &config)
+            .expect("valid config-file concurrency must stage");
+        assert_eq!(
+            normalized.concurrency.source,
+            ConfigSource::ConfigFile,
+            "token {token} must stage at ConfigFile rank (auto included)"
+        );
+        assert_eq!(
+            normalized.concurrency.value.get(),
+            expected,
+            "token {token} must resolve like the flag channel"
+        );
+    }
+}
