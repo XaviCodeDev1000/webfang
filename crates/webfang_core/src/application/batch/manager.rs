@@ -121,6 +121,22 @@ impl BatchManager {
         self
     }
 
+    /// Inject the fetch [`DownloaderFactory`] the per-URL engines build their
+    /// page downloaders through (#3488).
+    ///
+    /// With no factory the engine records its `js_strategy` but falls back to
+    /// the static `fetch_url()` path — no retry ladder, no 429/503 records.
+    /// Propagates to the underlying [`BatchProcessor`]; the CLI composition
+    /// root passes [`Container::downloader_factory`] in production.
+    #[must_use]
+    pub fn with_downloader_factory(
+        mut self,
+        factory: std::sync::Arc<dyn crate::domain::downloader_factory::DownloaderFactory>,
+    ) -> Self {
+        self.processor = self.processor.with_downloader_factory(factory);
+        self
+    }
+
     /// Create a batch manager from a single batch job
     pub fn with_job(mut self, job: BatchJob) -> Self {
         self.jobs.push(job);

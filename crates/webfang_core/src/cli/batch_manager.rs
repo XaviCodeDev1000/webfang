@@ -68,6 +68,7 @@ pub(super) async fn prepare_batch_manager(
     tls_emulation: wreq_util::Profile,
     sink: std::sync::Arc<BoundedFileSink>,
     root_correlation: &domain::CorrelationId,
+    downloader_factory: std::sync::Arc<dyn crate::domain::downloader_factory::DownloaderFactory>,
 ) -> Result<BatchManager, CliExit> {
     warn_batch_crawl_flags_ignored(opts);
     let budget = crate::domain::budget::BudgetModel::build(
@@ -78,7 +79,8 @@ pub(super) async fn prepare_batch_manager(
     let manager = load_batch_manager(opts, crawler_config, &budget)
         .await?
         .with_content_sink(sink.clone())
-        .with_correlation(root_correlation.clone());
+        .with_correlation(root_correlation.clone())
+        .with_downloader_factory(downloader_factory.clone());
 
     // WU4 (#2609/#2611): with `--resume`, drop the URLs whose records are
     // COMMITTED-proven in the batch store BEFORE any fetch — a relaunch must
@@ -87,7 +89,7 @@ pub(super) async fn prepare_batch_manager(
     // the flock and does file I/O.
     let had_urls_before_resume_filter = manager.url_count() > 0;
     let manager = if opts.crawl.resume {
-        filter_committed_batch(manager, opts, sink, root_correlation).await?
+        filter_committed_batch(manager, opts, sink, root_correlation, downloader_factory).await?
     } else {
         manager
     };
@@ -136,6 +138,7 @@ async fn filter_committed_batch(
     opts: &CrawlOptions,
     sink: std::sync::Arc<BoundedFileSink>,
     root_correlation: &domain::CorrelationId,
+    downloader_factory: std::sync::Arc<dyn crate::domain::downloader_factory::DownloaderFactory>,
 ) -> Result<BatchManager, CliExit> {
     let dedup_query_policy = opts.crawl.dedup_query_policy;
     let store = match build_batch_resume_store(opts) {
@@ -190,7 +193,8 @@ async fn filter_committed_batch(
     Ok(
         BatchManager::from_urls(kept, crawler_config, budget.batch().nonzero())
             .with_content_sink(sink)
-            .with_correlation(root_correlation.clone()),
+            .with_correlation(root_correlation.clone())
+            .with_downloader_factory(downloader_factory),
     )
 }
 
