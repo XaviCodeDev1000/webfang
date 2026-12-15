@@ -208,22 +208,22 @@ async fn issue_3138_the_crawl_delay_map_stays_bounded() {
     );
 }
 
-/// #3505: concurrent workers on the same origin stack into consecutive
+/// #3505 / S2: concurrent workers on the same origin stack into consecutive
 /// reserved slots; they must never wake in one burst.
 ///
-/// The runtime is current-thread (`#[tokio::test]`), so each worker parks its
-/// sleep before the next one starts: a granted wake can never precede its own
-/// reservation, and consecutive wakes are separated by at least `declared`.
-/// Without slot reservation every worker reads the same (stale or empty) stamp
-/// and all are granted at once — the measured burst of #3505.
-#[tokio::test]
+/// The runtime is current-thread with a PAUSED clock (`start_paused = true`):
+/// virtual time only advances between granted wakes, so each recorded wake is
+/// its reserved slot and consecutive slots are EXACTLY `declared` apart — no
+/// wall-clock margin, zero flakiness. Without slot reservation every worker
+/// reads the same (stale or empty) stamp and all are granted at the same
+/// virtual instant — gap 0, the measured burst of #3505.
+#[tokio::test(start_paused = true)]
 async fn issue_3505_concurrent_workers_never_wake_in_one_burst() {
     let declared = Duration::from_millis(40);
     const WORKERS: usize = 4;
-    let clock = MockClock::new(Instant::now());
+    let clock = MockClock::new(std::time::Instant::now());
     let spacing = CrawlDelaySpacing::new(clock.handle());
     let origin = origin_of("https://burst.example.com/page");
-
     let wakes = Arc::new(Mutex::new(Vec::new()));
     let mut handles = Vec::with_capacity(WORKERS);
     for _ in 0..WORKERS {
@@ -239,20 +239,19 @@ async fn issue_3505_concurrent_workers_never_wake_in_one_burst() {
             wakes
                 .lock()
                 .expect("wake recorder poisoned")
-                .push(Instant::now());
+                .push(tokio::time::Instant::now());
         }));
     }
     for handle in handles {
         handle.await.expect("worker task completed");
     }
-
     let mut instants = wakes.lock().expect("wake recorder poisoned").clone();
     instants.sort_unstable();
     for pair in instants.windows(2) {
-        let gap = pair[1].duration_since(pair[0]);
-        assert!(
-            gap >= declared,
-            "concurrent workers woke {gap:?} apart, below the declared {declared:?}: burst"
+        let gap = pair[1].saturating_duration_since(pair[0]);
+        assert_eq!(
+            gap, declared,
+            "consecutive slots must be exactly the declared delay apart"
         );
     }
 }
