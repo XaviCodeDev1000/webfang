@@ -255,7 +255,7 @@ fn test_unknown_profile_error_wraps_to_scraper_config() {
     let scraper_err: ScraperError = profile_err.into();
     assert!(
         matches!(&scraper_err, ScraperError::Config(msg) if msg.contains("Unknown TLS profile: 'Firefox'")),
-        "UnknownProfileError must map to ScraperError::Config preserving the Spanish message, got: {scraper_err}"
+        "UnknownProfileError must map to ScraperError::Config preserving the English message, got: {scraper_err}"
     );
 }
 

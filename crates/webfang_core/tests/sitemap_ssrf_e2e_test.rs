@@ -100,7 +100,7 @@ async fn assert_rejected_sitemap(seed: &str, sitemap_url: Option<&str>, expected
     assert_eq!(code, 69, "exit code contract (EX_UNAVAILABLE): {stderr}");
     assert!(
         stderr.contains("SSRF detected") && stderr.contains(expected_ip),
-        "typed Spanish rejection naming the offending IP missing. \
+        "typed English rejection naming the offending IP missing. \
          stderr: {stderr}"
     );
     let requests = mock_server
@@ -139,7 +139,7 @@ async fn row1_sitemap_discovery_loopback_seed_is_rejected_pre_socket() {
     );
     assert!(
         stderr.contains("SSRF detected") && stderr.contains("127.0.0.1"),
-        "typed Spanish rejection naming the seed IP missing. stderr: {stderr}"
+        "typed English rejection naming the seed IP missing. stderr: {stderr}"
     );
     let requests = mock_server
         .received_requests()
