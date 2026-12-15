@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [13.0.1] - 2026-12-15
+
+
+### 🔧 Fixed
+
+- Enforce the --max-pages cap on config-file values ([#3623](https://github.com/XaviCodeDev1000/webfang/pull/3623))
+
+### 🔧 Other
+
+- Drop unused arapuca dependency, check vendored tree in CI ([#3625](https://github.com/XaviCodeDev1000/webfang/pull/3625))
 ## [13.0.0] - 2026-12-15
 
 
