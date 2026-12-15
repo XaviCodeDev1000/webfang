@@ -85,7 +85,7 @@ edited without an explicit user decision.
 ## Tasks
 
 - T1 — S1. Pin the Sanitizers toolchain. Route: inline. Status: done (S1 checks observed).
-- T2 — S2. Wire `test_identity_gate.sh` into gate + CI + coverage. Route: inline. Status: pending.
+- T2 — S2. Wire `test_identity_gate.sh` into gate + CI + coverage. Route: inline. Status: done (S2 checks observed).
 - T3 — S3. Classifier: `scripts/**` is not code. Route: inline. Status: pending.
 - T4 — S4. Fork-safe `type:*` labeler. Route: inline. Status: pending.
 - T5 — S5. `--limit` on `gh pr list` + static guard. Route: inline. Status: pending.
@@ -129,3 +129,18 @@ miri runs `cargo miri` (no `+`), so its env and install now name the same toolch
 Observed: `check_toolchain_drift.sh` exit 0 (R2 exempts `nightly*`); `actionlint` on the
 file yields the same 7×SC2086 + 1×SC2129 as `HEAD`'s copy (recorded shrink-only debt in
 `scripts/actionlint_baseline.txt`: "sanitizers.yml 8"), so zero new findings.
+
+L6 — T2/S2 done. Wiring in three places: a `lane_ci` block triggered by the gate, the
+attestation issuer, the post-commit hook, `scripts/worktree_identity.sh` and the harness;
+an unconditional `repo-guards` step in `ci.yml`; and the coverage clause on the
+`repo-guards` row of `ci_fast_gate_coverage.tsv`. `scripts/test_ci_fast_gate.sh` caught
+the missing piece itself — "lane_ci harnesses missing from the B52 fixture stub list:
+test_identity_gate.sh" — so its fixture stub list now carries the harness; that
+meta-guard is the reason the lane cannot grow an unmodelled harness in silence.
+Observed: harness PASS standalone; `test_ci_fast_gate.sh` 104 ok / 0 fail (was 101/3);
+`test_ci_gate_structure.sh` 70 assertions PASS; `check_shellcheck_baseline.sh` OK
+(16 shellcheck + 18 actionlint, all baselined); `ci_fast_gate.sh` GREEN. Positive
+trigger proof, since this commit's own diff does not touch identity files and the step
+correctly SKIPs there: touching `scripts/githooks/identity-gate.sh` for one run made the
+gate execute `identity gate semantics (offline)` → PASS, and the file was restored
+byte-identically (`git diff --stat` empty, no `git checkout`/`stash`).

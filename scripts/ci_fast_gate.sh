@@ -668,6 +668,17 @@ EOF
   else
     skip_step "worktree-add entrypoint semantics" "no worktree-bootstrap files changed"
   fi
+  # Identity-gate semantics (#3657): hermetic mktemp-git proof of the hook that
+  # refuses a branch/directory mismatch, of the attestation issuer and of the
+  # post-commit mirror. Nothing ran this harness — not a workflow, not a lane,
+  # not a hook — and scripts/check_dead_tests.sh walks only `.rs`, so the gate
+  # that guards every commit in this repository could rot without one red
+  # check. Offline, no cargo; every fixture is ephemeral, HOME included.
+  if grep -Eq '^(scripts/githooks/identity-gate\.sh|scripts/githooks/post-commit|scripts/githooks/identity-attestation\.sh|scripts/worktree_identity\.sh|scripts/tests/test_identity_gate\.sh)$' "$UNION_TMP" 2>/dev/null || [[ "$CI_HARNESS_MODE" == "always" ]]; then
+    run_step "identity gate semantics (offline)" bash scripts/tests/test_identity_gate.sh
+  else
+    skip_step "identity gate semantics" "no identity-gate files changed"
+  fi
   # File-size ratchet harness (odd/tasks/file-size-ratchet.md): hermetic
   # mktemp-sandbox proof of the ratchet's decisions (strict >, growth fails,
   # <=limit fails asking removal, orphans fail, --generate one-shot,

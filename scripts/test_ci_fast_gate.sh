@@ -381,7 +381,7 @@ make_fixture() {
   # fail the step for a reason that has nothing to do with the case.
   for harness in     test_ci_health_close.sh tests/test_check_compatibility.sh \
     tests/test_check_target_isolation.sh tests/test_check_windows_platform.sh \
-    tests/test_worktree_add.sh \
+    tests/test_worktree_add.sh tests/test_identity_gate.sh \
     ci_path_classifier_test.sh \
     test_ci_plan.sh test_ci_gate_structure.sh test_ci_queue_metrics.sh \
     test_docs_version_pins.sh test_docs_version_pins_wiring.sh \

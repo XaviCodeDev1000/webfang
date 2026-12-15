@@ -1408,6 +1408,14 @@ jobs:
       # skips, never silent passes, with the identity-gate fallback holding.
       - name: Worktree add entrypoint semantics harness
         run: bash scripts/tests/test_worktree_add.sh
+      # Identity-gate semantics harness (#3657). Hermetic mktemp-git proof of
+      # the hook that refuses a branch/directory mismatch, of the attestation
+      # issuer and of the post-commit mirror. Nothing ran it before: no
+      # workflow, no fast-gate lane, no hook — and scripts/check_dead_tests.sh
+      # walks only `.rs`, so the gate guarding every commit could rot behind a
+      # permanent green. Offline, no cargo, every fixture ephemeral.
+      - name: Identity gate semantics harness
+        run: bash scripts/tests/test_identity_gate.sh
       # Meta-guard for the whole guard layer (#2056). The audit
       # AUDIT-SCRIPTS-FAIL-OPEN-20261018-222141 found 12 CRITICAL defects and
       # every one of them lived in a branch no test exercised: a `|| true` over
