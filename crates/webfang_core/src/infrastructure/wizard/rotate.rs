@@ -1,22 +1,22 @@
-//! Plan de rotación de identity (pérdida de `identity.key`, §8-rotate).
+//! Identity rotation plan (loss of `identity.key`, §8-rotate).
 //!
-//! Puro, sin I/O: dado el path de la identity perdida y la lista de archivos
-//! `.age` conocidos, produce el plan. `execute_rotation` NO se implementa aquí
-//! — requiere las API keys nuevas del usuario (interactivo) para re-cifrar; el
-//! wizard interactivo lo hará con este plan como entrada.
+//! Pure, no I/O: given the lost identity's path and the list of known
+//! `.age` files, it produces the plan. `execute_rotation` is NOT implemented
+//! here — it requires the user's new API keys (interactive) to re-encrypt;
+//! the interactive wizard will do it with this plan as input.
 
 use std::path::PathBuf;
 
-/// Plan de rotación: qué se invalida, qué hay que re-cifrar, qué borrar.
+/// Rotation plan: what is invalidated, what must be re-encrypted, what to delete.
 ///
-/// La pérdida de la identity invalida TODOS los ciphertexts cifrados con ella
-/// a la vez (tantos providers como usen esa identity) — por eso el plan lista
-/// todos los `.age` afectados juntos, nunca de a uno.
+/// Losing the identity invalidates ALL ciphertexts encrypted with it at
+/// once (as many providers as use that identity) — that is why the plan
+/// lists every affected `.age` together, never one by one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RotationPlan {
-    /// Ruta de la identity perdida (donde irá la nueva).
+    /// Path of the lost identity (where the new one will go).
     pub identity_path: PathBuf,
-    /// Todos los archivos `.age` cifrados con la identity perdida.
+    /// Every `.age` file encrypted with the lost identity.
     pub affected_files: Vec<PathBuf>,
     /// Note: old `.age` files are orphaned and must be deleted after
     /// re-encrypting (the "just reconfigure" anti-pattern leaves them lying
@@ -24,7 +24,7 @@ pub struct RotationPlan {
     pub orphan_note: String,
 }
 
-/// Construye el plan de rotación (puro: sin I/O, sin side-effects).
+/// Builds the rotation plan (pure: no I/O, no side effects).
 #[must_use]
 pub fn plan_rotation(
     identity_path: &std::path::Path,
