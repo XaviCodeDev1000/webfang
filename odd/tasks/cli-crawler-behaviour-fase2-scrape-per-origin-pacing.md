@@ -82,3 +82,11 @@ declare `size:exception` consciously; never compress tests. Depends on: **Fase 1
   wiring pins (arrivals 144 µs apart / <300 ms vs the declared window) and 5-scrape-run
   determinism; outcome enum gained `Skipped` so a cancelled pacing wait counts as a skip,
   never as a robots block or a failure.
+- **L5** (delivery shape): the landed commit is 903 authored changed lines (751+ / 152-;
+  the 152 deletions are the mechanical split moves, not semantic churn) — past the ~400
+  work-unit guidance. Delivery shape chosen at publish: ONE PR over ONE commit (the
+  high-risk unit native review takes alone), with the PR body declaring the two hats
+  separately (moved-unchanged: `scrape_stream.rs`/the bucket builder; changed-semantic:
+  politeness wiring, outcome enum, tests, summary line, docs rows). Sequential delivery
+  rules out a stacked pair, and the pure-refactor intermediate tree has no independent
+  green evidence, so cutting it as its own PR would ship an unverified commit.
