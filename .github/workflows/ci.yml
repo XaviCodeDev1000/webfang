@@ -1401,6 +1401,13 @@ jobs:
       # no network, no cargo.
       - name: Batch branch bootstrap semantics harness
         run: bash scripts/tests/test_batch_branch_bootstrap.sh
+      # Worktree-add entrypoint semantics harness (Fase 5 of #3577, #3627). It
+      # runs the wrapper end-to-end on a scratch repo and pins the refusal
+      # contract; its restricted-PATH case reproduces this runner's shape (no
+      # direnv/codegraph/codedb): the wrapper must degrade to named WARNING
+      # skips, never silent passes, with the identity-gate fallback holding.
+      - name: Worktree add entrypoint semantics harness
+        run: bash scripts/tests/test_worktree_add.sh
       # Meta-guard for the whole guard layer (#2056). The audit
       # AUDIT-SCRIPTS-FAIL-OPEN-20261018-222141 found 12 CRITICAL defects and
       # every one of them lived in a branch no test exercised: a `|| true` over

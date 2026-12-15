@@ -656,6 +656,18 @@ EOF
   else
     skip_step "target isolation guard semantics" "no target-guard files changed"
   fi
+  # Worktree-add entrypoint semantics (#3627): hermetic scratch-repo proof
+  # that the single create+bootstrap entrypoint produces the canonical
+  # artifact and refuses invalid placement/identity before touching git.
+  # Triggered by the wrapper, the producer or the harness changing — all
+  # scripts/**, so a PR touching only one of them lands in this lane. Offline,
+  # no cargo; on a host without direnv/codegraph/codedb the wrapper's named
+  # WARNING skips are asserted, never silent.
+  if grep -Eq '^(scripts/worktree_add\.sh|scripts/lib/worktree_bootstrap\.sh|scripts/tests/test_worktree_add\.sh)$' "$UNION_TMP" 2>/dev/null || [[ "$CI_HARNESS_MODE" == "always" ]]; then
+    run_step "worktree-add entrypoint semantics (offline)" bash scripts/tests/test_worktree_add.sh
+  else
+    skip_step "worktree-add entrypoint semantics" "no worktree-bootstrap files changed"
+  fi
   # File-size ratchet harness (odd/tasks/file-size-ratchet.md): hermetic
   # mktemp-sandbox proof of the ratchet's decisions (strict >, growth fails,
   # <=limit fails asking removal, orphans fail, --generate one-shot,
