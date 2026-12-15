@@ -158,6 +158,16 @@ does not exist in the tree (verified 2026-); its content lives in the #3576 body
   leaving it would preserve a fourth divergent access path the issue's criterion
   ("una sola definición + re-exports") forbids; F4 pre-tasks (T4.1) are the only
   human blockers and gate the whole phase.
+- L7 (T4.1 resolved): owner accepted the parent's recommendations; D1-D3
+  recorded verbatim in issue #3567 (comment 7722975625): reopen of #3313
+  (option C reverted, frozen params untouched); corpus = api.github.com +
+  export.arxiv.org primaries (RunPod/FamilySearch reserve, mock labeled
+  non-primary), production pacing, off-peak, counting criterion frozen from
+  the existing analyzers, sizing honesty declared (inconclusive => rule
+  reports it, no mid-run changes), maintainer owns collection; amendment (a)
+  dated 2026-12-15 adds the #3510 fourth policy as measured candidate only.
+  Phase 4 unblocked: T4.2 (counted run) may proceed.
+
 - Next: bootstrap F1 worktree → T1.1/T1.2.
 - L5 (Phase 3 execution): T3.1-T3.2 implemented by delegated worker + parent
   snapshot acceptance. One structured warn in `read_bounded` limit branch
