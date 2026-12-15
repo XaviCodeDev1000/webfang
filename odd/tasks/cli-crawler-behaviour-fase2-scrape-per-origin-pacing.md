@@ -44,14 +44,14 @@ declare `size:exception` consciously; never compress tests. Depends on: **Fase 1
 
 - **T1** (S1) — route: inline. Per-origin pacing stage in `cli/scrape_flow.rs` (stage +
   builder) on top of Fase 1's `CrawlDelaySpacing` slot semantics; order per discovery
-  (`application/crawler/crawl_task.rs`). Commit: `pending`.
+  (`application/crawler/crawl_task.rs`). Commit: `6d5d2c4c7`.
 - **T2** (S1) — route: inline. Deterministic tests: unit via `MockClock` (patterns of
   `crawl_delay_tests.rs` / `spaced_crawl_delay`), integration via wiremock `Arrivals`
   recorder with burst-1 override and 0.75×-slack lower bounds; zero real network, zero long
-  real sleeps. Commit: `pending`.
+  real sleeps. Commit: `6d5d2c4c7`.
 - **T3** (S2) — route: inline. Summary line with the effective bound + the
   `docs/src/cli-reference.md` row (docs/ permission included in the user's "implement each
-  phase" instruction). Commit: `pending`.
+  phase" instruction). Commit: `6d5d2c4c7` (rows + wiring info!) + next commit (verifier's probes).
 
 ## Log
 
@@ -90,3 +90,4 @@ declare `size:exception` consciously; never compress tests. Depends on: **Fase 1
   politeness wiring, outcome enum, tests, summary line, docs rows). Sequential delivery
   rules out a stacked pair, and the pure-refactor intermediate tree has no independent
   green evidence, so cutting it as its own PR would ship an unverified commit.
+- **L6** (evidence, independent verifier): S1 MET, S2 MET. The floor rides after the global bucket and before any socket; the declared Crawl-delay is waited after the robots check and before the page fetch, from the SAME robots port (no second fetch); cancelled waits are skips, never blocks or failures; OFF states structural. RED honesty confirmed by reading `git show origin/main:crates/webfang_core/src/cli/scrape_flow.rs` (no floor/crawl_delay there). Advisory (non-blocking): the bound line is `info` level, visible with `-v`/`--trace-file`, no snapshot pins it. The verifier's own clippy probe died on the /tmp tmpfs quota (environment, not code); the parent reran it clean in the worktree. Two durable probes were added from its findings: a cancelled-run-is-skip pin plus `scrape_politeness::wait_tests` (mid-window cancel → `RateLimitCancelled`; declared spacing paid from the first release, lower-bounded not wall-clock-equal). Note: a fresh origin grants immediately (no previous release) — only queued same-origin requests park.

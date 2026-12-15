@@ -174,3 +174,90 @@ pub(super) async fn wait_declared_crawl_delay(
         .with_correlation(correlation);
     policy.wait(&origin, &delay_ctx, cancel).await
 }
+
+#[cfg(test)]
+mod wait_tests {
+    use super::*;
+    use crate::application::crawler::crawl_delay::CrawlDelayPolicy;
+    use crate::domain::clock::MockClock;
+
+    /// Stub source that always declares, so the OFF state is not what makes
+    /// the wait return early.
+    struct AlwaysDeclares;
+
+    impl crate::application::crawler::crawl_delay::CrawlDelaySource for AlwaysDeclares {
+        fn crawl_delay_secs(&self, _origin: &str) -> Option<f64> {
+            Some(5.0)
+        }
+    }
+
+    /// A wait parked on a pending spacing window whose shutdown token fires
+    /// returns `RateLimitCancelled` — and the caller maps that error to a
+    /// SKIP (never a block, never a failure). The token is tripped between
+    /// two same-origin requests so the second one HAS a window to abandon:
+    /// a fresh origin grants immediately, which is the first assertion below.
+    #[tokio::test]
+    async fn a_parked_wait_cancelled_mid_window_is_cancelled_not_granted() {
+        let clock = Arc::new(MockClock::new(std::time::Instant::now()));
+        let policy = CrawlDelayPolicy::new(true, clock.clone(), Arc::new(AlwaysDeclares));
+        let url = Url::parse("https://cancelled.example.com/page").expect("valid URL");
+        let correlation = CorrelationId::new();
+        let cancel = CancellationToken::new();
+
+        let first = wait_declared_crawl_delay(&policy, &url, &correlation, &cancel)
+            .await
+            .expect("a fresh origin has nothing to wait from");
+        assert!(first < Duration::from_secs(1), "first grant: {first:?}");
+
+        // Half the declared spacing paid on the injected clock, then the run
+        // is asked to stop: the remainder must be abandoned, not slept.
+        clock.advance(Duration::from_secs(2));
+        cancel.cancel();
+
+        let outcome = wait_declared_crawl_delay(&policy, &url, &correlation, &cancel).await;
+
+        assert!(
+            outcome.is_err(),
+            "a wait abandoned mid-window must be cancelled, got {outcome:?}"
+        );
+    }
+
+    /// Same policy with a live token: the wait GRANTS (measured, not zero),
+    /// which is what makes the cancelled case above meaningful.
+    #[tokio::test]
+    async fn a_live_declared_wait_grants_after_the_declared_spacing() {
+        let clock = Arc::new(MockClock::new(std::time::Instant::now()));
+        let policy = CrawlDelayPolicy::new(true, clock.clone(), Arc::new(AlwaysDeclares));
+        let url = Url::parse("https://live.example.com/page").expect("valid URL");
+        let correlation = CorrelationId::new();
+        let cancel = CancellationToken::new();
+
+        let first = wait_declared_crawl_delay(&policy, &url, &correlation, &cancel)
+            .await
+            .expect("first wait grants");
+        assert!(
+            first < Duration::from_secs(1),
+            "a fresh origin has no previous release to wait from, got {first:?}"
+        );
+
+        // Advance the injected clock by less than the declared spacing: the
+        // second caller must still park for the remainder (from the stamp the
+        // first caller reserved).
+        clock.advance(Duration::from_secs(2));
+        let second = wait_declared_crawl_delay(&policy, &url, &correlation, &cancel)
+            .await
+            .expect("second wait grants");
+        // Lower bound, never exact equality on a real sleep: the declared 5s
+        // spacing is paid from the first release, so the parked caller waits
+        // the remaining ~3s. A real sleep never pays LESS than asked (an
+        // upper slack bound absorbs runner overhead).
+        assert!(
+            second >= Duration::from_millis(2900),
+            "the declared 5s spacing must be paid from the first release, got {second:?}"
+        );
+        assert!(
+            second < Duration::from_secs(4),
+            "the wait must not exceed the declared spacing's remainder, got {second:?}"
+        );
+    }
+}

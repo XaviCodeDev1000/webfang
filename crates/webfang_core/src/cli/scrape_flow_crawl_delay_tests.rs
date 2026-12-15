@@ -59,10 +59,19 @@ impl Respond for PageArrivals {
     }
 }
 
-/// Mount the page mock and return the shared arrival recorder.
+/// Mount the page mock (two arrivals expected) and return the recorder.
 async fn mount_page_server(
     server: &wiremock::MockServer,
     latency_ms: u64,
+) -> Arc<Mutex<Vec<Instant>>> {
+    mount_page_server_n(server, latency_ms, 2).await
+}
+
+/// [`mount_page_server`] with an explicit expected arrival count.
+async fn mount_page_server_n(
+    server: &wiremock::MockServer,
+    latency_ms: u64,
+    expected: u64,
 ) -> Arc<Mutex<Vec<Instant>>> {
     let seen = Arc::new(Mutex::new(Vec::new()));
     Mock::given(method("GET"))
@@ -72,7 +81,7 @@ async fn mount_page_server(
                 .set_delay(Duration::from_millis(latency_ms)),
             seen: seen.clone(),
         })
-        .expect(2)
+        .expect(expected)
         .mount(server)
         .await;
     seen
@@ -109,6 +118,126 @@ async fn run_scrape(urls: &[Url], opts: &CrawlOptions) -> (usize, usize, usize) 
     .await
     .expect("setup must succeed");
     (results.len(), failures.len(), blocked)
+}
+
+/// #3506/S1: a run whose shutdown token is already cancelled produces
+/// NO blocks and NO failures — every URL is a skip. The in-wait cancellation
+/// itself (the wait abandoned while parked on a declared 5 s directive) is
+/// pinned deterministically in `scrape_politeness`'s own tests, where the
+/// policy and the clock are injected: through the real HTTP stack the shared
+/// client token aborts the robots probe too, which measures that race instead
+/// of the skip semantics.
+///
+/// RED without the skip semantics: a cancelled run would surface as
+/// `blocked` (robots-shaped) or as `failures`.
+#[cfg_attr(miri, ignore)] // btls/wreq FFI (BoringSSL TLS_method) not supported by Miri
+#[tokio::test]
+async fn scrape_phase_cancelled_run_counts_as_skip_not_block_or_failure() {
+    let _guard = webfang_test_utils::EnvGuard::with(&[(
+        crate::domain::ssrf_guard::DISABLE_ENTRY_GUARD_ENV,
+        "1",
+    )]);
+
+    let server = wiremock::MockServer::start().await;
+    // No page mock: a cancelled run must dial NOTHING, so any expected
+    // arrival would be the regression this pin rejects.
+    mount_robots_with_delay(&server, "5").await;
+
+    let urls: Vec<Url> = (0..2)
+        .map(|i| Url::parse(&format!("{}/page/{i}", server.uri())).expect("valid URL"))
+        .collect();
+
+    let mut opts = CrawlOptions::default();
+    opts.network.delay_ms = 0;
+    opts.network.jitter_ms = 0;
+    opts.crawl.honor_crawl_delay = true;
+    opts.crawl.ignore_robots = false;
+
+    // Already cancelled before the run starts: nothing may be dialed, and
+    // nothing may be counted as a block or a failure.
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+
+    let (results, failures, blocked) = scrape_urls(
+        &urls,
+        &crate::domain::config::ScraperConfig::default(),
+        &opts,
+        &crate::application::progress_observer::NoopObserver,
+        None,
+        None,
+        &crate::domain::CorrelationId::new(),
+        &cancel,
+        &[],
+    )
+    .await
+    .expect("setup must succeed");
+
+    assert!(
+        results.is_empty(),
+        "a cancelled run fetches nothing, got {} results",
+        results.len()
+    );
+    assert!(
+        failures.is_empty(),
+        "a cancelled wait is not a failure, got {failures:?}"
+    );
+    assert_eq!(
+        blocked, 0,
+        "a cancelled pacing wait must not count as a robots block"
+    );
+}
+
+/// #3506/S1: the per-origin state is keyed PER ORIGIN — one origin's floor
+/// never parks another origin's request.
+#[cfg_attr(miri, ignore)] // btls/wreq FFI (BoringSSL TLS_method) not supported by Miri
+#[tokio::test]
+async fn scrape_phase_floor_does_not_couple_distinct_origins() {
+    let _guard = webfang_test_utils::EnvGuard::with(&[(
+        crate::domain::ssrf_guard::DISABLE_ENTRY_GUARD_ENV,
+        "1",
+    )]);
+
+    const FLOOR_MS: u64 = 400;
+
+    let server_a = wiremock::MockServer::start().await;
+    let server_b = wiremock::MockServer::start().await;
+    let seen_a = mount_page_server_n(&server_a, 0, 1).await;
+    let seen_b = mount_page_server_n(&server_b, 0, 1).await;
+    let urls = vec![
+        Url::parse(&format!("{}/page", server_a.uri())).expect("valid URL"),
+        Url::parse(&format!("{}/page", server_b.uri())).expect("valid URL"),
+    ];
+
+    let mut opts = CrawlOptions::default();
+    opts.network.delay_ms = FLOOR_MS;
+    opts.network.jitter_ms = 0;
+    opts.crawl.honor_crawl_delay = false;
+    opts.crawl.ignore_robots = true;
+
+    let (results, failures, blocked) = run_scrape(&urls, &opts).await;
+    assert_eq!(results, 2, "both origins must be scraped");
+    assert_eq!(failures, 0, "no seed may fail, got {failures} failures");
+    assert_eq!(blocked, 0, "robots ignored here");
+
+    let a = seen_a
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    let b = seen_b
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    assert_eq!(a.len(), 1, "exactly one arrival on origin A");
+    assert_eq!(b.len(), 1, "exactly one arrival on origin B");
+    let across = if a[0] <= b[0] {
+        b[0] - a[0]
+    } else {
+        a[0] - b[0]
+    };
+    assert!(
+        across < Duration::from_millis(FLOOR_MS * 3 / 4),
+        "distinct origins must not wait on each other's floor, got {across:?}"
+    );
 }
 
 /// #3506/S1: with the opt-in ON and the site declaring a `Crawl-delay`,
