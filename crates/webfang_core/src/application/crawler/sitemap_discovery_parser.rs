@@ -91,11 +91,7 @@ pub(super) async fn parse_sitemap(
                 // Parse-level limit → CrawlError::Parse → exit 69 via
                 // Internal, like its wired sibling ResponseTooLarge; the
                 // variant stays matchable here if the exit-code contract ever
-                // needs its own row. DecompressedTooLarge is NOT a wired
-                // sibling: it has had no constructors since #3492 removed
-                // parse_gzip_sitemap (the live size-limit path stringifies
-                // into DecompressionError), and the owner decided to remove it
-                // (#3568 Q1; the removal lands in Fase 2).
+                // needs its own row.
                 SitemapError::MemoryLimitExceeded(mb) => {
                     CrawlError::Parse(format!("sitemap memory limit exceeded: {mb} MB"))
                 },

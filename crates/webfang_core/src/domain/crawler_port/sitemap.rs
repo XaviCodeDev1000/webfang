@@ -87,10 +87,6 @@ pub enum SitemapError {
     #[error("response too large: exceeds {0} bytes")]
     ResponseTooLarge(usize),
 
-    /// Decompressed sitemap data exceeds the size limit
-    #[error("decompressed data too large: exceeds {0} bytes")]
-    DecompressedTooLarge(usize),
-
     /// The aggregate URL set of a sitemap index exceeded the configured
     /// memory budget (`SitemapConfig::memory_limit_mb`, issue #1822). Payload
     /// is the estimated size in MB (2 KB per URL — the same estimator the
