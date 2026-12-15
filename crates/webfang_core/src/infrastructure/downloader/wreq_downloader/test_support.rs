@@ -1,6 +1,6 @@
-use super::wiremock_fetch_tests::RawHeaderEquals;
 use super::*;
 use wiremock::matchers::{method, path};
+use wiremock::Match;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 impl WreqDownloader {
@@ -29,6 +29,8 @@ impl WreqDownloader {
             cancel: None,
             #[cfg(test)]
             observed_waits_ms: std::sync::Mutex::new(Vec::new()),
+            #[cfg(test)]
+            rotation_pool_override: None,
         }
     }
 }
@@ -52,6 +54,15 @@ pub(super) fn test_downloader() -> WreqDownloader {
         crate::domain::downloader_factory::DEFAULT_MAX_PAGE_BYTES,
     )
     .expect("test downloader builds")
+}
+
+/// Default downloader whose 403-rotation pool is replaced (#3490): the
+/// only way to drive single-entry / shuffled pools through the real
+/// fetch path, since production always draws from the canonical pool.
+pub(super) fn test_downloader_with_rotation_pool(pool: Vec<String>) -> WreqDownloader {
+    let mut dl = test_downloader();
+    dl.rotation_pool_override = Some(pool);
+    dl
 }
 
 /// Longer-timeout variant (30s/10s) for tests that never hit the network
@@ -286,29 +297,87 @@ pub(super) async fn mount_slow_then_fast(server: &MockServer) {
         .await;
 }
 
-/// One default-UA 403 (consumed once), then exactly one rotated-UA request
-/// answering with `rotated`.
-pub(super) async fn mount_rotation(
+/// The 403-rotation fixture shared by the rotation suites (#3490, the jscpd
+/// lesson from PR #3468 L11).
+///
+/// `first_ua_receiver` captures the FIRST attempt's effective UA (the
+/// emulation-profile default for an unpinned downloader) — every rotation
+/// assertion needs it, and capturing it at the wire keeps the fixtures
+/// order-independent (no `swap_remove(1)` index pins, #3490).
+///
+/// Arrangement: the first attempt (whatever UA it carries) answers `status`;
+/// any LATER arrival with a UA different from the first one is the rotation
+/// retry and answers `rotated`.
+pub(super) async fn mount_first_attempt_then_distinct_ua(
     server: &MockServer,
-    pool_agent: String,
+    status: u16,
     rotated: ResponseTemplate,
-) {
+) -> std::sync::Arc<std::sync::Mutex<Option<String>>> {
+    let first_ua: std::sync::Arc<std::sync::Mutex<Option<String>>> = std::sync::Arc::default();
+    let first_ua_for_matcher = std::sync::Arc::clone(&first_ua);
+
+    struct DistinctFromFirst(std::sync::Arc<std::sync::Mutex<Option<String>>>);
+    impl Match for DistinctFromFirst {
+        fn matches(&self, request: &wiremock::Request) -> bool {
+            let first = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
+            let Some(first) = first.as_deref() else {
+                return false;
+            };
+            request
+                .headers
+                .get("user-agent")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|ua| ua != first)
+        }
+    }
+
     Mock::given(method("GET"))
-        .and(path("/"))
-        .respond_with(ResponseTemplate::new(403))
+        .respond_with(move |req: &wiremock::Request| {
+            let ua = req
+                .headers
+                .get("user-agent")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("<missing>")
+                .to_string();
+            *first_ua_for_matcher
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()) = Some(ua);
+            ResponseTemplate::new(status)
+        })
         .up_to_n_times(1)
         .mount(server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/"))
-        .and(RawHeaderEquals {
-            name: "user-agent",
-            value: pool_agent,
-        })
+        .and(DistinctFromFirst(std::sync::Arc::clone(&first_ua)))
         .respond_with(rotated)
-        .expect(1)
         .mount(server)
         .await;
+    first_ua
+}
+
+/// The rotation retry's wire UA, asserting the fixture shape (exactly
+/// two requests) and distinctness from the first attempt's captured UA.
+/// Shared by every rotation assertion so no suite restates the capture
+/// plumbing (#3490, jscpd lesson).
+pub(super) async fn rotated_second_ua(
+    server: &MockServer,
+    first_ua: &std::sync::Arc<std::sync::Mutex<Option<String>>>,
+) -> String {
+    let first = first_ua
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .clone()
+        .expect("the first attempt recorded its UA");
+    let requests = server.received_requests().await.expect("received requests");
+    assert_eq!(requests.len(), 2, "403 + exactly one rotation retry");
+    let second = requests[1]
+        .headers
+        .get("user-agent")
+        .and_then(|v| v.to_str().ok())
+        .expect("the retry carries a User-Agent")
+        .to_string();
+    assert_ne!(second, first, "the rotated UA must differ from the first");
+    second
 }
 
 /// Spawn a fetch, wait until its first dial lands on the mock, then cancel

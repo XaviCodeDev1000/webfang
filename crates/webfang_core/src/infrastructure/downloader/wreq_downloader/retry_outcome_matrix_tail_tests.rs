@@ -13,9 +13,9 @@ use super::retry_outcome_matrix_tests::{
 };
 use super::test_support::{
     ensure_waf_inspector, fetch_until_cancelled, fixture_default, fixture_with_timeout,
-    mount_always_slow, mount_first_then, mount_get, mount_rotation, observed_waits, received_count,
-    slow_template, test_downloader_with_backoff, test_downloader_with_timeout,
-    test_downloader_with_user_agent,
+    mount_always_slow, mount_first_attempt_then_distinct_ua, mount_first_then, mount_get,
+    observed_waits, received_count, rotated_second_ua, slow_template, test_downloader_with_backoff,
+    test_downloader_with_timeout, test_downloader_with_user_agent,
 };
 use super::*;
 
@@ -25,8 +25,7 @@ use super::*;
 #[tokio::test]
 async fn matrix_rotated_transport_failure_emits_transport_error_marked_rotated() {
     let (server, dl, url) = fixture_with_timeout(3, 10, 50).await;
-    let pool_agent = UserAgentCache::fallback_agents().swap_remove(1);
-    mount_rotation(&server, pool_agent, slow_template()).await;
+    mount_first_attempt_then_distinct_ua(&server, 403, slow_template()).await;
 
     let (log, _guard) = capture_layer();
     let err = dl
@@ -424,4 +423,35 @@ async fn matrix_waf_snippet_read_failure_emits_one_transport_error_outcome() {
         "one request, one classified event — a single representation: {events:?}"
     );
     assert_outcome(only_outcome(&events), "transport_error", 0, Some(403), None);
+}
+
+/// S7 (#3490): the rotation WARN must agree with the UA actually sent —
+/// its `ua` field is the rotated request's UA, fired only when that
+/// retry is really dispatched (exactly 2 requests here).
+#[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
+#[tokio::test]
+async fn rotation_warn_agrees_with_the_ua_actually_sent() {
+    let (server, dl, url) = fixture_default().await;
+    let first_ua = mount_first_attempt_then_distinct_ua(
+        &server,
+        403,
+        ResponseTemplate::new(200).set_body_string("<html>rotated</html>"),
+    )
+    .await;
+    let (log, _guard) = capture_layer();
+    dl.fetch(&url)
+        .await
+        .expect("the distinct-UA retry recovers");
+    let events = log.events();
+    let warns: Vec<_> = events
+        .iter()
+        .filter(|e| e.message == MSG_RETRY_ROTATION)
+        .collect();
+    assert_eq!(warns.len(), 1, "one rotation WARN: {events:?}");
+    let announced = warns[0]
+        .ua
+        .as_deref()
+        .expect("the WARN carries its ua field");
+    let sent = rotated_second_ua(&server, &first_ua).await;
+    assert_eq!(announced, sent, "the WARN's ua must equal the UA sent");
 }

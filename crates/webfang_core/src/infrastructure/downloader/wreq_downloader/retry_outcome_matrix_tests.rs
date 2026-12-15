@@ -17,9 +17,10 @@ use tracing_subscriber::layer::SubscriberExt;
 use wiremock::{MockServer, ResponseTemplate};
 
 use super::test_support::{
-    ensure_waf_inspector, fixture_default, fixture_with_timeout, mount_always_slow, mount_get,
-    mount_rotation, mount_slow_then_fast, mount_waf_challenge, observed_waits, received_count,
-    test_downloader_with_backoff, test_downloader_with_timeout,
+    ensure_waf_inspector, fixture_default, fixture_with_timeout, mount_always_slow,
+    mount_first_attempt_then_distinct_ua, mount_get, mount_slow_then_fast, mount_waf_challenge,
+    observed_waits, received_count, test_downloader, test_downloader_with_backoff,
+    test_downloader_with_rotation_pool, test_downloader_with_timeout,
 };
 use super::*;
 
@@ -52,6 +53,10 @@ pub(super) struct Recorded {
     pub(super) honored_ms: Option<u64>,
     pub(super) clamped: Option<bool>,
     pub(super) retry_after_case: Option<String>,
+    /// The rotated UA the rotation WARN announces (#3490): presence proves the
+    /// WARN agrees with the UA actually sent; absence is the unconditional-WARN
+    /// bug the field was added to catch.
+    pub(super) ua: Option<String>,
 }
 
 #[derive(Default)]
@@ -66,6 +71,7 @@ struct Fields {
     honored_ms: Option<u64>,
     clamped: Option<bool>,
     retry_after_case: Option<String>,
+    ua: Option<String>,
 }
 
 impl tracing::field::Visit for Fields {
@@ -79,6 +85,7 @@ impl tracing::field::Visit for Fields {
         match field.name() {
             "outcome" => self.outcome = Some(value.to_string()),
             "retry_after_case" => self.retry_after_case = Some(value.to_string()),
+            "ua" => self.ua = Some(value.to_string()),
             _ => {},
         }
     }
@@ -147,6 +154,7 @@ impl<S: tracing::Subscriber> tracing_subscriber::layer::Layer<S> for MatrixLayer
                     honored_ms: fields.honored_ms,
                     clamped: fields.clamped,
                     retry_after_case: fields.retry_after_case,
+                    ua: fields.ua,
                 });
         }
     }
@@ -350,10 +358,9 @@ async fn matrix_waf_emits_waf_blocked_outcome() {
 #[tokio::test]
 async fn matrix_rotated_recovery_marks_the_rotated_outcome() {
     let (server, dl, url) = fixture_default().await;
-    let pool_agent = UserAgentCache::fallback_agents().swap_remove(1);
-    mount_rotation(
+    mount_first_attempt_then_distinct_ua(
         &server,
-        pool_agent,
+        403,
         ResponseTemplate::new(200).set_body_string("<html>rotated</html>"),
     )
     .await;
@@ -371,4 +378,36 @@ async fn matrix_rotated_recovery_marks_the_rotated_outcome() {
     assert_outcome(only_outcome(&events), "success", 0, Some(200), Some(true));
     assert_eq!(received_count(&server).await, 2);
     assert!(observed_waits(&dl).is_empty());
+}
+
+/// S6 guard (#3490): a 1-entry pool whose sole entry equals the current
+/// effective UA has NO distinct rotation candidate — the 403 costs
+/// exactly ONE request, emits NO rotation WARN (the old unconditional
+/// WARN announced a retry that never ran), and ends terminal 403.
+/// The override pool is what makes this reachable through the real
+/// fetch path; production's canonical pool always has distinct entries.
+#[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
+#[tokio::test]
+async fn single_entry_pool_makes_no_retry_and_no_rotation_warn_on_403() {
+    let server = MockServer::start().await;
+    mount_get(&server, ResponseTemplate::new(403)).await;
+    let current = test_downloader().effective_ua(None).to_string();
+    let dl = test_downloader_with_rotation_pool(vec![current]);
+    let url: Url = server.uri().parse().unwrap();
+    let (log, _guard) = capture_layer();
+    let err = dl
+        .fetch(&url)
+        .await
+        .expect_err("no distinct UA: 403 is terminal");
+    assert!(
+        matches!(err, DownloadError::Http { status: 403, .. }),
+        "expected terminal Http 403, got: {err:?}"
+    );
+    assert_eq!(received_count(&server).await, 1, "zero duplicate requests");
+    let events = log.events();
+    assert!(
+        !events.iter().any(|e| e.message == MSG_RETRY_ROTATION),
+        "no rotation WARN without a distinct UA: {events:?}"
+    );
+    assert_outcome(only_outcome(&events), "terminal", 0, Some(403), None);
 }
