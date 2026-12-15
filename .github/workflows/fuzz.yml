@@ -26,7 +26,9 @@ on:
       - 'Cargo.lock'
       - 'crates/webfang_core/src/infrastructure/crawler/sitemap_parser.rs'
   schedule:
-    - cron: "0 3 * * *" # nightly flake/surface detection
+    # Offset from the Monday mutants and sanitizers runs so the
+    # three do not start together.
+    - cron: "30 2 * * *" # nightly flake/surface detection
   workflow_dispatch:
 
 concurrency:
@@ -57,7 +59,13 @@ jobs:
 
       # wreq → btls → btls-sys needs cmake to build BoringSSL.
       - name: Install cmake
-        run: sudo apt-get install -y cmake
+        # `apt-get update` first: the runner image's package index is a
+        # snapshot, and an install against a stale index dies with
+        # "Unable to locate package" (or a 404 on the .deb) before cmake is
+        # ever reached — BoringSSL cannot be built without it.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake
 
       - name: Install cargo-fuzz
         uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457
