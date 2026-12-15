@@ -6,7 +6,8 @@
 # This job deletes them on a schedule so the pool stays within the #1171
 # recut budget (<= 9.5 GB, zero merge-ref entries for closed PRs).
 #
-# Convention: repo pins actions by tag, so this file follows tags, not SHAs.
+# Convention note: this file contains no `uses:` at all, so the SHA-pinning
+# rule has nothing to apply to.
 
 name: Cache hygiene
 

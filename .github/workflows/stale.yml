@@ -6,8 +6,9 @@
 # Tuning knobs live in `env` below so thresholds change without touching
 # the job logic.
 #
-# Convention: repo pins actions by tag (e.g. actions/checkout@v5), so this
-# file follows tags, not SHAs.
+# Convention: the one action below is pinned by 40-hex commit SHA, like every
+# other action in the repository; a bump is an explicit SHA change, never a
+# floating tag.
 
 name: Stale
 
