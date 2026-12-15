@@ -56,18 +56,14 @@ pub fn extract_links(html: &str, base_url: &str) -> Result<Vec<String>, crate::d
     extract_links_with_policy(html, base_url, DedupQueryPolicy::Drop)
 }
 
-/// Extract all crawlable links from HTML content under the run's dedup policy
-///
-/// Counterpart of [`extract_links`] for non-default dedup identity (#3185);
-/// `Drop` reproduces it byte for byte. `policy` only shapes the key compared
-/// against RAW collected URLs, so query variants are NOT collapsed here —
-/// the frontier ([`DedupQueryPolicy`]) decides distinctness.
-///
-/// # Errors
-///
-/// Same as [`extract_links`]: [`crate::domain::CrawlError::Parse`] on a selector
-/// failure, [`crate::domain::CrawlError::InvalidUrl`] on an unparseable
-/// `base_url`.
+/// Extract all crawlable links from HTML content, RAW-repeat collapse under
+/// the run's dedup policy (#3570 T2.1/D2). Counterpart of [`extract_links`]
+/// for non-default dedup identity (#3185); `Drop` reproduces it byte for
+/// byte; errors are [`extract_links`]'s. The repeat check (R-16, stated
+/// instead of mislabeled): the anchor's canonical key is compared against
+/// the RAW URLs collected so far — an exact repeat drops, a query VARIANT
+/// survives, and the frontier decides distinctness
+/// (`query_duplicates_rejected`).
 pub fn extract_links_with_policy(
     html: &str,
     base_url: &str,
@@ -114,10 +110,10 @@ pub fn extract_links_with_policy(
             // Resolve relative URLs
             match base.join(href) {
                 Ok(absolute_url) => {
-                    // Preserve the raw absolute URL for fetching. The dedup
-                    // key is canonical under `policy`, but the check compares
-                    // it against RAW collected URLs, so only query-less
-                    // repeats match; the frontier decides distinctness.
+                    // RAW-repeat collapse through a canonical key (R-16):
+                    // the canonical key is compared against the RAW URLs
+                    // collected so far — an exact repeat drops, a query
+                    // variant survives, the frontier decides distinctness.
                     let fetch_url = absolute_url.as_str().to_string();
                     let dedup_key = normalize_url(&fetch_url, &NormalizeConfig::dedup(policy));
                     if !links.contains(&dedup_key) {
@@ -187,6 +183,10 @@ impl LinkExtractor for HtmlLinkExtractor {
         extract_links_with_policy(html, base_url, policy)
     }
 }
+
+#[cfg(test)]
+#[path = "link_extractor_tests.rs"]
+mod link_extractor_tests;
 
 #[cfg(test)]
 mod tests {
