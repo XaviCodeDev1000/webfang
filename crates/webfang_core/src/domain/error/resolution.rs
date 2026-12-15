@@ -300,22 +300,26 @@ impl ResolutionTracker {
     #[cfg(test)]
     #[must_use]
     pub fn unfinished_marks(&self, host: &str) -> usize {
-        let marks = self
-            .marks
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        marks.get(host).map_or(0, |host| host.unfinished.len())
+        self.mark_counts(host).0
     }
 
     /// How many successful resolution marks the tracker holds for `host`.
     #[cfg(test)]
     #[must_use]
     pub fn resolved_marks(&self, host: &str) -> usize {
+        self.mark_counts(host).1
+    }
+
+    /// The (unfinished, resolved) mark counts the tracker holds for `host`.
+    #[cfg(test)]
+    fn mark_counts(&self, host: &str) -> (usize, usize) {
         let marks = self
             .marks
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        marks.get(host).map_or(0, |host| host.resolved.len())
+        marks
+            .get(host)
+            .map_or((0, 0), |host| (host.unfinished.len(), host.resolved.len()))
     }
 }
 

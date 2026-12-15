@@ -109,6 +109,25 @@ pub(crate) mod pair {
     /// failure, not a connect one. This is the case the whole taxonomy exists
     /// for, and it is deterministic in process — no network, no privileges, no
     /// namespace.
+    /// Send on `client` and return the transport error of a request whose name
+    /// never comes back.
+    ///
+    /// The five-second ceiling belongs to the harness, not to the transport:
+    /// it turns a hung resolution into a failure the caller can assert on
+    /// instead of a hang.
+    pub(crate) async fn send_until_the_connect_deadline(
+        client: &wreq::Client,
+        url: &url::Url,
+    ) -> wreq::Error {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            client.get(url.as_str()).send(),
+        )
+        .await
+        .expect("the connect deadline must fire while the name is still being resolved")
+        .expect_err("a name that never comes back must fail the request")
+    }
+
     #[cfg_attr(miri, ignore = "btls-sys FFI (wreq Client) not supported by Miri")]
     #[tokio::test]
     async fn a_hung_resolver_is_a_dns_resolution_failure() {
@@ -126,13 +145,7 @@ pub(crate) mod pair {
         let token = AttemptToken::new();
         let cause = crate::domain::error::resolution::attempt_token::CURRENT_ATTEMPT
             .scope(token, async {
-                let err = tokio::time::timeout(
-                    std::time::Duration::from_secs(5),
-                    client.get(url.as_str()).send(),
-                )
-                .await
-                .expect("the connect deadline must fire while the name is still being resolved")
-                .expect_err("a name that never comes back must fail the request");
+                let err = send_until_the_connect_deadline(&client, &url).await;
                 cause_of(err, &url, request_started)
             })
             .await;

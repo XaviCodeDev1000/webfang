@@ -15,7 +15,9 @@
 #[cfg(test)]
 mod attribution {
     use super::super::name_source::LookupFuture;
-    use super::super::resolution_pair::pair::{cause_of, resolver_over_with};
+    use super::super::resolution_pair::pair::{
+        cause_of, resolver_over_with, send_until_the_connect_deadline,
+    };
     use super::super::*;
     use crate::domain::error::cause::NetworkCause;
     use crate::domain::error::resolution::attempt_token::{AttemptToken, CURRENT_ATTEMPT};
@@ -146,13 +148,7 @@ mod attribution {
         let client = client_hanging_for(HOST);
 
         let request_started = std::time::Instant::now();
-        let err = tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            client.get(url.as_str()).send(),
-        )
-        .await
-        .expect("the connect deadline must fire while the name is still being resolved")
-        .expect_err("a name that never comes back must fail the request");
+        let err = send_until_the_connect_deadline(&client, &url).await;
 
         let cause = cause_of(err, &url, request_started);
         assert!(
