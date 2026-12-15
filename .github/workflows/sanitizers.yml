@@ -7,12 +7,25 @@ on:
 permissions:
   contents: read
 
+# Queue, never cancel. This is an EVIDENCE run: a cancelled sanitizer lane
+# leaves no verdict, which is worse than a late one. It is also dispatchable,
+# so `cancel-in-progress` must stay false for `workflow_dispatch`
+# (scripts/check_workflow_concurrency_hygiene.sh, rule W1: `github.head_ref`
+# is empty there, so every manual run shares one group).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: false
+
 jobs:
   miri:
 
     permissions:
       contents: read
     runs-on: ubuntu-latest
+    # 120 min: the infra Miri lanes' budget, for a filtered subset of the
+    # Miri universe. Unlike ci.yml this workflow caches no Miri sysroot, so
+    # the cold `cargo miri setup` runs inside this budget.
+    timeout-minutes: 120
     env:
       # rust-toolchain.toml pins 1.100.0 and would override nightly for
       # `cargo miri` (miri is nightly-only). RUSTUP_TOOLCHAIN (env var) has
@@ -103,6 +116,9 @@ jobs:
 
   lsan:
     runs-on: ubuntu-latest
+    # 45 min: same nightly toolchain and BoringSSL compile as the tsan job,
+    # over a wider surface.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

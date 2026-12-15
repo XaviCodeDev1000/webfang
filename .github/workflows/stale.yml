@@ -25,10 +25,20 @@ permissions:
   issues: write
   pull-requests: write
 
+# Queue, never cancel: a sweep is cut mid-way after some labels were applied
+# and some issues closed, leaving the tracker half-marked until the next week.
+# Dispatchable as well, so cancellation must stay off for `workflow_dispatch`
+# (scripts/check_workflow_concurrency_hygiene.sh, rule W1).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: false
+
 jobs:
   stale:
     name: Mark and close stale issues/PRs
     runs-on: ubuntu-latest
+    # 10 min: budget for an API-only sweep over issues and PRs.
+    timeout-minutes: 10
     steps:
       - uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93
         with:

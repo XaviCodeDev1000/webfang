@@ -25,6 +25,13 @@ on:
     - cron: "30 4 * * *"
   workflow_dispatch:
 
+# Workflow-level floor, not a duplicate: the `bench` job still declares its own
+# `contents: read` (and must — a job-level block replaces this one, it does not
+# merge with it). This is the default a future job in this file inherits, so
+# nothing new here starts with the repository's default token scopes.
+permissions:
+  contents: read
+
 concurrency:
   group: benches-${{ github.ref }}
   cancel-in-progress: false # never kill a nightly mid-measurement

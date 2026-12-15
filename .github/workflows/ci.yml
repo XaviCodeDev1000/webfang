@@ -1632,6 +1632,8 @@ jobs:
     needs: [change-scope]
     if: ${{ needs.change-scope.outputs.run_code_jobs == 'true' }}
     runs-on: ubuntu-latest
+    # The budget must fit the cold path, not the warm lint (#1512).
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:

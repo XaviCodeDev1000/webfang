@@ -22,6 +22,14 @@ on:
 permissions:
   contents: read
 
+# Queue, never cancel. The output IS the report: a cancelled run publishes an
+# artifact with no verdict, and the weekly slot is the only one there is. Also
+# dispatchable, so cancellation must stay off for `workflow_dispatch`
+# (scripts/check_workflow_concurrency_hygiene.sh, rule W1).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: false
+
 jobs:
   link-report:
     name: External link liveness (report only)

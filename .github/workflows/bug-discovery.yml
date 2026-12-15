@@ -8,12 +8,30 @@ on:
   # causes mergeStateStatus=UNSTABLE while required checks are green (GitHub
   # evaluates ALL checks, not just required).
 
+# Workflow-level floor, not a duplicate: every job below still declare
+# their own `contents: read` (a job-level block replaces this one rather than
+# merging with it). This is what a future job inherits, so nothing added here
+# starts with the repository's default token scopes.
+permissions:
+  contents: read
+
+# Queue, never cancel: this is the EVIDENCE run of the whole repo — a killed
+# night leaves no record of which probes are non-hermetic, and the report is
+# the only output. Dispatchable too, so cancellation must stay off for
+# `workflow_dispatch` (scripts/check_workflow_concurrency_hygiene.sh, rule W1).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: false
+
 jobs:
   poisoned-env:
 
     permissions:
       contents: read
     runs-on: ubuntu-latest
+    # Budget for a cold full-suite run with the poisoned environment; a job
+    # timeout cancels the whole run (#1512).
+    timeout-minutes: 30
     # No continue-on-error: a failing job is a FINDING, not tolerated noise.
     # Honesty is enforced end-to-end by the `discovery-gate` job below.
     env:
@@ -125,6 +143,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: [poisoned-env, ignored-tests]
     if: always()
+    # Hang-detector budget: no checkout, no toolchain.
+    timeout-minutes: 5
     permissions:
       contents: read
     steps:
