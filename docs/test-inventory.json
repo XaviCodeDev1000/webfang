@@ -1121,7 +1121,7 @@
       "path": "crates/webfang_core/tests/model_profile_test.rs",
       "crate": "webfang_core",
       "area": "core",
-      "test_count": 24,
+      "test_count": 25,
       "ignored_count": 0,
       "snapshot_usage": false,
       "tier": "ai_model_semantic"
