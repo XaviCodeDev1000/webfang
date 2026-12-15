@@ -32,13 +32,22 @@
 #      script NEVER creates a label — it only calls the additive "add labels
 #      to an issue" endpoint, which answers 422 for a label that does not
 #      exist.
-#   5. A PR opened from a FORK gets NOTHING and a log line saying why. A
-#      `pull_request` run from a fork holds a read-only token, so the write
-#      can only answer 403; the labeler job is `continue-on-error: true`,
+#   5. A PR opened from a FORK gets NOTHING by default, and a log line saying
+#      why. A `pull_request` run from a fork holds a read-only token, so the
+#      write can only answer 403; the labeler job is `continue-on-error: true`,
 #      so a rejected write is absorbed and the run stays green (#3204). The fork is detected from REST
 #      (`head.repo.full_name` != `base.repo.full_name`) — the same surface
 #      the write goes to — and an identity that cannot be read is NOT treated
 #      as a fork: the run continues and the write fails loudly instead.
+#      The ONE exception is an explicit caller assertion:
+#      WEBFANG_AUTO_LABEL_WRITE_CAPABLE=1 (exact string) tells this script the
+#      invocation's token CAN write despite the fork identity, so the fork
+#      skip does not apply and a refused write still fails loudly below.
+#      Only the `pull_request_target` fork-label workflow sets it, from the
+#      BASE branch definition: a fork author cannot set another repository's
+#      workflow env, and that workflow checks out the base, never the head,
+#      so no PR-controlled code runs under the write token. Every other
+#      invocation (unset, empty, or any other value) keeps the skip.
 #
 # WHEN IT RUNS
 #   The job reacts to exactly two events: `opened` and `edited`. A bot that
@@ -58,7 +67,11 @@
 #   PR_NUMBER=<n> REPO=<owner/repo> GH_TOKEN=<t> bash scripts/auto_label_type.sh
 #       read the PR, derive the label from its title, and make the PR carry
 #       exactly that one `type:*` label: added when it is missing, and
-#       replacing a stale one when the title changed its type.
+#       replacing a stale one when the title changed its type. A fork PR is
+#       skipped (rule 5) unless the caller also sets
+#       WEBFANG_AUTO_LABEL_WRITE_CAPABLE=1 to assert its token can write;
+#       only .github/workflows/pr-fork-label.yml (pull_request_target, base
+#       checkout) does that.
 #   bash scripts/auto_label_type.sh --map
 #       print the mapping table (one `key<TAB>label` per line).
 #   bash scripts/auto_label_type.sh --help
@@ -256,16 +269,34 @@ main() {
     # still fails loudly if the token really is read-only.
     echo "::notice::Could not resolve the head/base repository of PR #$PR_NUMBER: assuming a same-repository PR."
   fi
+  # Write-capable opt-in (rule 5): ONLY the exact string "1" counts, and only
+  # a caller that owns the workflow definition can set it — in practice the
+  # pull_request_target fork-label workflow, which checks out the base. This
+  # asserts "my token can write despite the fork identity"; it never reaches
+  # this script from PR-controlled code, and a write the token still refuses
+  # fails loudly in add_label/remove_label below.
+  local write_capable=0
+  if [[ "${WEBFANG_AUTO_LABEL_WRITE_CAPABLE:-}" == "1" ]]; then
+    write_capable=1
+  fi
   if [[ $identity_ok -eq 1 && -z "$head_repo" && -n "$base_repo" ]]; then
-    # Deleted fork: the head repository no longer exists (REST answers
-    # head.repo = null), so the token is read-only exactly as for a live
-    # fork. Skip the write with the same kind of notice.
-    echo "::notice::PR #$PR_NUMBER comes from a deleted fork (base $base_repo; the head repository no longer exists): a pull_request run from a fork gets a READ-ONLY token, so no 'type:*' label is applied. A maintainer labels the PR by hand, or the labeler runs from a same-repository branch."
-    return 0
+    if [[ $write_capable -eq 1 ]]; then
+      echo "::notice::PR #$PR_NUMBER comes from a deleted fork (base $base_repo; the head repository no longer exists), but this invocation asserts a write-capable token (WEBFANG_AUTO_LABEL_WRITE_CAPABLE=1): applying the 'type:*' label anyway."
+    else
+      # Deleted fork: the head repository no longer exists (REST answers
+      # head.repo = null), so the token is read-only exactly as for a live
+      # fork. Skip the write with the same kind of notice.
+      echo "::notice::PR #$PR_NUMBER comes from a deleted fork (base $base_repo; the head repository no longer exists): a pull_request run from a fork gets a READ-ONLY token, so no 'type:*' label is applied. A maintainer labels the PR by hand, or the fork labeler (pull_request_target) runs."
+      return 0
+    fi
   fi
   if [[ -n "$head_repo" && -n "$base_repo" && "$head_repo" != "$base_repo" ]]; then
-    echo "::notice::PR #$PR_NUMBER comes from a fork (head $head_repo into base $base_repo): a pull_request run from a fork gets a READ-ONLY token, so no 'type:*' label is applied. A maintainer labels the PR by hand, or the labeler runs from a same-repository branch."
-    return 0
+    if [[ $write_capable -eq 1 ]]; then
+      echo "::notice::PR #$PR_NUMBER comes from a fork (head $head_repo into base $base_repo), but this invocation asserts a write-capable token (WEBFANG_AUTO_LABEL_WRITE_CAPABLE=1): applying the 'type:*' label anyway."
+    else
+      echo "::notice::PR #$PR_NUMBER comes from a fork (head $head_repo into base $base_repo): a pull_request run from a fork gets a READ-ONLY token, so no 'type:*' label is applied. A maintainer labels the PR by hand, or the fork labeler (pull_request_target) runs."
+      return 0
+    fi
   fi
 
   title="$(printf '%s' "$pr_json" | jq -r '.title // ""')"

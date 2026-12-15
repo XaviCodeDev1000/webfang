@@ -1,0 +1,90 @@
+name: PR Fork Label
+
+# WHY THIS FILE EXISTS (A-4z Z4) — and why it is the ONLY pull_request_target
+# workflow in the repository.
+#
+# pr-validation.yml runs on `pull_request`, where a fork PR's token is
+# read-only: its auto-label-type job cannot write the `type:*` label, the
+# script logs `::notice::` and skips, and the required `Validate PR
+# metadata` check stays red until a maintainer labels by hand. The only
+# trigger that hands a fork PR a write-scoped token is
+# `pull_request_target`, which runs the workflow definition from the BASE
+# branch with the base repository's credentials.
+#
+# That privilege is confined to this one job by construction:
+#
+#   * BASE CHECKOUT ONLY. The checkout pins the base SHA and never the PR
+#     head, so the code that runs — scripts/auto_label_type.sh — is the
+#     trusted copy from the base branch. No PR-controlled code, and no
+#     repository-local action (which would resolve from the checked-out
+#     tree), ever runs under this token.
+#   * MINIMAL PERMISSIONS. `contents: read` (the checkout) plus
+#     `pull-requests: write` (the label write). Nothing else.
+#   * FORK-ONLY, OPENED/EDITED-ONLY. Same-repository PRs are labelled by
+#     pr-validation.yml's pull_request job, so exactly one labeler acts per
+#     PR; and the job reacts to `opened`/`edited` only, so it can never
+#     fight a human's label change (no ping-pong, same rule as the
+#     pull_request labeler).
+#   * NO OTHER JOB. Validation (which must run the PR's own guards) stays
+#     on `pull_request` in pr-validation.yml, where its token is read-only
+#     for forks. This file never checks out or executes head code.
+#
+# The `zizmor: ignore[dangerous-triggers]` below is the narrow exemption
+# for this trigger key, justified by the four properties above — the same
+# point-of-use pattern as ci-health.yml's workflow_run ignore.
+#
+# RACE, STATED PLAINLY. This workflow is separate from pr-validation.yml,
+# so on a fork PR the validation run may briefly report the missing label
+# before this labeler writes it. Adding the label fires pr-validation's
+# `labeled` trigger, which re-runs the validation against the labelled PR;
+# the intermediate red is transient and self-healing, never a bypass.
+on:
+  pull_request_target: # zizmor: ignore[dangerous-triggers]
+    types: [opened, edited]
+
+concurrency:
+  # Per-PR group: a retitle supersedes the label an older run is about to
+  # write. No workflow_dispatch trigger here, so rule W1 of
+  # scripts/check_workflow_concurrency_hygiene.sh does not apply.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  auto-label-fork-type:
+    name: Auto-label fork PR type
+    # Fork PRs only: same-repository PRs get their label from
+    # pr-validation.yml's pull_request labeler, so exactly one labeler
+    # acts per PR. A deleted fork answers head.repo = null, which reads as
+    # an empty full_name here — still != this repository, so it still runs.
+    if: ${{ github.event.pull_request.head.repo.full_name != github.repository && (github.event.action == 'opened' || github.event.action == 'edited') }}
+    runs-on: ubuntu-latest
+    # Hang-detector budget: a checkout plus API calls; nothing compiles.
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # The BASE, never the head — see the header. persist-credentials:
+      # false so the write token below cannot be read back from git config.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          ref: ${{ github.event.pull_request.base.sha }}
+      - name: Apply the type label from the PR title
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          # The opt-in (scripts/auto_label_type.sh rule 5): this invocation
+          # asserts its token can write despite the fork identity. Set ONLY
+          # here — pr-validation.yml deliberately never sets it, which is
+          # what keeps its fork invocation a skip instead of a 403.
+          WEBFANG_AUTO_LABEL_WRITE_CAPABLE: "1"
+        run: |
+          set -euo pipefail
+          if [ ! -f scripts/auto_label_type.sh ]; then
+            echo "::notice::The base branch does not have scripts/auto_label_type.sh yet: there is nothing to label."
+            exit 0
+          fi
+          bash scripts/auto_label_type.sh

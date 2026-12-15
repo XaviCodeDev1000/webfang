@@ -45,6 +45,13 @@ jobs:
   #   - THE BOT NEVER FIGHTS A HUMAN. The labeler reacts to `opened` and
   #     `edited` only (see the job below), so a label a human sets is never
   #     replaced by the bot.
+  #
+  #   - FORKS ARE LABELLED ELSEWHERE. A fork PR's token here is read-only,
+  #     so this job's script invocation deliberately does NOT set the
+  #     write-capable opt-in and the script skips with a `::notice::`. The
+  #     fork's label is applied by pr-fork-label.yml (`pull_request_target`,
+  #     base checkout only), whose write then re-triggers this workflow via
+  #     the `labeled` type below.
   # ==========================================================================
   auto-label-type:
     name: Auto-label PR type

@@ -87,7 +87,7 @@ edited without an explicit user decision.
 - T1 — S1. Pin the Sanitizers toolchain. Route: inline. Status: done (S1 checks observed).
 - T2 — S2. Wire `test_identity_gate.sh` into gate + CI + coverage. Route: inline. Status: done (S2 checks observed).
 - T3 — S3. Classifier: `scripts/**` is not code. Route: inline. Status: done (S3 checks observed).
-- T4 — S4. Fork-safe `type:*` labeler. Route: inline. Status: pending.
+- T4 — S4. Fork-safe `type:*` labeler. Route: inline. Status: done (S4 checks observed).
 - T5 — S5. `--limit` on `gh pr list` + static guard. Route: inline. Status: pending.
 
 ## Log
@@ -160,3 +160,28 @@ rather than reproduces. GREEN: 73 checks. `scripts/test_ci_plan.sh` 76 assertion
 harness. No `scripts/` file is Rust and none is a Cargo manifest, which is the safety
 argument for the rule; `repo-guards` carries no path filter (only its Cargo steps are
 docs-gated), so no shell guard is silenced by declassifying the surface.
+
+L8 — T4/S4 done. Design: the opt-in lives in the SCRIPT as
+`WEBFANG_AUTO_LABEL_WRITE_CAPABLE=1` (exact string; unset/empty/`true` all keep the
+fork skip), and the ONLY caller that sets it is the new
+`.github/workflows/pr-fork-label.yml` (`pull_request_target`, opened/edited, fork-only
+job condition, base-SHA checkout with `persist-credentials: false`, no repository-local
+action, `contents: read` + `pull-requests: write`, per-PR concurrency group). Exactly
+one effective labeler per PR: same-repo PRs never enter the fork workflow, and
+pr-validation.yml's invocation deliberately never sets the opt-in (pinned by harness),
+so its fork run stays a skip while the target run writes. A refused write still fails
+loudly in `add_label`/`remove_label`. Security invariants are stated in the workflow
+header; zizmor's `dangerous-triggers` carries the point-of-use ignore there, mirroring
+ci-health.yml. Known race, documented at the call site: validation may briefly report
+the missing label on a fork PR before the fork labeler writes it; the resulting
+`labeled` event re-runs pr-validation and self-heals. Observed:
+`test_auto_label_type.sh` 148 cases PASS (new fork/deleted-fork/opt-in/non-`1`
+cases + 13 wiring pins + a rename-the-opt-in mutation that goes red, oracle-blind by
+construction); `test_auto_label_type_state.sh` 15/15; actionlint clean on both
+workflows; zizmor `--min-severity high` no findings on both (1 ignored =
+dangerous-triggers, point-of-use); concurrency-hygiene and local-action-order guards
+hold over 20 workflows; `check_shellcheck_baseline.sh` OK;
+`test_ci_gate_structure.sh` 70 assertions PASS; `ci_fast_gate.sh` GREEN (32 PASS).
+Risk: item 2 (security — a write-scoped token in a pull_request_target workflow;
+mitigated by base-only checkout, no local actions, minimal permissions, fork-only
+condition, and the harness pinning every one of those as text).
