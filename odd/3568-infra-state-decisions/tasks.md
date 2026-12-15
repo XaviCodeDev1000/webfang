@@ -1,7 +1,8 @@
 # 3568 infra-state-decisions — working log
 
 Epic #3568 (replaces #3508, #3446). Spec: `odd/tasks/3568-infra-state-decisions.md`.
-Branch `docs/sitemap-decompressed-decision`, based on `origin/main`.
+Delivered 2026-12-15: Fase 1 `caefa45cf` (PR #3649), Fase 2 `dc473e5aa` (PR #3661), Fase 3 closed
+`#3446` (no code). Epic #3568 CLOSED (COMPLETED).
 
 Decisions closed before any code:
 
@@ -16,8 +17,9 @@ Decisions closed before any code:
 
 Tasks:
 
-- [ ] T1 (Fase 1) — register the Remove decision in #3508 with rationale.
-- [ ] T2 (Fase 1) — correct the `sitemap_discovery_parser.rs` wired comment.
-- [ ] T3 (Fase 2) — remove the variant + all traces; grep repo-wide zero outside `.git`; declare
-  breaking-surface; check+clippy green.
-- [ ] T4 (Fase 3) — register the measurement in #3446 and close it citing the measurement.
+- [x] T1 (Fase 1) — register the Remove decision in #3508 with rationale — `caefa45cf` (#3649).
+- [x] T2 (Fase 1) — correct the `sitemap_discovery_parser.rs` wired comment — `caefa45cf` (#3649).
+- [x] T3 (Fase 2) — remove the variant + all traces; grep repo-wide zero in code; declare
+  breaking-surface; check+clippy green — `dc473e5aa` (#3661, `refactor(crawler)!:`).
+- [x] T4 (Fase 3) — register the measurement in #3446 and close it citing the measurement — no
+  code, `#3446` CLOSED (NOT_PLANNED).
