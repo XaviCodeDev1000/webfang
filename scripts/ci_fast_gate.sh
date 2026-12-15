@@ -1216,6 +1216,14 @@ lane_fmt_and_guards() {
     bash scripts/check_nextest_invocation_lint.sh
   run_guard "nextest invocation lint semantics harness (#1784)" scripts/test_nextest_invocation_lint.sh \
     bash scripts/test_nextest_invocation_lint.sh
+  # gh pr list window (A-4z Z9): an unflagged `gh pr list` reads gh's
+  # default window of 30 and silently truncates. Offline text scan over
+  # scripts/ + workflows; its harness proves the segment/quote rules and
+  # re-verifies the real tree. Same unconditional shape as nextest above.
+  run_guard "gh pr list limit gate (A-4z Z9)" scripts/check_gh_pr_list_limit.sh \
+    bash scripts/check_gh_pr_list_limit.sh
+  run_guard "gh pr list limit semantics harness (A-4z Z9)" scripts/tests/test_check_gh_pr_list_limit.sh \
+    bash scripts/tests/test_check_gh_pr_list_limit.sh
   # The nightly Benches scope decides what gets measured, and `cargo bench -p`
   # is an allow-list: a crate left off it is silently never measured while the
   # nightly still reports green. Offline, mktemp fixtures only.

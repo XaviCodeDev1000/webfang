@@ -706,6 +706,20 @@ jobs:
       # real tree. Offline, no repo state touched.
       - name: Nextest invocation lint semantics harness
         run: bash scripts/test_nextest_invocation_lint.sh
+      # Regression guard for A-4z Z9: a `gh pr list` with no explicit
+      # `--limit` reads gh's default window of 30 and silently truncates —
+      # the shape that made release lookups decide "no Release PR exists"
+      # from an arbitrary first page. The gate joins continuations, strips
+      # quoted spans (messages like `err "gh pr list failed"` never fire),
+      # and matches per command segment.
+      - name: gh pr list limit gate
+        run: bash scripts/check_gh_pr_list_limit.sh
+      # Semantics harness for the gate above: proves both directions on
+      # mktemp fixtures (continuation-line flags, comment/message
+      # mentions, cross-segment and lookalike tokens) and re-verifies the
+      # zero-findings baseline over the real tree.
+      - name: gh pr list limit semantics harness
+        run: bash scripts/tests/test_check_gh_pr_list_limit.sh
       # Regression guard for the release hand-off (#1478/#1480). GitHub
       # suppresses workflow runs for events generated with GITHUB_TOKEN, so the
       # tags release-plz and cut-patch-tag.yml push CANNOT trigger release.yml's

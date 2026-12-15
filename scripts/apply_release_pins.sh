@@ -125,7 +125,11 @@ command -v gh >/dev/null 2>&1 \
   || err "gh is not available: the Release PR cannot be discovered, so its pins cannot be bumped."
 
 pr_rows=""
-if ! pr_rows="$(gh pr list --state open --json number,headRefName,updatedAt,isCrossRepository \
+# --limit is EXPLICIT (A-4z Z9): without it gh silently reads its default
+# window of 30, and a Release PR outside that window would look like no
+# Release PR exists. 100 matches the window the other release lookups use;
+# more than one open Release PR is already a broken state this loop rejects.
+if ! pr_rows="$(gh pr list --state open --limit 100 --json number,headRefName,updatedAt,isCrossRepository \
   --jq '.[] | [.number, .headRefName, .updatedAt, (.isCrossRepository | tostring)] | @tsv')"; then
   err "gh pr list failed: the Release PR cannot be discovered, so its pins cannot be bumped."
 fi

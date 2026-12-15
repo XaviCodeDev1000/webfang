@@ -88,7 +88,7 @@ edited without an explicit user decision.
 - T2 — S2. Wire `test_identity_gate.sh` into gate + CI + coverage. Route: inline. Status: done (S2 checks observed).
 - T3 — S3. Classifier: `scripts/**` is not code. Route: inline. Status: done (S3 checks observed).
 - T4 — S4. Fork-safe `type:*` labeler. Route: inline. Status: done (S4 checks observed).
-- T5 — S5. `--limit` on `gh pr list` + static guard. Route: inline. Status: pending.
+- T5 — S5. `--limit` on `gh pr list` + static guard. Route: inline. Status: done (S5 checks observed).
 
 ## Log
 
@@ -185,3 +185,27 @@ hold over 20 workflows; `check_shellcheck_baseline.sh` OK;
 Risk: item 2 (security — a write-scoped token in a pull_request_target workflow;
 mitigated by base-only checkout, no local actions, minimal permissions, fork-only
 condition, and the harness pinning every one of those as text).
+
+L9 — T5/S5 done. `--limit 100` at both unbounded sites
+(`scripts/apply_release_pins.sh`, `scripts/declare_pending_publication.sh`), with the
+reason stated at each call site; the declare harness's fake `gh` learned to consume
+the flag like real gh. New guard `scripts/check_gh_pr_list_limit.sh` mirrors
+`check_nextest_invocation_lint.sh` (join continuations, split per segment, full-token
+`--limit`, self-exclusion, fail-closed missing dirs) plus quote-aware stripping:
+quoted spans are removed so `err "gh pr list failed"` never fires, while a `$(...)`
+body opened inside double quotes is treated as code — stripping it blind was measured
+fail-open on the real `rows="$(gh pr list ...)"` shape and is pinned by the harness's
+continuation case. A YAML step `- name:` line is a label, not an invocation, and is
+ignored (its `run:` lines are not); the guard caught its own CI step names on day one
+and that shape is pinned too. Wired in four places: `static-guards.sh` (9 guards),
+`ci_fast_gate.sh` `lane_fmt_and_guards` run_guard pair, `ci.yml` repo-guards step pair,
+and the coverage TSV clause. Harness
+`scripts/tests/test_check_gh_pr_list_limit.sh`: 18 cases PASS, `# NEGATION:` marker
+present, and replacing the guard with `exit 0` turns it red (verified manually).
+Observed: `test_guard_coverage.sh --no-mutation` OK (39 wired guards);
+`test_ci_gate_structure.sh` 70 assertions PASS; `test_ci_fast_gate.sh` 104 ok;
+`test_apply_release_pins.sh` 17 ok; `test_declare_pending_publication.sh` 46 ok;
+`ci_fast_gate.sh` GREEN, with wiring proven in the CODE lane by a temporary
+`lib.rs` comment probe (both steps PASS, file restored byte-identically).
+Risk: none (new text guard; the only behaviour change is the explicit window at two
+release lookups, whose harnesses pass).
