@@ -286,11 +286,11 @@ application/crawler/crawl_scheduler.rs	50	use	crate::domain::crawler_port::UrlSo
 application/crawler/crawl_scheduler.rs	51	use	crate::domain::url_validation::DedupQueryPolicy
 application/crawler/crawl_scheduler.rs	52	use	crate::domain::DiscoveredUrl
 application/crawler/crawl_scheduler.rs	137	inline	crate::application::container::build_url_queue
-application/crawler/crawl_scheduler/survivor_queue.rs	19	use	crate::domain::crawler_port::UrlQueuePort
-application/crawler/crawl_scheduler/survivor_queue.rs	19	use	crate::domain::crawler_port::UrlSource
-application/crawler/crawl_scheduler/survivor_queue.rs	20	use	crate::domain::url_validation::DedupQueryPolicy
-application/crawler/crawl_scheduler/survivor_queue.rs	20	use	crate::domain::url_validation::dedup_key
-application/crawler/crawl_scheduler/survivor_queue.rs	21	use	crate::domain::DiscoveredUrl
+application/crawler/crawl_scheduler/survivor_queue.rs	36	use	crate::domain::crawler_port::UrlQueuePort
+application/crawler/crawl_scheduler/survivor_queue.rs	36	use	crate::domain::crawler_port::UrlSource
+application/crawler/crawl_scheduler/survivor_queue.rs	37	use	crate::domain::url_validation::DedupQueryPolicy
+application/crawler/crawl_scheduler/survivor_queue.rs	37	use	crate::domain::url_validation::query_collapse_key
+application/crawler/crawl_scheduler/survivor_queue.rs	38	use	crate::domain::DiscoveredUrl
 application/crawler/crawl_task.rs	18	use	crate::application::pipeline::ScrapedItem
 application/crawler/crawl_task.rs	18	use	crate::application::pipeline::StageOutcome
 application/crawler/crawl_task.rs	19	use	crate::application::rate_limiter::PacingContext
@@ -1583,8 +1583,8 @@ domain/asset_downloader_factory.rs	57	use	crate::domain::config::ScraperConfig
 domain/asset_downloader_factory.rs	58	use	crate::domain::ports::AssetDownloaderPort
 domain/asset_downloader_factory.rs	59	use	crate::error::Result
 domain/auth_source.rs	16	use	crate::domain::credentials::ApiKey
-domain/auth_source.rs	168	inline	crate::domain::keyring_store::entry
-domain/auth_source.rs	202	use	crate::domain::paths::default_identity_path
+domain/auth_source.rs	169	inline	crate::domain::keyring_store::entry
+domain/auth_source.rs	203	use	crate::domain::paths::default_identity_path
 domain/axtree_port.rs	17	use	crate::error::ScraperError
 domain/body_cap.rs	22	use	crate::domain::error::cause::FetchPhase
 domain/body_cap.rs	23	use	crate::domain::error::mapping::http_failure
@@ -1964,6 +1964,7 @@ infrastructure/crawler/url_queue.rs	24	use	crate::domain::crawler_port::UrlQueue
 infrastructure/crawler/url_queue.rs	24	use	crate::domain::crawler_port::UrlSource
 infrastructure/crawler/url_queue.rs	25	use	crate::domain::url_validation::DedupQueryPolicy
 infrastructure/crawler/url_queue.rs	25	use	crate::domain::url_validation::dedup_key
+infrastructure/crawler/url_queue.rs	25	use	crate::domain::url_validation::query_collapse_key
 infrastructure/crawler/url_queue.rs	26	use	crate::domain::DiscoveredUrl
 infrastructure/crawler/url_validator.rs	10	use	crate::domain::CrawlError
 infrastructure/crawler/url_validator.rs	10	use	crate::domain::DomainError

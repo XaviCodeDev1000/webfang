@@ -161,7 +161,7 @@ pub fn dedup_key(url: &str, policy: DedupQueryPolicy) -> String {
 /// Both surfaces that report a query collapse read this function: the
 /// frontier's duplicate report
 /// ([`crate::infrastructure::crawler::UrlQueue`]) and the survivor decorator
-/// ([`crate::application::crawler::crawl_scheduler::survivor_queue`]). They
+/// (`crawl_scheduler::survivor_queue`). They
 /// therefore cannot drift apart about what counts as a collapse, and the crawl
 /// summary's survivor field and the per-instance `debug!` line can never
 /// disagree about which key survived.
