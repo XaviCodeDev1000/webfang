@@ -78,6 +78,25 @@ pub fn download_failure(
     attach_cause(original, cause)
 }
 
+/// The host a transport failure belongs to.
+///
+/// A failure carries the URI it was made against: the HOP that failed, when
+/// the request followed a redirect. The marker is keyed by host, so the hop's
+/// host is the one to consult; the host the caller asked for is the fallback
+/// for a failure that carries no URI (#2825).
+#[must_use]
+pub fn failure_host(error: &wreq::Error, fallback: Option<&str>) -> Option<String> {
+    error
+        .uri()
+        .and_then(|uri| uri.host())
+        .map(|host| {
+            host.trim_start_matches('[')
+                .trim_end_matches(']')
+                .to_owned()
+        })
+        .or_else(|| fallback.map(str::to_owned))
+}
+
 /// Whether a transport failure is a NAME RESOLUTION failure.
 ///
 /// The cause travels in the error's chain (#2784), so this is the one
@@ -213,9 +232,12 @@ pub fn crawl_network_failure(
     let message = error.to_string();
     let status_code = error.status().map(|status| status.as_u16());
     let cause = classify(&error, phase);
-    let cause = match url.host_str() {
+    // The hop's host when the failure carries one: a redirect that fails on
+    // its second hop belongs to THAT host, and the marker is keyed by host.
+    let host = failure_host(&error, url.host_str());
+    let cause = match host {
         Some(host) => {
-            refine_connect_cause(cause, host, request_started, phase == FetchPhase::Connect)
+            refine_connect_cause(cause, &host, request_started, phase == FetchPhase::Connect)
         },
         None => cause,
     };

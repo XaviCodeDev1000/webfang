@@ -26,7 +26,12 @@ pub(super) type LookupFuture = std::pin::Pin<
 ///
 /// It is deliberately NOT public API: the only non-test implementor is the
 /// private default below, and the injection point is `#[cfg(test)]`.
-pub(super) trait NameSource: Send + Sync + std::fmt::Debug {
+// The trait is crate-visible because the TEST seams that inject a resolver
+// live in sibling modules of `ssrf`: a resolver built by one test module is
+// used by another, and a narrower trait would make those helpers leak a
+// private type. The module itself stays private, so the seam remains
+// unreachable outside `infrastructure::ssrf`.
+pub(crate) trait NameSource: Send + Sync + std::fmt::Debug {
     /// Resolve `host` to its answer set, without policy (the caller applies
     /// the validating resolver's `fail_closed_scan`).
     fn lookup(&self, host: String) -> LookupFuture;
