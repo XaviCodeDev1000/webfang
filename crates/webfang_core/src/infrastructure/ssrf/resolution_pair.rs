@@ -20,10 +20,11 @@
 //! bottom, with its probe written out so it is not lost.
 
 #[cfg(test)]
-mod pair {
+pub(crate) mod pair {
     use super::super::name_source::LookupFuture;
     use super::super::*;
     use crate::domain::error::cause::NetworkCause;
+    use crate::domain::error::resolution::attempt_token::AttemptToken;
     use std::sync::Arc;
 
     /// A name source that never answers.
@@ -31,7 +32,7 @@ mod pair {
     /// The client waits for a name that never comes back: the resolution stays in
     /// flight until the connect deadline fires.
     #[derive(Debug)]
-    struct HangingNameSource;
+    pub(crate) struct HangingNameSource;
 
     impl NameSource for HangingNameSource {
         fn lookup(&self, _host: String) -> LookupFuture {
@@ -63,10 +64,23 @@ mod pair {
     }
 
     /// A resolver over a fixed answer set.
-    fn resolver_over(source: Arc<dyn NameSource>) -> ValidatingResolver {
+    pub(crate) fn resolver_over(source: Arc<dyn NameSource>) -> ValidatingResolver {
+        resolver_over_with(source, false)
+    }
+
+    /// A resolver over a fixed answer set, with the loopback policy chosen by
+    /// the caller.
+    ///
+    /// A loopback answer is FORBIDDEN by default: the pair's second side needs
+    /// a name that comes back to a loopback address, so the caller asks for it
+    /// explicitly instead of the helper deciding for it.
+    pub(crate) fn resolver_over_with(
+        source: Arc<dyn NameSource>,
+        allow_loopback: bool,
+    ) -> ValidatingResolver {
         ValidatingResolver {
             validation_enabled: true,
-            allow_loopback: false,
+            allow_loopback,
             policy: Arc::new(NetworkPolicy::default()),
             name_source: source,
         }
@@ -74,7 +88,7 @@ mod pair {
 
     /// The cause a real failure would carry, computed through the REAL mapping
     /// (the same one the batch uses), not through a re-implementation of it.
-    fn cause_of(
+    pub(crate) fn cause_of(
         err: wreq::Error,
         url: &url::Url,
         request_started: std::time::Instant,
@@ -107,14 +121,24 @@ mod pair {
             .expect("the test client must build");
 
         let request_started = std::time::Instant::now();
-        let sent = client.get(url.as_str()).send();
-        let err = tokio::time::timeout(std::time::Duration::from_secs(5), sent)
-            .await
-            .expect("the connect deadline must fire while the name is still being resolved")
-            .expect_err("a name that never comes back must fail the request");
+        // One attempt, one token (#2825): the scope covers the send AND the
+        // mapping, so the mark and the classifier see the SAME attempt.
+        let token = AttemptToken::new();
+        let cause = crate::domain::error::resolution::attempt_token::CURRENT_ATTEMPT
+            .scope(token, async {
+                let err = tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    client.get(url.as_str()).send(),
+                )
+                .await
+                .expect("the connect deadline must fire while the name is still being resolved")
+                .expect_err("a name that never comes back must fail the request");
+                cause_of(err, &url, request_started)
+            })
+            .await;
 
         assert_eq!(
-            cause_of(err, &url, request_started),
+            cause,
             NetworkCause::DnsResolution,
             "a name that never came back is a DNS failure"
         );
