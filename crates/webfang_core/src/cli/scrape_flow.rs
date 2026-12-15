@@ -1,18 +1,20 @@
 //! Scraping flow logic extracted from orchestrator.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
-use futures::stream::StreamExt;
 use tokio_util::sync::CancellationToken;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 use url::Url;
 
 use crate::application::container;
 use crate::application::container::Container;
 use crate::application::crawl_options::CrawlOptions;
 use crate::application::crawler::content_sink::CapturedPage;
+use crate::application::crawler::crawl_delay::CrawlDelayPolicy;
+use crate::application::crawler::origin_floor::PerOriginFloor;
 use crate::application::progress_observer::ProgressObserver;
-use crate::application::rate_limiter::{PacingContext, RateLimiterConfig, SharedRateLimiter};
+use crate::application::rate_limiter::SharedRateLimiter;
 use crate::application::scrape_single_url;
 use crate::domain::config::ScraperConfig;
 use crate::domain::crawler_port::{RobotsDecision, RobotsPort};
@@ -27,7 +29,18 @@ use crate::application::adaptive_engine::AdaptiveSelectorEngine;
 #[path = "scrape_fingerprint.rs"]
 mod scrape_fingerprint;
 
+#[path = "scrape_politeness.rs"]
+mod scrape_politeness;
+#[path = "scrape_stream.rs"]
+mod scrape_stream;
+
+// The bound's unit tests pin the tier derivation through the stream module's
+// own helper; re-exported here so `scrape_flow_tests` keeps its existing path.
+#[cfg(test)]
+use self::scrape_stream::scrape_concurrency;
+
 use self::scrape_fingerprint::{build_fingerprint_repo, record_extraction_fingerprint};
+use self::scrape_politeness::build_scrape_rate_limiter;
 #[path = "scrape_resume.rs"]
 mod scrape_resume;
 
@@ -95,7 +108,9 @@ pub async fn scrape_urls(
     // Robots.txt fetcher — shares the batch's TLS fingerprint so the robots.txt
     // request is indistinguishable from a page fetch (#337). Shared across all
     // URLs in this batch. Erased to the domain seam; the concrete is the same
-    // `RobotsFetcher` as before, now named only inside the Container.
+    // `RobotsFetcher` as before, now named only inside the Container. The Arc
+    // is shared with the crawl-delay policy: the declared value comes from the
+    // SAME port that vets links (no second fetch, no second parse).
     let robots_fetcher =
         container::build_robots_fetcher(http_config.tls_emulation, http_config.timeout_secs)?;
 
@@ -117,6 +132,9 @@ pub async fn scrape_urls(
     let mut results = Vec::with_capacity(processing_count);
     let mut failures: Vec<(String, crate::error::ScraperError)> = Vec::new();
 
+    let (origin_floor, crawl_delay) =
+        scrape_politeness::build_scrape_politeness(opts, Arc::clone(&robots_fetcher));
+
     let ctx = ScrapeContext {
         router: router.as_ref(),
         scraper_config,
@@ -126,69 +144,24 @@ pub async fn scrape_urls(
         fingerprint_repo: build_fingerprint_repo(opts).await,
         captured_bodies: &captured_bodies,
         rate_limiter: build_scrape_rate_limiter(opts),
+        // #3506: per-origin politeness — discovery's floor plus the site's
+        // declared `Crawl-delay`; rationale in the `scrape_politeness` module.
+        origin_floor,
+        crawl_delay,
     };
 
-    // Concurrency bound (#653): the previous sequential loop made concurrency a
-    // no-op on the default scrape path. `buffer_unordered` keeps at most
-    // `concurrency` fetches in flight; the enumerated index restores the
-    // original URL order afterwards so output stays deterministic. The bound
-    // derives from the budget model's Operation.crawl tier (task 2.5a) — the
-    // NonZero tier type guarantees ≥ 1, so no `.max(1)` guard is needed.
-    let concurrency = scrape_concurrency(opts, &crate::domain::budget::detector::SystemDetector);
-    info!(
-        concurrency,
-        urls = processing_count,
-        "scraping with bounded concurrency"
-    );
-
-    let mut ordered: Vec<(usize, Option<ScrapeOutcome>)> =
-        futures::stream::iter(urls_to_process.into_iter().enumerate())
-            .map(|(index, url)| {
-                let ctx = &ctx;
-                async move {
-                    // Shutdown (#653): stop starting new pages, but let the ones
-                    // already in flight finish so their content still reaches
-                    // the export phase.
-                    if cancel.is_cancelled() {
-                        return (index, None);
-                    }
-                    // #P4-4: take a token BEFORE any socket opens for this
-                    // URL. Governor consumes the permit at grant time, so
-                    // waiting after the fetch would space nothing. A wait
-                    // abandoned by shutdown is a skip, not a failure (#509).
-                    //
-                    // #1610 (OBS-H2): the per-page identity is minted BEFORE
-                    // the wait, so the pacing event carries the same
-                    // correlation as the page it delayed instead of floating
-                    // free between the batch and the first page span.
-                    let page_correlation = root_correlation.child();
-                    if let Some(limiter) = ctx.rate_limiter.as_ref() {
-                        let wait_ctx = PacingContext::bare("cli_scrape")
-                            .with_url(url.as_str())
-                            .with_correlation(&page_correlation);
-                        if limiter
-                            .until_ready_or_cancel_observed(&wait_ctx, cancel)
-                            .await
-                            .is_err()
-                        {
-                            return (index, None);
-                        }
-                    }
-                    let outcome = scrape_one_url(
-                        &url,
-                        ctx,
-                        opts,
-                        observer,
-                        &page_correlation,
-                        root_correlation,
-                    )
-                    .await;
-                    (index, Some((url, outcome)))
-                }
-            })
-            .buffer_unordered(concurrency)
-            .collect()
-            .await;
+    // Bounded-concurrency stream (#653, #3506): extracted to
+    // `scrape_stream` — it owns the concurrency bound and the pacing
+    // order inside each element.
+    let mut ordered = scrape_stream::run_scrape_stream(
+        urls_to_process,
+        &ctx,
+        opts,
+        observer,
+        root_correlation,
+        cancel,
+    )
+    .await;
 
     ordered.sort_by_key(|(index, _)| *index);
 
@@ -200,11 +173,14 @@ pub async fn scrape_urls(
             continue;
         };
         match outcome {
-            Ok(Some(content)) => results.push(content),
+            Ok(ScrapePageOutcome::Content(content)) => results.push(*content),
             // Robots.txt blocked — skipped, not a failure. Counted separately
             // (#705) so an all-blocked run can exit 77 instead of a misleading
             // "no pages scraped" network error.
-            Ok(None) => blocked += 1,
+            Ok(ScrapePageOutcome::RobotsBlocked) => blocked += 1,
+            // A pacing wait abandoned by shutdown: counted with the skips
+            // above, since nothing was fetched and no window was consumed.
+            Ok(ScrapePageOutcome::Skipped) => skipped += 1,
             Err(e) => failures.push((url.as_str().to_string(), e)),
         }
     }
@@ -212,6 +188,19 @@ pub async fn scrape_urls(
     if skipped > 0 {
         warn!(skipped, "shutdown requested — URLs left unscraped");
     }
+
+    // #3506/S2: the effective per-origin bound is stated, never silent. The
+    // floor paces at most one request per origin per `--delay-ms`; a site's
+    // declared `Crawl-delay` adds its own spacing on top of that window, and
+    // only when the operator opted in with `--honor-crawl-delay`. Those two
+    // knobs are the effective per-origin burst bound of the scrape phase.
+    info!(
+        per_origin_floor_ms = opts.network.delay_ms,
+        honor_crawl_delay = opts.crawl.honor_crawl_delay,
+        urls = processing_count,
+        "scrape per-origin bound: at most one request per origin per window \
+         (--delay-ms floor, plus the declared Crawl-delay when opted in)"
+    );
 
     let total_successful = results.len();
     let total_failed = failures.len();
@@ -222,13 +211,23 @@ pub async fn scrape_urls(
     Ok((results, failures, blocked))
 }
 
+/// Outcome of one page scrape, past the pacing and robots gates.
+///
+/// `Skipped` (#3506): a pacing wait the shutdown token abandoned — no fetch,
+/// no window consumed, counted with the shutdown skips, never as a block or
+/// a failure.
+enum ScrapePageOutcome {
+    /// Boxed: the variant is the pipeline's only large payload, and the
+    /// skip/block outcomes must not inflate every element's size.
+    Content(Box<ScrapedContent>),
+    RobotsBlocked,
+    Skipped,
+}
+
 /// Result of one page scrape: the URL plus its outcome (content, robots-skip,
-/// or failure). Kept as an alias so the concurrent pipeline's element type
-/// stays readable.
-type ScrapeOutcome = (
-    Url,
-    Result<Option<ScrapedContent>, crate::error::ScraperError>,
-);
+/// pacing-skip, or failure). Kept as an alias so the concurrent pipeline's
+/// element type stays readable.
+type ScrapeOutcome = (Url, Result<ScrapePageOutcome, crate::error::ScraperError>);
 
 /// Shared per-URL dependencies for a single scrape, bundled to keep the
 /// per-page helper's signature small.
@@ -252,81 +251,20 @@ struct ScrapeContext<'a> {
     /// the per-URL path performs no await at all, so the unthrottled run
     /// keeps its exact pre-fix cost and cadence.
     rate_limiter: Option<SharedRateLimiter>,
+    /// Per-origin politeness floor (#3506): one burst permit per origin,
+    /// period `--delay-ms`. Clone-cheap; one instance per run, shared by
+    /// every worker of the scrape phase.
+    origin_floor: PerOriginFloor,
+    /// The site's declared `Crawl-delay` policy (#3506).
+    ///
+    /// Always present, never `Option`: the policy IS the OFF state. Without
+    /// the opt-in its spacing is `None`, the declared value is never
+    /// requested from the robots port, and [`CrawlDelayPolicy::wait`] returns
+    /// `ZERO` without an await — the unthrottled run keeps its exact cost.
+    crawl_delay: CrawlDelayPolicy,
 }
 
 /// Apply the `max_pages` cap to the URL list when configured.
-/// Scrape-path `buffer_unordered` bound.
-///
-/// Derives from the budget model's Operation.crawl tier built from the run's
-/// operator overrides plus the given hardware detector (task 2.5a); the
-/// enforcement mechanism (`buffer_unordered`) is unchanged.
-fn scrape_concurrency(
-    opts: &CrawlOptions,
-    detector: &dyn crate::domain::budget::detector::HardwareDetector,
-) -> usize {
-    // Single budget point (#1149): the CLI scrape bound reads the same
-    // Operation.crawl tier the Engine tiers derive from.
-    Container::scrape_concurrency(opts, detector)
-}
-
-/// Build the token bucket that gates the scrape phase (#P4-4).
-///
-/// `--delay-ms` reached the crawl Engine's discovery limiter but never the
-/// scrape path, so a direct scrape ignored it entirely and a crawl's
-/// scrape-phase re-fetches ran free. The bucket is built from the SAME two
-/// inputs `Engine::run` uses — `delay_ms` as the refill period and the
-/// budget model's independent burst tier (`rate_limiter_config`,
-/// engine.rs:152) — so discovery and scrape share one cadence policy.
-///
-/// `delay_ms == 0` AND `jitter_ms == 0` returns `None`: no bucket is
-/// allocated and the per-URL path performs no await, which keeps an
-/// unthrottled run identical to the pre-fix behavior (zero overhead, zero
-/// drift in the existing suites). A jitter on its own IS a pacing request,
-/// so it wires the bucket even with a zero delay (#2610).
-///
-/// A construction failure degrades to `None` with a WARN, mirroring the
-/// `Container` precedent (`container.rs:608`). It is unreachable in
-/// practice: `SharedRateLimiter::new` rejects only a zero period (clamped
-/// to 1 ms) or zero burst (`BurstPermits` is `NonZeroU32`).
-fn build_scrape_rate_limiter(opts: &CrawlOptions) -> Option<SharedRateLimiter> {
-    // A zero delay means "no pacing" — but only when the operator asked for
-    // no pacing. A jitter on its own IS a pacing request, so the limiter is
-    // built even with a zero base delay (#2610): the gate then spaces the
-    // requests by `U[0, jitter_ms]` over the clamped 1 ms floor, exactly
-    // like the crawl path's `delay_ms.max(1)`. Without this, the same
-    // `--delay-ms 0 --jitter-ms N` would mean "no pacing" here and "paced"
-    // on the crawl path.
-    if opts.network.delay_ms == 0 && opts.network.jitter_ms == 0 {
-        return None;
-    }
-    let budget = crate::domain::budget::BudgetModel::build(
-        opts.budget_overrides,
-        &crate::domain::budget::detector::SystemDetector,
-    );
-    let burst = budget.burst().get();
-    match SharedRateLimiter::new(
-        &RateLimiterConfig::new(opts.network.delay_ms, burst).with_jitter(opts.network.jitter_ms),
-    ) {
-        Ok(limiter) => {
-            info!(
-                delay_ms = opts.network.delay_ms,
-                jitter_ms = opts.network.jitter_ms,
-                burst,
-                "scrape rate limiter wired"
-            );
-            Some(limiter)
-        },
-        Err(e) => {
-            warn!(
-            error = %e,
-            delay_ms = opts.network.delay_ms,
-            "scrape rate limiter unavailable — continuing unthrottled"
-            );
-            None
-        },
-    }
-}
-
 fn apply_max_pages_limit(urls: &[Url], scraper_config: &ScraperConfig) -> Vec<Url> {
     if let Some(max_pages) = scraper_config.max_pages {
         let limited: Vec<_> = urls.iter().take(max_pages).cloned().collect();
@@ -346,8 +284,10 @@ fn apply_max_pages_limit(urls: &[Url], scraper_config: &ScraperConfig) -> Vec<Ur
 
 /// Scrape a single URL, reporting progress and enforcing robots.txt.
 ///
-/// Returns `Ok(Some(content))` on success, `Ok(None)` when the URL is blocked
-/// by robots.txt (skipped, not a failure), and `Err(e)` on a scrape failure.
+/// Returns [`ScrapePageOutcome::Content`] on success,
+/// [`ScrapePageOutcome::RobotsBlocked`] when robots.txt disallows the URL
+/// (skipped, not a failure), [`ScrapePageOutcome::Skipped`] when a pacing
+/// wait was abandoned by shutdown, and `Err(e)` on a scrape failure.
 async fn scrape_one_url(
     url: &Url,
     ctx: &ScrapeContext<'_>,
@@ -355,7 +295,8 @@ async fn scrape_one_url(
     observer: &dyn ProgressObserver,
     page_correlation: &CorrelationId,
     root_correlation: &CorrelationId,
-) -> Result<Option<ScrapedContent>, crate::error::ScraperError> {
+    cancel: &CancellationToken,
+) -> Result<ScrapePageOutcome, crate::error::ScraperError> {
     // SSRF entry guard (F-06 + F-32, #1217): reject literal-IP seeds with a
     // typed error BEFORE robots.txt or page fetches open any
     // socket. Same shared choke-point check the downloader and MCP use.
@@ -379,7 +320,7 @@ async fn scrape_one_url(
             RobotsDecision::RulesDenied => {
                 info!("Blocked by robots.txt: {}", url_str);
                 observer.on_robots_blocked(url_str).await;
-                return Ok(None);
+                return Ok(ScrapePageOutcome::RobotsBlocked);
             },
             RobotsDecision::Unreachable { retry_in } => {
                 // D4 (#3137): a transient service failure with its OWN error — never a WAF label, never a silent skip. The window rides the error's Display.
@@ -393,6 +334,21 @@ async fn scrape_one_url(
                 return Err(crate::error::ScraperError::Network(Box::new(forbidden)));
             },
         }
+    }
+
+    // #3506: the declared `Crawl-delay`, waited AFTER the robots probe above
+    // filled this origin's rules (the only zero-extra-fetch placement) and
+    // BEFORE any page fetch opens; a cancelled wait is a skip and consumes
+    // no window.
+    if scrape_politeness::wait_declared_crawl_delay(&ctx.crawl_delay, url, page_correlation, cancel)
+        .await
+        .is_err()
+    {
+        debug!(
+            url = %url_str,
+            "Crawl-delay wait cancelled by engine shutdown — URL skipped, nothing dialed"
+        );
+        return Ok(ScrapePageOutcome::Skipped);
     }
 
     observer
@@ -446,7 +402,7 @@ async fn scrape_one_url(
             .await;
             let chars = content.content.chars().count();
             observer.on_page_completed(url_str, chars).await;
-            Ok(Some(content))
+            Ok(ScrapePageOutcome::Content(Box::new(content)))
         },
         Err(e) => {
             let url_str = url.as_str().to_string();
@@ -496,3 +452,9 @@ mod fingerprint_wiring;
 #[cfg(test)]
 #[path = "scrape_flow_rate_limit_tests.rs"]
 mod rate_limit_tests;
+
+// ===== per-origin politeness tests (#3506, epic #3569 Fase 2) =====
+
+#[cfg(test)]
+#[path = "scrape_flow_crawl_delay_tests.rs"]
+mod crawl_delay_tests;
