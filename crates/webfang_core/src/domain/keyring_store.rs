@@ -1,49 +1,48 @@
-//! Keyring store — el ÚNICO lugar que decide qué almacén de credenciales
-//! backs el keyring en cada plataforma, y con qué clave se direcciona la
-//! credencial.
+//! Keyring store — the ONLY place that decides which credential store
+//! backs the keyring on each platform, and with what key the credential
+//! is addressed.
 //!
-//! # Por qué existe este módulo
+//! # Why this module exists
 //!
-//! El crate `keyring` 3 (la fachada que usaba el proyecto) deja el grafo:
-//! todas sus versiones declaran los back ends de secret-service como
-//! dependencias **opcionales**, y `Cargo.lock` registra también las
-//! opcionales — o sea que la cadena sin mantenimiento `zbus 4` sólo se va
-//! del lock cuando el PAQUETE `keyring` se va del grafo, no cambiando
-//! features. En su lugar entran `keyring-core` (el modelo
-//! independiente de la plataforma: traits + errores) y el store concreto de
-//! cada plataforma, que es **el mismo back end de hoy**: keyutils en Linux,
-//! el keychain en macOS, Credential Manager en Windows.
+//! The `keyring` 3 crate (the facade the project used) leaves the graph:
+//! every version declares the secret-service backends as **optional**
+//! dependencies, and `Cargo.lock` records the optional ones too — so the
+//! unmaintained `zbus 4` chain only leaves the lock when the `keyring`
+//! PACKAGE leaves the graph, not by changing features. In its place come
+//! `keyring-core` (the platform-independent model: traits + errors) and
+//! each platform's concrete store, which is **the same backend as today**:
+//! keyutils on Linux, the keychain on macOS, Credential Manager on Windows.
 //!
-//! # El requisito: la clave NO cambia (D20)
+//! # The requirement: the key does NOT change (D20)
 //!
-//! Un refactor de dependencias de seguridad no puede dejar huérfanas las
-//! credenciales del usuario. El criterio de aceptación es uno solo y
-//! verificable: **la clave con la que se direcciona una credencial
-//! `(service, account)` tiene que ser byte-idéntica a la de `keyring` 3**.
+//! A security-dependency refactor must not orphan the user's credentials.
+//! There is a single verifiable acceptance criterion: **the key a
+//! credential `(service, account)` is addressed with must be
+//! byte-identical to `keyring` 3's**.
 //!
-//! - Linux: `keyring` 3 armaba la *description* de la clave keyutils como
+//! - Linux: `keyring` 3 built the keyutils key *description* as
 //!   `keyring-rs:{user}@{service}` (`keyring-3.6.3/src/keyutils.rs`,
-//!   `new_with_target`, sin target explícito). El store nuevo la arma como
-//!   `{prefix}{user}{divider}{service}{suffix}` y su default es
-//!   `prefix = "keyring:"`, `divider = "@"`, `suffix = ""` ⇒ la clave
-//!   CAMBIARÍA (`keyring:{user}@{service}`) y las credenciales ya guardadas
-//!   quedarían infindables. Por eso el store se CONFIGURA aquí con el
-//!   prefijo legacy (`keyring-rs:`).
-//! - macOS: el atributo `service` es el service y el atributo `account` es
-//!   el account — idéntico por construcción a `keyring` 3.
-//! - Windows: el `target_name` es `{account}.{service}` — idéntico por
-//!   construcción a `keyring` 3.
+//!   `new_with_target`, no explicit target). The new store builds it as
+//!   `{prefix}{user}{divider}{service}{suffix}` and its default is
+//!   `prefix = "keyring:"`, `divider = "@"`, `suffix = ""` ⇒ the key
+//!   WOULD CHANGE (`keyring:{user}@{service}`) and already-stored
+//!   credentials would become unfindable. That is why the store is
+//!   CONFIGURED here with the legacy prefix (`keyring-rs:`).
+//! - macOS: the `service` attribute is the service and the `account`
+//!   attribute is the account — identical by construction to `keyring` 3.
+//! - Windows: the `target_name` is `{account}.{service}` — identical by
+//!   construction to `keyring` 3.
 //!
-//! Mecanismo elegido: **(a) configurar el store**. Sin migración, sin
-//! estado nuevo, sin lectura doble, y sin tocar el contrato de
-//! "sin fallback" de la resolución de credenciales.
+//! Chosen mechanism: **(a) configure the store**. No migration, no new
+//! state, no double read, and no touching the "no fallback" contract of
+//! credential resolution.
 //!
-//! # Por qué no migración
+//! # Why not a migration
 //!
-//! Una migración escribe una credencial nueva y borra la vieja: deja
-//! estado nuevo, deja restos si falla a mitad de camino, y no arregla a
-//! quien ya la tenía guardada si el borrado falla. Una clave que no cambia
-//! no tiene ninguno de esos problemas.
+//! A migration writes a new credential and deletes the old one: it leaves
+//! new state, leaves residue if it fails midway, and does not fix whoever
+//! already had it stored if the delete fails. A key that does not change
+//! has none of those problems.
 
 use keyring_core::{Entry, Error};
 
@@ -54,28 +53,28 @@ use keyring_core::api::CredentialStoreApi;
 use std::sync::Arc;
 
 // ---------------------------------------------------------------------------
-// Linux: la clave tiene que ser byte-idéntica a la de `keyring` 3.
+// Linux: the key must be byte-identical to `keyring` 3's.
 // ---------------------------------------------------------------------------
 
-/// Prefijo de la clave que direcciona la credencial en Linux.
+/// Prefix of the key that addresses the credential on Linux.
 ///
-/// `keyring` 3 (keyutils) usaba `keyring-rs:{user}@{service}`. El store
-/// nuevo usa por defecto `keyring:{user}@{service}`: distinto prefijo, y
-/// por lo tanto una credencial DISTINTA para el mismo par
-/// (service, account).
+/// `keyring` 3 (keyutils) used `keyring-rs:{user}@{service}`. The new
+/// store uses `keyring:{user}@{service}` by default: a different prefix,
+/// and therefore a DIFFERENT credential for the same
+/// (service, account) pair.
 #[cfg(target_os = "linux")]
 const LEGACY_PREFIX: &str = "keyring-rs:";
 
-/// Divisor entre el usuario y el servicio (el de `keyring` 3).
+/// Divider between user and service (`keyring` 3's).
 #[cfg(target_os = "linux")]
 const LEGACY_DIVIDER: &str = "@";
 
-/// Sufijo de la clave (vacío en `keyring` 3).
+/// Key suffix (empty in `keyring` 3).
 #[cfg(target_os = "linux")]
 const LEGACY_SUFFIX: &str = "";
 
-/// Nombre del store en los logs (inglés: los campos de tracing van en
-/// inglés aunque el mensaje de cara al usuario vaya en español).
+/// Store name in logs (English: tracing fields are in English, like the
+/// user-facing messages).
 #[cfg(target_os = "linux")]
 const STORE_NAME: &str = "linux-keyutils";
 #[cfg(target_os = "macos")]
@@ -83,11 +82,11 @@ const STORE_NAME: &str = "apple-keychain";
 #[cfg(target_os = "windows")]
 const STORE_NAME: &str = "windows-credential-manager";
 
-/// Configuración de clave del store de Linux.
+/// Key configuration of the Linux store.
 ///
-/// Es la MISMA que usa [`store`] en producción: el test del contrato
-/// (D20) lee esta función, no una constante repetida, para que la
-/// configuración y la clave que se produce no puedan divergir.
+/// It is the SAME one [`store`] uses in production: the contract test
+/// (D20) reads this function, not a repeated constant, so the
+/// configuration and the key it produces cannot diverge.
 #[cfg(target_os = "linux")]
 fn store_config() -> std::collections::HashMap<&'static str, &'static str> {
     std::collections::HashMap::from([
@@ -97,47 +96,47 @@ fn store_config() -> std::collections::HashMap<&'static str, &'static str> {
     ])
 }
 
-/// El store de credenciales de esta plataforma.
+/// This platform's credential store.
 ///
-/// Linux: keyutils del kernel, configurado para producir la clave legacy
-/// byte-idéntica (D20).
+/// Linux: kernel keyutils, configured to produce the byte-identical
+/// legacy key (D20).
 #[cfg(target_os = "linux")]
 fn store() -> Result<Arc<linux_keyutils_keyring_store::Store>, Error> {
     linux_keyutils_keyring_store::Store::new_with_configuration(&store_config())
 }
 
-/// El store de credenciales de esta plataforma.
+/// This platform's credential store.
 ///
-/// macOS: el keychain "legacy" (User/login), que es el que usaba
-/// `keyring` 3 con `apple-native`. La clave NO cambia: el atributo
-/// `service` es el service y el `account` es el account.
+/// macOS: the "legacy" keychain (User/login), the one `keyring` 3 used
+/// with `apple-native`. The key does NOT change: the `service` attribute
+/// is the service and `account` is the account.
 #[cfg(target_os = "macos")]
 fn store() -> Result<Arc<apple_native_keyring_store::keychain::Store>, Error> {
     apple_native_keyring_store::keychain::Store::new()
 }
 
-/// El store de credenciales de esta plataforma.
+/// This platform's credential store.
 ///
-/// Windows: Credential Manager, que es el que usaba `keyring` 3 con
-/// `windows-native`. La clave NO cambia: el `target_name` es
+/// Windows: Credential Manager, the one `keyring` 3 used with
+/// `windows-native`. The key does NOT change: the `target_name` is
 /// `{account}.{service}`.
 #[cfg(target_os = "windows")]
 fn store() -> Result<Arc<windows_native_keyring_store::Store>, Error> {
     windows_native_keyring_store::Store::new()
 }
 
-/// La entrada que direcciona la credencial `(service, account)` en el
-/// almacén de credenciales de esta plataforma.
+/// The entry that addresses the `(service, account)` credential in this
+/// platform's credential store.
 ///
-/// Es la función que el resto del código usa: devuelve la `Entry` YA
-/// construida, con la clave que esta plataforma direcciona. No hay estado
-/// global, ni flags, ni registro de store por defecto: el store se elige
-/// aquí y en ningún otro sitio.
+/// This is the function the rest of the code uses: it returns the
+/// ALREADY-built `Entry`, with the key this platform addresses. There is
+/// no global state, no flags, no default-store registry: the store is
+/// chosen here and nowhere else.
 ///
-/// # Errores
+/// # Errors
 ///
-/// Devuelve el error del crate (`keyring_core::Error`) si el store no
-/// está disponible o no acepta el par (service, account).
+/// Returns the crate error (`keyring_core::Error`) if the store is not
+/// available or does not accept the (service, account) pair.
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) fn entry(service: &str, account: &str) -> Result<Entry, Error> {
     let store = store()?;
@@ -150,11 +149,11 @@ pub(crate) fn entry(service: &str, account: &str) -> Result<Entry, Error> {
     Ok(entry)
 }
 
-/// La entrada que direcciona la credencial `(service, account)`.
+/// The entry that addresses the `(service, account)` credential.
 ///
-/// En una plataforma sin store nativo (Android, iOS, BSD…) no hay almacén
-/// de credenciales que direccionar: se reporta como no soportado, que el
-/// resolver traduce a "keyring no disponible en este sistema".
+/// On a platform without a native store (Android, iOS, BSD…) there is no
+/// credential store to address: it is reported as unsupported, which the
+/// resolver translates to "keyring not available on this system".
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub(crate) fn entry(_service: &str, _account: &str) -> Result<Entry, Error> {
     Err(Error::NotSupportedByStore(
@@ -166,41 +165,41 @@ pub(crate) fn entry(_service: &str, _account: &str) -> Result<Entry, Error> {
 mod tests {
     use super::*;
 
-    /// D20 — la clave de una credencial NO cambia.
+    /// D20 — a credential's key does NOT change.
     ///
-    /// `keyring` 3 (keyutils) direccionaba la credencial con
-    /// `keyring-rs:{user}@{service}`. El store nuevo, por defecto, usa
-    /// `keyring:{user}@{service}`: mismo orden, prefijo DISTINTO. Sin la
-    /// configuración de este módulo, la credencial que el usuario ya tiene
-    /// guardada quedaría huérfana — y con el contrato de "sin fallback" no
-    /// habría salida.
+    /// `keyring` 3 (keyutils) addressed the credential with
+    /// `keyring-rs:{user}@{service}`. The new store, by default, uses
+    /// `keyring:{user}@{service}`: same order, DIFFERENT prefix. Without
+    /// this module's configuration, the credential the user already has
+    /// stored would be orphaned — and under the "no fallback" contract
+    /// there would be no way out.
     ///
-    /// Sólo aplica a Linux: en macOS la clave es el par de atributos
-    /// `service`/`account` y en Windows el `target_name = {account}.{service}`,
-    /// idénticos por construcción.
+    /// Linux only: on macOS the key is the `service`/`account` attribute
+    /// pair and on Windows the `target_name = {account}.{service}`,
+    /// identical by construction.
     ///
-    /// La configuración y la clave REAL se comprueban por separado: construir
-    /// la entrada exige el keyring del kernel (`keyctl`, syscall 250), que Miri
-    /// no ejecuta. Esa mitad vive en
-    /// `the_real_keyring_key_is_byte_identical_to_the_legacy_key` con su propio
-    /// gate; esta mitad sigue corriendo bajo el intérprete.
+    /// The configuration and the REAL key are checked separately: building
+    /// the entry requires the kernel keyring (`keyctl`, syscall 250),
+    /// which Miri does not execute. That half lives in
+    /// `the_real_keyring_key_is_byte_identical_to_the_legacy_key` with its
+    /// own gate; this half keeps running under the interpreter.
     #[cfg(target_os = "linux")]
     #[test]
     fn the_production_store_addresses_the_legacy_key() {
-        // RED: el store POR DEFECTO NO direcciona la clave legacy: sin la
-        // configuración de este módulo direccionaría otra credencial y la del
-        // usuario quedaría huérfana (contrato "sin fallback").
+        // RED: the DEFAULT store does NOT address the legacy key: without
+        // this module's configuration it would address a different credential
+        // and the user's would be orphaned ("no fallback" contract).
         let default_store =
-            linux_keyutils_keyring_store::Store::new().expect("store por defecto debe construirse");
+            linux_keyutils_keyring_store::Store::new().expect("default store must build");
         assert_ne!(
             default_store.delimiters[0], LEGACY_PREFIX,
-            "el store por defecto usa el prefijo \"keyring:\" y por lo tanto \
-             direcciona OTRA credencial: sin la configuración de este módulo \
-             la clave del usuario quedaría huérfana"
+            "the default store uses the \"keyring:\" prefix and therefore \
+             addresses a DIFFERENT credential: without this module's \
+             configuration the user's key would be orphaned"
         );
 
-        // GREEN: el store de producción está configurado con la clave legacy.
-        let store = super::store().expect("store de producción debe construirse");
+        // GREEN: the production store is configured with the legacy key.
+        let store = super::store().expect("production store must build");
         assert_eq!(
             store.delimiters,
             [
@@ -208,24 +207,25 @@ mod tests {
                 LEGACY_DIVIDER.to_string(),
                 LEGACY_SUFFIX.to_string()
             ],
-            "el store de producción tiene que usar la configuración legacy"
+            "the production store must use the legacy configuration"
         );
         assert!(
             !store.service_no_divider,
-            "`keyring` 3 no rechazaba un service con el divisor dentro: \
-             rechazarlo ahora dejaría fuera credenciales existentes"
+            "`keyring` 3 did not reject a service containing the divider: \
+             rejecting it now would lock out existing credentials"
         );
     }
 
-    /// La clave que el store REAL produce es byte a byte la legacy.
+    /// The key the REAL store produces is byte-for-byte the legacy one.
     ///
-    /// Exige el keyring del kernel: Miri aborta con «unsupported syscall number
-    /// 250» en `keyctl`. Si el entorno no lo tiene, la comprobación se omite con
-    /// un aviso (para que el skip no pase por verde) y el contrato lo sostiene
-    /// la configuración de `the_production_store_addresses_the_legacy_key`.
+    /// Requires the kernel keyring: Miri aborts with "unsupported syscall
+    /// number 250" on `keyctl`. If the environment lacks it, the check is
+    /// skipped with a notice (so the skip does not pass as green) and the
+    /// contract is held up by the configuration in
+    /// `the_production_store_addresses_the_legacy_key`.
     ///
-    /// Cerrado por el run programado del 2026-11-09: `Miri (domain)` abortaba
-    /// en este `build` después de 443 tests en verde.
+    /// Closed by the 2026-11-09 scheduled run: `Miri (domain)` aborted
+    /// on this `build` after 443 green tests.
     #[cfg(target_os = "linux")]
     #[test]
     #[cfg_attr(miri, ignore = "keyctl syscall 250 unsupported by Miri")]
@@ -234,38 +234,38 @@ mod tests {
         const ACCOUNT: &str = "webfang-legacy-key-account";
         let legacy_key = format!("keyring-rs:{ACCOUNT}@{SERVICE}");
 
-        // Y la clave que el store REAL produce es byte a byte la legacy. Esto
-        // exige el keyring del kernel; si el entorno no lo tiene, la
-        // comprobación se omite con un aviso (para que el skip no pase por
-        // verde) y el contrato lo sostiene la configuración, que comprueba
-        // `the_production_store_addresses_the_legacy_key`.
-        let store = super::store().expect("store de producción debe construerse");
+        // And the key the REAL store produces is byte-for-byte the legacy
+        // one. This requires the kernel keyring; if the environment lacks
+        // it, the check is skipped with a notice (so the skip does not
+        // pass as green) and the contract is held up by the configuration,
+        // which `the_production_store_addresses_the_legacy_key` checks.
+        let store = super::store().expect("production store must be built");
         match store.build(SERVICE, ACCOUNT, None) {
             Ok(entry) => {
                 let description = entry
                     .as_any()
                     .downcast_ref::<linux_keyutils_keyring_store::Cred>()
-                    .expect("la entrada del store de keyutils")
+                    .expect("the keyutils store entry")
                     .description
                     .clone();
                 assert_eq!(
                     description, legacy_key,
-                    "la clave de la credencial tiene que ser byte-idéntica a la legacy"
+                    "the credential key must be byte-identical to the legacy one"
                 );
             },
             Err(keyring_core::Error::NoStorageAccess(_)) => {
                 eprintln!(
-                    "AVISO: sin keyring del kernel en este entorno; la comprobación \
-                     de la clave real se omite y el contrato lo sostiene la \
-                     configuración del store"
+                    "NOTICE: no kernel keyring in this environment; the real-key \
+                     check is skipped and the contract is held up by the \
+                     store configuration"
                 );
             },
-            Err(err) => panic!("error inesperado al construir la entrada: {err}"),
+            Err(err) => panic!("unexpected error building the entry: {err}"),
         }
     }
 
-    /// La configuración que usa el store es la legacy, y no una constante
-    /// repetida: el test anterior y la producción leen la misma función.
+    /// The configuration the store uses is the legacy one, not a repeated
+    /// constant: the previous test and production read the same function.
     #[cfg(target_os = "linux")]
     #[test]
     fn the_store_configuration_is_the_legacy_one() {

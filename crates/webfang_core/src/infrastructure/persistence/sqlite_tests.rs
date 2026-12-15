@@ -51,13 +51,13 @@ fn test_bytes_to_f32_vec_rejects_invalid_blob_length() {
 // ====================================================================
 // SQLite-backed integration tests
 //
-// Miri es un intérprete de MIR, no un emulador de binarios. No puede
-// ejecutar código C nativo (libsqlite3-sys → sqlite3_threadsafe FFI).
-// Estos tests requieren SQLite3 real del sistema operativo.
+// Miri is a MIR interpreter, not a binary emulator. It cannot
+// execute native C code (libsqlite3-sys → sqlite3_threadsafe FFI).
+// These tests require the operating system's real SQLite3.
 //
-// Estrategia: Aislamiento de Capas (Layer Isolation) — el bloque entero
-// se excluye de Miri con #[cfg(not(miri))] en lugar de parchear cada
-// test uno por uno. Misma práctica que tokio, serde, regex.
+// Strategy: Layer Isolation — the whole block is excluded from Miri
+// with #[cfg(not(miri))] instead of patching each test one by one.
+// Same practice as tokio, serde, regex.
 // ====================================================================
 
 #[cfg(not(miri))]

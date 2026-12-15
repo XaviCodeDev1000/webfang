@@ -90,7 +90,7 @@ pub async fn discover_urls_single_fetch(
     info!("Discovering URLs from {}", base_url);
 
     // Resolve the sitemap mode ONCE at the boundary (#1190): an explicit but
-    // invalid URL fails here (Spanish, typed) instead of travelling unchecked
+    // invalid URL fails here (English, typed) instead of travelling unchecked
     // into sitemap fetch/parse. Past this point no productive reader touches
     // the raw `use_sitemap` + `sitemap_url` pair.
     let sitemap = config.sitemap_config();
@@ -417,7 +417,7 @@ async fn scrape_single_url_inner(
     // Detect WAF/CAPTCHA challenges disguised as HTTP 200 (H3 fix, REQ-WAF-05).
     // Context-aware inspection keeps the silent-challenge intent: a 200+HTML
     // script-dense body is still caught via the entropy rule (REQ-WAF-06), while
-    // bare vendor names at 200 no longer block. A block carries the full Spanish
+    // bare vendor names at 200 no longer block. A block carries the full English
     // evidence chain (REQ-WAF-08). `config.ignore_waf` short-circuits to a clean
     // verdict (REQ-WAF-07).
     let ctx =

@@ -1,9 +1,9 @@
-//! Generación de la identity `age` local (primer run, §8a).
+//! Generation of the local `age` identity (first run, §8a).
 //!
-//! La identity vive en `<config>/webfang/identity.key` con confidencialidad
-//! de dueño único (0600 en unix; ACL por defecto del perfil en Windows).
-//! Escritura ATÓMICA con permisos restrictivos desde la creación: nunca
-//! write-then-chmod (deja ventana legible por otros).
+//! The identity lives in `<config>/webfang/identity.key` with single-owner
+//! confidentiality (0600 on unix; profile-default ACLs on Windows).
+//! ATOMIC write with restrictive permissions from creation: never
+//! write-then-chmod (it leaves a window readable by others).
 
 use std::path::{Path, PathBuf};
 
@@ -12,38 +12,38 @@ use crate::domain::auth_source::default_identity_path;
 /// Wizard setup error (user-facing messages in English).
 #[derive(Debug, thiserror::Error)]
 pub enum WizardError {
-    /// El archivo de identity ya existe: el wizard nunca sobrescribe en
-    /// silencio — rotate es el camino explícito ([`crate::infrastructure::wizard::RotationPlan`]).
+    /// The identity file already exists: the wizard never overwrites in
+    /// silence — rotate is the explicit path ([`crate::infrastructure::wizard::RotationPlan`]).
     #[error("identity already exists at {}: use rotate, do not overwrite", .0.display())]
     IdentityAlreadyExists(PathBuf),
-    /// Fallo de I/O con la ruta afectada (p. ej. `~/.config/webfang/` no
-    /// escribible: el wizard falla con el error original, sin fallback
-    /// silencioso).
+    /// I/O failure with the affected path (e.g. `~/.config/webfang/` not
+    /// writable: the wizard fails with the original error, no silent
+    /// fallback).
     #[error("could not write identity to {}: {source}", .path.display())]
     Io {
-        /// Ruta que se intentaba escribir.
+        /// Path that was being written.
         path: PathBuf,
-        /// Error original del sistema.
+        /// Original system error.
         #[source]
         source: std::io::Error,
     },
 }
 
-/// Ruta por defecto donde el wizard genera la identity (misma que
-/// `resolve_identity` lee — una sola definición, no dos que diverjan).
+/// Default path where the wizard generates the identity (the same one
+/// `resolve_identity` reads — a single definition, not two that diverge).
 #[must_use]
 pub fn wizard_default_identity_path() -> PathBuf {
     default_identity_path()
 }
 
-/// Genera una identity `age` nueva y la escribe en `path` con 0600 atómico.
+/// Generates a new `age` identity and writes it to `path` with atomic 0600.
 ///
 /// # Errors
 ///
-/// - [`WizardError::IdentityAlreadyExists`] si el archivo ya existe (nunca
-///   sobrescribe; rotate es el camino).
-/// - [`WizardError::Io`] si los dirs padre no se pueden crear o el archivo no
-///   se puede escribir (p. ej. sin permiso: falla con el original).
+/// - [`WizardError::IdentityAlreadyExists`] if the file already exists (never
+///   overwrites; rotate is the path).
+/// - [`WizardError::Io`] if the parent dirs cannot be created or the file
+///   cannot be written (e.g. no permission: fails with the original).
 pub fn generate_identity_file(path: &Path) -> Result<age::x25519::Identity, WizardError> {
     if path.exists() {
         return Err(WizardError::IdentityAlreadyExists(path.to_path_buf()));
@@ -66,7 +66,7 @@ pub fn generate_identity_file(path: &Path) -> Result<age::x25519::Identity, Wiza
     Ok(identity)
 }
 
-/// Escritura con 0600 desde la creación (nunca write-then-chmod).
+/// Write with 0600 from creation (never write-then-chmod).
 #[cfg(unix)]
 fn write_0600_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
@@ -79,9 +79,9 @@ fn write_0600_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
         .open(path)?;
     file.write_all(contents)?;
     file.sync_all()?;
-    // `create_new` + mode 0600 ya garantiza el modo; verificación defensiva
-    // contra umask/filesystems con semántica rara: si el modo final no es
-    // 0600 exacto, borrar y fallar antes de dejar un secreto mal protegido.
+    // `create_new` + mode 0600 already guarantees the mode; defensive check
+    // against umask/filesystems with odd semantics: if the final mode is
+    // not exactly 0600, delete and fail before leaving a badly protected secret.
     let mode = std::fs::metadata(path)?.permissions().mode() & 0o777;
     if mode != 0o600 {
         std::fs::remove_file(path)?;
@@ -92,17 +92,17 @@ fn write_0600_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Windows (XP-F-01, #1608): no hay bits de modo POSIX que verificar — no
-/// existe un mapeo directo de 0600. El equivalente de confidencialidad lo dan
-/// las ACL por defecto de NTFS sobre el perfil de usuario (`%USERPROFILE%` /
-/// `%APPDATA%` solo son accesibles al usuario y a los administradores); este
-/// hecho queda documentado aquí y NO se puede afirmar con un chequeo de
-/// mode-bits como en unix.
+/// Windows (XP-F-01, #1608): there are no POSIX mode bits to verify — no
+/// direct mapping of 0600 exists. The confidentiality equivalent comes from
+/// NTFS default ACLs on the user profile (`%USERPROFILE%` /
+/// `%APPDATA%` are only accessible to the user and administrators); this
+/// fact is documented here and CANNOT be asserted with a mode-bit check
+/// as on unix.
 ///
-/// Atomicidad: archivo temporal en el MISMO directorio (mismo volumen ⇒
-/// `rename` es atómico) + rename final. El temporal se abre con
-/// `share_mode(0)` — sin `FILE_SHARE_READ` ni `FILE_SHARE_WRITE` — para que
-/// ningún otro proceso lea el secreto mientras se escribe.
+/// Atomicity: temporary file in the SAME directory (same volume ⇒
+/// `rename` is atomic) + final rename. The temporary file is opened with
+/// `share_mode(0)` — no `FILE_SHARE_READ` or `FILE_SHARE_WRITE` — so no
+/// other process reads the secret while it is being written.
 #[cfg(windows)]
 fn write_0600_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
@@ -115,8 +115,8 @@ fn write_0600_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
         ))
     })?;
     let tmp = path.with_file_name(format!(".{}.tmp", file_name.to_string_lossy()));
-    // Un .tmp huérfano de un run anterior haría fallar create_new: limpiarlo
-    // es seguro (es un artefacto nuestro, nunca un archivo del usuario).
+    // An orphaned .tmp from a previous run would make create_new fail:
+    // cleaning it is safe (it is our artifact, never a user file).
     std::fs::remove_file(&tmp).ok();
     let mut file = std::fs::OpenOptions::new()
         .write(true)
@@ -126,8 +126,8 @@ fn write_0600_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     file.write_all(contents)?;
     file.sync_all()?;
     drop(file);
-    // `std::fs::rename` en Windows reemplaza el destino (MoveFileEx con
-    // MOVEFILE_REPLACE_EXISTING): si el rename falla, limpiar el temporal.
+    // `std::fs::rename` on Windows replaces the destination (MoveFileEx with
+    // MOVEFILE_REPLACE_EXISTING): if the rename fails, clean up the temporary file.
     match std::fs::rename(&tmp, path) {
         Ok(()) => Ok(()),
         Err(source) => {
@@ -137,9 +137,9 @@ fn write_0600_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     }
 }
 
-/// Plataformas sin POSIX ni Win32 (compilaciones exóticas): fail closed con
-/// mensaje claro (mover el config a un FS POSIX o usar el override de env
-/// consciente).
+/// Platforms without POSIX or Win32 (exotic builds): fail closed with a
+/// clear message (move the config to a POSIX FS or use the env override
+/// consciously).
 #[cfg(not(any(unix, windows)))]
 fn write_0600_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     std::fs::remove_file(path).ok();
@@ -168,15 +168,15 @@ mod tests {
     #[test]
     fn generates_parseable_identity_with_0600() {
         let (_tmp, path) = tmp_identity();
-        // Dirs padre no existen: generate los crea.
+        // Parent dirs do not exist: generate creates them.
         let identity = match generate_identity_file(&path) {
             Ok(i) => i,
             Err(e) => panic!("generates: {e}"),
         };
-        let on_disk = std::fs::read_to_string(&path).expect("legible");
+        let on_disk = std::fs::read_to_string(&path).expect("readable");
         assert_eq!(on_disk.trim(), identity.to_string().expose_secret().trim());
-        // Re-parsea: lo escrito es una identity válida.
-        let _: age::x25519::Identity = on_disk.trim().parse().expect("parsea");
+        // Re-parse: what was written is a valid identity.
+        let _: age::x25519::Identity = on_disk.trim().parse().expect("parses");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
@@ -185,13 +185,13 @@ mod tests {
                 .permissions()
                 .mode()
                 & 0o777;
-            assert_eq!(mode, 0o600, "identity con modo exacto 0600");
+            assert_eq!(mode, 0o600, "identity with exact 0600 mode");
         }
         #[cfg(windows)]
         {
-            // XP-F-01 (#1608): en Windows no hay mode-bits; los invariantes
-            // verificables aquí son: el archivo quedó en disco y el temporal
-            // de la escritura atómica fue limpiado por el rename.
+            // XP-F-01 (#1608): on Windows there are no mode bits; the
+            // invariants verifiable here are: the file landed on disk and
+            // the atomic-write temporary file was cleaned up by the rename.
             assert!(
                 !path.with_file_name(".identity.key.tmp").exists(),
                 "the atomic-write temporary file must disappear after the rename"
@@ -202,8 +202,8 @@ mod tests {
     #[test]
     fn second_generate_fails_without_overwriting() {
         let (_tmp, path) = tmp_identity();
-        generate_identity_file(&path).expect("primera genera");
-        let before = std::fs::read(&path).expect("contenido previo");
+        generate_identity_file(&path).expect("first generate");
+        let before = std::fs::read(&path).expect("previous content");
         let err = match generate_identity_file(&path) {
             Err(e) => e,
             Ok(_) => panic!("second call must fail"),
@@ -212,14 +212,14 @@ mod tests {
             matches!(err, WizardError::IdentityAlreadyExists(_)),
             "must be AlreadyExists, got: {err}"
         );
-        let after = std::fs::read(&path).expect("contenido posterior");
-        assert_eq!(before, after, "el archivo existente queda intacto");
+        let after = std::fs::read(&path).expect("later content");
+        assert_eq!(before, after, "the existing file stays intact");
     }
 
     #[test]
     fn write_is_not_world_readable_from_creation() {
         let (_tmp, path) = tmp_identity();
-        generate_identity_file(&path).expect("genera");
+        generate_identity_file(&path).expect("generates");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
@@ -232,13 +232,13 @@ mod tests {
         }
         #[cfg(windows)]
         {
-            // XP-F-01 (#1608): sin mode-bits que verificar en NTFS — las ACL
-            // por defecto del perfil son el equivalente de confidencialidad.
-            // Lo verificable desde std: el archivo existe, es no vacío, y no
-            // quedó ningún temporal con el secreto a medio escribir.
+            // XP-F-01 (#1608): no mode bits to verify on NTFS — the profile's
+            // default ACLs are the confidentiality equivalent.
+            // Verifiable from std: the file exists, is non-empty, and no
+            // temporary file with the half-written secret survived.
             assert!(path.exists(), "identity must exist");
             assert!(
-                !std::fs::read(&path).expect("legible").is_empty(),
+                !std::fs::read(&path).expect("readable").is_empty(),
                 "identity must not be empty"
             );
             assert!(

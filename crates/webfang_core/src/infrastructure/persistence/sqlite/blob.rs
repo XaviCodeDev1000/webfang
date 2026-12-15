@@ -30,7 +30,7 @@ pub(super) fn f32_slice_to_bytes(v: &[f32]) -> Vec<u8> {
 ///
 /// # Errors
 ///
-/// [`ScraperError::Persistence`] with a Spanish message on corruption (frozen
+/// [`ScraperError::Persistence`] with an English message on corruption (frozen
 /// decision #4: no separate `StorageError` enum — maps to the existing
 /// Display-based `Persistence(String)` variant).
 pub(super) fn bytes_to_f32_vec(b: &[u8]) -> Result<Vec<f32>, ScraperError> {

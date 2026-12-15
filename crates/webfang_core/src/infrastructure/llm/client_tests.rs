@@ -52,7 +52,7 @@ impl JsonBodyCapture {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clone()
-            .expect("el mock debió capturar el body")
+            .expect("the mock should have captured the body")
     }
 
     pub(super) fn body(&self) -> serde_json::Value {
@@ -336,18 +336,18 @@ async fn length_finish_reason_maps_to_validation_error() {
     );
 }
 
-/// Fixture de contrato: el wire shape exacto que sale por el cable.
+/// Contract fixture: the exact wire shape that goes out on the wire.
 ///
-/// Golden en `fixtures/llm/chat_request.golden.json` (patrón `fixtures/waf`
-/// + `waf_fixtures_test.rs`): el archivo vive en el repo, el diff del PR lo
-/// muestra aislado y el revisor decide. Regla de actualización — escrita
-/// aquí para que sobreviva al archivo que la contiene: **actualizar el
-/// golden requiere commit separado con la justificación en el mensaje**.
-/// "Arreglo test roto" en un commit de dos líneas mezclado con otros
-/// cambios invalida la protección — el golden pasa a molestar sin proteger.
-/// Cualquier cambio de serialización — campo agregado, renombrado,
-/// `temperature` distinta — rompe este test ANTES de romper compatibilidad
-/// con OpenAI/Ollama/vLLM en producción.
+/// Golden in `fixtures/llm/chat_request.golden.json` (`fixtures/waf` +
+/// `waf_fixtures_test.rs` pattern): the file lives in the repo, the PR diff
+/// shows it in isolation, and the reviewer decides. Update rule — written
+/// here so it outlives the file it sits in: **updating the golden requires
+/// a separate commit with the justification in the message**. "Fixed the
+/// broken test" in a two-line commit mixed with other changes voids the
+/// protection — the golden becomes a nuisance without protecting.
+/// Any serialization change — field added, renamed, different
+/// `temperature` — breaks this test BEFORE breaking compatibility
+/// with OpenAI/Ollama/vLLM in production.
 #[tokio::test]
 async fn wire_shape_matches_contract_golden() {
     let server = MockServer::start().await;
@@ -362,26 +362,25 @@ async fn wire_shape_matches_contract_golden() {
     let golden_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/llm/chat_request.golden.json");
     let golden: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&golden_path).expect("golden legible"))
-            .expect("golden es JSON válido");
+        serde_json::from_str(&std::fs::read_to_string(&golden_path).expect("golden readable"))
+            .expect("golden is valid JSON");
     assert_eq!(
         body, golden,
-        "wire shape cambió: ver regla de actualización en el doc-comment (commit separado + justificación)"
+        "wire shape changed: see the update rule in the doc-comment (separate commit + justification)"
     );
 }
 
-/// Carga un fixture de respuesta desde `fixtures/llm/`.
+/// Loads a response fixture from `fixtures/llm/`.
 fn load_response_fixture(name: &str) -> String {
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../fixtures/llm/{name}"));
-    std::fs::read_to_string(&path).expect("fixture legible")
+    std::fs::read_to_string(&path).expect("fixture readable")
 }
 
-/// Fixture de contrato (lado respuesta, cuerpo completo): los cuerpos
-/// reales traen campos extra (`id`, `created`, `model`,
-/// `system_fingerprint`, ...). El parse debe ignorarlos — fija que nadie
-/// ponga `deny_unknown_fields` ni haga el parse estricto, lo que rompería
-/// contra cualquier provider real.
+/// Contract fixture (response side, full body): real bodies carry extra
+/// fields (`id`, `created`, `model`, `system_fingerprint`, ...). The parse
+/// must ignore them — this pins that nobody adds `deny_unknown_fields`
+/// or makes the parse strict, which would break against any real provider.
 #[tokio::test]
 async fn provider_extra_response_fields_are_ignored() {
     let server = MockServer::start().await;
@@ -394,17 +393,17 @@ async fn provider_extra_response_fields_are_ignored() {
     let result = client_for(&server)
         .send_completion(test_request())
         .await
-        .expect("campos extra del provider no deben romper el parse");
+        .expect("extra provider fields must not break the parse");
     assert_eq!(result.content, r#"{"items":[]}"#);
     assert_eq!((result.input_tokens, result.output_tokens), (11, 7));
 }
 
-/// Fixture de contrato (lado respuesta, cuerpo parcial): aggregators y
-/// vendors reales devuelven `content: null` (tool-calls, `content_filter`)
-/// y `usage: null` (sin cómputo de uso). `#[serde(default)]` cubre
-/// "ausente", NO "presente pero null" — `content: String` fallaba el parse
-/// aquí. La decisión fijada: `content` es `Option`, `None` es `Extraction`
-/// honesto (nunca silencio, nunca éxito vacío), `usage: null` da `(0, 0)`.
+/// Contract fixture (response side, partial body): real aggregators and
+/// vendors return `content: null` (tool-calls, `content_filter`)
+/// and `usage: null` (no usage computed). `#[serde(default)]` covers
+/// "absent", NOT "present but null" — `content: String` failed the parse
+/// here. The pinned decision: `content` is `Option`, `None` is an honest
+/// `Extraction` (never silence, never empty success), `usage: null` gives `(0, 0)`.
 #[tokio::test]
 async fn provider_null_content_maps_to_extraction_error() {
     let server = MockServer::start().await;
@@ -417,15 +416,15 @@ async fn provider_null_content_maps_to_extraction_error() {
     let err = client_for(&server)
         .send_completion(test_request())
         .await
-        .expect_err("content null debe fallar, no parsear en silencio");
+        .expect_err("null content must fail, not parse silently");
     assert!(
         matches!(err, ScraperError::Extraction(_)),
-        "content null debe ser Extraction, got: {err:?}"
+        "null content must be Extraction, got: {err:?}"
     );
 }
 
-/// `usage` ausente (no solo null) también da `(0, 0)`: cubre vendors que
-/// omiten el campo en vez de mandarlo null.
+/// A missing `usage` (not just null) also gives `(0, 0)`: covers vendors
+/// that omit the field instead of sending it null.
 #[tokio::test]
 async fn provider_missing_usage_gives_zero_tokens() {
     let server = MockServer::start().await;

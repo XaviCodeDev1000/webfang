@@ -520,8 +520,8 @@ claim  | crates/webfang_core/src/domain/auth_source.rs | None, | None,
 shape  | crates/webfang_core/src/domain/auth_source.rs | pub enum AuthError { | pub enum AuthError { | KeyringUnavailable,CredentialNotFound,KeyringFailure,FileNotFound,FileRead,Decrypt,FileFormat,EnvNotSet,Invalid
 impl   | crates/webfang_core/src/domain/auth_source.rs | pub fn resolve(&self) -> Result<Option<ApiKey>, AuthError> { | pub fn resolve(&self) -> Result<Option<ApiKey>, AuthError> {
 claim  | crates/webfang_core/src/domain/auth_source.rs | fn resolve_keyring(service: &str, account: &str) -> Result<ApiKey, AuthError> { | fn resolve_keyring(service: &str, account: &str) -> Result<ApiKey, AuthError> {
-claim  | crates/webfang_core/src/domain/auth_source.rs | Credencial en variable de entorno (legacy, solo CI o desarrollo) | Credencial en variable de entorno (legacy, solo CI o desarrollo)
-claim  | crates/webfang_core/src/domain/auth_source.rs | Sin variante `Inline` en v1 | Sin variante `Inline` en v1
+claim  | crates/webfang_core/src/domain/auth_source.rs | Credential in an environment variable (legacy, CI or development only) | Credential in an environment variable (legacy, CI or development only)
+claim  | crates/webfang_core/src/domain/auth_source.rs | No `Inline` variant in v1 | No `Inline` variant in v1
 claim  | crates/webfang_core/src/domain/auth_source.rs | Self::Env { var } => resolve_env(var).map(Some), | Self::Env { var } => resolve_env(var).map(Some),
 # --- §4 ProvidersConfig / ProviderConfig / ProviderKind / Capability ----------
 shape  | crates/webfang_core/src/domain/providers.rs | pub struct ProviderConfig { | pub struct ProviderConfig { | id,display_name,kind,base_url,auth,capabilities,model,embedding_dim,allow_loopback,network_policy,proxy,extra_body,query_extra_body,send_encoding_format,response_format_mode,max_tokens_parameter

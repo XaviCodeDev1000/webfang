@@ -38,7 +38,7 @@ impl ScrapeOutcome {
 pub struct ScrapeFailed {
     /// The URL that failed to scrape.
     pub url: String,
-    /// User-facing error message (Spanish, matching `ScraperError` Display).
+    /// User-facing error message (English, matching `ScraperError` Display).
     pub error: String,
     /// Operational classification of the error for retry/abort decisions.
     pub category: ScrapeErrorCategory,

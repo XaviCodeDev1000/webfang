@@ -71,15 +71,15 @@ pub struct CompletionWireOptions {
 
 /// Wire response: only the fields this client consumes.
 ///
-/// Tolerancia deliberada (fixtures de contrato en `fixtures/llm/`):
-/// - `content` es `Option`: tool-calls y `content_filter` devuelven
-///   `content: null` presente — `String` fallaría el parse donde `Option`
-///   lo tolera. Un `None` aquí es `Extraction` honesto en `send_completion`,
-///   nunca silencio.
-/// - `usage` ya es `Option` + `#[serde(default)]`: vendors que no computan
-///   uso devuelven `usage: null` o lo omiten — ambos dan `(0, 0)`.
-/// - Sin `deny_unknown_fields` jamás: los cuerpos reales traen `id`,
-///   `created`, `system_fingerprint`, `logprobs`, `total_tokens`, ...
+/// Deliberate tolerance (contract fixtures in `fixtures/llm/`):
+/// - `content` is `Option`: tool-calls and `content_filter` return a
+///   present `content: null` — `String` would fail the parse where
+///   `Option` tolerates it. A `None` here is an honest `Extraction` in
+///   `send_completion`, never silence.
+/// - `usage` is already `Option` + `#[serde(default)]`: vendors that do
+///   not compute usage return `usage: null` or omit it — both give `(0, 0)`.
+/// - Never `deny_unknown_fields`: real bodies carry `id`, `created`,
+///   `system_fingerprint`, `logprobs`, `total_tokens`, ...
 #[derive(Deserialize)]
 struct CompletionResponse {
     choices: Vec<Choice>,
@@ -176,14 +176,14 @@ impl OpenAiLlmClient {
         Ok(Self::with_http(client, base_url, api_key))
     }
 
-    /// Variante con un cliente HTTP ya construido (cliente compartido del
-    /// proceso o wiremock en tests).
+    /// Variant with an already-built HTTP client (process-shared client
+    /// or wiremock in tests).
     ///
-    /// # Contrato SSRF
+    /// # SSRF contract
     ///
-    /// El caller es responsable de que el cliente inyectado esté protegido:
-    /// `build_default_http_client` (provider) aplica el `SsrfGuard`; los tests
-    /// que apuntan a wiremock loopback usan los hatches de `webfang_test_utils`.
+    /// The caller is responsible for the injected client being protected:
+    /// `build_default_http_client` (provider) applies the `SsrfGuard`; tests
+    /// pointing at wiremock loopback use the `webfang_test_utils` hatches.
     #[must_use]
     pub fn with_http(client: wreq::Client, base_url: Url, api_key: ApiKey) -> Self {
         Self::with_http_and_extra_body(client, base_url, api_key, serde_json::Map::new())
@@ -329,8 +329,8 @@ async fn parse_response(response: wreq::Response) -> Result<LlmResponse> {
         .map(|u| (u.prompt_tokens, u.completion_tokens))
         .unwrap_or((0, 0));
 
-    // `content: null` (tool-calls, content_filter) es Extraction honesto —
-    // nunca silencio, nunca éxito con contenido vacío.
+    // `content: null` (tool-calls, content_filter) is an honest Extraction —
+    // never silence, never success with empty content.
     let content = choice.message.content.clone().ok_or_else(|| {
         ScraperError::Extraction(
             "the LLM provider returned null content (tool-calls or content_filter)".to_string(),

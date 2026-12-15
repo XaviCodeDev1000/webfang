@@ -448,7 +448,7 @@ fn test_elastic_semaphore_sized_in_bytes() {
 
     assert!(
         permits >= config.max_resource_bytes as usize,
-        "el semáforo debe inicializarse en BYTES (permits={permits}) >= \
+        "the semaphore must initialize in BYTES (permits={permits}) >= \
          max_resource_bytes={}",
         config.max_resource_bytes
     );

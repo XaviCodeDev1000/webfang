@@ -115,18 +115,18 @@ pub enum SitemapError {
     AllChildrenFailed(usize, String),
 
     /// A WAF/CAPTCHA challenge page was served instead of sitemap content
-    /// (issue #879). `provider` carries the formatted Spanish evidence chain.
+    /// (issue #879). `provider` carries the formatted English evidence chain.
     #[error("waf challenge detected at {url}: {provider}")]
     WafChallenge {
         /// URL that served the challenge page.
         url: String,
-        /// Formatted Spanish evidence chain (REQ-WAF-08).
+        /// Formatted English evidence chain (REQ-WAF-08).
         provider: String,
     },
 
     /// The sitemap URL (initial target or index child — server-controlled
     /// text) resolves to a forbidden IP literal and was rejected by the
-    /// entry guard BEFORE any socket opened (#1382). Payload is the Spanish
+    /// entry guard BEFORE any socket opened (#1382). Payload is the English
     /// `ForbiddenLiteral` display text.
     #[error("SSRF literal rejected: {0}")]
     SsrfLiteralRejected(String),

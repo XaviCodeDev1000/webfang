@@ -290,7 +290,7 @@ impl From<crate::infrastructure::error::InfraError> for ScraperError {
 
 impl From<crate::domain::UnknownProfileError> for ScraperError {
     /// An unrecognized H2/TLS profile name is a configuration error. The
-    /// Spanish user-facing message from `UnknownProfileError` is preserved
+    /// English user-facing message from `UnknownProfileError` is preserved
     /// verbatim inside the [`ScraperError::Config`] payload.
     fn from(e: crate::domain::UnknownProfileError) -> Self {
         ScraperError::Config(e.to_string())
@@ -301,7 +301,7 @@ impl From<crate::infrastructure::downloader::DownloadError> for ScraperError {
     /// Page-download failures map to [`ScraperError::Download`], preserving the
     /// full cause chain (`#[source]`) for `Error::source()` traversal (D4).
     /// `FeatureGated` is mapped directly to `FeatureGated` (PermanentFatal,
-    /// Spanish, exit 78) instead of being erased into `Download`.
+    /// English, exit 78) instead of being erased into `Download`.
     fn from(e: crate::infrastructure::downloader::DownloadError) -> Self {
         match e {
             crate::infrastructure::downloader::DownloadError::FeatureGated(msg) => {

@@ -87,7 +87,7 @@ const PREVIOUS_SCHEMA_VERSION: i64 = 1;
 /// marker is stamped and the caller proceeds (after the additive migration,
 /// which is a no-op on a truly fresh file). [`PREVIOUS_SCHEMA_VERSION`] is
 /// migrated in place first. Any OTHER value is a database this build must not
-/// write to, and the call fails with a Spanish message naming both versions
+/// write to, and the call fails with an English message naming both versions
 /// rather than corrupting rows it cannot interpret.
 ///
 /// # Errors

@@ -46,7 +46,7 @@ pub(crate) fn format_failure(
 ///
 /// Robots-blocked routing (#705): when NOTHING was scraped and NOTHING failed
 /// but `blocked > 0`, every URL was refused by robots.txt — the run exits
-/// `CliExit::Forbidden` (77) with a Spanish hint about `--ignore-robots`
+/// `CliExit::Forbidden` (77) with an English hint about `--ignore-robots`
 /// instead of the misleading "no pages scraped" network error. Any real
 /// failure or any scraped page keeps the historical routing below.
 ///

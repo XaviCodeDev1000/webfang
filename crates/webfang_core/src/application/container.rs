@@ -495,7 +495,7 @@ impl Container {
     /// # Errors
     ///
     /// Propagates the HTTP-client construction failure unchanged (invalid TLS
-    /// profile, malformed header value), so the caller's Spanish user-facing
+    /// profile, malformed header value), so the caller's English user-facing
     /// error text stays identical to the historical inline path.
     pub fn build_ephemeral_asset_downloader(
         config: &ScraperConfig,

@@ -33,7 +33,7 @@ fn discovery_config_propagates_budget_overrides() {
 #[test]
 fn discovery_config_invalid_sitemap_url_is_config_error() {
     // End-to-end projection rejection: an explicit but invalid URL
-    // fails HERE (Spanish, typed) instead of travelling into
+    // fails HERE (English, typed) instead of travelling into
     // discovery and failing late at fetch/parse time.
     let mut opts = CrawlOptions::default();
     opts.crawl.use_sitemap = true;

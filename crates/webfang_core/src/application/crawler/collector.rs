@@ -3,7 +3,7 @@
 //! Replaces `Arc<Mutex<Vec<T>>>` with tokio mpsc channel for lock-free,
 //! backpressure-protected URL collection in high-concurrency crawlers.
 //!
-//! # Arquitectura
+//! # Architecture
 //!
 //! ```text
 //! Worker Task 1 ──► channel(256) ──┐
@@ -14,11 +14,11 @@
 //!                                     └────────────────────────────
 //! ```
 //!
-//! # Beneficios
+//! # Benefits
 //!
 //! - **Zero Lock Contention**: No Mutex in hot path
-//! - **Backpressure Natural**: bounded channel + await on send()
-//! - **Shutdown Determinista**: El canal se cierra cuando todos los tx mueren
+//! - **Natural Backpressure**: bounded channel + await on send()
+//! - **Deterministic Shutdown**: the channel closes when every tx dies
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -29,48 +29,48 @@ use tracing::{debug, error, info, Instrument};
 
 use crate::domain::{CrawlError, DiscoveredUrl};
 
-/// Mensajes para el canal de resultados (URLs descubiertas)
+/// Messages for the results channel (discovered URLs)
 ///
-/// Usamos DiscoveredUrl porque eso es lo que el crawler colecta.
+/// We use DiscoveredUrl because that is what the crawler collects.
 #[derive(Debug, Clone)]
 pub(crate) enum CrawlMessage {
-    /// URL scrapeada exitosamente
+    /// Successfully scraped URL
     Success(DiscoveredUrl),
 }
 
 impl CrawlMessage {
-    /// Crear mensaje de éxito
+    /// Create a success message
     pub fn success(url: DiscoveredUrl) -> Self {
         Self::Success(url)
     }
 }
 
-/// Results Collector con canal mpsc para DiscoveredUrl
+/// Results Collector with an mpsc channel for DiscoveredUrl
 ///
-/// Esta estructura es DELGADA: solo provee el transmitter y acceso atómico.
-/// El worker (tokio::spawn) es el único dueño del Vec de resultados.
+/// This struct is THIN: it only provides the transmitter and atomic access.
+/// The worker (tokio::spawn) is the sole owner of the results Vec.
 ///
-/// # Uso
+/// # Usage
 ///
 /// ```compile_fail
 /// let collector = ResultsCollector::new(512, Some(1000));
 ///
-/// // En cada worker:
+/// // In each worker:
 /// collector.send(CrawlMessage::success(url)).await;
 ///
-/// // Al finalizar:
+/// // At the end:
 /// let results = collector.collect().await.expect("collector must drain");
 /// ```
 pub struct ResultsCollector {
-    /// Sender para producir mensajes (clonado para cada worker)
+    /// Sender for producing messages (cloned for each worker)
     tx: mpsc::Sender<CrawlMessage>,
-    /// Contador atómico para verificar max_pages sin lock
+    /// Atomic counter to check max_pages without a lock
     counter: Arc<AtomicUsize>,
     /// Pages the worker actually collected. `counter` counts what was handed to
     /// the channel; this one counts what the worker turned into a page, so a
     /// panic reports real loss instead of hand-off (#3163).
     collected: Arc<AtomicUsize>,
-    /// Handle del worker para esperar terminación
+    /// Worker handle to await termination
     handle: Option<JoinHandle<Vec<DiscoveredUrl>>>,
 }
 
@@ -80,18 +80,18 @@ impl Clone for ResultsCollector {
             tx: self.tx.clone(),
             counter: Arc::clone(&self.counter),
             collected: Arc::clone(&self.collected),
-            handle: None, // Only original puede collect
+            handle: None, // Only the original can collect
         }
     }
 }
 
 impl ResultsCollector {
-    /// Crear nuevo collector con capacidad especificada
+    /// Create a new collector with the specified capacity
     ///
     /// # Arguments
     ///
-    /// * `capacity` - Tamaño del buffer del canal (backpressure).
-    /// * `max_capacity` - Pre-allocación para el Vec interno
+    /// * `capacity` - Channel buffer size (backpressure).
+    /// * `max_capacity` - Pre-allocation for the internal Vec
     pub fn new(capacity: usize, max_capacity: Option<usize>) -> Self {
         // tokio mpsc panics on a zero buffer (#780); the CLI parser rejects
         // --max-pages 0, but programmatic / config-file paths still need a
@@ -107,7 +107,7 @@ impl ResultsCollector {
         let collected = Arc::new(AtomicUsize::new(0));
         let vec_capacity = max_capacity.unwrap_or(capacity);
 
-        // Worker dedicado que posee el receiver y el Vec final
+        // Dedicated worker that owns the receiver and the final Vec
         let collected_in_worker = Arc::clone(&collected);
         // Supervised: the JoinHandle is stored in `ResultsCollector.handle`
         // and joined in `collect()`, which returns the collected results.
@@ -116,7 +116,7 @@ impl ResultsCollector {
             async move {
                 let mut results = Vec::with_capacity(vec_capacity);
 
-                // El bucle termina cuando rx se cierra (todos los tx muertos)
+                // The loop ends when rx closes (every tx dead)
                 while let Some(CrawlMessage::Success(url)) = rx.recv().await {
                     debug!("Collected: {}", url.url);
                     results.push(url);
@@ -137,34 +137,34 @@ impl ResultsCollector {
         }
     }
 
-    /// Versión simple con capacidad por defecto
+    /// Simple version with default capacity
     pub fn with_capacity(capacity: usize) -> Self {
         Self::new(capacity, None)
     }
 
-    /// Verificar si alcanzamos max_pages (sin lock)
+    /// Check whether max_pages was reached (lock-free)
     ///
-    /// Usa AtomicUsize para chequeo O(1) sin bloqueo.
+    /// Uses AtomicUsize for an O(1) non-blocking check.
     #[inline]
     pub fn is_full(&self, max_pages: usize) -> bool {
         self.counter.load(Ordering::Relaxed) >= max_pages
     }
 
-    /// Obtener cantidad actual de resultados
+    /// Get the current number of results
     #[inline]
     pub fn len(&self) -> usize {
         self.counter.load(Ordering::Relaxed)
     }
 
-    /// Verificar si el collector está vacío
+    /// Check whether the collector is empty
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
-    /// Enviar resultado (con backpressure implícito)
+    /// Send a result (with implicit backpressure)
     ///
-    /// Si el canal está lleno, esta llamada awaitará.
+    /// If the channel is full, this call will await.
     pub(crate) async fn send(
         &self,
         msg: CrawlMessage,
@@ -217,7 +217,7 @@ impl ResultsCollector {
 
     /// Drain the collector and return every page it collected.
     ///
-    /// IMPORANTE: Debe llamarse UNA SOLA VEZ al finalizar el crawl.
+    /// IMPORTANT: Must be called ONLY ONCE when the crawl finishes.
     ///
     /// # Errors
     ///
@@ -228,7 +228,7 @@ impl ResultsCollector {
     /// absent (#3163). The count of URLs handed to the collector travels with
     /// the error so the loss is quantified instead of merely admitted.
     pub async fn collect(mut self) -> Result<Vec<DiscoveredUrl>, CrawlError> {
-        // Cerrar el canal - el worker recibirá None y terminará
+        // Close the channel — the worker will receive None and terminate
         drop(self.tx);
 
         // A clone carries no handle: nothing was ever collected through it.
@@ -265,15 +265,15 @@ impl Default for ResultsCollector {
     }
 }
 
-/// Adapter para compatibilidad con código existente
+/// Adapter for compatibility with existing code
 ///
-/// Wrapper más simple si solo necesitas enviar URLs.
+/// Simpler wrapper if you only need to send URLs.
 pub struct ResultsAdapter {
     collector: ResultsCollector,
 }
 
 impl ResultsAdapter {
-    /// Verificar límite
+    /// Check the limit
     pub fn is_full(&self, max_pages: usize) -> bool {
         self.collector.is_full(max_pages)
     }
@@ -283,7 +283,7 @@ impl ResultsAdapter {
         self.collector.len()
     }
 
-    /// Verificar si está vacío
+    /// Check whether it is empty
     pub fn is_empty(&self) -> bool {
         self.collector.len() == 0
     }

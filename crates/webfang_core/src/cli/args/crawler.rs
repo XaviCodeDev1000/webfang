@@ -79,7 +79,7 @@ const RATE_LIMIT_BURST_AUTO_KEYWORDS: [&str; 1] = ["auto"];
 ///
 /// - Numeric values that fit `u32` and are >= 1 are accepted (the derived
 ///   default never produces 0, so neither may the operator).
-/// - `0` is rejected with a Spanish usage error (same "Zero Silent Loss"
+/// - `0` is rejected with an English usage error (same "Zero Silent Loss"
 ///   philosophy as `--download-concurrency`).
 /// - A value spelled as an integer but OUT of `u32` range is rejected.
 /// - The keywords in [`RATE_LIMIT_BURST_AUTO_KEYWORDS`] — that is, `auto`,
@@ -145,7 +145,7 @@ pub(crate) fn parse_rate_limit_burst(s: &str) -> Result<Option<u32>, String> {
         )),
         // Not a number and not a keyword (#1813): a typo. Same rejection
         // shape as the out-of-range arm so the operator sees one consistent
-        // Spanish message for every invalid burst.
+        // English message for every invalid burst.
         Err(_) => Err(format!(
             "--rate-limit-burst «{s}» is not a number (must be between 1 and {})",
             u32::MAX
@@ -171,7 +171,7 @@ fn looks_like_integer(s: &str) -> bool {
 /// from the OptionsSpec.
 /// Validate `--selector`: must parse as a CSS selector via `scraper`. Invalid
 /// selectors currently surface only at scrape time (sometimes as a 30s network
-/// timeout), so reject them up front with a clear Spanish usage error (exit 64
+/// timeout), so reject them up front with a clear English usage error (exit 64
 /// once `parse_args` maps the clap error). See issue #797.
 pub(crate) fn parse_selector(s: &str) -> Result<String, String> {
     Selector::parse(s).map_err(|e| format!("invalid CSS selector «{s}»: {e}"))?;
@@ -183,18 +183,18 @@ pub(crate) fn parse_selector(s: &str) -> Result<String, String> {
 /// http(s) scheme allow-list and the #675-5 credential strip apply HERE,
 /// before anything can reach `--trace-file` spans, logs, or exports.
 ///
-/// Invalid input surfaces as a Spanish clap usage error (exit 64); valid input
+/// Invalid input surfaces as an English clap usage error (exit 64); valid input
 /// is stored already-sanitized, so downstream code can never observe
 /// credentials through `CrawlOptions::url`.
 pub(crate) fn parse_seed_url(s: &str) -> Result<ValidUrl, String> {
-    // The ScraperError display is already the Spanish user-facing message
+    // The ScraperError display is already the English user-facing message
     // (the domain layer rejects the URL with a formatted error) and clap names
     // the offending value itself, so no extra prefix is added.
     ValidUrl::parse(s).map_err(|e| e.to_string())
 }
 
 /// Parse `--js-wait` (F-52-b, #1277): `idle` | `none` | `<ms 1..=30000>`
-/// via [`PostLoadWait`](crate::domain::post_load_wait::PostLoadWait)::from_str. Invalid input surfaces as a Spanish
+/// via [`PostLoadWait`](crate::domain::post_load_wait::PostLoadWait)::from_str. Invalid input surfaces as an English
 /// clap usage error (exit 64) naming the value and the valid forms.
 pub(crate) fn parse_js_wait(s: &str) -> Result<PostLoadWait, String> {
     s.parse::<PostLoadWait>()
