@@ -15,8 +15,9 @@ name: External Link Report
 
 on:
   schedule:
-    # Weekly, Monday 07:00 UTC — low-traffic window, easy to spot in history.
-    - cron: "0 7 * * 1"
+    # Offset from the daily ci-health sweep so the two reports
+    # do not start together.
+    - cron: "30 7 * * 1"
   workflow_dispatch:
 
 permissions:
