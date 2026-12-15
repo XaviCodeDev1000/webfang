@@ -58,6 +58,49 @@ fn stage_config_file_max_pages(
     ))
 }
 
+/// Stage the config-file `concurrency` token strictly, mirroring the argv
+/// parser (`ConcurrencyValueParser`): `auto`/empty stage auto-detect (the
+/// rank guard is enacted even for the default), a positive integer stages
+/// explicit (the domain clamp applies above the shared ceiling, exactly
+/// as on the flag channel), and anything else — including `0` — fails
+/// loud with exit 78 naming the field and the token. The TOML route
+/// previously used the tolerant `ConcurrencyConfig::from`, whose warn
+/// fires inside `normalize` before the tracing subscriber is installed,
+/// so a typo silently degraded to auto-detect. Returns whether the
+/// rank-guarded write landed.
+fn stage_config_file_concurrency(
+    book: &mut FieldBook,
+    config: &ConfigDefaults,
+) -> Result<bool, CliExit> {
+    let Some(raw) = config.concurrency.as_deref() else {
+        return Ok(false);
+    };
+    let token = raw.trim().to_lowercase();
+    let target = if token.is_empty() || token == "auto" {
+        ConcurrencyConfig::default()
+    } else {
+        match token.parse::<usize>() {
+            Ok(0) => {
+                return Err(CliExit::ConfigError(format!(
+                    "invalid concurrency '{raw}': must be >= 1 (use 'auto' to autodetect)"
+                )))
+            },
+            Ok(n) => ConcurrencyConfig::new(n),
+            Err(_) => {
+                return Err(CliExit::ConfigError(format!(
+                    "invalid concurrency '{raw}': expected a positive integer or 'auto'"
+                )))
+            },
+        }
+    };
+    Ok(try_write(
+        &mut book.concurrency,
+        target,
+        ConfigSource::ConfigFile,
+        "concurrency",
+    ))
+}
+
 fn stage_config_file_crawl(
     book: &mut FieldBook,
     config: &ConfigDefaults,
@@ -147,18 +190,8 @@ fn stage_config_file_crawl(
             n += 1;
         }
     }
-    // concurrency via string tag (mirrors apply_config_defaults)
-    if let Some(ref c) = config.concurrency {
-        let target = ConcurrencyConfig::from(c.as_str());
-        // enact rank guard even when target equals default 'auto'
-        if try_write(
-            &mut book.concurrency,
-            target,
-            ConfigSource::ConfigFile,
-            "concurrency",
-        ) {
-            n += 1;
-        }
+    if stage_config_file_concurrency(book, config)? {
+        n += 1;
     }
     Ok(n)
 }
