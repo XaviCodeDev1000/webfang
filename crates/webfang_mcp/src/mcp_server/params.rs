@@ -38,7 +38,7 @@ use crate::mcp_server::validation::{
 /// Deserialization runs through `TryFrom<String>` over the JSON tool
 /// arguments. On failure, rmcp 1.8.0 wraps the error in a `CallToolResult`
 /// with `isError: true` (its router's `into_tool_argument_error`), NOT a
-/// JSON-RPC `-32602`, so the Spanish `ValidUrl` reason reaches the client as
+/// JSON-RPC `-32602`, so the English `ValidUrl` reason reaches the client as
 /// content text. `params_rejection_test` pins that shape: rejected before any
 /// fetch, with a reason naming the scheme.
 ///

@@ -162,7 +162,7 @@ impl From<Args> for crate::application::crawl_options::CrawlOptions {
                 // `preflight::stage_budget_overrides`, reached through
                 // `preflight::normalize`, which `webfang_cli::main` runs
                 // (step 6b) BEFORE this conversion (step 6b). It rejects `0`,
-                // out-of-`u32` and non-numeric values with a Spanish
+                // out-of-`u32` and non-numeric values with an English
                 // `CliExit::ConfigError` (exit 78), and `merge_budget_overrides`
                 // carries its validated `BurstPermits` into the final options
                 // (`cli_capture.rate_burst.or(staged.rate_burst)`).

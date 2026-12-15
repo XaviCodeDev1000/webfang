@@ -221,7 +221,7 @@ impl CpuExecutorPort for CpuBridge {
 ///
 /// Panics raised with `&str` / `String` (the common case, including
 /// `panic!` macros and `assert!`) yield their message; other payload types
-/// fall back to a Spanish placeholder.
+/// fall back to an English placeholder.
 fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     if let Some(s) = payload.downcast_ref::<&'static str>() {
         (*s).to_string()

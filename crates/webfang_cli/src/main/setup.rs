@@ -12,7 +12,7 @@ use super::*;
 /// `webfang_core::cli::args::ai::PendingNotices` — because the trigger needs a
 /// `value_source` distinction that does not survive into `CrawlOptions`.
 ///
-/// Shape: English structured fields carrying the facts, the Spanish prose as
+/// Shape: English structured fields carrying the facts, the English prose as
 /// the event message. The prose appears EXACTLY once: the compact formatter
 /// prints a structured field's value right after the message, so routing the
 /// same text through both doubles the line — invisible at ~40 characters,
