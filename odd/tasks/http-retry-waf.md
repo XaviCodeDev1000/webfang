@@ -158,6 +158,21 @@ does not exist in the tree (verified 2026-); its content lives in the #3576 body
   leaving it would preserve a fourth divergent access path the issue's criterion
   ("una sola definición + re-exports") forbids; F4 pre-tasks (T4.1) are the only
   human blockers and gate the whole phase.
+- L4 (T1.1/T1.2 implemented, feat-ua-pool-consolidation): the domain free fn
+  `fallback_agents` is the single canonical 7-entry pool; the inherent
+  `UserAgentCache::fallback_agents` delegates to it, the 3-entry
+  `UserAgentProvider` trait default body is gone (default delegates to the
+  canonical pool), and the duplicate pickers (domain `String`-returning fn,
+  infrastructure fn, factory fn) collapsed into one canonical
+  `domain::user_agent::get_random_user_agent_from_pool` (`Option`-returning,
+  #1109 contract) re-exported from infrastructure and `http_client::factory`.
+  Zero wire change: effective UA list remains the 7-entry list. S4 pinned by
+  `three_public_access_paths_yield_identical_pools` (inherent == trait == free
+  fn) plus trait-default tests; existing uniqueness/Chrome-version and
+  `swap_remove(1)`-pinning downloader tests green unchanged. RED observed
+  (3-entry trait default vs 7-entry canonical), GREEN observed. Checks: cargo
+  check (workspace) 0, clippy -D warnings 0, fmt --check 0, check_file_size OK,
+  179 UA/http_client/downloader-retry lib tests + 60 doctests pass.
 - L7 (T4.1 resolved): owner accepted the parent's recommendations; D1-D3
   recorded verbatim in issue #3567 (comment 7722975625): reopen of #3313
   (option C reverted, frozen params untouched); corpus = api.github.com +
@@ -210,3 +225,16 @@ does not exist in the tree (verified 2026-); its content lives in the #3576 body
   Hub file 629/630 (branch comments condensed, ratchet untouched);
   `wiremock_retry_tests.rs` redistribution kept every test file ≤500.
 
+
+- L8 (Phase 4 executed, INCONCLUSIVE — closes the epic): counted run p4-run1
+  (2026-12-15) over the two pre-registered primaries (api.github.com,
+  export.arxiv.org) at polite pacing produced ZERO 429/503-with-Retry-After
+  records (GitHub's unauth rate limit answers 403 with x-ratelimit-reset, not
+  Retry-After; arXiv did not rate-limit at courtesy pacing). Owner chose to close
+  as inconclusive — the honest pre-registered outcome. The in-code note planned
+  for retry.rs was REVERTED: the file sits at 499/500 lines and the 500-line
+  ratchet forbids the note (splitting it is out of scope for a closure; widening
+  the baseline is banned). The decision record therefore lives here + in the
+  #3567 Fase 4 comment + the private audit archive
+  (3313-RETRY-CORPUS/criteria-results/p4-run1/). clamp-and-retry stays the
+  provisional registered policy; no policy selected; no behaviour change.
