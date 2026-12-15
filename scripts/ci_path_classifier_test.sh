@@ -454,6 +454,37 @@ for ci_markdown in scripts/queue-metrics-baseline.md .github/PULL_REQUEST_TEMPLA
   expect_kv ci_only true "$ci_markdown belongs to the CI surface"
 done
 
+# ---------------------------------------------------------------------------
+# 13. A shell harness under `scripts/tests/` is CI surface, not code (A-4z Z3).
+#     `is_code_file` matched `*/tests/*`, so a harness-only edit set
+#     code_changed=true -> run_code_jobs=true -> needs_crossplatform=true and
+#     paid Windows (~25 min), macOS (~18 min) and Coverage (~17 min) for a
+#     shell script no crate compiles. The classifier's own contract already
+#     calls `scripts/**` the CI surface and `docs_only` already excludes it;
+#     `*/tests/*` was the one rule that disagreed. Both directions are pinned:
+#     a real Rust integration test MUST still run the code lanes, or a fix that
+#     buys speed would silence coverage instead.
+# ---------------------------------------------------------------------------
+for shell_harness in scripts/tests/test_identity_gate.sh scripts/tests/nested/deep.sh; do
+  : >"$T/classifier-out.env"
+  bash "$CLASSIFIER" --files "$shell_harness" --format github \
+    --github-output "$T/classifier-out.env" 2>"$T/stderr" || true
+  OUT="$(cat "$T/classifier-out.env")"
+  SUM="$(cat "$T/stderr")"
+  expect_kv code false "$shell_harness is not a build input"
+  expect_kv ci_only true "$shell_harness belongs to the CI surface"
+  expect_kv all false "$shell_harness is a known surface, not the unknown widening"
+  expect_kv run_code_jobs false "$shell_harness must not run the code lanes"
+done
+
+: >"$T/classifier-out.env"
+bash "$CLASSIFIER" --files crates/webfang_core/tests/ssrf_rfc1918_e2e_test.rs --format github \
+  --github-output "$T/classifier-out.env" 2>"$T/stderr" || true
+OUT="$(cat "$T/classifier-out.env")"
+SUM="$(cat "$T/stderr")"
+expect_kv code true "a Rust test under crates/*/tests/ is still a build input"
+expect_kv run_code_jobs true "a Rust integration test still runs the code lanes"
+
 echo
 if [ "$fail" = "0" ]; then
   echo "All ci_path_classifier changed-path checks passed ($PASSED checks)."

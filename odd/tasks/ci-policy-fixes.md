@@ -86,7 +86,7 @@ edited without an explicit user decision.
 
 - T1 — S1. Pin the Sanitizers toolchain. Route: inline. Status: done (S1 checks observed).
 - T2 — S2. Wire `test_identity_gate.sh` into gate + CI + coverage. Route: inline. Status: done (S2 checks observed).
-- T3 — S3. Classifier: `scripts/**` is not code. Route: inline. Status: pending.
+- T3 — S3. Classifier: `scripts/**` is not code. Route: inline. Status: done (S3 checks observed).
 - T4 — S4. Fork-safe `type:*` labeler. Route: inline. Status: pending.
 - T5 — S5. `--limit` on `gh pr list` + static guard. Route: inline. Status: pending.
 
@@ -144,3 +144,19 @@ trigger proof, since this commit's own diff does not touch identity files and th
 correctly SKIPs there: touching `scripts/githooks/identity-gate.sh` for one run made the
 gate execute `identity gate semantics (offline)` → PASS, and the file was restored
 byte-identically (`git diff --stat` empty, no `git checkout`/`stash`).
+
+L7 — T3/S3 done. `is_code_file` now returns 1 for `scripts/*` before the
+`*/tests/*` rule (first match wins in `case`), which is what the classifier's own
+contract already said (`ci_only` owns `scripts/**`, `docs_only` excludes it). The
+harness section 13 pins both directions with `--format github`, the flag that decides
+whether the key file carries `code`/`run_code_jobs` or the human `*_changed` names —
+without it the lookup returns '' and every assertion fails for the wrong reason
+(observed on the first attempt). RED against `git show HEAD:scripts/ci_path_classifier.sh`
+via `CI_PATH_CLASSIFIER`: exactly four assertions fail, all the bug itself
+(`code=true run_code_jobs=true` for `scripts/tests/test_identity_gate.sh` and a nested
+`scripts/tests/nested/deep.sh`); the Rust-direction assertion passes on both, so it pins
+rather than reproduces. GREEN: 73 checks. `scripts/test_ci_plan.sh` 76 assertions OK;
+`ci_fast_gate.sh` GREEN with `code=false` for a diff that edits the classifier and its
+harness. No `scripts/` file is Rust and none is a Cargo manifest, which is the safety
+argument for the rule; `repo-guards` carries no path filter (only its Cargo steps are
+docs-gated), so no shell guard is silenced by declassifying the surface.
