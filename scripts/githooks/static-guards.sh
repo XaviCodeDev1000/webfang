@@ -25,6 +25,11 @@ GUARDS=(
   scripts/check_docs_claims.sh
   scripts/check_nextest_invocation_lint.sh
   scripts/check_concurrency_lints.sh
+  # gh pr list window (A-4z Z9): an unflagged `gh pr list` silently reads
+  # gh's default window of 30. bash + awk only, so it is safe on a fresh
+  # checkout (see the header rule above); the guard also runs
+  # unconditionally in scripts/ci_fast_gate.sh and in ci.yml.
+  scripts/check_gh_pr_list_limit.sh
   # Local-action ordering (webfang#3187): the runner resolves a local action's
   # own files BEFORE any step of the calling job runs, so a job whose first
   # step is `uses: ./.github/actions/*` can never supply its own source. bash +

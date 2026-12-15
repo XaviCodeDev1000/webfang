@@ -706,6 +706,20 @@ jobs:
       # real tree. Offline, no repo state touched.
       - name: Nextest invocation lint semantics harness
         run: bash scripts/test_nextest_invocation_lint.sh
+      # Regression guard for A-4z Z9: a `gh pr list` with no explicit
+      # `--limit` reads gh's default window of 30 and silently truncates —
+      # the shape that made release lookups decide "no Release PR exists"
+      # from an arbitrary first page. The gate joins continuations, strips
+      # quoted spans (messages like `err "gh pr list failed"` never fire),
+      # and matches per command segment.
+      - name: gh pr list limit gate
+        run: bash scripts/check_gh_pr_list_limit.sh
+      # Semantics harness for the gate above: proves both directions on
+      # mktemp fixtures (continuation-line flags, comment/message
+      # mentions, cross-segment and lookalike tokens) and re-verifies the
+      # zero-findings baseline over the real tree.
+      - name: gh pr list limit semantics harness
+        run: bash scripts/tests/test_check_gh_pr_list_limit.sh
       # Regression guard for the release hand-off (#1478/#1480). GitHub
       # suppresses workflow runs for events generated with GITHUB_TOKEN, so the
       # tags release-plz and cut-patch-tag.yml push CANNOT trigger release.yml's
@@ -1408,6 +1422,14 @@ jobs:
       # skips, never silent passes, with the identity-gate fallback holding.
       - name: Worktree add entrypoint semantics harness
         run: bash scripts/tests/test_worktree_add.sh
+      # Identity-gate semantics harness (#3657). Hermetic mktemp-git proof of
+      # the hook that refuses a branch/directory mismatch, of the attestation
+      # issuer and of the post-commit mirror. Nothing ran it before: no
+      # workflow, no fast-gate lane, no hook — and scripts/check_dead_tests.sh
+      # walks only `.rs`, so the gate guarding every commit could rot behind a
+      # permanent green. Offline, no cargo, every fixture ephemeral.
+      - name: Identity gate semantics harness
+        run: bash scripts/tests/test_identity_gate.sh
       # Meta-guard for the whole guard layer (#2056). The audit
       # AUDIT-SCRIPTS-FAIL-OPEN-20261018-222141 found 12 CRITICAL defects and
       # every one of them lived in a branch no test exercised: a `|| true` over

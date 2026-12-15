@@ -668,6 +668,17 @@ EOF
   else
     skip_step "worktree-add entrypoint semantics" "no worktree-bootstrap files changed"
   fi
+  # Identity-gate semantics (#3657): hermetic mktemp-git proof of the hook that
+  # refuses a branch/directory mismatch, of the attestation issuer and of the
+  # post-commit mirror. Nothing ran this harness — not a workflow, not a lane,
+  # not a hook — and scripts/check_dead_tests.sh walks only `.rs`, so the gate
+  # that guards every commit in this repository could rot without one red
+  # check. Offline, no cargo; every fixture is ephemeral, HOME included.
+  if grep -Eq '^(scripts/githooks/identity-gate\.sh|scripts/githooks/post-commit|scripts/githooks/identity-attestation\.sh|scripts/worktree_identity\.sh|scripts/tests/test_identity_gate\.sh)$' "$UNION_TMP" 2>/dev/null || [[ "$CI_HARNESS_MODE" == "always" ]]; then
+    run_step "identity gate semantics (offline)" bash scripts/tests/test_identity_gate.sh
+  else
+    skip_step "identity gate semantics" "no identity-gate files changed"
+  fi
   # File-size ratchet harness (odd/tasks/file-size-ratchet.md): hermetic
   # mktemp-sandbox proof of the ratchet's decisions (strict >, growth fails,
   # <=limit fails asking removal, orphans fail, --generate one-shot,
@@ -1205,6 +1216,14 @@ lane_fmt_and_guards() {
     bash scripts/check_nextest_invocation_lint.sh
   run_guard "nextest invocation lint semantics harness (#1784)" scripts/test_nextest_invocation_lint.sh \
     bash scripts/test_nextest_invocation_lint.sh
+  # gh pr list window (A-4z Z9): an unflagged `gh pr list` reads gh's
+  # default window of 30 and silently truncates. Offline text scan over
+  # scripts/ + workflows; its harness proves the segment/quote rules and
+  # re-verifies the real tree. Same unconditional shape as nextest above.
+  run_guard "gh pr list limit gate (A-4z Z9)" scripts/check_gh_pr_list_limit.sh \
+    bash scripts/check_gh_pr_list_limit.sh
+  run_guard "gh pr list limit semantics harness (A-4z Z9)" scripts/tests/test_check_gh_pr_list_limit.sh \
+    bash scripts/tests/test_check_gh_pr_list_limit.sh
   # The nightly Benches scope decides what gets measured, and `cargo bench -p`
   # is an allow-list: a crate left off it is silently never measured while the
   # nightly still reports green. Offline, mktemp fixtures only.

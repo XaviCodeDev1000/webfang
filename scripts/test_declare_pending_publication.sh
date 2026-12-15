@@ -143,6 +143,8 @@ while [[ $# -gt 0 ]]; do
     --json) shift; fields="${1:-}" ;;
     --jq) shift; jqexpr="${1:-}" ;;
     --state) shift; state_filter="${1:-}" ;;
+    --limit) shift ;; # window size: accepted like real gh, not modelled (fixtures stay far below any window)
+    --limit=*) ;;
     *) echo "fake gh: unhandled flag: $1" >&2; exit 99 ;;
   esac
   shift

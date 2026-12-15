@@ -241,6 +241,17 @@ is_ci_file() {
 is_code_file() {
   local f="$1"
   case "$f" in
+    # `scripts/**` is the CI surface, never a build input (see the `docs_only`
+    # contract at the top of this file, which already excludes it). Without
+    # this rule the `*/tests/*` pattern below claims every shell harness under
+    # `scripts/tests/`, so a harness-only edit set code_changed=true ->
+    # run_code_jobs=true -> needs_crossplatform=true and paid the Windows
+    # (~25 min), macOS (~18 min) and Coverage (~17 min) jobs for a shell
+    # script no crate compiles. It sits FIRST because `case` takes the first
+    # match, and it is safe for the two files that could look build-ish:
+    # `scripts/` holds no `.rs` file and no Cargo manifest.
+    scripts/*)
+      return 1 ;;
     # NOTE: build.rs forms come FIRST: the *.rs glob below would otherwise
     # shadow them (same match, lost documentation of intent).
     */build.rs | build.rs | \

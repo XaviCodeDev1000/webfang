@@ -16,9 +16,15 @@
 #   - the map lives in ONE place: AGENTS.md POINTS at the script and does not
 #     duplicate the table, and every label the script can apply is one the
 #     repository really has;
+#   - the FORK OPT-IN (A-4z Z4): WEBFANG_AUTO_LABEL_WRITE_CAPABLE=1 (exact)
+#     next to a fork identity applies the label anyway — the invocation
+#     pr-fork-label.yml makes under pull_request_target — while every other
+#     value (unset, "true") keeps the skip;
 #   - the WIRING: the labeler reacts to `opened` and `edited` only (so a
 #     human's label change can never start a ping-pong with the bot), it
-#     never blocks the validation, and the validation waits for it;
+#     never blocks the validation, and the validation waits for it, and the
+#     fork workflow is fork-only, base-checkout-only, and the ONLY place
+#     that sets the opt-in;
 #   - the fail-closed paths: an unreadable PR and a refused write change
 #     NOTHING.
 #
@@ -39,10 +45,11 @@
 #   or run `bash scripts/test_auto_label_type.sh --check-live-vocabulary`,
 #   which compares the pin with the live list and fails when they diverge.
 #
-# NON-VACUITY: the last section mutates a COPY of the script four ways
+# NON-VACUITY: the last section mutates a COPY of the script five ways
 # (ignore the label the PR already carries, map `fix` to the wrong label,
-# guess a label for a prefix the vocabulary does not know, and do not remove
-# the stale label) and asserts that the suite goes RED against each of them.
+# guess a label for a prefix the vocabulary does not know, do not remove
+# the stale label, and rename away the fork write-capable opt-in) and
+# asserts that the suite goes RED against each of them.
 # A suite that stays green against a broken script proves nothing.
 set -uo pipefail
 
@@ -50,6 +57,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRIPT="${WEBFANG_AUTO_LABEL_SCRIPT:-$REPO_ROOT/scripts/auto_label_type.sh}"
 AGENTS_MD="$REPO_ROOT/AGENTS.md"
 WORKFLOW="$REPO_ROOT/.github/workflows/pr-validation.yml"
+FORK_WORKFLOW="$REPO_ROOT/.github/workflows/pr-fork-label.yml"
 
 # The end-state oracle: a SECOND, independently written implementation of
 # the same behaviour (its own fake gh, its own state model). It is the
@@ -295,7 +303,8 @@ type_labels_left() {
 # unset (the default) means the head lives in this repository, an empty
 # value means a deleted fork (the identity payload carries an empty head
 # field), a value means the head lives in that other repository, i.e. the
-# PR comes from a fork.
+# PR comes from a fork. `WEBFANG_AUTO_LABEL_WRITE_CAPABLE` is forwarded the
+# same way: unset in almost every case, set to "1" only by the opt-in cases.
 run_script() {
   local script="$1" title="$2"
   shift 2
@@ -312,6 +321,7 @@ run_script() {
   RUN_RC=0
   RUN_OUT="$(cd "$REPO_ROOT" && PATH="$BIN:$PATH" FAKE_STATE="$STATE" \
     PR_NUMBER=42 REPO=owner/repo GH_TOKEN=fake-token \
+    WEBFANG_AUTO_LABEL_WRITE_CAPABLE="${WEBFANG_AUTO_LABEL_WRITE_CAPABLE:-}" \
     bash "$script" 2>&1)" || RUN_RC=$?
   ADDED="$(awk '$1 == "POST" { print $3 }' "$STATE/calls" 2>/dev/null |
     jq -s -r '[.[].labels[]?] | join(",")' 2>/dev/null || true)"
@@ -411,6 +421,44 @@ check_wiring() {
     "$(text_contains "$types_line" "synchronize" && echo yes || echo no)"
   check "wiring: the workflow still validates on 'reopened'" "yes" \
     "$(text_contains "$types_line" "reopened" && echo yes || echo no)"
+
+  # The fork workflow (A-4z Z4) is the ONLY pull_request_target surface, so
+  # its shape is a security property, not a style choice, and it is pinned
+  # as text: fork-only job, base-SHA checkout with credentials dropped, no
+  # head checkout, no repository-local action, minimal permissions, and the
+  # write-capable opt-in present HERE and nowhere else.
+  local fork_wf=""
+  if [[ -f "$FORK_WORKFLOW" ]]; then
+    fork_wf="$(cat "$FORK_WORKFLOW")"
+  fi
+  check "wiring: the fork-label workflow exists" "yes" \
+    "$([[ -n "$fork_wf" ]] && echo yes || echo no)"
+  check "wiring: the fork labeler runs on pull_request_target" "yes" \
+    "$(text_contains "$fork_wf" "pull_request_target:" && echo yes || echo no)"
+  check "wiring: the fork labeler reacts to 'opened'" "yes" \
+    "$(text_contains "$fork_wf" "opened" && echo yes || echo no)"
+  check "wiring: the fork labeler reacts to 'edited'" "yes" \
+    "$(text_contains "$fork_wf" "edited" && echo yes || echo no)"
+  check "wiring: the fork labeler is fork-only (exactly one labeler per PR)" "yes" \
+    "$(text_contains "$fork_wf" "head.repo.full_name != github.repository" && echo yes || echo no)"
+  # shellcheck disable=SC2016 # literal GitHub Actions expression, not a shell expansion: single quotes are the point
+  local base_ref_needle='ref: ${{ github.event.pull_request.base.sha }}'
+  check "wiring: the fork labeler checks out the BASE sha" "yes" \
+    "$(text_contains "$fork_wf" "$base_ref_needle" && echo yes || echo no)"
+  check "wiring: the fork labeler drops checkout credentials" "yes" \
+    "$(text_contains "$fork_wf" "persist-credentials: false" && echo yes || echo no)"
+  check "wiring: the fork labeler NEVER checks out the head" "no" \
+    "$(text_contains "$fork_wf" "pull_request.head.sha" && echo yes || echo no)"
+  check "wiring: the fork labeler uses no repository-local action" "no" \
+    "$(text_contains "$fork_wf" "uses: ./" && echo yes || echo no)"
+  check "wiring: the fork labeler holds contents: read" "yes" \
+    "$(text_contains "$fork_wf" "contents: read" && echo yes || echo no)"
+  check "wiring: the fork labeler holds pull-requests: write" "yes" \
+    "$(text_contains "$fork_wf" "pull-requests: write" && echo yes || echo no)"
+  check "wiring: the fork labeler sets the write-capable opt-in" "yes" \
+    "$(text_contains "$fork_wf" 'WEBFANG_AUTO_LABEL_WRITE_CAPABLE: "1"' && echo yes || echo no)"
+  check "wiring: pr-validation.yml NEVER sets the opt-in (its fork run stays a skip)" "no" \
+    "$(text_contains "$(cat "$WORKFLOW")" "WEBFANG_AUTO_LABEL_WRITE_CAPABLE" && echo yes || echo no)"
 }
 
 # ─── the case suite ───────────────────────────────────────────────────────────
@@ -503,6 +551,46 @@ run_suite() {
     "$(text_contains "$RUN_OUT" "owner/repo" && echo yes || echo no)"
   check "deleted fork: the log names the deleted fork" "yes" \
     "$(text_contains "$RUN_OUT" "comes from a deleted fork" && echo yes || echo no)"
+
+  # The FORK OPT-IN (A-4z Z4): the same fork identity WITH the exact
+  # write-capable assertion is the pr-fork-label.yml invocation
+  # (pull_request_target, base checkout), whose token CAN write — so the
+  # label is applied despite the fork identity. A refused write would still
+  # fail loudly (fail-closed section below); the assertion only lifts the
+  # skip, it never swallows an error.
+  FORK_HEAD="forkowner/webfang"
+  WEBFANG_AUTO_LABEL_WRITE_CAPABLE="1"
+  run_script "$script" "feat(cli): a pull request opened from a fork, write-capable caller"
+  unset FORK_HEAD
+  unset WEBFANG_AUTO_LABEL_WRITE_CAPABLE
+  check "fork opt-in: the derived label is applied" "type:feature" "$ADDED"
+  check "fork opt-in: exactly one write call" "1" "$CALLS"
+  check "fork opt-in: the end state carries the derived label" "type:feature" "$FINAL_TYPE"
+  check "fork opt-in: exits 0" "0" "$RUN_RC"
+
+  # The deleted-fork identity under the same opt-in: head.repo = null does
+  # not weaken the pull_request_target token, and the script needs only the
+  # base repository's API to read the title and write the label.
+  FORK_HEAD=""
+  WEBFANG_AUTO_LABEL_WRITE_CAPABLE="1"
+  run_script "$script" "feat(cli): a pull request from a deleted fork, write-capable caller"
+  unset FORK_HEAD
+  unset WEBFANG_AUTO_LABEL_WRITE_CAPABLE
+  check "deleted fork opt-in: the derived label is applied" "type:feature" "$ADDED"
+  check "deleted fork opt-in: the end state carries the derived label" "type:feature" "$FINAL_TYPE"
+  check "deleted fork opt-in: exits 0" "0" "$RUN_RC"
+
+  # Fail closed on the VALUE: only the exact string "1" opts in. "true" is
+  # what a well-meaning editor would write by habit, and accepting it would
+  # quietly widen every future caller that copies the spelling.
+  FORK_HEAD="forkowner/webfang"
+  WEBFANG_AUTO_LABEL_WRITE_CAPABLE="true"
+  run_script "$script" "feat(cli): a fork with a non-exact opt-in value"
+  unset FORK_HEAD
+  unset WEBFANG_AUTO_LABEL_WRITE_CAPABLE
+  check "fork opt-in: a non-'1' value does NOT opt in" "" "$ADDED"
+  check "fork opt-in: a non-'1' value makes no write call" "0" "$CALLS"
+  check "fork opt-in: a non-'1' value still exits 0 (the skip)" "0" "$RUN_RC"
 
   # The negation: an identity that cannot be READ must not become a silent
   # skip. The write still happens (and still fails loudly if the token really
@@ -697,6 +785,12 @@ mutate_and_expect_red "mutation: an unknown prefix is guessed" \
   "s|^NO_LABEL=.*|NO_LABEL='type:chore'|" "no"
 mutate_and_expect_red "mutation: the stale type label is not removed" \
   "s|--method DELETE|--method PATCH|"
+# Renaming the variable the script READS makes the opt-in unreachable: every
+# fork case that sets WEBFANG_AUTO_LABEL_WRITE_CAPABLE=1 then skips, so the
+# suite must go red. The oracle cannot see it (its fake gh has no REST
+# identity endpoint, so the fork guard already fails open there).
+mutate_and_expect_red "mutation: the fork write-capable opt-in is renamed away" \
+  "s|WEBFANG_AUTO_LABEL_WRITE_CAPABLE|WEBFANG_AUTO_LABEL_WRITE_CAPABLE_MUTATED|g" "no"
 
 echo ""
 if [[ "$FAIL" -eq 0 ]]; then
