@@ -18,6 +18,15 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref }}
   cancel-in-progress: false
 
+# TOOLCHAIN PIN. Every job below names the SAME dated nightly the rest of the
+# repository uses (ci.yml's Miri lanes), and each job installs the exact
+# toolchain its `cargo` invocation runs. The floating `nightly` this file used
+# to select re-resolved on every scheduled run — the 2026-12-14 run installed
+# `1.102.0-nightly (a27f10be2 2026-12-13)` — so a sanitizer verdict was a
+# function of the calendar rather than of the code: an upstream aliasing-model
+# or std change arrives as an unexplained red Monday, and a real fix cannot be
+# compared against the week before. scripts/check_toolchain_drift.sh rule R2
+# leaves `nightly*` pins to the owning workflow; this is that pin.
 jobs:
   miri:
 
@@ -32,14 +41,20 @@ jobs:
       # rust-toolchain.toml pins 1.100.0 and would override nightly for
       # `cargo miri` (miri is nightly-only). RUSTUP_TOOLCHAIN (env var) has
       # higher precedence than rust-toolchain.toml (mirrors ci.yml, #750).
-      RUSTUP_TOOLCHAIN: nightly
+      # It MUST name the same pin installed below: `dtolnay/rust-toolchain`
+      # resolves its `toolchain` input from this variable when the input is
+      # absent, and `cargo-miri` is a per-toolchain component — a mismatch
+      # fails with "'cargo-miri' is not installed" (ci.yml, #1041).
+      RUSTUP_TOOLCHAIN: nightly-2026-08-27
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@be39649afda95dbf70f87cce95f68b8d5797b296
-        with: { components: miri }
+        with:
+          toolchain: nightly-2026-08-27
+          components: miri
       - run: cargo miri setup
       - name: Miri on concurrency code
         # #515: pure-Rust downloader submodules (cookie_bridge, spa_detector) gated
@@ -47,7 +62,7 @@ jobs:
         # sysconf unsupported) — they're pinned to #[cfg(not(miri))] and covered by TSan.
         run: |
           MIRIFLAGS="-Zmiri-disable-isolation" \
-          cargo +nightly miri test -p webfang_core -- \
+          cargo miri test -p webfang_core -- \
             infrastructure::bridge infrastructure::network \
             infrastructure::downloader::cookie_bridge \
             infrastructure::downloader::spa_detector \
@@ -78,7 +93,7 @@ jobs:
           persist-credentials: false
 
       - name: Install nightly + rust-src
-        run: rustup toolchain install nightly --component rust-src
+        run: rustup toolchain install nightly-2026-08-27 --component rust-src
       - name: Install cmake
         # `apt-get update` first: the runner image's package index is a
         # snapshot, and an install against a stale index dies with
@@ -91,7 +106,7 @@ jobs:
         # #515: include the ResourceGovernor semaphore path under TSan.
         run: |
           RUSTFLAGS="-Zsanitizer=thread" \
-          cargo +nightly test -Zbuild-std \
+          cargo +nightly-2026-08-27 test -Zbuild-std \
             --target x86_64-unknown-linux-gnu \
             -p webfang_core --lib \
             -- infrastructure::bridge infrastructure::network::session_pool \
@@ -133,10 +148,12 @@ jobs:
           persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@be39649afda95dbf70f87cce95f68b8d5797b296
+        with:
+          toolchain: nightly-2026-08-27
       - name: LeakSanitizer
         run: |
           RUSTFLAGS="-Zsanitizer=leak" \
-          cargo +nightly test -p webfang_core --target x86_64-unknown-linux-gnu
+          cargo +nightly-2026-08-27 test -p webfang_core --target x86_64-unknown-linux-gnu
         continue-on-error: true
       - name: Publish LSan Summary
         if: always()
