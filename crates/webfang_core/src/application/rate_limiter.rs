@@ -582,22 +582,22 @@ mod tests {
 
     #[tokio::test]
     async fn test_rate_limiter_until_ready_spreads_over_time() {
-        // Test que N tasks concurrentes llamando until_ready() son espaciadas
+        // Test that N concurrent tasks calling until_ready() are spaced out
         // Config: delay_ms=50ms, concurrency=1
-        // 5 tasks → mínimo ~200ms de spread total
-        // Mide elapsed y verifica >= (N-1) * delay
+        // 5 tasks → minimum ~200ms total spread
+        // Measures elapsed and verifies >= (N-1) * delay
 
-        let config = RateLimiterConfig::new(50, 1); // 50ms entre requests, burst=1
+        let config = RateLimiterConfig::new(50, 1); // 50ms between requests, burst=1
         let limiter = SharedRateLimiter::new(&config).unwrap();
 
         let elapsed = paced_tasks_elapsed(&limiter, 5).await;
 
-        // 5 tasks con delay de 50ms → mínimo ~200ms
-        // Con algo de jitter, verificamos al menos 150ms (75% de teórico)
+        // 5 tasks with a 50ms delay → minimum ~200ms
+        // With some jitter, verify at least 150ms (75% of theoretical)
         let min_expected_ms = 150;
         assert!(
             elapsed.as_millis() >= min_expected_ms,
-            "Tiempo transcurrido {}ms < {}ms mínimo — rate limiter no está espaciando",
+            "Elapsed {}ms < {}ms minimum — the rate limiter is not spacing",
             elapsed.as_millis(),
             min_expected_ms
         );
@@ -639,39 +639,39 @@ mod tests {
 
     #[tokio::test]
     async fn test_rate_limiter_concurrent_backpressure() {
-        // Test que 20 tasks concurrentes no colapsan — se encolan correctamente
+        // Test that 20 concurrent tasks do not collapse — they queue correctly
         let config = RateLimiterConfig::new(10, 1); // 10ms, burst=1
         let limiter = SharedRateLimiter::new(&config).unwrap();
 
         let elapsed = paced_tasks_elapsed(&limiter, 20).await;
 
-        // 20 tasks × 10ms delay = 190ms mínimo
-        // Verificamos que tomó al menos 100ms (rate limiting activo)
+        // 20 tasks × 10ms delay = 190ms minimum
+        // Verify it took at least 100ms (rate limiting active)
         assert!(
             elapsed.as_millis() >= 100,
-            "20 tasks completaron en {}ms — rate limiting no está regulando",
+            "20 tasks completed in {}ms — rate limiting is not pacing",
             elapsed.as_millis()
         );
     }
 
     #[test]
     fn test_rate_limiter_config_zero_delay_is_valid_noop() {
-        // delay_ms=0 → "sin delay": el bucket debe construirse (no error).
-        // Se clampa a 1ms internamente para que governor sea válido.
+        // delay_ms=0 → "no delay": the bucket must build (no error).
+        // It is clamped to 1ms internally so governor stays valid.
         let config = RateLimiterConfig::new(0, 1);
         let result = SharedRateLimiter::new(&config);
         assert!(
             result.is_ok(),
-            "delay_ms=0 debería ser válido (sin delay), no un error de configuración"
+            "delay_ms=0 should be valid (no delay), not a configuration error"
         );
     }
 
     #[test]
     fn test_rate_limiter_config_zero_concurrency_returns_error() {
-        // concurrency=0 → debe retornar error, no panic
+        // concurrency=0 → must return an error, not panic
         let config = RateLimiterConfig::new(100, 0);
         let result = SharedRateLimiter::new(&config);
-        assert!(result.is_err(), "concurrency=0 debería retornar error");
+        assert!(result.is_err(), "concurrency=0 should return an error");
     }
 
     #[test]

@@ -10,7 +10,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 // mechanism).
 
 /// `Some("not-a-url")` is rejected by the legacy entry BEFORE any
-/// client build or fetch (Spanish, typed) — no mock needed because
+/// client build or fetch (English, typed) — no mock needed because
 /// the network is never touched.
 #[tokio::test]
 async fn issue_1162_invalid_url_rejected_before_fetch() {

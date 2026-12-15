@@ -130,7 +130,7 @@ impl UrlValidator {
     /// reach for, and reaching for it should not import a bypass.
     ///
     /// The refusal is reported as `ValidationResult::Invalid` with the guard's
-    /// Spanish reason, not as a transport error: to a caller asking "is this
+    /// English reason, not as a transport error: to a caller asking "is this
     /// URL usable?", a forbidden target is a no, and it must not become
     /// retryable by being shaped like a network failure.
     async fn validate_http_status_inner(&self, url: &Url) -> Result<ValidationResult> {

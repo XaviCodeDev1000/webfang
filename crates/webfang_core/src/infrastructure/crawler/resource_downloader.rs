@@ -178,7 +178,7 @@ impl ResourceDownloader {
     ///   and a socket. The check is one line and costs nothing, so the answer
     ///   is "covered" rather than "accepted".
     ///
-    /// The refusal is `ScraperError::Config` carrying the guard's Spanish
+    /// The refusal is `ScraperError::Config` carrying the guard's English
     /// reason — the same variant and the same text `ssrf_gate` uses for the
     /// LLM base URL, so one refusal reads identically at every entry point.
     /// It is checked before the request is built, so a refused URL never opens
@@ -446,7 +446,7 @@ mod tests {
     fn downloader(config: ResourceDownloadConfig) -> ResourceDownloader {
         let client = wreq::Client::builder()
             .build()
-            .expect("fallo construyendo cliente wreq de prueba");
+            .expect("test wreq client build failed");
         let semaphore = Arc::new(Semaphore::new(1 << 20)); // 1 MiB de permisos
         ResourceDownloader::with_config(semaphore, client, config)
     }
@@ -593,7 +593,7 @@ mod tests {
         let bytes = downloader
             .download(&url)
             .await
-            .expect("descarga normal falló");
+            .expect("normal download failed");
         assert_eq!(bytes, body);
     }
 
@@ -725,22 +725,22 @@ mod tests {
         let semaphore = Arc::new(Semaphore::new(budget));
         let client = wreq::Client::builder()
             .build()
-            .expect("fallo construyendo cliente wreq de prueba");
+            .expect("test wreq client build failed");
         let downloader = ResourceDownloader::with_config(semaphore.clone(), client, config);
         let url = format!("{}/", mock_server.uri());
 
         let bytes = downloader
             .download(&url)
             .await
-            .expect("la descarga debió completarse");
+            .expect("the download should have completed");
         assert_eq!(bytes, body);
 
         // Invariant: permits released on Drop == permits acquired mid-download.
         assert_eq!(
             semaphore.available_permits(),
             budget,
-            "inflación de permisos: available {} != budget {} \
-             (bug: double-release del permiso inicial + adquisición por chunk ausente)",
+            "permit inflation: available {} != budget {} \
+             (bug: double-release of the initial permit + missing per-chunk acquisition)",
             semaphore.available_permits(),
             budget
         );
@@ -781,7 +781,7 @@ mod tests {
         let semaphore = Arc::new(Semaphore::new(budget));
         let client = wreq::Client::builder()
             .build()
-            .expect("fallo construyendo cliente wreq de prueba");
+            .expect("test wreq client build failed");
         let downloader = Arc::new(ResourceDownloader::with_config(
             Arc::clone(&semaphore),
             client,
@@ -813,20 +813,20 @@ mod tests {
         .await;
         assert!(
             blocked.is_err(),
-            "el semáforo debió aplicar backpressure a una adquisición concurrente"
+            "the semaphore should have applied backpressure to a concurrent acquisition"
         );
 
-        let result = handle.await.expect("join primera descarga");
+        let result = handle.await.expect("join first download");
         assert!(
             result.is_ok(),
-            "la primera descarga debió completarse: {result:?}"
+            "the first download should have completed: {result:?}"
         );
 
         // Conservation: all permits returned after completion (no leak, no inflation).
         assert_eq!(
             semaphore.available_permits(),
             budget,
-            "pérdida o inflación de permisos tras completar"
+            "permit loss or inflation after completion"
         );
     }
 
@@ -858,7 +858,7 @@ mod tests {
         let semaphore = Arc::new(Semaphore::new(budget));
         let client = wreq::Client::builder()
             .build()
-            .expect("fallo construyendo cliente wreq de prueba");
+            .expect("test wreq client build failed");
         let downloader = ResourceDownloader::with_config(semaphore.clone(), client, config);
         let url = format!("{}/", mock_server.uri());
 
@@ -910,19 +910,19 @@ mod tests {
         let semaphore = Arc::new(Semaphore::new(budget));
         let client = wreq::Client::builder()
             .build()
-            .expect("fallo construyendo cliente wreq de prueba");
+            .expect("test wreq client build failed");
         let downloader = ResourceDownloader::with_config(semaphore, client, config);
         let url = format!("{}/", mock_server.uri());
 
         // Outer bound: if the downloader truly hung, this would be `Elapsed`.
         let result = tokio::time::timeout(Duration::from_secs(2), downloader.download(&url)).await;
         let inner = result.expect(
-            "el downloader COLGÓ (Elapsed): el semáforo pequeño \
-            debió producir un error acotado, no un hang",
+            "the downloader HUNG (Elapsed): the small semaphore \
+            should have produced a bounded error, not a hang",
         );
         assert!(
             matches!(inner, Err(ScraperError::SemaphoreInanition)),
-            "esperaba SemaphoreInanition acotado, obtuve: {inner:?}"
+            "expected a bounded SemaphoreInanition, got: {inner:?}"
         );
     }
 }

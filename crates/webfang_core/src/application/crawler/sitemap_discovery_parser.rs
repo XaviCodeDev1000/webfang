@@ -104,7 +104,7 @@ pub(super) async fn parse_sitemap(
                 },
                 // Issue #879: a challenge detected in the sitemap chain keeps its
                 // typed identity through the CrawlError layer (PermanentFatal per
-                // classify(), Spanish evidence chain via ScraperError::WafBlocked).
+                // classify(), English evidence chain via ScraperError::WafBlocked).
                 SitemapError::WafChallenge { url, provider } => CrawlError::WafChallenge {
                     provider,
                     kind: WafDetectionKind::BodySignature,
@@ -113,7 +113,7 @@ pub(super) async fn parse_sitemap(
                 // #1382: a forbidden-literal sitemap target (initial or index
                 // child) rejected pre-socket by the parser's entry guard maps to
                 // the same typed InvalidUrl the CLI/MCP entry points produce, so
-                // the exit-code mapping (69) and the Spanish SSRF copy are
+                // the exit-code mapping (69) and the English SSRF copy are
                 // byte-identical to every other fetch surface.
                 SitemapError::SsrfLiteralRejected(msg) => CrawlError::InvalidUrl(msg),
                 other => CrawlError::Parse(other.to_string()),

@@ -218,7 +218,7 @@ impl SitemapParser {
             // #1382: a forbidden-literal child was cut by the entry guard —
             // a security-policy refusal is not a fetch failure to aggregate
             // into AllChildrenFailed; it hard-aborts the index with the
-            // typed rejection so the Spanish SSRF copy surfaces (same
+            // typed rejection so the English SSRF copy surfaces (same
             // tier-priority as a WAF challenge on any child).
             if let SitemapError::SsrfLiteralRejected(msg) = e {
                 return Err(SitemapError::SsrfLiteralRejected(msg.clone()));
