@@ -26,12 +26,11 @@ pub const EXIT_USAGE_ERROR: u8 = 64;
 pub const EXIT_DATA_ERROR: u8 = 65;
 /// Exit 69 — Infrastructure/network failure (sysexits EX_UNAVAILABLE).
 pub const EXIT_UNAVAILABLE: u8 = 69;
-/// Exit 70 — The SSRF guard refused the target (#S14). Distinct from 69: the
-/// network did not fail, the run was not allowed to touch it.
+/// Exit 70 — The SSRF guard refused the target (#S14): the network did not
+/// fail, the run was not allowed to touch it. Distinct from 69.
 pub const EXIT_SSRF_BLOCKED: u8 = 70;
 /// Exit 71 — A WAF/CAPTCHA challenge blocked every target (#S14). Distinct
-/// from 69 (there is no outage to retry) and from 77 (robots.txt is a
-/// permission rule, not an adversarial refusal).
+/// from 69 (no outage to retry) and 77 (robots.txt is a permission rule).
 pub const EXIT_WAF_BLOCKED: u8 = 71;
 /// Exit 74 — File I/O error (sysexits EX_IOERR).
 pub const EXIT_IO_ERROR: u8 = 74;
@@ -488,13 +487,14 @@ impl std::process::Termination for CliExit {
 }
 
 #[cfg(test)]
-#[path = "error_tests.rs"]
-mod tests;
-
+#[path = "error_matrix_pin_tests.rs"]
+mod matrix_pin_tests;
 #[cfg(test)]
 #[path = "error_matrix_tests.rs"]
 mod matrix_tests;
-
 #[cfg(test)]
 #[path = "error_overrides_tests.rs"]
 mod overrides_tests;
+#[cfg(test)]
+#[path = "error_tests.rs"]
+mod tests;
