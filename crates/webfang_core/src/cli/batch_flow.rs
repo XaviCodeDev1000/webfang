@@ -189,8 +189,14 @@ async fn run_batch_crawl(
     root_correlation: &domain::CorrelationId,
 ) -> Result<(BatchManagerSummary, std::sync::Arc<BoundedFileSink>), CliExit> {
     let sink = std::sync::Arc::new(build_batch_sink(opts).await?);
-    let manager =
-        prepare_batch_manager(opts, tls_emulation, sink.clone(), root_correlation).await?;
+    let manager = prepare_batch_manager(
+        opts,
+        tls_emulation,
+        sink.clone(),
+        root_correlation,
+        crate::application::container::Container::downloader_factory(),
+    )
+    .await?;
 
     // Resume filtered EVERYTHING: nothing to crawl, nothing to flush — a
     // clean no-op (exit 0), not "no content" 69. The export phase below still

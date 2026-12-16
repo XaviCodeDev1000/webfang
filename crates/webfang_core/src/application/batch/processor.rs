@@ -44,12 +44,25 @@ use tracing::{info, instrument, warn, Instrument};
 
 mod aggregate;
 mod options;
+pub use options::BatchTransport;
 
 #[cfg(test)]
 use options::build_per_url_config;
 pub(crate) use options::{
     build_batch_engine_options, build_batch_rate_limiter, process_single_url,
 };
+
+/// Test-only alias so the CLI-layer transport-honoring pin (#3489 T3)
+/// builds the REAL run options through the application seam without
+/// widening `build_batch_engine_options`'s visibility (its `pub(crate)`
+/// is the intra-crate direction gate's boundary).
+#[cfg(test)]
+pub fn build_batch_engine_options_for_test(
+    base_config: &crate::domain::CrawlerConfig,
+    transport: &BatchTransport,
+) -> crate::application::crawler::EngineOptions {
+    options::build_batch_engine_options(base_config, None, None, transport)
+}
 
 /// Errors that can occur during batch processing
 #[derive(Debug, thiserror::Error)]
@@ -149,6 +162,10 @@ pub struct BatchProcessor {
     /// a caller can inject a resolver that never answers and exercise the
     /// resolution-abort path deterministically — no real network, no real DNS.
     downloader_factory: Option<Arc<dyn DownloaderFactory>>,
+    /// Operator transport knobs for the whole run (#3489). Defaults to the
+    /// audited pre-#3489 policy; the CLI composition root fills it from
+    /// `CrawlOptions.network`.
+    transport: super::processor::options::BatchTransport,
 }
 
 impl BatchProcessor {
@@ -180,6 +197,7 @@ impl BatchProcessor {
             content_sink: None,
             correlation: None,
             downloader_factory: None,
+            transport: super::processor::options::BatchTransport::default(),
         }
     }
 
@@ -202,6 +220,19 @@ impl BatchProcessor {
     #[must_use]
     pub fn with_downloader_factory(mut self, factory: Arc<dyn DownloaderFactory>) -> Self {
         self.downloader_factory = Some(factory);
+        self
+    }
+
+    /// Set the run's operator transport knobs (#3489).
+    ///
+    /// Defaults to the audited pre-#3489 policy; the CLI composition root
+    /// passes the values resolved from `CrawlOptions.network` (`--js-strategy`,
+    /// TLS profile, WAF bypass, retry ladder, obscura/chrome binaries, jar
+    /// scope). Run-scoped: built once, read by every per-URL engine options
+    /// build.
+    #[must_use]
+    pub fn with_transport(mut self, transport: super::processor::options::BatchTransport) -> Self {
+        self.transport = transport;
         self
     }
 
@@ -281,6 +312,7 @@ impl BatchProcessor {
             &base_config,
             self.content_sink.clone(),
             self.downloader_factory.clone(),
+            &self.transport,
         );
         base_options.rate_limiter = build_batch_rate_limiter(&base_config);
         // #1439: exactly ONE run-root per job. The production caller's root

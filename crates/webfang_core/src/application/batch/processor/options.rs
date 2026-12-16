@@ -134,7 +134,7 @@ pub(crate) fn build_batch_rate_limiter(base_config: &CrawlerConfig) -> Option<Sh
 ///   every per-URL config — so the run-wide option mirrors it. Identical to
 ///   what `crawl_site_inner` derived per call before.
 /// - `content_sink`: the shared sink attached via
-///   [`BatchProcessor::with_content_sink`] (#631); `None` keeps the batch
+///   `BatchProcessor::with_content_sink` (#631); `None` keeps the batch
 ///   metadata-only (bodies discarded — the historical zero-files gotcha).
 /// - `checkpoint_path` / `session_pool_enabled` / `js_strategy` /
 ///   `downloader_factory`: the batch has no operator source for these, so
@@ -147,20 +147,91 @@ pub(crate) fn build_batch_rate_limiter(base_config: &CrawlerConfig) -> Option<Sh
 /// Built once per run and cloned per URL task.
 ///
 /// NOTE: the run-scoped pacer lives OUTSIDE this bag — see
-/// [`build_batch_rate_limiter`], wired onto the built options by
+/// `build_batch_rate_limiter`, wired onto the built options by
 /// `process_batch_cancellable`. The split keeps this constructor a pure
 /// DTO build (its seam test pins every knob source) while the limiter
 /// documents its own budget-derived source separately.
+/// The operator transport knobs a batch run honors (#3489, #3569 fase 3).
+///
+/// Every field mirrors a `CrawlOptions.network` value the CLI composition
+/// root resolved; the `Default` impl pins the historical audited policy so
+/// a caller that fills nothing keeps the exact pre-#3489 behavior field for
+/// field (the #1375 seam pin stays true against `Default::default()`).
+/// Built once per run by the CLI, attached via
+/// [`crate::application::batch::BatchManager::with_transport`], and read by
+/// `build_batch_engine_options` (crate-private) — never a per-URL decision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchTransport {
+    /// `--js-strategy` (#3489): rendering strategy of the factory-built
+    /// downloader. `Static` (the default) keeps the historical static path.
+    pub js_strategy: JsStrategy,
+    /// `--h2-profile`-resolved TLS fingerprint for the wreq layer.
+    pub tls_emulation: wreq_util::Profile,
+    /// `--ignore-waf`: bypass WAF classification on the hybrid path.
+    pub ignore_waf: bool,
+    /// `--max-retries` ceiling for the fetch ladder.
+    pub max_retries: u32,
+    /// Exponential backoff base (ms).
+    pub backoff_base_ms: u64,
+    /// Exponential backoff ceiling (ms).
+    pub backoff_max_ms: u64,
+    /// Hybrid Layer-2 obscura binary (#787).
+    pub obscura_binary: String,
+    /// Chromium post-load settlement wait (F-52-b).
+    pub post_load_wait: crate::domain::PostLoadWait,
+    /// Gate-certified Chrome binary (F-52-c, #1278).
+    pub chrome_binary: Option<std::path::PathBuf>,
+    /// Cookie jar lifetime scope (#3161).
+    pub cookie_jar_scope: crate::domain::JarScope,
+}
+
+impl Default for BatchTransport {
+    /// Field-for-field the audited `crawl_site_inner` policy the #1375 seam
+    /// pin asserts: Chrome145, WAF bypass off, 3 retries, 1s/10s backoff,
+    /// `obscura` on PATH, idle post-load wait, no pinned Chrome binary,
+    /// shared jar, static strategy.
+    fn default() -> Self {
+        Self {
+            js_strategy: JsStrategy::Static,
+            tls_emulation: wreq_util::Profile::Chrome145,
+            ignore_waf: false,
+            max_retries: 3,
+            backoff_base_ms: 1000,
+            backoff_max_ms: 10_000,
+            obscura_binary: "obscura".to_string(),
+            post_load_wait: crate::domain::PostLoadWait::Idle,
+            chrome_binary: None,
+            cookie_jar_scope: crate::domain::JarScope::Shared,
+        }
+    }
+}
+
 pub(crate) fn build_batch_engine_options(
     base_config: &CrawlerConfig,
     content_sink: Option<Arc<dyn CrawlContentSink>>,
     downloader_factory: Option<Arc<dyn DownloaderFactory>>,
+    transport: &BatchTransport,
 ) -> EngineOptions {
     EngineOptions {
         checkpoint_path: None,
         session_pool_enabled: false,
         ignore_robots: base_config.ignore_robots,
-        js_strategy: JsStrategy::Static,
+        // #3489: the operator's `--js-strategy` reaches the engine path —
+        // with the factory injected (production wiring), Hybrid/Full build
+        // their real downloader stack instead of silently degrading.
+        js_strategy: transport.js_strategy,
+        // Operator transport scalars (#3489): the factory spec and the
+        // engine's retry ladder read these fields, so `--max-retries`/
+        // backoff and the TLS profile are effective, not documented lies.
+        tls_emulation: transport.tls_emulation,
+        ignore_waf: transport.ignore_waf,
+        max_retries: transport.max_retries,
+        backoff_base_ms: transport.backoff_base_ms,
+        backoff_max_ms: transport.backoff_max_ms,
+        obscura_binary: transport.obscura_binary.clone(),
+        post_load_wait: transport.post_load_wait,
+        chrome_binary: transport.chrome_binary.clone(),
+        cookie_jar_scope: transport.cookie_jar_scope,
         // `None` in production: the batch keeps the static `fetch_url` path.
         downloader_factory,
         content_sink,
