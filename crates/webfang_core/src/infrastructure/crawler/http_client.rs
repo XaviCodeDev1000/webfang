@@ -19,6 +19,7 @@ use crate::domain::crawler_port::{HttpFetchResult, StaticFetchPort};
 use crate::domain::downloader_port::Cookie;
 use crate::domain::error::cause::FetchPhase;
 use crate::domain::error::mapping::crawl_network_failure;
+use crate::domain::error::resolution::attempt_token::{AttemptToken, CURRENT_ATTEMPT};
 use crate::domain::http_config::HttpClientConfig;
 use crate::domain::{CrawlError, CrawlerConfig};
 use crate::error::Result as ScraperResult;
@@ -164,18 +165,26 @@ pub async fn fetch_url(url: &str, config: &CrawlerConfig) -> Result<HttpFetchRes
         .map_err(|e| CrawlError::Internal(format!("Failed to create HTTP client: {e}")))?;
 
     let request_started = std::time::Instant::now();
-    let response = client
-        .get(url)
-        .timeout(Duration::from_secs(config.timeout_secs))
-        .send()
-        .await
-        .map_err(|e| {
-            // #2784: this is the port's CONNECT boundary — the response does
-            // not exist yet, so a timeout here is a connect timeout and never a
-            // read one. Classify where the error still carries its TYPE, render
-            // the message first, and let the cause ride beside it.
-            crawl_network_failure(e, FetchPhase::Connect, &requested, request_started)
-        })?;
+    // One token per attempt (#2825): the resolver that marks the host and the
+    // classifier that reads the mark must see the SAME token. The scope covers
+    // the MAPPING too: a failure mapped outside it would find no attempt.
+    let token = AttemptToken::new();
+    let response = CURRENT_ATTEMPT
+        .scope(token, async {
+            client
+                .get(url)
+                .timeout(Duration::from_secs(config.timeout_secs))
+                .send()
+                .await
+                .map_err(|e| {
+                    // #2784: this is the port's CONNECT boundary — the response does
+                    // not exist yet, so a timeout here is a connect timeout and never a
+                    // read one. Classify where the error still carries its TYPE, render
+                    // the message first, and let the cause ride beside it.
+                    crawl_network_failure(e, FetchPhase::Connect, &requested, request_started)
+                })
+        })
+        .await?;
 
     let status = response.status().as_u16();
 

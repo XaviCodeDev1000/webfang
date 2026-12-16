@@ -6,6 +6,7 @@ use super::factory::build_wreq_client;
 use super::retry::compute_backoff_delay;
 use crate::domain::error::cause::FetchPhase;
 use crate::domain::error::mapping::{http_failure, url_host_of};
+use crate::domain::error::resolution::attempt_token::{AttemptToken, CURRENT_ATTEMPT};
 use crate::domain::http_config::HttpClientConfig;
 use crate::domain::http_error::{HttpError, HttpResult};
 use crate::domain::session_port::{SessionId, SessionPort};
@@ -294,15 +295,30 @@ impl HttpClient {
             let request = self.build_request(url, ua, ua_index, jar);
             let request_started = std::time::Instant::now();
             let url_host = url_host_of(url);
-            match request.send().await {
+            // One token per attempt (#2825): the resolver that marks the host
+            // and the classifier that reads the mark must see the SAME token.
+            // The scope covers the MAPPING too: a failure mapped outside it
+            // would find no attempt, and the cause would degrade to `unknown`.
+            let token = AttemptToken::new();
+            let outcome = CURRENT_ATTEMPT
+                .scope(token, async {
+                    request.send().await.map_err(|e| {
+                        // #2841: classified through the ONE seam with this attempt's timing;
+                        // non-timeouts stay terminal (F-09); the timeout that exhausts
+                        // the budget keeps its classified cause (S3).
+                        let timeout_err = e.is_timeout();
+                        // The hop's host when the failure carries one.
+                        let host =
+                            crate::domain::error::mapping::failure_host(&e, url_host.as_deref());
+                        let mapped =
+                            http_failure(e, FetchPhase::Connect, host.as_deref(), request_started);
+                        (timeout_err, mapped)
+                    })
+                })
+                .await;
+            match outcome {
                 Ok(response) => return Ok(response),
-                Err(e) => {
-                    // #2841: classified through the ONE seam with this attempt's timing;
-                    // non-timeouts stay terminal (F-09); the timeout that exhausts
-                    // the budget keeps its classified cause (S3).
-                    let timeout_err = e.is_timeout();
-                    let mapped =
-                        http_failure(e, FetchPhase::Connect, url_host.as_deref(), request_started);
+                Err((timeout_err, mapped)) => {
                     if !timeout_err || attempt >= self.config.max_retries {
                         return Err(mapped);
                     }

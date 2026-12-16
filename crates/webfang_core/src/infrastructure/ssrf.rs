@@ -62,6 +62,7 @@
 // `pub`. `DISABLE_REDIRECT_GUARD_ENV` stays `pub(crate)` because crate tests in
 // other modules set it before building clients; the rest have in-module
 // consumers only.
+use crate::domain::error::resolution::attempt_token::{current_attempt_token, AttemptToken};
 use crate::domain::network_policy::NetworkPolicy;
 use crate::domain::proxy_config::ClientSecurityProfile;
 use crate::domain::ssrf_guard::{
@@ -216,10 +217,14 @@ impl ValidatingResolver {
         allow_loopback: bool,
         policy: Arc<NetworkPolicy>,
         name_source: Arc<dyn NameSource>,
+        attempt: Option<AttemptToken>,
     ) -> Result<Addrs, BoxedLookupError> {
         // #2784: the resolution is MARKED while it is in flight, so a failure
-        // that arrives before it finishes is a RESOLUTION failure.
-        let mut mark = crate::domain::error::resolution::resolution_tracker().begin(&host);
+        // that arrives before it finishes is a RESOLUTION failure. The token
+        // travels with the resolution: the attempt that owns it must be the
+        // one the failure site looks for (#2825).
+        let mut mark =
+            crate::domain::error::resolution::resolution_tracker().begin_for(&host, attempt);
         let addrs = match name_source.lookup(host.clone()).await {
             Ok(addrs) => {
                 // The name came back: record it, so a CONCURRENT request whose
@@ -340,12 +345,17 @@ impl Resolve for ValidatingResolver {
         // `Name` carries only the hostname (`Name::as_str`); the request URI's
         // explicit port overrides whatever we return, and port 0 falls back to
         // the scheme default — see trait docs in wreq.
+        // The attempt token is read HERE, in the task that owns the request:
+        // the resolution may be polled outside the scope that carries it, and
+        // the mark must still belong to the attempt that is failing (#2825).
+        let attempt = current_attempt_token();
         let fut = Self::gai_lookup(
             name.as_str().to_owned(),
             self.validation_enabled,
             self.allow_loopback,
             Arc::clone(&self.policy),
             Arc::clone(&self.name_source),
+            attempt,
         );
         Box::pin(fut)
     }
@@ -445,7 +455,12 @@ impl crate::domain::ssrf_guard::SsrfGuard for crate::domain::ssrf_guard::Default
 // The pair, in process: the resolver that never answers against the accept
 // queue that swallows the SYN (#2784). Its own file, so this one does not grow.
 #[cfg(test)]
-mod resolution_pair;
+pub(crate) mod resolution_pair;
+
+// The per-attempt attribution of a resolution failure (#2825): the acceptance
+// suite that proves the marker belongs to the attempt that failed.
+#[cfg(test)]
+mod attempt_attribution;
 
 // Resolver tests. Determinism note: `tokio::net::lookup_host` resolves
 // IP literals locally (no network, no resolver daemon), so every case

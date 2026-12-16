@@ -2,6 +2,7 @@
 //! (extracted from the hub file under the file-size ratchet, #3315).
 
 use super::*;
+use crate::domain::error::resolution::attempt_token::{AttemptToken, CURRENT_ATTEMPT};
 use std::sync::Arc;
 
 /// Order-independent distinct-UA pick for the 403 rotation (#3490): the
@@ -58,14 +59,26 @@ impl WreqDownloader {
             None => builder,
         };
         let request_started = std::time::Instant::now();
-        builder.send().await.map_err(|e| {
-            crate::domain::error::mapping::download_failure(
-                e,
-                self.timeout_secs,
-                FetchPhase::Connect,
-                url.host_str(),
-                request_started,
-            )
-        })
+        // One token per attempt (#2825): the resolver that marks the host and
+        // the classifier that reads the mark must see the SAME token, or the
+        // failure cannot be attributed to the resolution. The scope covers the
+        // MAPPING too: a failure mapped outside it would find no attempt.
+        let token = AttemptToken::new();
+        CURRENT_ATTEMPT
+            .scope(token, async {
+                builder.send().await.map_err(|e| {
+                    // The hop's host when the failure carries one: a redirect
+                    // that fails on its second hop belongs to THAT host.
+                    let host = crate::domain::error::mapping::failure_host(&e, url.host_str());
+                    crate::domain::error::mapping::download_failure(
+                        e,
+                        self.timeout_secs,
+                        FetchPhase::Connect,
+                        host.as_deref(),
+                        request_started,
+                    )
+                })
+            })
+            .await
     }
 }
