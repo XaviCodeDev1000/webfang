@@ -38,6 +38,15 @@ use crate::CrawlerConfig;
 /// `BatchTransport`, the shared bucket, or the per-URL config); kept pure
 /// and unit-tested so the classification cannot drift from the emission.
 fn inert_network_flags(opts: &CrawlOptions) -> Vec<String> {
+    // The comparison baselines are the CLI's RESOLVED defaults, not
+    // `NetworkOptions::default()`: `--max-file-size` and
+    // `--download-timeout` always populate their fields from the CLI's
+    // explicit spec defaults (50 MiB / 30 s), so comparing against the
+    // struct default (`None` for max_file_size) would name a flag the
+    // operator never typed (the CI snapshot regression that shaped this).
+    // `ACCEPT_LANGUAGE`'s spec default equals the struct's.
+    const MAX_FILE_SIZE_DEFAULT: u64 = 52_428_800; // --max-file-size spec default (50 MiB)
+    const DOWNLOAD_TIMEOUT_DEFAULT: u64 = 30; // --download-timeout spec default
     let d = NetworkOptions::default();
     let mut inert = Vec::new();
     if opts.network.user_agent.is_some() {
@@ -58,10 +67,14 @@ fn inert_network_flags(opts: &CrawlOptions) -> Vec<String> {
     if opts.network.download_documents {
         inert.push("--download-documents".to_string());
     }
-    if opts.network.max_file_size.is_some() {
+    if opts
+        .network
+        .max_file_size
+        .is_some_and(|v| v != MAX_FILE_SIZE_DEFAULT)
+    {
         inert.push("--max-file-size".to_string());
     }
-    if opts.network.download_timeout_secs != d.download_timeout_secs {
+    if opts.network.download_timeout_secs != DOWNLOAD_TIMEOUT_DEFAULT {
         inert.push("--download-timeout".to_string());
     }
     inert
