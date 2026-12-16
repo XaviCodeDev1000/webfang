@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [14.0.1] - 2026-12-16
+
+
+### 🏗️ Architecture Improvements
+
+- Share one query-collapse criterion and signal poison recovery ([#3667](https://github.com/XaviCodeDev1000/webfang/pull/3667))
+
+### 📖 Documentation
+
+- State what the link-repeat check actually does (R-16) ([#3681](https://github.com/XaviCodeDev1000/webfang/pull/3681))
+
+### 🔧 Fixed
+
+- Attribute a resolution failure to the attempt that owns it ([#3680](https://github.com/XaviCodeDev1000/webfang/pull/3680))
+
+### 🧪 Testing
+
+- Derive the exit-code pin from the constants and document 70/71 ([#3683](https://github.com/XaviCodeDev1000/webfang/pull/3683))
 ## [14.0.0] - 2026-12-15
 
 
