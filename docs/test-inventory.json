@@ -263,6 +263,24 @@
       "tier": "integration_mock"
     },
     {
+      "path": "crates/webfang_core/tests/batch_fetch_ladder_test.rs",
+      "crate": "webfang_core",
+      "area": "core",
+      "test_count": 2,
+      "ignored_count": 0,
+      "snapshot_usage": false,
+      "tier": "integration_mock"
+    },
+    {
+      "path": "crates/webfang_core/tests/behavioral/cli/batch_js_strategy_test.rs",
+      "crate": "webfang_core",
+      "area": "cli",
+      "test_count": 3,
+      "ignored_count": 0,
+      "snapshot_usage": false,
+      "tier": "integration_mock"
+    },
+    {
       "path": "crates/webfang_core/tests/behavioral/cli/batch_test.rs",
       "crate": "webfang_core",
       "area": "cli",

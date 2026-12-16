@@ -159,7 +159,7 @@ pub(crate) fn build_batch_rate_limiter(base_config: &CrawlerConfig) -> Option<Sh
 /// field (the #1375 seam pin stays true against `Default::default()`).
 /// Built once per run by the CLI, attached via
 /// [`crate::application::batch::BatchManager::with_transport`], and read by
-/// [`build_batch_engine_options`] — never a per-URL decision.
+/// `build_batch_engine_options` (crate-private) — never a per-URL decision.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BatchTransport {
     /// `--js-strategy` (#3489): rendering strategy of the factory-built

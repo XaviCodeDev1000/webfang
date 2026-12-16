@@ -102,11 +102,13 @@ async fn batch_full_without_chrome_refuses_78_naming_the_flag() {
     );
     // The message depends on the build: without the `chromium` feature the
     // gate refuses on the feature itself ("requires a binary built with the
-    // `chromium` feature"); with it, on the missing binary. Both name
+    // `chromium` feature"); with it, the PATH probe refuses with "requires
+    // Google Chrome installed" (the CI runner's shape). Both name
     // --js-strategy and both are exit 78 — assert the shared part.
     assert!(
-        stderr.to_lowercase().contains("chromium"),
-        "the refusal must name the chromium dependency: {stderr}"
+        stderr.contains("chrome") || stderr.contains("chromium"),
+        "the refusal must name the Chrome/chromium dependency (feature gate or PATH probe): \
+         {stderr}"
     );
 }
 
