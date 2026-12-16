@@ -134,7 +134,7 @@ pub(crate) fn build_batch_rate_limiter(base_config: &CrawlerConfig) -> Option<Sh
 ///   every per-URL config — so the run-wide option mirrors it. Identical to
 ///   what `crawl_site_inner` derived per call before.
 /// - `content_sink`: the shared sink attached via
-///   [`BatchProcessor::with_content_sink`] (#631); `None` keeps the batch
+///   `BatchProcessor::with_content_sink` (#631); `None` keeps the batch
 ///   metadata-only (bodies discarded — the historical zero-files gotcha).
 /// - `checkpoint_path` / `session_pool_enabled` / `js_strategy` /
 ///   `downloader_factory`: the batch has no operator source for these, so
@@ -147,7 +147,7 @@ pub(crate) fn build_batch_rate_limiter(base_config: &CrawlerConfig) -> Option<Sh
 /// Built once per run and cloned per URL task.
 ///
 /// NOTE: the run-scoped pacer lives OUTSIDE this bag — see
-/// [`build_batch_rate_limiter`], wired onto the built options by
+/// `build_batch_rate_limiter`, wired onto the built options by
 /// `process_batch_cancellable`. The split keeps this constructor a pure
 /// DTO build (its seam test pins every knob source) while the limiter
 /// documents its own budget-derived source separately.

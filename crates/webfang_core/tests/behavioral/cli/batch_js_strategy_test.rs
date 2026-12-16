@@ -105,8 +105,9 @@ async fn batch_full_without_chrome_refuses_78_naming_the_flag() {
     // `chromium` feature"); with it, the PATH probe refuses with "requires
     // Google Chrome installed" (the CI runner's shape). Both name
     // --js-strategy and both are exit 78 — assert the shared part.
+    let lowered = stderr.to_lowercase();
     assert!(
-        stderr.contains("chrome") || stderr.contains("chromium"),
+        lowered.contains("chrome") || lowered.contains("chromium"),
         "the refusal must name the Chrome/chromium dependency (feature gate or PATH probe): \
          {stderr}"
     );

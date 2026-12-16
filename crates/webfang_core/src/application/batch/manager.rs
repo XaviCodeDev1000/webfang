@@ -121,13 +121,13 @@ impl BatchManager {
         self
     }
 
-    /// Inject the fetch [`DownloaderFactory`] the per-URL engines build their
+    /// Inject the fetch DownloaderFactory the per-URL engines build their
     /// page downloaders through (#3488).
     ///
     /// With no factory the engine records its `js_strategy` but falls back to
     /// the static `fetch_url()` path — no retry ladder, no 429/503 records.
     /// Propagates to the underlying [`BatchProcessor`]; the CLI composition
-    /// root passes [`Container::downloader_factory`] in production.
+    /// root passes `Container::downloader_factory()` in production.
     #[must_use]
     pub fn with_downloader_factory(
         mut self,
