@@ -6,7 +6,7 @@ Source of truth: `.github/support.json`. This file is a generated view.
 
 | Line | State | Latest | Branch | Accepts |
 |---|---|---|---|---|
-| 14.0 | STABLE | 14.0.0 | — | bugfix, security |
+| 14.0 | STABLE | 14.0.1 | — | bugfix, security |
 | 13.0 | MAINTENANCE | 13.0.0 | — | security |
 | 12.2 | EOL | 12.2.0 | — | — |
 | 12.1 | EOL | 12.1.0 | — | — |
