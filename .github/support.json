@@ -5,7 +5,7 @@
       "minor": "14.0",
       "state": "STABLE",
       "branch": null,
-      "latest": "14.0.0",
+      "latest": "14.0.1",
       "released_at": "2026-12-15T20:27:52+00:00",
       "accepts": [
         "bugfix",
