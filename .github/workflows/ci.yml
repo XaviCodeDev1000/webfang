@@ -1672,7 +1672,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
         with:
           components: clippy
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926
         with:
           # PRs restore main's cache lineage; only main saves — pool must not scale with open PRs (#1171)
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -1823,7 +1823,7 @@ jobs:
       # slow restore becomes a fast, attributable failure of this step and the
       # JUnit upload still runs. A normal restore is ~25s (run 43974537791),
       # so 5 minutes is a ~12x margin over the healthy path.
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926
         timeout-minutes: 5
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -1834,7 +1834,7 @@ jobs:
       # repository's pin (mise.toml): the first version with `flaky-result`
       # (#2306). Building it needs Rust >= 1.91 (its MSRV since 0.9.129),
       # exactly what rust-toolchain.toml pins.
-      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c
         with:
           tool: nextest@0.9.131
       - name: Pre-build test binary
@@ -1920,7 +1920,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # SC-11: the `tool:` input is pinned. This action's DEFAULT tool set is
@@ -1930,7 +1930,7 @@ jobs:
       # repository's pin (mise.toml): the first version with `flaky-result`
       # (#2306). Building it needs Rust >= 1.91 (its MSRV since 0.9.129),
       # exactly what rust-toolchain.toml pins.
-      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c
         with:
           tool: nextest@0.9.131
       # NOTE: no model download here. test-full runs zero AI inference (all
@@ -2062,7 +2062,7 @@ jobs:
       # repository's pin (mise.toml): the first version with `flaky-result`
       # (#2306). Building it needs Rust >= 1.91 (its MSRV since 0.9.129),
       # exactly what rust-toolchain.toml pins.
-      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c
         with:
           tool: nextest@0.9.131
       # The pre-built child MUST carry the same feature set as the test crates
@@ -2310,7 +2310,7 @@ jobs:
       # repository's pin (mise.toml): the first version with `flaky-result`
       # (#2306). Building it needs Rust >= 1.91 (its MSRV since 0.9.129),
       # exactly what rust-toolchain.toml pins.
-      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c
         with:
           tool: nextest@0.9.131
       - name: Compile proof (webfang_cli with console under unstable cfg)
@@ -2343,10 +2343,10 @@ jobs:
       # non-zero on a denied warning — without `-D warnings` that exit code is 0,
       # which is the SC-01/SC-07 defect itself. A silent bump of either binary
       # changes the verdict of the gate, so the version is stated here.
-      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c
         with:
           tool: cargo-deny@0.20.2
-      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c
         with:
           tool: cargo-audit@0.22.2
       - name: Advisories + licenses + bans + sources
@@ -2394,7 +2394,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Rustdoc (links + missing_docs)
@@ -2738,12 +2738,12 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # The compatibility harness runs `cargo nextest` per combo; `cargo hack`
       # comes from the same install step. Both are version-pinned (SC-11).
-      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c
         with:
           # SC-11: both entries pinned. `tool:` accepts a comma-separated
           # `name@version` list, so a single install step still covers both
@@ -2800,7 +2800,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build MCP server
@@ -3370,10 +3370,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926
         with:
           save-if: false # nightly-only, always cold; never evicts the PR/main cache pool
-      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c
         with:
           tool: nextest@0.9.131
       # #2337: same contract and same spec as test-full (full rationale in
