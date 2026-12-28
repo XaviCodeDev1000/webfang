@@ -68,14 +68,14 @@ jobs:
           sudo apt-get install -y cmake
 
       - name: Install cargo-fuzz
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87
         with:
           tool: cargo-fuzz@0.13.0
 
       # fuzz/ is NOT a workspace member: cargo-fuzz builds into fuzz/target,
       # so the cache must cover that directory (not the root workspace target).
       - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266
+        uses: Swatinem/rust-cache@770a4141d216c808f6a0edd5ce7e70f2a7731e2f
         with:
           workspaces: fuzz
           # PRs restore main lineage; only main saves (#1171)
